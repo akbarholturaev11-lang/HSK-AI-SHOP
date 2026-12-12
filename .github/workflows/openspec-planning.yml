@@ -1,0 +1,59 @@
+name: Shop OpenSpec planning gate
+on:
+  pull_request:
+    paths:
+      - PLAN.md
+      - .github/workflows/openspec-planning.yml
+  push:
+    branches: [main]
+    paths:
+      - PLAN.md
+      - .github/workflows/openspec-planning.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  planning-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OPENSPEC_TELEMETRY: "0"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify single discovery plan and ordered gate
+        run: |
+          python3 - <<'PY'
+          import pathlib,re
+          plan=pathlib.Path("PLAN.md").read_text()
+          stages=re.findall(r"^### S(\d{2}) —",plan,re.M)
+          assert stages==[f"{i:02d}" for i in range(1,19)], stages
+          ids=re.findall(r"^S(\d{2}\.\d{2}) ",plan,re.M)
+          assert len(ids)==len(set(ids)) and len(ids)>=70
+          assert "Current stage:" in plan and "Next decision:" in plan
+          print(f"Discovery structure: {len(stages)} ordered stages, {len(ids)} unique decision groups")
+          PY
+      - name: Install pinned official CLI
+        run: |
+          node --version
+          npm install --global @fission-ai/openspec@2.0.0
+          openspec --version
+      - name: Resolve isolated Shop planning workspace and inspect official scaffold
+        run: |
+          root="$(mktemp -d)"
+          cp PLAN.md "$root/PLAN.md"
+          cd "$root"
+          git init -q
+          openspec init --tools codex
+          test -f openspec/config.yaml
+          openspec context --json > context.json
+          openspec new change hsk-ai-shop-discovery
+          openspec status --change hsk-ai-shop-discovery --json > status.json
+          openspec instructions proposal --change hsk-ai-shop-discovery --json > proposal-instructions.json
+          test -s context.json
+          test -s status.json
+          test -s proposal-instructions.json
+          echo "CLI/scaffold only. Discovery decisions are still subject to owner approval; no populated spec or runtime validated."
