@@ -1,0 +1,30 @@
+## Context
+
+[PLAN.md v1.158](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
+
+## Goals / Non-Goals
+
+- One independent Shop Worker/D1, shared frontend and backend domain authority; preserve parent Railway/PostgreSQL and external LakLak authority.
+- Existing job/outbox/evidence, owner-controlled finance and deterministic backend independent of AI.
+- No extra permanent servers, payment automation authority, duplicated inventory, unapproved features or premature parent bridge.
+
+## Decisions
+
+- S01–S02 business scope and isolation; S03–S05 design, identity and customer journeys; S06 catalog and agents; S07–S09 orders, finance, procurement and custody.
+- S10–S12 QR, admin and marketing; S13 shared data/API/recovery; S14 separately gated parent integration; S15–S17 security, analytics, CI and release.
+- Scope-specific DG precedes its implementation. S18.02a determines dependencies and flexible launch order, with LakLak target 15–18 January 2027.
+- Each decision is an individually named requirement with a pinned source reference. The trace register distinguishes specific critical boundary scenarios from source-contract scenarios. No source condition is superseded by a summary.
+
+## Risks / Trade-offs
+
+- Actual carrier release/tariffs, LakLak seller/custody/fees, bank/merchant, sourcing, funding and runner evidence remain open. Qualified Hanafi-oriented Sharia and Tajik legal review required where applicable.
+- Shared Cloudflare and runner dependencies require recovery evidence; D1/R2 and external effects are not atomic.
+- Source linking and exact source excerpt checks are not independent semantic equivalence or implementation tests. Source remains intact until detailed migration review.
+
+## Migration Plan
+
+Review decision-specific requirements and linked technical contracts, resolve applicable blockers, align approved Penpot design, obtain explicit implementation authorization, and implement/test existing packages by dependency. CI validates checked-in draft artifacts; no automatic deployment or merge.
+
+## Open Questions
+
+See [open-decisions-register.md](open-decisions-register.md). No unknown item is treated as resolved.

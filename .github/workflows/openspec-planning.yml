@@ -4,14 +4,14 @@ on:
     paths:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
-      - .github/scripts/build-openspec-draft.py
+      - .github/scripts/verify-openspec-trace.py
       - openspec/**
   push:
     branches: [main]
     paths:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
-      - .github/scripts/build-openspec-draft.py
+      - .github/scripts/verify-openspec-trace.py
       - openspec/**
   workflow_dispatch:
 permissions:
@@ -45,20 +45,20 @@ jobs:
           node --version
           npm install --global @fission-ai/openspec@2.0.0
           openspec --version
-      - name: Resolve Shop planning workspace and populate official artifacts
+      - name: Verify checked-in OpenSpec source coverage and strict validity
         run: |
-          test -f PLAN.md
-          if [ ! -f openspec/config.yaml ]; then
-            openspec init --tools codex
-          fi
           test -f openspec/config.yaml
-          cat openspec/config.yaml
-          python3 .github/scripts/build-openspec-draft.py
-      - name: Upload draft artifacts and source coverage evidence
+          python3 .github/scripts/verify-openspec-trace.py
+          mkdir -p "$RUNNER_TEMP/shop-openspec-evidence"
+          openspec context --json > "$RUNNER_TEMP/shop-openspec-evidence/context.json"
+          openspec status --change hsk-ai-shop-discovery --json | tee "$RUNNER_TEMP/shop-openspec-evidence/status.json"
+          set -o pipefail
+          openspec validate hsk-ai-shop-discovery --strict --json | tee "$RUNNER_TEMP/shop-openspec-evidence/strict-validation.json"
+      - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: shop-openspec-draft
+          name: shop-openspec-validation
           path: |
             openspec/config.yaml
             openspec/changes/hsk-ai-shop-discovery/
