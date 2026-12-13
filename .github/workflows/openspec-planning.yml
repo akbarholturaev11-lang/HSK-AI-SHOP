@@ -4,11 +4,15 @@ on:
     paths:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
+      - .github/scripts/build-openspec-draft.py
+      - openspec/**
   push:
     branches: [main]
     paths:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
+      - .github/scripts/build-openspec-draft.py
+      - openspec/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,19 +45,23 @@ jobs:
           node --version
           npm install --global @fission-ai/openspec@2.0.0
           openspec --version
-      - name: Resolve isolated Shop planning workspace and inspect official scaffold
+      - name: Resolve Shop planning workspace and populate official artifacts
         run: |
-          root="$(mktemp -d)"
-          cp PLAN.md "$root/PLAN.md"
-          cd "$root"
-          git init -q
-          openspec init --tools codex
+          test -f PLAN.md
+          if [ ! -f openspec/config.yaml ]; then
+            openspec init --tools codex
+          fi
           test -f openspec/config.yaml
-          openspec context --json > context.json
-          openspec new change hsk-ai-shop-discovery
-          openspec status --change hsk-ai-shop-discovery --json > status.json
-          openspec instructions proposal --change hsk-ai-shop-discovery --json > proposal-instructions.json
-          test -s context.json
-          test -s status.json
-          test -s proposal-instructions.json
-          echo "CLI/scaffold only. Discovery decisions are still subject to owner approval; no populated spec or runtime validated."
+          cat openspec/config.yaml
+          python3 .github/scripts/build-openspec-draft.py
+      - name: Upload draft artifacts and source coverage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shop-openspec-draft
+          path: |
+            openspec/config.yaml
+            openspec/changes/hsk-ai-shop-discovery/
+            ${{ runner.temp }}/shop-openspec-evidence/
+          if-no-files-found: error
+          retention-days: 7
