@@ -213,5 +213,9 @@ assert "| G0" in matrix or "| P0 design preparation / G0" in matrix
 status = capture("populated-status", "status", "--change", CHANGE, "--json")
 assert status.get("isComplete") or status.get("isPlanningComplete"), status
 print(f"Draft: {len(DATA)} capabilities; {sum(len(v[1]) for v in DATA.values())} requirements; {len(trace)} decision links. Semantic review OPEN.")
-print(cli("validate", CHANGE, "--strict", "--json"))
+validation = subprocess.run(["openspec", "validate", CHANGE, "--strict", "--json"], cwd=ROOT, text=True, capture_output=True)
+(EVIDENCE / "strict-validation.json").write_text(validation.stdout, encoding="utf-8")
+print(validation.stdout, flush=True)
+print(validation.stderr, flush=True)
+validation.check_returncode()
 print("Strict validation completed for populated draft only; no implementation, legal, provider or release acceptance.")
