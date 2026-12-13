@@ -43,11 +43,15 @@ Individual Custom requests MUST allow eligible educational and noneducational go
 - **THEN** reject or hold affected quote with truthful explanation; no payment, purchase or automatic catalog entry.
 
 ### Requirement: S03.02b Telegram browser handoff
-Initial private Shop actions MUST require verified Telegram sign-in linked to stable internal customer ID. Browser handoff is short-lived, single-use, original-session and actual Telegram-ID bound; guest public browsing stays available. Phone, username, email and delivery contact are not login proof.
+Initial private Shop actions MUST require verified Telegram sign-in linked to stable local ID. Short-lived single-use proof binds initiating browser session and actual Telegram user; prevent replay and attacker-initiated forwarded-link takeover. Guest browsing remains; contact data is not auth. Exact secure protocol and UX require evidence before affected DG.
 
 #### Scenario: S03.02b Telegram browser handoff acceptance
 - **WHEN** A forwarded, expired or replayed login token is used
-- **THEN** deny takeover, preserve permissible original draft/destination and offer safe retry; no Google/Apple/SMS/email login at launch.
+- **THEN** deny takeover, preserve permissible original draft/destination and safe retry; no additional login provider at launch.
+
+#### Scenario: S03.02b Telegram browser handoff cross-stage boundary
+- **WHEN** An attacker initiates login in their own browser and sends its bot link to another customer
+- **THEN** opening the link alone cannot authorize the attacker's browser; require evidence of a safe verified handoff before accepting the design.
 
 ### Requirement: S03.02c Stable local identity
 All customer commerce records MUST reference provider-independent local ID; verified Telegram identity uniquely resolves same customer across browser/Mini App. Provider mapping may later extend without rekeying; no speculative OAuth or automatic account merge.

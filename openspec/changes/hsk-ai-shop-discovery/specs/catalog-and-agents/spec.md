@@ -96,11 +96,11 @@ Existing catalog workflow MUST assess desired outcome, obstacles, time/effort an
 - **THEN** publish eligible base item without delay; new commitment requires existing owner authority; digital benefit is not physical inventory.
 
 ### Requirement: S06.04a Periodic verification and quote evidence
-Monitoring MUST support owner-configurable 12/24h with actual runner/source capability, record run ID, counts, evidence/time, missed/partial failure and actionable deduped exceptions. Initial exact default/timezone open. Known unavailable or unsupported binding quote blocked; sufficient evidence avoids redundant agent run.
+Monitoring MUST support owner-configurable 12/24h with verified runner/source capability, record run ID, counts, evidence/time and deduped missed/partial failures. Quote eligibility uses sufficient verified server-side source evidence, not quote age alone. Unsupported quote stays inquiry/hold; manual continuation available. Exact freshness/default/timezone open.
 
 #### Scenario: S06.04a Periodic verification and quote evidence acceptance
-- **WHEN** Quote renewal OFF and paid order needs source check
-- **THEN** periodic/required fulfillment verification continues; no invented stock or automatic spend; preliminary inquiry may remain, actual/uncertain funds protected.
+- **WHEN** Runner unavailable, one quote has sufficient verified evidence and another does not
+- **THEN** first may proceed under other applicable guards without redundant AI call; second stays inquiry/hold until verified; no fabricated stock, price or payment eligibility.
 
 #### Scenario: S06.04a critical boundary
 - **WHEN** A monitored offer is stale or upstream access is unavailable and another source has sufficient verified evidence

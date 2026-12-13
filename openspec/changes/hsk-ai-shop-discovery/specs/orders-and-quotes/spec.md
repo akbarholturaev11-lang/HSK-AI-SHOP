@@ -140,11 +140,11 @@ Quote lifetime MUST default to 24h from issuance, prospectively owner-configurab
 - **THEN** OFF waits for explicit resume or owner refresh; ON only schedules eligible deduplicated renewal; actual or uncertain funds and binding terms are protected
 
 ### Requirement: S07.02d Same-order reissue
-Renewal MUST keep stable order/intent history, use sufficient verified evidence first, dedupe per expired revision, require explicit material-term acceptance before new payable instructions, recheck current toggle/ownership/revision/payment/contract at claim and commit.
+Renewal MUST keep stable order/intent history, use sufficient verified evidence first, dedupe per expired revision, require material-term acceptance before new payable instructions and recheck current toggle/ownership/revision/payment/contract at claim and commit. Stop closed or otherwise ineligible requests; bounded backoff, no endless retry or arbitrary renewal count.
 
 #### Scenario: S07.02d Same-order reissue acceptance
-- **WHEN** ON receives expired unpaid quote with usable unchanged evidence; another quote has uncertain funds
-- **THEN** first may reissue without redundant agent call; second remains protected for reconciliation, not auto-renewed.
+- **WHEN** An eligible expired unpaid quote has sufficient evidence; other requests are closed or have uncertain funds
+- **THEN** first may reissue without redundant agent call; other requests cannot auto-renew; no automatic acceptance or charge.
 
 ### Requirement: S07.02e One unpaid deadline
 Quote acceptance MUST NOT reset its issued deadline. After expiry follow ON/OFF policy, retain old receiving and quote revisions; never demand a second payment while actual or uncertain funds remain. Quote window is not a deferred Salam capital term.
