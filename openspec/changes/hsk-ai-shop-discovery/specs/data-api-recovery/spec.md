@@ -35,6 +35,13 @@ Shop MUST apply the complete approved decision [S13.01a](https://github.com/akba
 - **WHEN** the affected data-api-recovery behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S13.02a Versioned unified API
+One Worker domain API MUST own versioned public/customer/admin/bot/agent/provider/parent/health contracts, role/ownership/field validation, limits, sanitized errors, operation identity and bounded retries. No direct agent DB access; unknown external effect reconciled; provider access verified before relying on it.
+
+#### Scenario: S13.02a Versioned unified API acceptance
+- **WHEN** Duplicate request or unavailable carrier/provider
+- **THEN** one canonical mutation or safe affected-action hold; existing support/refunds independent; actual endpoint schema/negative tests required before implementation.
+
 ### Requirement: Decision S13.02a
 Shop MUST apply the complete approved decision [S13.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L232), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -55,6 +62,13 @@ Shop MUST apply the complete approved decision [S13.02b](https://github.com/akba
 #### Scenario: S13.02b source contract acceptance
 - **WHEN** the affected data-api-recovery behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
+
+### Requirement: S13.03a Runtime and cost controls
+Backend MUST cache only suitable public data, use indexed bounded D1 queries, versioned invalidation and verified source for checkout. One durable leased queue, bounded Cron/batches/backoff/reconciliation; external runner separately verified. Monitor actual headroom and propose owner-approved capacity, not arbitrary free-tier throttling.
+
+#### Scenario: S13.03a Runtime and cost controls acceptance
+- **WHEN** Hard capacity limit or stale private-cache entry
+- **THEN** no shared private cache or unsupported new commitment; protect existing obligations, report measured impact, no unauthorized upgrade.
 
 ### Requirement: Decision S13.03a
 Shop MUST apply the complete approved decision [S13.03a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L235), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

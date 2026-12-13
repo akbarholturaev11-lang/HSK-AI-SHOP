@@ -12,6 +12,7 @@ assert len(ids)==157 and set(ids)==set(data["decisions"])
 specs=list((change/"specs").glob("*/spec.md"))
 assert len(specs)==18
 for id,entry in data["decisions"].items():
+    assert entry.get("atomic_requirements"), id
     assert entry["source_line"]==ids[id] and entry["source"].endswith(f"#L{ids[id]}")
     line=lines[ids[id]-1]
     assert entry["source_focus"] in line, id
@@ -23,7 +24,7 @@ for id,entry in data["decisions"].items():
 all_text="\n".join(p.read_text() for p in specs)
 assert set(re.findall(r"^### Requirement: Decision (S\d{2}\.\d{2}[a-z]*)$",all_text,re.M))==set(ids)
 atomic = [title for entry in data["decisions"].values() for title in entry.get("atomic_requirements", [])]
-assert len(atomic)==149 and len(set(atomic))==len(atomic)
+assert len(atomic)==188 and len(set(atomic))==len(atomic)
 for id,entry in data["decisions"].items():
     spec=(change/"specs"/entry["capability"]/"spec.md").read_text()
     for title in entry.get("atomic_requirements", []):

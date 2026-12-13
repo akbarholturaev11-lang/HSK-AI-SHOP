@@ -2,7 +2,7 @@
   "source_commit": "5e8411e22581dc77cdd9993603db69651e52de25",
   "source_plan_blob": "ecc5bd467799b70bd843f14a251874b5b8a38c71",
   "source_version": "1.158",
-  "mapping_kind": "157 individually linked decisions with exact source excerpts and staged core-contract semantic review; remaining clause-level review OPEN",
+  "mapping_kind": "157 individually linked decisions with explicit core contracts and boundary scenarios; full clause-level semantic review OPEN",
   "decisions": {
     "S01.01": {
       "capability": "business-scope",
@@ -1637,7 +1637,11 @@
       "source_focus": "use existing HSK AI content workflows and approved brand/design/copy rules where compatible rather than build a separate content factory; isolate Shop-specific catalog data, permissions, brand assets and destinations.",
       "source_acceptance": "verified product creates one reusable draft with truthful source-specific content and tracked links, eligible channels only, fresh pre-publication gates, shared workflow reuse and no unsupported publication.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.01a Authorized organic channels"
+      ]
     },
     "S12.01b": {
       "capability": "marketing-recommendations",
@@ -1647,7 +1651,11 @@
       "source_focus": "keep initial Shop marketing destinations Instagram and Telegram under S12.01a/S12.02a, while allowing later separately authorized social networks or accounts to reuse the same canonical product-linked marketing materials, content jobs, publication records and analytics under S12.02b.",
       "source_acceptance": "the two initial channels use common data contracts; adding a subsequently approved channel does not require redesigning existing product/content history; existing publishing scope and attribution remain intact.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.01b Extensible channel contracts"
+      ]
     },
     "S12.02a": {
       "capability": "marketing-recommendations",
@@ -1657,7 +1665,11 @@
       "source_focus": "after canonical verified product publication create one durable content job, prepare truthful channel-specific creative, localized copy, authorized media, current offer price/availability and tracked destination using approved shared HSK AI content rules and calendar workflow; validate brand/design, claims, link, rights, offer eligibility and target account.",
       "source_acceptance": "one verified product triggers eligible job, automatic validation/scheduling/revalidation/publication without per-post owner approval, correct account and source link, stockout updates/stop, dedupe, safe partial/unknown outcome, pause/resume and truthful analytics.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.02a Automatic gated publishing"
+      ]
     },
     "S12.02b": {
       "capability": "marketing-recommendations",
@@ -1667,7 +1679,11 @@
       "source_focus": "use existing canonical catalog product/SKU/offer references, content jobs, campaign/creative revisions, authorized Zernio publication receipts and S12.03a/S16.01a analytics to associate relevant reusable marketing materials and actual per-channel results with the promoted products.",
       "source_acceptance": "trace an eligible material and actual publication to its relevant product(s), retrieve grounded performance from existing sources, distinguish missing/unknown outcomes and avoid duplicate attribution; use evidence in later content improvement.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.02b Product-linked performance"
+      ]
     },
     "S12.03a": {
       "capability": "marketing-recommendations",
@@ -1677,7 +1693,11 @@
       "source_focus": "maintain first-party stable source-specific short paths on shop.hskai.app for Instagram, Telegram, eligible parent HSK AI entry and public product/batch QR, with illustrative paths /ig, /tg, /app and /q/123; final routing and DNS remain subject to S02.04/S13/S14.",
       "source_acceptance": "source-specific stable links, correct validated routing and campaign mapping, durable dedupe, independent verified funnel events, unknown attribution handling, no external click counted as sale, no false conversion, privacy and cross-channel handoff tests.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.03a Tracked links and funnel"
+      ]
     },
     "S12.03b": {
       "capability": "marketing-recommendations",
@@ -1687,7 +1707,11 @@
       "source_focus": "use existing Shop order/checkout state, shared customer Telegram notification pipeline and existing Analytics/Feedback handling, not a separate outreach service or duplicate scheduler.",
       "source_acceptance": "0/1/2/3 attempts, stop on first or later reply/payment/opt-out, repeated checkout/cross-device and concurrent send/response, unknown LakLak outcome, pending transfer, consent and quiet hours, job restart/late delivery, hard 48-hour deadline, dedupe, truthful reason analytics and no sales pressure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.03b Bounded abandonment research"
+      ]
     },
     "S12.03c": {
       "capability": "marketing-recommendations",
@@ -1697,7 +1721,11 @@
       "source_focus": "use existing authorized Shop search and unmet-search aggregates, verified order/purchase outcomes, voluntarily supplied customer feedback and abandoned-purchase responses under S12.03b to identify real customer situations, goals, alternatives and purchasing barriers.",
       "source_acceptance": "traceable evidence and date/sample limits, verified vs inferred needs distinguished, useful actionable proposals linked to actual products and existing marketing skills, privacy-safe aggregate reporting, no fictitious customer claims or duplicate infrastructure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.03c Evidence-based customer needs"
+      ]
     },
     "S12.04a": {
       "capability": "marketing-recommendations",
@@ -1707,7 +1735,11 @@
       "source_focus": "product recommendations must address a concrete observed learning difficulty rather than merely the learner's level or lesson completion.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04a Learning-first recommendation"
+      ]
     },
     "S12.04b": {
       "capability": "marketing-recommendations",
@@ -1717,7 +1749,11 @@
       "source_focus": "complementary product (cross-sell) selection belongs to the existing recommendation algorithm, not a separate marketing feature or campaign engine.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04b Complementary recommendation"
+      ]
     },
     "S12.04c": {
       "capability": "marketing-recommendations",
@@ -1727,7 +1763,11 @@
       "source_focus": "after the separately gated parent integration is enabled, reuse and extend the existing HSK AI learning evidence and recommendation mechanisms for relevant personalized product suggestions in HSK AI and Shop, using verified Global User ID association under S03.02d–g and purpose-limited knowledge from Shop's actual commerce interactions.",
       "source_acceptance": "verified linked customer gets useful learning-informed Shop recommendations using existing mechanisms; known completed purchase informs repeat suppression/complement selection; unknown purchases are not fabricated; unlinked or parent-offline Shop stays functional with ordinary recommendations; no raw learner data export, duplicate personalized engine, forced sale or cross-account data leakage; existing learning and channel protections preserved.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04c Cross-product recommendation authority"
+      ]
     },
     "S12.04d": {
       "capability": "marketing-recommendations",
@@ -1737,7 +1777,11 @@
       "source_focus": "after separately authorized identity and parent bridge activation, HSK AI may provide Shop with ranked recommended canonical product/offer references and their relative priority, bound to the verified Global User ID and applicable context; Shop may provide HSK AI only the necessary canonical product references for verified purchases, relevant product-interest signals and saved/favorite items, with enough status/source/freshness to distinguish observed facts from inference.",
       "source_acceptance": "linked eligible customer receives ranked relevant product references; necessary verified purchase/favorite/interest signals improve existing ranking without exposing unnecessary data; stale, unauthorized, absent and mismatched-account data are safely handled; standalone fallback works.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04d Minimal recommendation exchange"
+      ]
     },
     "S12.04e": {
       "capability": "marketing-recommendations",
@@ -1747,7 +1791,11 @@
       "source_focus": "maintain direct product search for intentional shopping and relevant proactive product discovery via the existing unified recommendation mechanism (S12.04a–d), including authorized observed interests, so customers may discover useful products they were not explicitly searching for.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04e Discovery without new settings"
+      ]
     },
     "S12.04f": {
       "capability": "marketing-recommendations",
@@ -1757,7 +1805,11 @@
       "source_focus": "distinguish a product view as weak evidence, repeated product views and relevant search as intermediate evidence, favorites and checkout initiation as strong interest signals, and verified completed purchase as observed demand rather than inferred intent.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S12.04f Qualitative interest evidence"
+      ]
     },
     "S13.01a": {
       "capability": "data-api-recovery",
@@ -1781,7 +1833,11 @@
       "source_focus": "website and Telegram Mini App share the canonical frontend and Shop backend; bot, admin and authorized agents use the same Cloudflare Worker domain services and bounded APIs, proposed first-party base shop.hskai.app/api/v1 per S02.04.",
       "source_acceptance": "one canonical backend and domain rules, scoped agent access, secure data isolation, duplicate prevention, independent failure handling and verified endpoint contracts/tests.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S13.02a Versioned unified API"
+      ]
     },
     "S13.02b": {
       "capability": "data-api-recovery",
@@ -1805,7 +1861,11 @@
       "source_focus": "serve optimized static assets and public catalog/media through appropriate Cloudflare caching, with bounded pagination, indexed D1 queries, versioned cache keys, source freshness and explicit invalidation; never cache private customer, admin, payment or entitlement responses in shared public cache.",
       "source_acceptance": "bounded query/asset loads, safe public-only cache, supported pre-contract quote without false stock claims, deduplicated jobs and retries, measured quota alerts, preservation of useful functions and safe handling of actual hard constraints, owner-controlled spend, and critical workflow isolation.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S13.03a Runtime and cost controls"
+      ]
     },
     "S13.04a": {
       "capability": "data-api-recovery",
@@ -1830,7 +1890,11 @@
       "source_focus": "retain independent HSK AI Railway/PostgreSQL and Shop Cloudflare/D1 systems.",
       "source_acceptance": "scoped exchange of only required metadata/proofs, parent-only learning evidence, independent ownership, optional China channel policy enforced, secure single admin entry, no cross-DB dependency and tested outage isolation.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S14.01a Scoped parent data authority"
+      ]
     },
     "S14.02a": {
       "capability": "parent-integration",
@@ -1840,7 +1904,11 @@
       "source_focus": "reuse existing verified authentication/security mechanisms where compatible; no standalone authorization server or extra permanent infrastructure.",
       "source_acceptance": "scoped authenticated access only, no client secret exposure, safe replay/idempotency, revocation and rotation, account isolation and no new auth infrastructure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S14.02a Interservice authentication"
+      ]
     },
     "S14.03a": {
       "capability": "parent-integration",
@@ -1850,7 +1918,11 @@
       "source_focus": "use existing Shop and parent backend mechanisms for bounded asynchronous synchronization, versioned eligible catalog snapshots, freshness checks, durable pending events and reconciliation; no separate synchronization server or permanent infrastructure.",
       "source_acceptance": "independent outage scenarios in both directions, stale offer suppression, safe pending claims/rewards, recovery without duplicates, verified owner control, no extra server and no per-lesson synchronous dependency.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S14.03a Asynchronous sync and recovery"
+      ]
     },
     "S14.04a": {
       "capability": "parent-integration",
@@ -1860,7 +1932,11 @@
       "source_focus": "use a single canonical parent recommendation algorithm and backend policy for iPhone PWA, Telegram Mini App shared path, Android Play and Android Direct; Desktop remains unchanged.",
       "source_acceptance": "consistent cross-device recommendation policy and frequency caps, safe per-platform gating, existing learning and account features preserved, Desktop unchanged, isolated outage and rollback, actual mobile-device/platform verification before launch.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S14.04a Parent client parity"
+      ]
     },
     "S15.01a": {
       "capability": "security-privacy",
@@ -1870,7 +1946,11 @@
       "source_focus": "reuse verified native Cloudflare and existing HSK AI security mechanisms where compatible, without a separate security server or unnecessary paid infrastructure.",
       "source_acceptance": "mandatory controls verified for each exposed interface, scoped access, abuse limits, secret isolation, audit evidence and no unnecessary infrastructure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S15.01a Mandatory core controls"
+      ]
     },
     "S15.02a": {
       "capability": "security-privacy",
@@ -1880,7 +1960,11 @@
       "source_focus": "reuse existing platform-independent agent management and canonical current-main rules per S06.06/S06.07; no separate security agent or permanent infrastructure.",
       "source_acceptance": "approved routine automation proceeds without needless owner intervention; malicious external instructions and unauthorized actions blocked; financial authority retained by owner; auditable task stop/recovery and no extra security infrastructure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S15.02a Untrusted agent inputs"
+      ]
     },
     "S15.02b": {
       "capability": "security-privacy",
@@ -1890,7 +1974,11 @@
       "source_focus": "do not build a separate complex per-agent permissions panel, bespoke role matrix for each agent, or manual key-management workflow.",
       "source_acceptance": "common agent baseline through both API paths, server-side denial of owner-only operations, attributable agent actions, verified revocation, simple owner administration and no shared privileged credential.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S15.02b Simple agent permission baseline"
+      ]
     },
     "S15.03a": {
       "capability": "security-privacy",
@@ -1915,7 +2003,11 @@
       "source_focus": "integrate security acceptance into existing CI/S1 and targeted runtime smoke/recovery tests, not a separate testing system.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S15.04a Security acceptance and incidents"
+      ]
     },
     "S16.01a": {
       "capability": "analytics-operations",
@@ -1925,7 +2017,11 @@
       "source_focus": "reuse approved canonical events, ledgers and reports from S08.04a/S09.05a/S10.05a/S11.05a/S12.03a/S12.04a.",
       "source_acceptance": "consistent definitions and reconciliation, useful compact reports, no duplicate events or infrastructure, and independent learning/commerce during analytics failure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.01a Decision-oriented metrics"
+      ]
     },
     "S16.01b": {
       "capability": "analytics-operations",
@@ -1935,7 +2031,11 @@
       "source_focus": "reuse existing parent Learning Loop and canonical analytics, not an additional learner tracking system.",
       "source_acceptance": "verified source-to-account-to-first-lesson-to-PRO outcomes, matured cohort comparisons, unknown/duplicate handling, protected privacy, learning-first guardrails, reconciled financial metrics, and transparent limitations.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.01b Learning impact evaluation"
+      ]
     },
     "S16.01c": {
       "capability": "analytics-operations",
@@ -1945,7 +2045,11 @@
       "source_focus": "retain necessary authorized canonical business events and authoritative order/stock/financial facts under S16.01a/b, and derive reusable daily/weekly/monthly aggregate statistics for reports and frequently accessed views where justified by actual query cost and freshness needs.",
       "source_acceptance": "report figures reconcile to authoritative facts for the same period, repeated processing does not duplicate results, corrected or late events update affected statistics, missing data remains explicit, no separate analytics server/database.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.01c Derived aggregate integrity"
+      ]
     },
     "S16.02a": {
       "capability": "analytics-operations",
@@ -1955,7 +2059,11 @@
       "source_focus": "reuse canonical analytics, ledgers, inventory and existing job/outbox.",
       "source_acceptance": "accurate daily/weekly/monthly factual reports and material alerts even with AI disconnected; missing analysis labeled, manual continuation available, reconciliation/dedupe/privacy, no autonomous spend or commerce disruption.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.02a Deterministic reports"
+      ]
     },
     "S16.03a": {
       "capability": "analytics-operations",
@@ -1965,7 +2073,11 @@
       "source_focus": "reuse existing authorized Telegram admin notification path for new payment evidence needing owner confirmation, low stock/reorder recommendations, material operational failures and approved reports under S16.02a.",
       "source_acceptance": "verified authorized Telegram destination, actionable secure admin links, prompt critical alerts, no duplicate spam, bounded recovery and no disruption of order fulfillment.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.03a Owner Telegram alerts only"
+      ]
     },
     "S16.04a": {
       "capability": "analytics-operations",
@@ -1975,7 +2087,11 @@
       "source_focus": "monitor actual Cloudflare Worker/D1/storage capacity, latency/errors, webhook and job backlog, supplier/cargo/payment uncertainty, provider outages, stock freshness, parent synchronization, backups and agent health using existing verified platform/agent mechanisms; report truthful current status, unknown/failure and material changes to authorized owner via Telegram and existing admin.",
       "source_acceptance": "useful approved features preserved, actionable early alerts, truthful monitoring, evidence-based capacity recommendations, owner-authorized spending and safe incident handling.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S16.04a Business-value-first monitoring"
+      ]
     },
     "S17.01a": {
       "capability": "quality-and-release",
@@ -1985,7 +2101,11 @@
       "source_focus": "keep PLAN.md as the single authoritative discovery and approved decision record; preserve all approved decisions and owner corrections, do not create competing plans or independently reinterpret agreed requirements.",
       "source_acceptance": "one canonical decision source, complete traceability into necessary OpenSpec artifacts, resolved material contradictions, verified actual tool results and final owner signoff before implementation.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.01a Canonical planning gate"
+      ]
     },
     "S17.02a": {
       "capability": "quality-and-release",
@@ -1995,7 +2115,11 @@
       "source_focus": "every implemented requirement must have proportionate verified acceptance evidence before its task is marked complete.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.02a Actual CI acceptance"
+      ]
     },
     "S17.03a": {
       "capability": "quality-and-release",
@@ -2005,7 +2129,11 @@
       "source_focus": "verify responsive Shop website and shared Telegram Mini App on representative real iPhone/Safari, Android and desktop browser environments, customer Telegram bot/webview and authorized admin; verify affected HSK AI mobile clients per S14.04a, preserving Desktop integration scope unchanged.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03a Device acceptance evidence"
+      ]
     },
     "S17.03b": {
       "capability": "quality-and-release",
@@ -2015,7 +2143,11 @@
       "source_focus": "additional owner requirement: marketing-skill-driven interface copy (2026-12-11).",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03b Original marketing skills copy review"
+      ]
     },
     "S17.03d": {
       "capability": "quality-and-release",
@@ -2025,7 +2157,11 @@
       "source_focus": "apply actual supplied skill guidance to customer-facing copy as required by S17.03b/c.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03d Phased growth experiments"
+      ]
     },
     "S17.03f": {
       "capability": "quality-and-release",
@@ -2035,7 +2171,11 @@
       "source_focus": "position HSK AI Shop as a specialist store connecting carefully selected Chinese-learning tools with useful digital learning support, rather than a generic internet store or a lowest-price retailer.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03f Specialist positioning"
+      ]
     },
     "S17.03g": {
       "capability": "quality-and-release",
@@ -2045,7 +2185,11 @@
       "source_focus": "existing product, packaging and content workflows should consider genuine reasons customers would voluntarily show or recommend useful products to others.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03g Voluntary organic sharing"
+      ]
     },
     "S17.03i": {
       "capability": "quality-and-release",
@@ -2055,7 +2199,11 @@
       "source_focus": "use existing verified Analytics and Finance data to identify the largest actionable funnel or contribution bottleneck, including reach/content, reach-to-visit offer or CTA, visit-to-verified-purchase price/trust/checkout barriers, and sales-to-contribution cost/margin issues.",
       "source_acceptance": "traceable bottleneck and evidence, proportionate action within authorized scope, actual evaluation and safe rollback/exception handling, no duplicated infrastructure.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.03i Evidence-led marketing iteration"
+      ]
     },
     "S17.04a": {
       "capability": "quality-and-release",
@@ -2065,7 +2213,11 @@
       "source_focus": "launch only after verified applicable feature acceptance, mandatory CI/S1, actual domain/DNS/TLS and Cloudflare configuration, payment and cargo readiness, Telegram bot/webhook and notification verification, customer policies, migration compatibility and tested backup/recovery.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.04a Production gate"
+      ]
     },
     "S17.05a": {
       "capability": "quality-and-release",
@@ -2075,7 +2227,11 @@
       "source_focus": "maintain one traceable acceptance matrix linked to canonical approved decisions and necessary official OpenSpec tasks, not a parallel plan.",
       "source_acceptance": null,
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S17.05a Single acceptance and evidence matrix"
+      ]
     }
   }
 }
