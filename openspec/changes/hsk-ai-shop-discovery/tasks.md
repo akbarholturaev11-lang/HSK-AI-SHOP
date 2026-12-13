@@ -1,7 +1,7 @@
 ## 1. Discovery and applicable design gates
 
 - [ ] 1.1 Complete independent clause-level reconciliation of individual requirements, exclusions and cross-stage dependencies against pinned PLAN; refine decision-specific scenarios into executable acceptance cases before affected implementation.
-- [ ] 1.2 Resolve G0 evidence and financial settings for affected scope; verify legal/Sharia and actual provider constraints; keep unknown facts open.
+- [ ] 1.2 Resolve G0 evidence and financial settings for affected scope; verify legal/Sharia and actual provider constraints; keep unknown facts open. Continue the existing G0-01–07 register; documentation and repository evidence pass recorded, actual evidence still open. Use existing PLAN C01–C15/B01/A01–A07/Q01–02/H01 inventory for independent non-production design preparation; do not finalize affected flows before their evidence gates.
 - [ ] 1.3 Approve shared Penpot baseline and complete scope-specific DG; align OpenSpec, revalidate and obtain separate implementation authorization.
 
 ## 2. Scope contracts and implementation packages (not authorized)
