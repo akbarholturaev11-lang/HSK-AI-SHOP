@@ -84,6 +84,13 @@ Shop MUST apply the complete approved decision [S07.01h](https://github.com/akba
 - **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
 
+### Requirement: S07.01i Receipt and storage notices
+From applicable verified pickup/delivery milestone without genuine handover, backend MUST send one 24h reminder and surface existing admin attention at 72h. Notify actual paid-storage start once if still uncollected; combine coincident notices where possible, suppress received units.
+
+#### Scenario: S07.01i Receipt and storage notices acceptance
+- **WHEN** Paid period ends but customer has not replied
+- **THEN** no timed completion, automatic charge/disposition or new retrieval workflow; actual material issue goes to existing admin exception.
+
 ### Requirement: Decision S07.01i
 Shop MUST apply the complete approved decision [S07.01i](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L132), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -112,12 +119,33 @@ Shop MUST apply the complete approved decision [S07.02c](https://github.com/akba
 - **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S07.02d Expiry renewal controls
+Quote lifetime MUST default to 24h from issuance, prospectively owner-configurable; existing issued expiry immutable. Owner toggle defaults ON, controls only eligible unpaid direct-China quote expiry renewals, not catalog monitoring, formed contracts or payment reconciliation.
+
+#### Scenario: S07.02d Expiry renewal controls acceptance
+- **WHEN** Owner turns renewal OFF while automatic source job is queued
+- **THEN** stop avoidable source work and publication after current-state check; preserve evidence and reconcile in-flight effects; explicit resume/manual refresh still available.
+
+### Requirement: S07.02d Same-order reissue
+Renewal MUST keep stable order/intent history, use sufficient verified evidence first, dedupe per expired revision, require explicit material-term acceptance before new payable instructions, recheck current toggle/ownership/revision/payment/contract at claim and commit.
+
+#### Scenario: S07.02d Same-order reissue acceptance
+- **WHEN** ON receives expired unpaid quote with usable unchanged evidence; another quote has uncertain funds
+- **THEN** first may reissue without redundant agent call; second remains protected for reconciliation, not auto-renewed.
+
 ### Requirement: Decision S07.02d
 Shop MUST apply the complete approved decision [S07.02d](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L137), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S07.02d critical boundary
 - **WHEN** The 24-hour issued quote expires with renewal OFF, then the customer returns; alternatively renewal ON encounters uncertain funds
 - **THEN** OFF waits for explicit resume or owner refresh; ON only schedules eligible deduplicated renewal; actual or uncertain funds and binding terms are protected
+
+### Requirement: S07.02e One unpaid deadline
+Quote acceptance MUST NOT reset its issued deadline. After expiry follow ON/OFF policy, retain old receiving and quote revisions; never demand a second payment while actual or uncertain funds remain. Quote window is not a deferred Salam capital term.
+
+#### Scenario: S07.02e One unpaid deadline acceptance
+- **WHEN** Customer accepts at 23h and payment evidence arrives after 24h
+- **THEN** same intent preserves and reconciles actual receipt, no automatic formation, duplicate demand or concluded-contract expiry.
 
 ### Requirement: Decision S07.02e
 Shop MUST apply the complete approved decision [S07.02e](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L138), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

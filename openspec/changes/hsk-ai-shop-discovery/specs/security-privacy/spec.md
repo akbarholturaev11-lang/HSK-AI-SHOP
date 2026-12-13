@@ -35,6 +35,20 @@ Shop MUST apply the complete approved decision [S15.02b](https://github.com/akba
 - **WHEN** the affected security-privacy behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S15.03a Pending deletion obligations
+Verified Shop deletion MUST atomically stop new commitments, renewals, promotion and unnecessary processing. Active payment/refund/custody/buyout obligations keep minimum secure access for lawful resolution; no obligations means deletion without avoidable delay.
+
+#### Scenario: S15.03a Pending deletion obligations acceptance
+- **WHEN** Deletion races checkout, payment evidence or scheduled outreach
+- **THEN** deny new commitment/outreach, reconcile actual earlier effects and preserve existing rights; no inferred cancellation, consent or forfeiture.
+
+### Requirement: S15.03a Completion and re-registration
+When material obligations resolve, existing deletion MUST continue automatically without new confirmation; remove unnecessary profile/favorites/marketing links/sessions, revoke Shop credentials and retain only lawful restricted minimized evidence. Never delete parent/LakLak accounts or auto-expose retained records on re-registration.
+
+#### Scenario: S15.03a Completion and re-registration acceptance
+- **WHEN** Former customer uses same Telegram ID after deletion
+- **THEN** new safe account does not automatically attach retained private history; parent learning/PRO unchanged; actual legal deadlines remain review gate.
+
 ### Requirement: Decision S15.03a
 Shop MUST apply the complete approved decision [S15.03a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L256), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 

@@ -21,6 +21,13 @@ Recovery MUST reconcile actual post-backup effects, deletion/consent/revocation,
 - **WHEN** Restore precedes an actual bank transfer or revoked account
 - **THEN** affected access/writes remain blocked until reconciled, without duplicate transfer or resurrected access
 
+### Requirement: S13.01a Atomic database guards
+D1 MUST use exact monetary units, stable IDs, constraints and guarded atomic state/ledger/outbox writes. Zero-row conditional update must not permit dependent writes; external calls remain outside SQL transactions. Physical schema and supported atomicity need actual tests.
+
+#### Scenario: S13.01a Atomic database guards acceptance
+- **WHEN** Concurrent purchase/cancel or reserve/stock guard rejects a write
+- **THEN** no dependent ledger/event/outbox mutation; invariant and injected-failure tests prove conservation and idempotency.
+
 ### Requirement: Decision S13.01a
 Shop MUST apply the complete approved decision [S13.01a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L230), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -35,6 +42,13 @@ Shop MUST apply the complete approved decision [S13.02a](https://github.com/akba
 - **WHEN** the affected data-api-recovery behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S13.02b REST and MCP authority parity
+REST/OpenAPI and thin Remote MCP MUST use same domain services and revocable agent identities, field scopes, idempotency and redacted audit. No arbitrary SQL, unrestricted PII, owner-only finance, credential sharing or permission self-grant; REST fallback only if actually supported.
+
+#### Scenario: S13.02b REST and MCP authority parity acceptance
+- **WHEN** Agent calls owner payment confirmation through MCP then REST
+- **THEN** both deny identically; actual transport/auth capability remains evidence gate; no separate server.
+
 ### Requirement: Decision S13.02b
 Shop MUST apply the complete approved decision [S13.02b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L233), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -48,6 +62,20 @@ Shop MUST apply the complete approved decision [S13.03a](https://github.com/akba
 #### Scenario: S13.03a source contract acceptance
 - **WHEN** the affected data-api-recovery behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S13.04a Restore and external effects
+Before affected access/writes/dispatch reopen after restore Shop MUST reconcile post-backup external money/purchase/refund effects and current deletion, consent and revocation. Verify D1/R2 references and authorized recovery; delete only proven unreferenced objects under retention rules.
+
+#### Scenario: S13.04a Restore and external effects acceptance
+- **WHEN** Restore predates account deletion and real refund; private object missing
+- **THEN** block affected access and replay until reconciled, no resurrected permissions or duplicate refund; preserve lawful obligations.
+
+### Requirement: S13.04a Shared account recovery
+Release readiness MUST verify actual backup retention, restore method, RPO/RTO and protected access if shared Cloudflare account unavailable, including parent downloads/domain. Isolated local/CI fixtures and existing native recovery preferred; no permanent staging.
+
+#### Scenario: S13.04a Shared account recovery acceptance
+- **WHEN** D1 restore or Cloudflare account access fails
+- **THEN** test supported recovery and actual limitations; no zero-loss claim or new paid infrastructure without approval.
 
 ### Requirement: Decision S13.04a
 Shop MUST apply the complete approved decision [S13.04a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L237), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

@@ -42,12 +42,33 @@ Shop MUST apply the complete approved decision [S08.01b](https://github.com/akba
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
 
+### Requirement: S08.02a Owner receipt verification
+Owner MUST see original private receipt, expected amount/currency/order/method and verify unique actual provider funds. Reject evidence with reason, actor/time and localized resubmission path; rejection is not proof of no funds or cancellation.
+
+#### Scenario: S08.02a Owner receipt verification acceptance
+- **WHEN** A receipt is rejected but bank later confirms the actual transfer
+- **THEN** record one true transaction, preserve liability and notify truthfully; no duplicate receipt or procurement from screenshot.
+
+### Requirement: S08.02a Procurement task guard
+Unique verified receipt MUST atomically record ledger and funds notification. Exactly one durable procurement preparation task only after valid Salam formation or effective Custom authority and applicable verified funds; ready-to-purchase also needs verified source and spend/cancellation checks.
+
+#### Scenario: S08.02a Procurement task guard acceptance
+- **WHEN** Owner clicks confirm twice concurrently for one transaction
+- **THEN** one receipt and notification; one applicable task, no purchase authority from payment verification alone.
+
 ### Requirement: Decision S08.02a
 Shop MUST apply the complete approved decision [S08.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L151), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S08.02a critical boundary
 - **WHEN** Two orders claim identical amounts or the submitted screenshot is rejected despite actual funds
 - **THEN** actual unique bank transaction matching controls confirmation; rejected evidence is not proof of no funds, automatic cancellation or authority to purchase
+
+### Requirement: S08.02b Shortfall and excess
+Finance MUST distinguish confirmed amount, shortfall and excess on the same payment intent. Supplemental funds only under qualified-reviewed Salam completion/reformation or effective Custom authorization. Excess is a refund liability, not revenue or wallet; owner manually settles it.
+
+#### Scenario: S08.02b Shortfall and excess acceptance
+- **WHEN** 150 TJS expected; actual unique receipt is 140 or 160
+- **THEN** 140 remains protected and difference 10 is not a formed Salam debt; 160 shows excess refund obligation 10; duplicate evidence cannot increase total.
 
 ### Requirement: Decision S08.02b
 Shop MUST apply the complete approved decision [S08.02b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L152), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
@@ -56,12 +77,61 @@ Shop MUST apply the complete approved decision [S08.02b](https://github.com/akba
 - **WHEN** An actual transfer is short, excess, duplicated as evidence or arrives late
 - **THEN** record each distinct actual transfer once; reconcile outstanding amount or excess/refund liability; never invent a second payment or automatically settle ambiguity
 
+### Requirement: S08.03a Salam rescission and delay
+Valid full Salam rescission MUST repay all remaining refundable capital; partial lawful rescission uses verified agreed allocation. No automatic deductions for freight, supplier cost, resale, lost margin or capital lock. Cancellation requests may register at any pre-handover stage.
+
+#### Scenario: S08.03a Salam rescission and delay acceptance
+- **WHEN** Customer validly rescinds after carrier intake
+- **THEN** full remaining capital due without waiting for resale or unrelated cargo/purchase dispute; actual logistics remain factual.
+
+### Requirement: S08.03a Agency settlement and remedies
+Agency cancellation MUST reconcile actual authorized expenses, earned fee under reviewed successful-purchase terms, unused funds, rightful recovery, principal-owned goods and applicable breach liability. No arbitrary full-fee retention or universal full refund after authorized purchase.
+
+#### Scenario: S08.03a Agency settlement and remedies acceptance
+- **WHEN** A supplier refunds part of an authorized Custom purchase
+- **THEN** reconcile actual recovery once for principal; no invented revenue, unauthorized fee or double refund.
+
+### Requirement: S08.03a Refund evidence and partial disputes
+Owner MUST approve and manually transfer due refunds to verified lawful private customer destination, record actual bank evidence with idempotent append-only ledger. Uncertainty blocks only dependent entitlement/amount. No approval-as-payment, PIN/CVV/OTP request or unrelated delay.
+
+#### Scenario: S08.03a Refund evidence and partial disputes acceptance
+- **WHEN** Part of refund is undisputed but another purchase is unresolved
+- **THEN** pay the due undisputed amount under applicable authority/deadlines; reconcile affected uncertainty without duplicate transfer.
+
+### Requirement: S08.03a Cancellation reasons and legal fallback
+Existing case MUST use contextual reason codes/questions and only necessary reasonably obtainable photos where relevant, with support-assisted fallback when proof unavailable. Preserve applicable mandatory rights, lawful deadlines, privacy and actual lifecycle snapshot.
+
+#### Scenario: S08.03a Cancellation reasons and legal fallback acceptance
+- **WHEN** Customer cannot supply optional cancellation feedback or a requested photo
+- **THEN** register timely legal remedy via support; record actual missing evidence, not fabricated selection; no forced marketing consent.
+
+### Requirement: S08.03a Storage responsibility
+Carrier MUST calculate and collect actual lawful disclosed customer-responsible storage charge directly, not Shop. Salam seller duties remain until actual lawful availability/tender; Shop-caused agency expense/damage not charged to principal. Silence or deadline never transfers title.
+
+#### Scenario: S08.03a Storage responsibility acceptance
+- **WHEN** Carrier reports expired paid storage period or disputed charge
+- **THEN** existing exception review and lawful pickup rights; no automatic deduction, appropriation, new retrieval/address workflow or storage ledger.
+
 ### Requirement: Decision S08.03a
 Shop MUST apply the complete approved decision [S08.03a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L154), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S08.03a critical boundary
 - **WHEN** A concluded Salam is validly rescinded after purchase; a Custom purchase is uncertain while another refund is undisputed
 - **THEN** repay all remaining Salam capital without seller freight/resale deductions; reconcile agency entitlement only on affected amounts and pay undisputed due refunds without unrelated delay
+
+### Requirement: S08.04a Recognition and cash separation
+Ledger MUST distinguish customer advances/liabilities, actual cash, recognized revenue, COGS, inventory, receivables and profit. LakLak payout is settlement, not another sale. Carrier-direct optional fees are informational; actual Salam freight is seller cost; agency principal funds separate from fee.
+
+#### Scenario: S08.04a Recognition and cash separation acceptance
+- **WHEN** Advance received, goods unsold, LakLak payout pending
+- **THEN** no advance profit, no cash from pending payout and no COGS before applicable recognized sale; record actual negative margin truthfully.
+
+### Requirement: S08.04a Direction and lot economics
+Reports MUST separate LakLak, China catalog and Custom direction from original accepted intent. For sold Shop-owned lot units contribution=S-F-G+R for actual proceeds S, selling costs F, acquisition costs G, rightful verified recovery R, without duplicate costs.
+
+#### Scenario: S08.04a Direction and lot economics acceptance
+- **WHEN** G=90, S=120, F=12, recovery 0 then verified 20 belonging to Shop
+- **THEN** contribution 18 then 38 TJS; original Custom expense excluded from separate buyout acquisition cost; no double sale or payout recognition.
 
 ### Requirement: Decision S08.04a
 Shop MUST apply the complete approved decision [S08.04a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L158), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
@@ -76,6 +146,13 @@ Shop MUST apply the complete approved decision [S08.04b](https://github.com/akba
 #### Scenario: S08.04b source contract acceptance
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S08.04c Metric definitions
+Finance MUST calculate supported CAC per verified first-time paying customer, observed contribution LTV by cohort/horizon, ROI with explicit investment denominator, actual cash flow and break-even units for positive contribution. Missing/zero denominators or unreliable grain yield unavailable.
+
+#### Scenario: S08.04c Metric definitions acceptance
+- **WHEN** LakLak has clicks and payout data but no reliable paying-customer cohort
+- **THEN** do not invent CAC/LTV; show available order/lot economics. Contribution/hour uses matched actual owner time only, never AI runtime or elapsed order time.
 
 ### Requirement: Decision S08.04c
 Shop MUST apply the complete approved decision [S08.04c](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L160), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
@@ -104,6 +181,27 @@ Shop MUST apply the complete approved decision [S08.04f](https://github.com/akba
 #### Scenario: S08.04f source contract acceptance
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S08.05a Reserve inputs and capacity
+One owner-editable fixed nonnegative TJS reserve R MUST guard A=max(0,B-R-C), B verified usable discretionary liquidity excluding protected funds, restricted balances, unreceived payouts and inventory; C outstanding same-pool obligations/reservations counted once. Apply budget, FX, risk and margin guards.
+
+#### Scenario: S08.05a Reserve inputs and capacity acceptance
+- **WHEN** B=1000, C=300, R changes 200 to 400 to 800
+- **THEN** A=500, 300, 0 respectively; existing obligations unchanged and no invented spendable balance.
+
+### Requirement: S08.05a Atomic reservation and funded orders
+Before new payable instructions, shared atomic capacity MUST prevent duplicate allocation. Apply residual seller exposure and permissible order-specific capital once; no unrelated principal funding or duplicated own-capital reserve. Release expired uncommitted reservation only with no actual/uncertain funds.
+
+#### Scenario: S08.05a Atomic reservation and funded orders acceptance
+- **WHEN** Capacity 150, two simultaneous proposed 100 commitments
+- **THEN** cannot reserve both; protect uncertain receipts; eligible fully funded Custom not blocked solely by high discretionary reserve.
+
+### Requirement: S08.05a Owner settings and stress test
+Owner alone MUST set versioned budget/reserve and 0<=minimum<=target<100%; defaults 20/30, initial budget/reserve unset. Stress-test combined FX, supplier/freight, loss and refunds using actual liquidity timing before activation; no arbitrary new percentage.
+
+#### Scenario: S08.05a Owner settings and stress test acceptance
+- **WHEN** Owner raises reserve above available liquidity or pauses new orders
+- **THEN** block affected new commitments only, alert on shortage; continue lawful fulfillment, due refunds, access and essential notices; no extra per-order approval.
 
 ### Requirement: Decision S08.05a
 Shop MUST apply the complete approved decision [S08.05a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L165), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

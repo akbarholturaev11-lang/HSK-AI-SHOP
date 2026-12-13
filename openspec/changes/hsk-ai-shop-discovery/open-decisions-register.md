@@ -14,6 +14,6 @@ Source: [canonical readiness matrix](https://github.com/akbarholturaev11-lang/HS
 
 ## Remaining migration work
 
-- Independently reconcile all operative clauses, exclusions and cross-stage requirements; exact source links are not semantic review.
+- Partial semantic review: 21 high-risk source decisions expanded into 47 explicit contracts with boundary scenarios. Review remaining source clauses and all other decisions; source links and strict validation are not complete semantic or runtime acceptance.
 - Resolve applicable design-dependent provider evidence, qualified contract/legal review, owner budget/reserve and actual runner feasibility; no approval assumed.
 - Complete scope-specific DG and align populated OpenSpec before explicit implementation authorization. Actual runtime, integration, recovery, release and physical device evidence remains unrun.

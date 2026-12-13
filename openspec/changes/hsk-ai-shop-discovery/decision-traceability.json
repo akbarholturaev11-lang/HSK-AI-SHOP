@@ -2,7 +2,7 @@
   "source_commit": "5e8411e22581dc77cdd9993603db69651e52de25",
   "source_plan_blob": "ecc5bd467799b70bd843f14a251874b5b8a38c71",
   "source_version": "1.158",
-  "mapping_kind": "individual decision requirements with exact source links and excerpts; independent clause-level semantic review OPEN",
+  "mapping_kind": "157 individually linked decisions with exact source excerpts and staged core-contract semantic review; remaining clause-level review OPEN",
   "decisions": {
     "S01.01": {
       "capability": "business-scope",
@@ -32,7 +32,13 @@
       "source_focus": "one canonical product/SKU catalog with two independent sales-channel offers (LakLak in-stock and China preorder).",
       "source_acceptance": "same product with both offers, separate price/availability, independent stockout, unknown availability, LakLak external checkout only, shared website/Telegram preorder ID, parent feed excludes preorder while its flag is OFF and excludes stale/unverified offers of either channel, no duplicate SKU/order.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.03 Independent offer authority",
+        "S01.03 Salam formation gate",
+        "S01.03 Principal and halal eligibility"
+      ]
     },
     "S01.04": {
       "capability": "business-scope",
@@ -42,7 +48,14 @@
       "source_focus": "initial configurable target contribution margin 30%, minimum 20% after unit-level costs and applicable selling fees.",
       "source_acceptance": "verified current FX, complete cost components, fee and rounding math, below-floor and missing-input handling, source price distinction, immutable accepted history, pre-contract quote revision and fixed post-contract price. 30%/20% are initial policy defaults, adjustable after actual sales evidence.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.04 Delivered price and agency freight",
+        "S01.04 Agency fee entitlement",
+        "S01.04 Buyout ceiling",
+        "S01.04 Quote pricing evidence"
+      ]
     },
     "S01.05": {
       "capability": "business-scope",
@@ -52,7 +65,11 @@
       "source_focus": "LakLak purchases use LakLak payment, delivery and return process, subject to applicable mandatory consumer rights.",
       "source_acceptance": "before-purchase cancellation, after-purchase change of mind, genuine defect/wrong item, loss, failed sourcing, delayed delivery, mandatory-rights override, prior disclosure, recorded consent, actual purchase evidence, and refund reconciliation.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.05 Delivery and buyer remedies"
+      ]
     },
     "S01.06": {
       "capability": "business-scope",
@@ -652,7 +669,15 @@
       "source_focus": "use the owner's existing authorized AI subscriptions/workspaces for agent reasoning and tool execution wherever actually supported (e.g.",
       "source_acceptance": null,
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S06.07a Ordered runner selection",
+        "S06.07a Task priority and fairness",
+        "S06.07a Partial owner continuation",
+        "S06.07a Revision and uncertainty",
+        "S06.07a Runner acceptance evidence"
+      ]
     },
     "S06.07b": {
       "capability": "catalog-and-agents",
@@ -752,7 +777,11 @@
       "source_focus": "when collection/handover confirmation is due (verified ready-for-collection for pickup, or applicable actual delivery milestone for carrier delivery) and neither verified carrier handover nor authenticated customer receipt exists, send one deduplicated customer reminder after 24 hours using the existing S05.03 mechanism.",
       "source_acceptance": "one reminder at 24h if eligible, outstanding case visible at 72h, no reminder after verified receipt, no fabricated completion or duplicate notification.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01i Receipt and storage notices"
+      ]
     },
     "S07.02a": {
       "capability": "orders-and-quotes",
@@ -792,7 +821,12 @@
       "source_focus": "owner-confirmed 2026-12-13 A09: default validity of an issued direct China quote is 24 hours from issuance, configurable by the authorized owner in existing admin settings.",
       "source_acceptance": "default 24-hour validity, owner configuration and default ON toggle, ON eligible renewal on expiry, OFF expiry/explicit resume, expired quote retained, eligible unchanged quote reissued without duplicate order, material change requires acceptance, no usable basis held, supported pre-contract quote renews, pending/received funds protected, and REST/MCP/website/bot share the same domain rules. quote validity/renewal applies to nonbinding offers before valid contract formation; no stale-evidence payment bypass, repricing of concluded Salam or expiry of concluded obligations.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.02d Expiry renewal controls",
+        "S07.02d Same-order reissue"
+      ]
     },
     "S07.02e": {
       "capability": "orders-and-quotes",
@@ -802,7 +836,11 @@
       "source_focus": "accepting a direct China quote does not start a new timer; use the remaining validity of that issued quote (24 hours by default, owner-configurable under S07.02d) for the unpaid payment instructions.",
       "source_acceptance": "accepting near expiry does not reset deadline; unpaid expired quote follows ON/OFF policy, same order resumes; changed price requires customer acceptance; pending/received/late funds remain reconcilable and no duplicate payment or procurement occurs.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.02e One unpaid deadline"
+      ]
     },
     "S07.03a": {
       "capability": "orders-and-quotes",
@@ -852,7 +890,12 @@
       "source_focus": "authorized owner sees order reference, verified expected amount/currency, method, necessary customer identifier and access-controlled original submitted receipt, with reminder to verify actual bank/provider receipt.",
       "source_acceptance": "approve only real verified funds; reject with reason, customer notification and corrected-evidence path; actual received funds reconciled even if evidence rejected; duplicate prevention; verified payment plus valid formation/agency authority creates one purchase task.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.02a Owner receipt verification",
+        "S08.02a Procurement task guard"
+      ]
     },
     "S08.02b": {
       "capability": "payments-and-finance",
@@ -862,7 +905,11 @@
       "source_focus": "use the existing Finance payment verification/reconciliation workflow and same canonical order/payment intent.",
       "source_acceptance": "TJS 150 quote and verified 140 received shows protected 140 and arithmetic difference 10, not a concluded Salam debt; a further verified 10 forms/settles only under the approved permissible sequence, otherwise return protected funds; verified 160 received shows 10 refund obligation; duplicate receipts cannot increase verified funds; screenshots alone cannot confirm money; actual refund completion requires evidence, owner authority retained.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.02b Shortfall and excess"
+      ]
     },
     "S08.03a": {
       "capability": "payments-and-finance",
@@ -872,7 +919,15 @@
       "source_focus": "apply S01.03 contract type, actual formation, ownership and applicable consumer rights.",
       "source_acceptance": "no purchase full refund; concluded Salam voluntary request vs valid rescission, full capital repayment after actual purchase/in-transit/arrival without seller freight or resale-cost deduction, noncollection no automatic termination, delay/loss and nonconforming remedies, authorized agency expense/fee and unused funds reconciliation, unauthorized expense/agent breach, partial/duplicate/uncertain refund, supplier recovery and actual ownership, statutory/support fallback, no resale without title, no new payment authority.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.03a Salam rescission and delay",
+        "S08.03a Agency settlement and remedies",
+        "S08.03a Refund evidence and partial disputes",
+        "S08.03a Cancellation reasons and legal fallback",
+        "S08.03a Storage responsibility"
+      ]
     },
     "S08.04a": {
       "capability": "payments-and-finance",
@@ -882,7 +937,12 @@
       "source_focus": "one authoritative Shop financial ledger with traceable source evidence and channel separation per S02.02; LakLak remains authoritative for marketplace transactions, fees and payouts.",
       "source_acceptance": "reconciled ledger, advance not profit, COGS only matched to recognized sales, unsold stock distinguished, payout not double revenue, refunds/fees/FX accounted once, margin and ROI formulas inspectable, missing evidence flagged, channel and period reporting.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04a Recognition and cash separation",
+        "S08.04a Direction and lot economics"
+      ]
     },
     "S08.04b": {
       "capability": "payments-and-finance",
@@ -902,7 +962,11 @@
       "source_focus": "use the existing canonical Finance and Analytics data, without a separate system.",
       "source_acceptance": "worked positive/zero/negative/missing-data fixtures, fee/refund and transfer reconciliation, source attribution and cohort dedupe, observed vs estimated labels, mixed currency/period and product mix cases, no double deduction.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04c Metric definitions"
+      ]
     },
     "S08.04d": {
       "capability": "payments-and-finance",
@@ -942,7 +1006,13 @@
       "source_focus": "admin financial settings expose configurable target contribution margin (initial 30%), minimum (initial 20%), procurement budget and reserve, financial alert preferences and emergency pause of new direct orders.",
       "source_acceptance": "correct defaults, unconfigured limit safe state, owner-only changes and audit, margin/budget enforcement, daily reconciliation and exception handling, no duplicate allocations, pause/resume without abandoning existing orders, no unauthorized spend.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.05a Reserve inputs and capacity",
+        "S08.05a Atomic reservation and funded orders",
+        "S08.05a Owner settings and stress test"
+      ]
     },
     "S09.01a": {
       "capability": "procurement-cargo-inventory",
@@ -962,7 +1032,11 @@
       "source_focus": "valid Salam formation or effective Custom authority with applicable sufficient owner-verified funds creates or updates one durable procurement task; background source check is independent for the applicable order/item intent, accessible in authorized admin and through minimal owner notification.",
       "source_acceptance": "verified funds plus valid contract/authority and verified exact source creates one actionable task; exact supplier/variant/quantity and link; actual purchase reference/cost/evidence; changed-price revalidation; accurate ledger and notification; safe duplicate, ambiguous, cancellation and partial purchase handling.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.02a Procurement and actual facts"
+      ]
     },
     "S09.02b": {
       "capability": "procurement-cargo-inventory",
@@ -972,7 +1046,11 @@
       "source_focus": "before valid Salam formation, verify sufficiently supported exact specification/quantity, actual sourcing and credible ability to deliver, FX, freight and attributable costs, fixed delivered total, definite agreed place and deadline, and applicable budget/reserve/capacity under S01.03/S01.04/S08.05a.",
       "source_acceptance": "unsupported quote not payable, verified new quote and explicit consent, late/partial/overpayment protected, fixed delivered price with increased/decreased cost and negative margin, alternate source without changing agreed specification, actual failure/delay buyer remedies, agency fee/actual expense/unused-funds reconciliation, no double receipt/purchase or unauthorized spend.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.02b Precontract versus binding exposure"
+      ]
     },
     "S09.03a": {
       "capability": "procurement-cargo-inventory",
@@ -982,7 +1060,13 @@
       "source_focus": "consolidate compatible supplier orders into cargo lots where practical, maintain independent order/item/parcel identities and verified custody/intake evidence, actual dimensions/weight or explicitly estimated values, carrier charges and attributable allocation by billable weight/volume without double counting.",
       "source_acceptance": "consolidated shipment with independent orders, allocated charges reconcile, real codes, transparent simulated progress distinct from verified status, missing/late/partial/lost/damaged handling, verified warehouse and pickup/delivery completion.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.03a Carrier and locality configuration",
+        "S09.03a Verified tracking and route cost",
+        "S09.03a Storage fields and cutoff evidence"
+      ]
     },
     "S09.03b": {
       "capability": "procurement-cargo-inventory",
@@ -1002,7 +1086,15 @@
       "source_focus": "maintain independently identifiable stock by actual location, channel, canonical SKU/variant and lot; distinguish verified sellable stock, reserved, inbound, sold/handed over, returned pending inspection, damaged/non-sellable, lost and other evidenced movements.",
       "source_acceptance": "independent variant balances, inbound excluded from sellable, reserved not deducted twice, return/damage/partial receipt correct, no negative/duplicate movements, source freshness visible, alerts and auditable corrections.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.04a Custody and title boundaries",
+        "S09.04a Supplier return cutoff",
+        "S09.04a Voluntary buyout eligibility",
+        "S09.04a Separate buyout payment",
+        "S09.04a Shop-owned resale and FIFO"
+      ]
     },
     "S09.04b": {
       "capability": "procurement-cargo-inventory",
@@ -1282,7 +1374,11 @@
       "source_focus": "Cloudflare D1 is the canonical Shop operational database; parent HSK AI retains independent Railway/PostgreSQL authority and integrates through bounded authenticated APIs only.",
       "source_acceptance": "one authoritative database per domain, no duplicate orders/events, correct currency and rounding, auditable mutations, independent outage behavior, backup/restore and integrity tests.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S13.01a Atomic database guards"
+      ]
     },
     "S13.02a": {
       "capability": "data-api-recovery",
@@ -1302,7 +1398,11 @@
       "source_focus": "one canonical versioned Shop REST API with documented machine-readable OpenAPI contracts and one thin standards-compatible remote MCP adapter (proposed first-party /mcp endpoint, final path/transport/version/auth contract OPEN).",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S13.02b REST and MCP authority parity"
+      ]
     },
     "S13.03a": {
       "capability": "data-api-recovery",
@@ -1322,7 +1422,12 @@
       "source_focus": "local development and isolated test fixtures -> mandatory GitHub CI/S1 pass -> main -> Cloudflare release under existing release authorization.",
       "source_acceptance": "no permanent extra environment, test/production isolation, CI before main, known-good release and verified data recovery, no unauthorized paid resources.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S13.04a Restore and external effects",
+        "S13.04a Shared account recovery"
+      ]
     },
     "S14.01a": {
       "capability": "parent-integration",
@@ -1402,7 +1507,12 @@
       "source_focus": "collect only data necessary for legitimate Shop account, order, fulfillment, support and lawful accounting purposes; provide clear localized privacy notice and applicable consent, separate optional marketing consent.",
       "source_acceptance": "least necessary data, protected evidence, cross-account denial, consent and deletion workflow, lawful retention, no raw parent learning data transfer, tested incident handling.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit high-risk contracts and negative cases checked against pinned PLAN.md; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S15.03a Pending deletion obligations",
+        "S15.03a Completion and re-registration"
+      ]
     },
     "S15.04a": {
       "capability": "security-privacy",

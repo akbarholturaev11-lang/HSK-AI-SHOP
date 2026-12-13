@@ -22,7 +22,15 @@ for id,entry in data["decisions"].items():
     assert f"#### Scenario: {id} " in spec,id
 all_text="\n".join(p.read_text() for p in specs)
 assert set(re.findall(r"^### Requirement: Decision (S\d{2}\.\d{2}[a-z]*)$",all_text,re.M))==set(ids)
-assert len(re.findall(r"^### Requirement:",all_text,re.M))==208
+atomic = [title for entry in data["decisions"].values() for title in entry.get("atomic_requirements", [])]
+assert len(atomic)==47 and len(set(atomic))==len(atomic)
+for id,entry in data["decisions"].items():
+    spec=(change/"specs"/entry["capability"]/"spec.md").read_text()
+    for title in entry.get("atomic_requirements", []):
+        assert title.startswith(id+" "),title
+        assert spec.count(f"### Requirement: {title}\n")==1,title
+        assert f"#### Scenario: {title} acceptance" in spec,title
+assert len(re.findall(r"^### Requirement:",all_text,re.M))==208+len(atomic)
 assert "implementation NOT authorized" in lines[2]
 assert not re.search(r"^- \[[xX]\]",(change/"tasks.md").read_text(),re.M),"No implementation task can be marked complete in this draft"
-print(f"Verified {len(specs)} checked-in capabilities, 208 requirements, {len(ids)} unique source-linked decisions and source excerpts. Semantic review remains OPEN.")
+print(f"Verified {len(specs)} checked-in capabilities, {208+len(atomic)} requirements, {len(ids)} unique source-linked decisions and {len(atomic)} explicit core contracts. Full semantic review remains OPEN.")
