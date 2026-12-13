@@ -75,7 +75,11 @@ Intake MUST check existing catalog, attach exact source to existing SKU, add gen
 - **THEN** no duplicate SKU; preserve draft and ask necessary clarification only; exact variant evidence remains required.
 
 ### Requirement: S06.02a Verified intake evidence
-Intake MUST verify owner channel, source rights/access, exact SKU/pack/quantity, genuine non-discounted normally payable supplier price/currency/time, specifications/media, availability and cargo cost. Temporary/personal/conditional discounts separate; listing floor or unverified crossed-out price is not cost evidence. Hold if unsupported. LakLak stock verified independently.
+Intake MUST verify owner channel, source rights/access, exact SKU/pack/quantity, genuine non-discounted normally payable supplier price/currency/time, specifications/media, availability and cargo cost. Temporary/personal/conditional discounts separate; listing floor or unverified crossed-out price is not cost evidence. If source search/inspection fails, request copyable Chinese search keywords be used by owner and only missing URL/screenshots; validate returned evidence and resume same task. Hold unsupported costing. LakLak stock verified independently.
+
+#### Scenario: S06.02a Owner-assisted supplier search boundary
+- **WHEN** Agent cannot locate or inspect a product through permitted source access
+- **THEN** supply Chinese search keywords and request only missing evidence; owner returns link or screenshots; agent validates exact non-discounted SKU/quantity facts and continues calculations/draft/authorized actions in the same checkpoint; ask only for unresolved material facts, no unsupported commitment or new workflow.
 
 #### Scenario: S06.02a Verified intake evidence acceptance
 - **WHEN** Only discounted listing floor or unverified reference price is visible
@@ -96,7 +100,7 @@ Existing catalog workflow MUST assess desired outcome, obstacles, time/effort an
 - **THEN** publish eligible base item without delay; new commitment requires existing owner authority; digital benefit is not physical inventory.
 
 ### Requirement: S06.04a Periodic verification and quote evidence
-Monitoring MUST support owner-configurable 12/24h with verified runner/source, runs/evidence and deduped failures. Use verified non-discounted exact-SKU basis; temporary coupon changes alone do not establish durable source price change. Unsupported quote stays inquiry/hold; manual continuation available. Exact freshness/default/timezone open.
+Monitoring MUST support owner-configurable 12/24h with verified runner/source, runs/evidence and deduped failures. Use verified non-discounted exact-SKU basis; temporary coupon changes alone do not establish durable source price change. Use S06.02a owner-assisted search/evidence when blocked; resume same job. Unsupported quote stays inquiry/hold; manual continuation available. Exact freshness/default/timezone open.
 
 #### Scenario: S06.04a Periodic verification and quote evidence acceptance
 - **WHEN** Temporary coupon disappears or source is unavailable
@@ -142,7 +146,7 @@ Dispatcher MUST prioritize paid obligations/urgent exceptions, new order/quote t
 - **THEN** paid dependency dispatches first; lower-priority eligible work does not starve; no second queue.
 
 ### Requirement: S06.07a Partial owner continuation
-All agent-assisted business tasks MUST allow authenticated owner takeover at any point through existing records. Save partial structured drafts, evidence, remaining work and verified effects; atomically fence conflicting agent execution. Same task supports manual finish or handback without AI or re-entry.
+All agent-assisted business tasks MUST allow authenticated owner takeover at any point through existing records. Save partial structured drafts, evidence, remaining work and verified effects; atomically fence conflicting agent execution. Same task supports manual finish or handback without AI or re-entry. For supplier search alone accept owner evidence and agent continuation under S06.02a without requiring full takeover.
 
 #### Scenario: S06.07a Partial owner continuation acceptance
 - **WHEN** AI is disconnected during half-prepared product, Custom quote or marketing draft

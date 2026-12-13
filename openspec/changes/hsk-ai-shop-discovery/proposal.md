@@ -1,6 +1,6 @@
 ## Why
 
-Move Shop planning into scoped, durable OpenSpec artifacts without losing approved business decisions. Canonical source: [PLAN.md v1.159](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/63989c16f381e6c4952a985debcc2d532b1bee1b/PLAN.md).
+Move Shop planning into scoped, durable OpenSpec artifacts without losing approved business decisions. Canonical source: [PLAN.md v1.160](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md).
 
 ## What Changes
 
