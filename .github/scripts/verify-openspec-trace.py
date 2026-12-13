@@ -23,7 +23,7 @@ for id,entry in data["decisions"].items():
 all_text="\n".join(p.read_text() for p in specs)
 assert set(re.findall(r"^### Requirement: Decision (S\d{2}\.\d{2}[a-z]*)$",all_text,re.M))==set(ids)
 atomic = [title for entry in data["decisions"].values() for title in entry.get("atomic_requirements", [])]
-assert len(atomic)==47 and len(set(atomic))==len(atomic)
+assert len(atomic)==111 and len(set(atomic))==len(atomic)
 for id,entry in data["decisions"].items():
     spec=(change/"specs"/entry["capability"]/"spec.md").read_text()
     for title in entry.get("atomic_requirements", []):
