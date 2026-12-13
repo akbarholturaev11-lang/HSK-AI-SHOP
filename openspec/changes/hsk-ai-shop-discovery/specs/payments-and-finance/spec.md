@@ -28,12 +28,26 @@ Finance MUST use append-only corrections, actual attributed costs/settlements, s
 - **WHEN** A cost correction or reserve stress scenario is recorded
 - **THEN** historical facts are preserved, totals reconcile and no fictitious profit or recovery is reported
 
+### Requirement: S08.01a Manual payment screen
+Payment MUST use verified active lawful merchant receiving revision, immutable server TJS total/order ref, copy details, private validated receipt and one I have paid action pending owner verification. No launch bank API requirement, no carrier-direct fee in Shop cash.
+
+#### Scenario: S08.01a Manual payment screen acceptance
+- **WHEN** Customer uploads same receipt twice after timeout
+- **THEN** one pending intent, no paid status; reconcile real transfer; no invented bank details or credential collection.
+
 ### Requirement: Decision S08.01a
 Shop MUST apply the complete approved decision [S08.01a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L148), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S08.01a critical boundary
 - **WHEN** Customer uploads a screenshot without confirmed actual bank credit
 - **THEN** one private receipt/intent is recorded, not paid; owner checks actual bank evidence, and no new instructions use inactive receiving details
+
+### Requirement: S08.01b Receiving method configuration
+Owner MUST manage bank/logo, recipient, receiving account/card, optional genuine QR and active state in existing Finance settings; version issued instructions and audit changes. No PIN/CVV/password. If none active verified, block new instructions only.
+
+#### Scenario: S08.01b Receiving method configuration acceptance
+- **WHEN** Owner deactivates receiving method after instructions issued
+- **THEN** old intent remains reconcilable with immutable details; no silent replacement or loss of received funds.
 
 ### Requirement: Decision S08.01b
 Shop MUST apply the complete approved decision [S08.01b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L149), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
@@ -140,6 +154,13 @@ Shop MUST apply the complete approved decision [S08.04a](https://github.com/akba
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S08.04b Owner time economics
+Finance MUST support private optional weekly actual hours and owner-set hourly value TJS, time cost=hours*rate, economic profit=net profit minus not-already-included time cost. Optional three-direction/shared attribution reconciles actual total; no mandatory timer or inferred labor.
+
+#### Scenario: S08.04b Owner time economics acceptance
+- **WHEN** 5 actual hours at 20 TJS, net profit 150 with no already included time cost
+- **THEN** economic profit 50; missing rate/hours unknown, explicit zero valid; avoid salary/shared time double deduction.
+
 ### Requirement: Decision S08.04b
 Shop MUST apply the complete approved decision [S08.04b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L159), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -161,6 +182,13 @@ Shop MUST apply the complete approved decision [S08.04c](https://github.com/akba
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S08.04d Consolidated management reporting
+Owner-only consolidated parent Admin view MUST use bounded verified aggregates after approved bridge, aligned periods/currency/FX/definitions; separate ledgers retained, shared costs/time allocated once and internal transfers eliminated. PRO revenue stays parent; partial/unknown explicitly labeled.
+
+#### Scenario: S08.04d Consolidated management reporting acceptance
+- **WHEN** Shop QR leads to verified parent PRO purchase
+- **THEN** attribute source without duplicating PRO revenue in Shop; unavailable aggregation does not block commerce.
+
 ### Requirement: Decision S08.04d
 Shop MUST apply the complete approved decision [S08.04d](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L161), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -168,12 +196,26 @@ Shop MUST apply the complete approved decision [S08.04d](https://github.com/akba
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
+### Requirement: S08.04e Posted correction audit
+Posted ledger MUST be append-only with authorized correcting/reversal/replacement entries linked to original and actual evidence, reason/actor/time/currency/signed effect. Correction is not cash transfer; report effective entries without double count.
+
+#### Scenario: S08.04e Posted correction audit acceptance
+- **WHEN** Correction is replayed
+- **THEN** one idempotent adjustment, original retained, no fictitious refund/receipt.
+
 ### Requirement: Decision S08.04e
 Shop MUST apply the complete approved decision [S08.04e](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L162), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S08.04e source contract acceptance
 - **WHEN** the affected payments-and-finance behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S08.04f Cost attribution
+Each verified cost MUST link actual relevant SKU/lot/order/item/batch or general expense. Shared allocations sum exactly in minor units using evidenced billing basis and rounding; unknown stays partial, no forced overhead. Principal expenses distinct; recovered lot cost/recovery traced once.
+
+#### Scenario: S08.04f Cost attribution acceptance
+- **WHEN** Seller freight 30 TJS for supported proportional weights 1 and 2
+- **THEN** allocate 10 and 20 only if actual tariff permits; otherwise actual billing basis or partial result, never customer debt.
 
 ### Requirement: Decision S08.04f
 Shop MUST apply the complete approved decision [S08.04f](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L163), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

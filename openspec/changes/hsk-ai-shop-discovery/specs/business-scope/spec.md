@@ -21,12 +21,26 @@ Concluded Salam price and delivery term MUST remain binding; actual freight over
 - **WHEN** Actual supplier or freight cost rises after valid formation
 - **THEN** seller cannot surcharge Salam; Custom changes require renewed authorization and funding
 
+### Requirement: S01.01 Market and language
+Shop MUST support Tajik primary and Russian secondary, TJS prices and worldwide browsing. Actual delivery eligibility depends on supported Tajik address, not IP or learner enrollment; parent recommendations remain TJ-only.
+
+#### Scenario: S01.01 Market and language acceptance
+- **WHEN** Foreign IP customer chooses supported TJ pickup
+- **THEN** permit verified local Shop commerce; unsupported non-TJ delivery blocked; no extra country features.
+
 ### Requirement: Decision S01.01
 Shop MUST apply the complete approved decision [S01.01](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L24), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S01.01 source contract acceptance
 - **WHEN** the affected business-scope behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S01.02 Public educational taxonomy
+Public retail MUST limit eligible goods to Chinese-learning/study tools with initial Writing, Memorization, Books and Sets categories, extensible authorized taxonomy, multi-category and normalized tags distinct from HSK/universal fields. Custom exception is separate; halal, safety and rights gates apply.
+
+#### Scenario: S01.02 Public educational taxonomy acceptance
+- **WHEN** Product belongs to two categories or is an unrelated Custom item
+- **THEN** no duplicate SKU or automatic public listing; no mandatory book exclusion.
 
 ### Requirement: Decision S01.02
 Shop MUST apply the complete approved decision [S01.02](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L25), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
@@ -111,6 +125,13 @@ Shop MUST apply the complete approved decision [S01.05](https://github.com/akbar
 #### Scenario: S01.05 critical boundary
 - **WHEN** An agreed delivery deadline is missed, goods are lost, or the customer requests cancellation after purchase
 - **THEN** the actual contract, statutory rights and verified custody determine lawful waiting, cancellation, full Salam capital repayment on valid rescission or agency reconciliation; no automatic forfeiture
+
+### Requirement: S01.06 Owner agent system division
+Owner MUST select channel, confirm actual funds and personally purchase; scoped agent prepares/verifies/prices/publishes eligible catalog and content and tracks evidence; deterministic backend handles orders, notices, calculations and monitoring without active AI chat. No autonomous fund movement.
+
+#### Scenario: S01.06 Owner agent system division acceptance
+- **WHEN** Agent chat closes during order processing
+- **THEN** eligible backend work continues, actual finance authority remains owner, failed agent jobs recover or escalate.
 
 ### Requirement: Decision S01.06
 Shop MUST apply the complete approved decision [S01.06](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L29), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

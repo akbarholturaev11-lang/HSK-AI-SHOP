@@ -14,6 +14,6 @@ Source: [canonical readiness matrix](https://github.com/akbarholturaev11-lang/HS
 
 ## Remaining migration work
 
-- Partial semantic review: 80 of 157 approved source decisions expanded into 111 explicit contracts with boundary scenarios, including commerce/recovery and product/UI/identity/catalog contracts. Review remaining source clauses and all other decisions; source links and strict validation are not complete semantic or runtime acceptance.
+- Partial semantic review: 118 of 157 approved source decisions expanded into 149 explicit contracts with boundary scenarios, including commerce/recovery, product/UI/identity/catalog, order, finance, QR and admin contracts. Review remaining source clauses and all other decisions; source links and strict validation are not complete semantic or runtime acceptance.
 - Resolve applicable design-dependent provider evidence, qualified contract/legal review, owner budget/reserve and actual runner feasibility; no approval assumed.
 - Complete scope-specific DG and align populated OpenSpec before explicit implementation authorization. Actual runtime, integration, recovery, release and physical device evidence remains unrun.

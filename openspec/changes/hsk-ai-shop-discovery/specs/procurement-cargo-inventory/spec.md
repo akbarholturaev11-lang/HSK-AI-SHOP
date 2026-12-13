@@ -28,6 +28,13 @@ Backend MUST calculate stock risk from verified sales/availability; owner spendi
 - **WHEN** Sales or inventory inputs are unknown
 - **THEN** the recommendation is qualified or unavailable rather than an invented purchase
 
+### Requirement: S09.01a Multi-source assisted buying
+Procurement MUST use permitted manual-assisted verified supplier access, exact SKU/qty/current cost/quality/rights, canonical multi-source mapping and owner-only spending. No required marketplace API, anti-bot bypass or silent substitution.
+
+#### Scenario: S09.01a Multi-source assisted buying acceptance
+- **WHEN** Primary listing changes or disappears
+- **THEN** revalidate exact alternative, preserve binding Salam price or obtain Custom authority; record real supplier order ID/receipt.
+
 ### Requirement: Decision S09.01a
 Shop MUST apply the complete approved decision [S09.01a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L169), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -91,6 +98,13 @@ Shop MUST apply the complete approved decision [S09.03a](https://github.com/akba
 - **WHEN** An order selects an unsupported air route, carrier arrival is unverified, or actual cargo cost changes
 - **THEN** only supported route/deadline and fixed eligible total may form Salam; estimates never create real tracking events; actual mandatory freight is seller expense
 
+### Requirement: S09.03b Simple batch association
+Initial normal order MUST associate one compatible cargo batch; multiple orders may share batch. Actual partial/split exceptions handled manually in existing workflow with received/outstanding qty and cost evidence. Extensible relationships, no automated splitting or separate orchestrator.
+
+#### Scenario: S09.03b Simple batch association acceptance
+- **WHEN** One consignment arrives partly in different batch
+- **THEN** record actual affected parcels/qty and attribution; no full receipt or duplicate cost.
+
 ### Requirement: Decision S09.03b
 Shop MUST apply the complete approved decision [S09.03b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L175), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -140,6 +154,13 @@ Shop MUST apply the complete approved decision [S09.04a](https://github.com/akba
 - **WHEN** Custom goods have been accepted by cargo; customer requests supplier return A or optional Shop buyout B
 - **THEN** A is unavailable for affected accepted units; B is separate voluntary purchase only after lawful title/qabd, supported economics/route/budget, exact owner approval and independent customer consent; refusal preserves customer title; no customer-owned resale
 
+### Requirement: S09.04b Shared stock update paths
+Verified automatic movements and authorized manual corrections MUST use same Shop inventory and reconciliation, idempotency and nonnegative balances. LakLak only verified timestamped external projections; no second WMS or inferred stock.
+
+#### Scenario: S09.04b Shared stock update paths acceptance
+- **WHEN** Manual correction repeats an already recorded receipt
+- **THEN** no double movement; preserve inbound/reserved/kit distinctions, owner-only actual spend/disposition.
+
 ### Requirement: Decision S09.04b
 Shop MUST apply the complete approved decision [S09.04b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L178), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
@@ -147,12 +168,26 @@ Shop MUST apply the complete approved decision [S09.04b](https://github.com/akba
 - **WHEN** An automatic stock event and manual correction refer to the same actual movement
 - **THEN** one reconciled movement affects the proper authority and lot; no negative or duplicate stock
 
+### Requirement: S09.05a Replenishment formulas
+Backend MUST derive d=net units/in-stock days (7/30d), initial L=30 S=7 R=7, ROP=ceil(d*(L+S)), target=ceil(d*(L+S+R)), position=sellable+confirmed incoming-reservations not already deducted, Q=max(0,target-position). Bound by actual ETA/MOQ/budget/reserve/margin; principal goods excluded.
+
+#### Scenario: S09.05a Replenishment formulas acceptance
+- **WHEN** 10 sold over 10 in-stock days; sellable 15 incoming 5, no reservation
+- **THEN** d=1 ROP=37 target=44 position=20 Q=24 theoretical; arrival timing and constraints may reduce or block recommendation; unknown not zero.
+
 ### Requirement: Decision S09.05a
 Shop MUST apply the complete approved decision [S09.05a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L180), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S09.05a source contract acceptance
 - **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
 - **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
+
+### Requirement: S09.05b Optional first shipment
+Initial assortment/hand-carry, flashcard test, delayed books, 60/30/10 allocation and seven-day review MUST remain optional hypotheses, not hardcoded launch, travel, budget or purchase gates. Owner decides based on actual cash, demand, risk and logistics.
+
+#### Scenario: S09.05b Optional first shipment acceptance
+- **WHEN** Owner chooses different assortment or ratio
+- **THEN** allow eligible proposal under existing controls, no automated purchase or compulsory schedule.
 
 ### Requirement: Decision S09.05b
 Shop MUST apply the complete approved decision [S09.05b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L181), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.

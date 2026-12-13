@@ -12,7 +12,11 @@
       "source_focus": "initial market Tajikistan; audience Chinese-language learners, both HSK AI learners and external customers; Tajik primary language and Russian secondary; customer prices in TJS.",
       "source_acceptance": "TJ delivery accepted subject to actual coverage, non-TJ delivery not accepted, foreign-IP buyer may order for eligible TJ address, both locales render, prices TJS, guest/non-HSK buyer can purchase with required contact/order verification.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.01 Market and language"
+      ]
     },
     "S01.02": {
       "capability": "business-scope",
@@ -22,7 +26,11 @@
       "source_focus": "initial public retail catalog limited to goods related to learning Chinese or facilitating study; custom-order service has the explicit broader exception in S03.02a; four initial categories: Writing (practice notebooks, pens, LCD writing tablets), Memorization (flashcards, sticky tabs, markers), Books (HSK 2.0/3.0 and supplementary learning guides), and Sets (study bundles).",
       "source_acceptance": "all four categories available in approved catalog design, admin can add categories within scoped permissions, multi-category/tag filtering works without duplicate SKU, invalid/out-of-scope/unsupported products cannot be published, optional launch assortment decisions respected without hardcoded book exclusions per S09.05b.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.02 Public educational taxonomy"
+      ]
     },
     "S01.03": {
       "capability": "business-scope",
@@ -79,7 +87,11 @@
       "source_focus": "initial operating model separates owner, external authorized agent and deterministic system.",
       "source_acceptance": "documented owner/agent/system responsibility matrix; order and notification workflow continues while external agent chat is closed; deterministic computations are reproducible; permission boundaries prevent unauthorized payment confirmation and procurement; monitoring failures surfaced; no duplicate jobs or orders.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S01.06 Owner agent system division"
+      ]
     },
     "S02.01": {
       "capability": "shop-foundation",
@@ -938,7 +950,11 @@
       "source_focus": "follow S07.03 supported quote, customer consent, reserved capacity, verified actual funds and valid Salam formation or effective Custom authority before owner purchase; pre-formation revisions only, post-formation seller exposure/agency authorization handled under S09.02b -> owner purchases exact supplier goods -> verified carrier acceptance for actual affected units at China cargo warehouse -> confirmed dispatch toward Tajikistan with real tracking data -> verified arrival at Tajik cargo warehouse -> confirm release/ready for collection -> customer chooses self-pickup at that cargo warehouse OR requests verified cargo-company-operated local delivery where available under S07.01e–g -> verified handover/receipt -> completion and financial reporting.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01a Warehouse lifecycle"
+      ]
     },
     "S07.01b": {
       "capability": "orders-and-quotes",
@@ -948,7 +964,11 @@
       "source_focus": "the Tajik cargo warehouse employee hands the parcel directly to the customer for self-pickup; no separate Shop employee or Shop-owned warehouse is required for this scenario.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01b Direct warehouse pickup"
+      ]
     },
     "S07.01c": {
       "capability": "orders-and-quotes",
@@ -958,7 +978,11 @@
       "source_focus": "customer provides the recipient telephone number to the cargo warehouse employee; in some cases the recipient name is also required; some carriers instead or additionally issue a special carrier-issued QR code (owner clarification, 2026-12-11).",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01c Carrier identification"
+      ]
     },
     "S07.01d": {
       "capability": "orders-and-quotes",
@@ -968,7 +992,11 @@
       "source_focus": "both cargo warehouse self-pickup and local delivery use one authoritative Shop order completion workflow.",
       "source_acceptance": null,
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01d Common receipt authority"
+      ]
     },
     "S07.01e": {
       "capability": "orders-and-quotes",
@@ -978,7 +1006,11 @@
       "source_focus": "Shop offers local delivery from the Tajik cargo warehouse only when the selected cargo company itself provides a verified delivery service for the customer's destination and parcel.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01e Carrier-only local delivery"
+      ]
     },
     "S07.01f": {
       "capability": "orders-and-quotes",
@@ -988,7 +1020,11 @@
       "source_focus": "when carrier-operated delivery is verified and selected per S07.01e, show the actual verified delivery fee in TJS and clear localized instructions in the shared website and Telegram bot that the customer pays that amount directly to the cargo company's delivery driver/taxi when receiving the parcel.",
       "source_acceptance": null,
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01f Direct last-mile fee"
+      ]
     },
     "S07.01g": {
       "capability": "orders-and-quotes",
@@ -998,7 +1034,11 @@
       "source_focus": "the customer requests delivery in the shared Shop website/Telegram flow; the request appears in the existing Orders/Batches admin workflow.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01g Manual delivery request"
+      ]
     },
     "S07.01h": {
       "capability": "orders-and-quotes",
@@ -1008,7 +1048,11 @@
       "source_focus": "one canonical Shop order has separately maintained payment, supplier procurement and logistics/fulfillment states, each driven by its own authorized verified evidence and valid transitions.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.01h Independent lifecycle dimensions"
+      ]
     },
     "S07.01i": {
       "capability": "orders-and-quotes",
@@ -1032,7 +1076,11 @@
       "source_focus": "require verified account ownership for private order actions; preserve one durable purchase intent and stable order reference across duplicate taps, concurrent requests, retries, connection loss and website/Telegram handoff; enforce server-side atomic uniqueness/idempotency and reconcile ambiguous outcomes before new submission or payment.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.02a Order intent and consent"
+      ]
     },
     "S07.02b": {
       "capability": "orders-and-quotes",
@@ -1042,7 +1090,11 @@
       "source_focus": "model one canonical order header and related order-item records in separate relational tables (conceptual names orders and order_items), with stable ownership, order and item identities.",
       "source_acceptance": "initial one-line positive-quantity order and correct total, immutable accepted item terms despite catalog edits, valid foreign-key ownership, no orphan items or duplicate purchase intent, future one-to-many schema extension without rewriting historical ownership; no initial cart/multi-line customer workflow.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.02b Order item foundation"
+      ]
     },
     "S07.02c": {
       "capability": "orders-and-quotes",
@@ -1052,7 +1104,11 @@
       "source_focus": "preserve an auditable history of material changes to canonical order and item records, quote revisions, payment/procurement/fulfillment transitions, recipient/fulfillment amendments and exceptions using the existing shared audit/event mechanisms, not a parallel complex history system.",
       "source_acceptance": "trace who/when/what/why for material changes and corrections, preserve accepted history across catalog edits, distinguish independently evidenced lifecycle transitions, no duplicate material event for identical retry, no unauthorized sensitive access.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.02c Order material audit"
+      ]
     },
     "S07.02d": {
       "capability": "orders-and-quotes",
@@ -1091,7 +1147,11 @@
       "source_focus": "Backend handles deterministic order/payment/receipt/notification/reconciliation/report operations per S08.02; owner or authorized agent prepares verified source/quote/procurement/logistics evidence per S06.07a, including exact supplier link/SKU/quantity.",
       "source_acceptance": "clear owner actionable tasks, verified payment before procurement, purchase receipt evidence, genuine tracking code fallback, shared order state, automatic eligible follow-up, safe exceptional escalation and no duplicate spend.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.03a Three routine owner actions"
+      ]
     },
     "S07.04a": {
       "capability": "orders-and-quotes",
@@ -1101,7 +1161,11 @@
       "source_focus": "use manual entry and verification of LakLak listing URL, actual price, sellable availability and necessary aggregate sales/settlement evidence in existing Shop admin workflows at launch; automatic LakLak API synchronization is deferred, not a launch dependency.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S07.04a Manual marketplace and commission"
+      ]
     },
     "S08.01a": {
       "capability": "payments-and-finance",
@@ -1111,7 +1175,11 @@
       "source_focus": "LakLak checkout and payment remain external under its own authority.",
       "source_acceptance": "correct amount and reference, verified recipient details, secure upload, one pending intent, no false paid status, owner verification and automatic downstream update, safe failure/retry, no LakLak checkout duplication.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.01a Manual payment screen"
+      ]
     },
     "S08.01b": {
       "capability": "payments-and-finance",
@@ -1121,7 +1189,11 @@
       "source_focus": "in the existing Finance section, Settings → Payment details, authorized owner can configure bank name/logo, recipient individual or organization, receiving account or card number, optional genuine payment QR, and active/inactive status without editing code or deploying.",
       "source_acceptance": null,
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.01b Receiving method configuration"
+      ]
     },
     "S08.02a": {
       "capability": "payments-and-finance",
@@ -1193,7 +1265,11 @@
       "source_focus": "add a simple private weekly input within existing Shop Finance for actual owner work hours and optional owner-configured hourly value in TJS; owner time cost = actual hours × approved hourly value.",
       "source_acceptance": "known hours/rate calculation, explicit zero vs missing, changed rate, period filters, shared cost and paid salary nonduplication, separate financial/economic profit and no invented savings.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04b Owner time economics"
+      ]
     },
     "S08.04c": {
       "capability": "payments-and-finance",
@@ -1217,7 +1293,11 @@
       "source_focus": "preserve independent authoritative ledgers and business-specific revenue, costs, liabilities, cash flow, contribution and net profit.",
       "source_acceptance": "separate and combined periods/currencies, shared costs and time reconciled, duplicate/refund/transfer prevention, Shop-to-PRO attribution without double revenue, missing/late source and access control cases; figures in discussion illustrative only.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04d Consolidated management reporting"
+      ]
     },
     "S08.04e": {
       "capability": "payments-and-finance",
@@ -1227,7 +1307,11 @@
       "source_focus": "never delete or silently overwrite a posted financial ledger entry to correct an error.",
       "source_acceptance": "original entry preserved; correction traceable and applied exactly once; cash, liabilities, revenue and costs remain reconciled; duplicate/replayed corrections rejected; no false refund or payment completion.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04e Posted correction audit"
+      ]
     },
     "S08.04f": {
       "capability": "payments-and-finance",
@@ -1237,7 +1321,11 @@
       "source_focus": "within the single canonical financial ledger, associate each verified cost with its relevant product/SKU or inventory lot, order/item, procurement/cargo batch, or general business expense scope, using stable canonical references and allocation records when a cost is shared.",
       "source_acceptance": "trace cost to actual source and relevant entity; shared batch cost allocations reconcile to verified total once; unit/order cost and contribution recalculate deterministically; unknown/estimated values are truthful; no duplicate ledger posting or double counting; corrections are linked and auditable.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S08.04f Cost attribution"
+      ]
     },
     "S08.05a": {
       "capability": "payments-and-finance",
@@ -1263,7 +1351,11 @@
       "source_focus": "do not lock Shop to one marketplace; Pinduoduo, 1688, Taobao and other eligible suppliers are candidate sources, not confirmed integrations.",
       "source_acceptance": "multiple eligible sources without duplicated catalog authority, exact verified procurement inputs, changed-listing handling, owner-only financial action, manual fallback, traceable purchase evidence and no unsupported automation.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.01a Multi-source assisted buying"
+      ]
     },
     "S09.02a": {
       "capability": "procurement-cargo-inventory",
@@ -1317,7 +1409,11 @@
       "source_focus": "consolidate multiple compatible orders into one cargo batch under S09.03a; the normal initial workflow associates each order with one batch.",
       "source_acceptance": "multiple orders in a batch, simple ordinary order association, truthful manually recorded partial arrival and resolution without duplicated cost, lost evidence or premature completion.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.03b Simple batch association"
+      ]
     },
     "S09.04a": {
       "capability": "procurement-cargo-inventory",
@@ -1345,7 +1441,11 @@
       "source_focus": "update Shop-controlled stock automatically from verified receipts, sales and other already approved inventory movements where reliable data is available, or through the existing authorized admin workflow when automated evidence access is unavailable or a correction is necessary.",
       "source_acceptance": "verified automatic movement and authorized manual correction update the same balance without duplicate counting; stale/unknown LakLak data stays truthful; existing inbound/reserved/kit distinctions are preserved.",
       "scenario_kind": "specific-boundary",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.04b Shared stock update paths"
+      ]
     },
     "S09.05a": {
       "capability": "procurement-cargo-inventory",
@@ -1355,7 +1455,11 @@
       "source_focus": "canonical NXT-018 replenishment calculation.",
       "source_acceptance": "baseline formula verified, independent SKUs, incoming/reservation correctness, late/partial shipment risk, zero/missing demand, MOQ/budget exceptions, slow-stock alert and owner-only purchases.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.05a Replenishment formulas"
+      ]
     },
     "S09.05b": {
       "capability": "procurement-cargo-inventory",
@@ -1365,7 +1469,11 @@
       "source_focus": "Optional adjustable launch guidance, not mandatory procurement, launch acceptance, inventory, budgeting, assortment or scheduling constraints.",
       "source_acceptance": "scenarios editable/optional, no hardcoded 60/30/10 or assortment/date/travel gates, zero/unknown demand distinguished, actual approval required before purchase.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S09.05b Optional first shipment"
+      ]
     },
     "S10.01a": {
       "capability": "qr-and-rewards",
@@ -1375,7 +1483,11 @@
       "source_focus": "generate stable first-party QR links per eligible product or batch through authorized admin; destination may be managed within an allowlisted HSK AI/Shop routing policy without reprinting, with source attribution and audit of changes, no open redirect, private data or secrets in public codes.",
       "source_acceptance": "stable managed link, genuine downloadable scannable PNG/SVG, batch export, traceable source metrics, actual approved brand assets, lawful packaging, no automatic entitlement from public scan.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S10.01a Public QR and print"
+      ]
     },
     "S10.02a": {
       "capability": "qr-and-rewards",
@@ -1385,7 +1497,11 @@
       "source_focus": "distinguish public product/batch QR navigation and attribution under S10.01a from unique opaque cryptographically random per-unit premium codes attached only to selected eligible goods.",
       "source_acceptance": "public QR never grants benefit, unique code claim with verified eligible account, scan not consumed, actual parent confirmation required, race/replay/expiry/unknown outcomes safe, clear benefit terms, audit and budget controls.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S10.02a Per-unit claim"
+      ]
     },
     "S10.03a": {
       "capability": "qr-and-rewards",
@@ -1395,7 +1511,11 @@
       "source_focus": "after authorized parent HSK AI authentication, determine current verified learner entitlement and campaign eligibility from the parent authority, not a Shop-local tariff assumption.",
       "source_acceptance": "new/FREE/TRIAL/PRO scenarios, existing rights preserved, valid configured offer and deadline visible, unsupported or unknown state fails safely, no scan-only consumption or duplicate grants.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S10.03a Account-aware benefit"
+      ]
     },
     "S10.04a": {
       "capability": "qr-and-rewards",
@@ -1405,7 +1525,11 @@
       "source_focus": "parent HSK AI server verifies configured Streak, XP and successful HSK level completion milestones for eligible learner accounts; Shop receives only the necessary authenticated milestone proof and scoped account reference under S14.",
       "source_acceptance": "server-verified eligible milestone, one grant per configured milestone, real code and clear terms, valid destination, safe duplicates/expiry/outage, no fabricated redemption, no unauthorized financial commitment.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S10.04a Milestone coupon"
+      ]
     },
     "S10.05a": {
       "capability": "qr-and-rewards",
@@ -1415,7 +1539,11 @@
       "source_focus": "one canonical Shop admin UI for creating, editing, reviewing, pausing and monitoring campaigns, with two explicit campaign types: eligible per-unit QR -> HSK AI PRO offer per S10.02a/S10.03a, and verified learner milestone -> LakLak coupon per S10.04a.",
       "source_acceptance": "create and validate both types, owner budget authority, safe activation/pause/edit, preservation of granted benefits, duplicate/budget prevention, truthful auditable funnel and unavailable-provider handling.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S10.05a Campaign controls"
+      ]
     },
     "S11.01a": {
       "capability": "admin-workflows",
@@ -1425,7 +1553,11 @@
       "source_focus": "one responsive admin UI with compact overview, notification and settings access, and four primary sections: Products (catalog, agent intake, stock/prices, QR), Orders/Batches (new orders, China procurement, cargo/logistics, receiving), Finance (payment verification, income/expenses, refunds, financial settings), Demand & Recommendations/Analytics (demand and sales, recommendations, campaigns/rewards, notifications and marketing).",
       "source_acceptance": "four primary sections, correct navigation and role-specific visibility, one canonical workflow per action, truthful overview, responsive layouts, no unauthorized financial actions or duplicate admin.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.01a Four admin sections"
+      ]
     },
     "S11.02a": {
       "capability": "admin-workflows",
@@ -1435,7 +1567,11 @@
       "source_focus": "searchable/filterable canonical product list with active/draft/paused states, channel, actual price, availability, variant and freshness; add/edit product details/media/variants, inspect supplier and FX provenance, QR generation/export, pause/resume/archive, and agent task queue showing missing evidence, errors, draft/publication outcomes and actionable exceptions.",
       "source_acceptance": "positive/zero/restored/unknown LakLak stock, independently valid/invalid China offer, per-variant fallback, preserved identities and paid orders, correct CTA/price/ETA and parent channel flag enforcement, manual pause respected, safe concurrent/repeated events, task queue and all approved actions validated.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.02a Stockout fallback"
+      ]
     },
     "S11.03a": {
       "capability": "admin-workflows",
@@ -1445,7 +1581,11 @@
       "source_focus": "one direct Shop order inbox with searchable/filterable order references, product/variant, actual accepted amount, verified status, attention-required queue prioritized above routine orders, and compact clickable status counters for payment verification, procurement, transit and verified arrival/ready-for-collection.",
       "source_acceptance": "owner-action priority, correct filters and counter drilldown, canonical workflow links, cargo and independent order state, no duplicate finance or LakLak authority, truthful verified status and safe exceptions.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.03a One owner actionable queue"
+      ]
     },
     "S11.04a": {
       "capability": "admin-workflows",
@@ -1455,7 +1595,11 @@
       "source_focus": "period filters today/week/month and channel/direction filters all/LakLak/China (aggregate: catalog + custom)/China catalog/Custom apply consistently to defined applicable financial metrics, trend and scoped Excel (.xlsx) report export.",
       "source_acceptance": "consistent period/channel filters and graph, inspectable source-backed metrics, separate cash/liabilities/receivables/stock, no duplicated expenses or false profit, real payment/refund proof, owner-only sensitive actions, scoped Excel export with correct totals.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.04a Finance dashboard"
+      ]
     },
     "S11.05a": {
       "capability": "admin-workflows",
@@ -1465,7 +1609,11 @@
       "source_focus": "compact dashboard with today/week/month date filters and applicable source/channel filters, truthful visitor counts, orders, conversion and product-request counts, ranked customer search demand and unmet demand, plus links to canonical acquisition sources, recommendation policy, demand forecasts/replenishment, promotions/rewards, marketing/Zernio publication status and notifications/alert history.",
       "source_acceptance": "consistent period/source scope, evidence-backed metrics and demand rankings, correct unavailable/error distinction, safe unknown/zero and duplicate handling, actual channel attribution only where supported, explainable next-batch recommendations and canonical action routing.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.05a Demand and operational dashboard"
+      ]
     },
     "S11.06a": {
       "capability": "admin-workflows",
@@ -1475,7 +1623,11 @@
       "source_focus": "owner and scoped agents have separate authenticated identities, with server-enforced least privilege and no reliance on hiding UI buttons.",
       "source_acceptance": "owner/agent/system role tests and denied sensitive actions, no unauthorized cross-account access, audit provenance and redaction, emergency pause blocks new commitments while existing obligations continue, safe resume/retry, one canonical admin and verified auth.",
       "scenario_kind": "source-contract",
-      "semantic_review": "OPEN"
+      "semantic_review": "PARTIAL_CORE_CONTRACTS",
+      "review_scope": "Explicit source-derived operating contract and boundary scenario; full clause-level coverage remains OPEN",
+      "atomic_requirements": [
+        "S11.06a Admin authority and stop"
+      ]
     },
     "S12.01a": {
       "capability": "marketing-recommendations",
