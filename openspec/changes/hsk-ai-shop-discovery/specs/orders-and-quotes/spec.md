@@ -35,26 +35,12 @@ Direct orders MUST retain consent, capacity, actual funds and valid authority be
 - **WHEN** Carrier arrives but release not confirmed
 - **THEN** arrival does not authorize ready/complete; show verified instructions only after readiness, no extra mandatory Salam pickup fee.
 
-### Requirement: Decision S07.01a
-Shop MUST apply the complete approved decision [S07.01a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L124), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01a source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.01b Direct warehouse pickup
 Self-pickup MUST use actual Tajik cargo warehouse employee handover, no Shop employee or warehouse. Verify actual release terms, especially Salam seller-paid freight, and preserve handover evidence.
 
 #### Scenario: S07.01b Direct warehouse pickup acceptance
 - **WHEN** Customer selects self-pickup before release
 - **THEN** show actual pending/readiness state; no completion or invented carrier capability.
-
-### Requirement: Decision S07.01b
-Shop MUST apply the complete approved decision [S07.01b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L125), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01b source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
 
 ### Requirement: S07.01c Carrier identification
 Pickup MUST show only verified required recipient phone, name plus phone or genuine carrier-issued QR privately to authorized customer. No substitute Shop QR or universal pickup-code assumption; identifier is neither auth nor handover proof.
@@ -63,22 +49,12 @@ Pickup MUST show only verified required recipient phone, name plus phone or genu
 - **WHEN** Carrier requires QR but none issued
 - **THEN** do not generate fake code; hold affected release instructions for verified evidence.
 
-### Requirement: Decision S07.01c
-Shop MUST apply the complete approved decision [S07.01c](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L126), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01c source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.01d Common receipt authority
 Pickup and delivery MUST share one completion workflow from verified actual carrier handover or authenticated customer receipt when carrier confirmation unavailable. Preserve partial quantity, disputes, actor/time and evidence; no elapsed-time completion or waiver of rights.
 
 #### Scenario: S07.01d Common receipt authority acceptance
 - **WHEN** Carrier event covers one of two parcels
 - **THEN** only evidenced quantity completed; no false full receipt or inferred carrier fee payment.
-
-### Requirement: Decision S07.01d
-Shop MUST apply the complete approved decision [S07.01d](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L127), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S07.01d critical boundary
 - **WHEN** A warehouse arrival is verified but customer handover has not occurred
@@ -91,22 +67,12 @@ Local delivery MUST be offered only for verified same cargo company's parcel/des
 - **WHEN** Carrier withdraws accepted service
 - **THEN** notify customer and reconcile obligation without silent downgrade, surcharge or completion.
 
-### Requirement: Decision S07.01e
-Shop MUST apply the complete approved decision [S07.01e](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L128), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01e source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.01f Direct last-mile fee
 Optional last-mile fee MUST be verified TJS, explicitly accepted before dispatch and paid directly to carrier driver/taxi on receipt; informational in Shop, not Shop payment intent/revenue or rewritten snapshot. Unknown fee blocks confirmed delivery; material changes require acceptance.
 
 #### Scenario: S07.01f Direct last-mile fee acceptance
 - **WHEN** Carrier quotes different fee
 - **THEN** obtain renewed consent; no duplicate mandatory Salam freight or Shop advance for Custom.
-
-### Requirement: Decision S07.01f
-Shop MUST apply the complete approved decision [S07.01f](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L129), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S07.01f critical boundary
 - **WHEN** A Salam buyer collects from the agreed warehouse or separately chooses last-mile delivery
@@ -119,13 +85,6 @@ Customer delivery request MUST enter canonical Orders/Batches; authorized operat
 - **WHEN** Carrier response is pending or uncertain
 - **THEN** show genuine pending; reconcile before repeat; no confirmed dispatch without evidence.
 
-### Requirement: Decision S07.01g
-Shop MUST apply the complete approved decision [S07.01g](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L130), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01g source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.01h Independent lifecycle dimensions
 Order MUST retain separate payment, procurement and logistics states with own authorized evidence and cross-prerequisites; derived customer summary shows material exceptions. Refund or logistics failure never rewrites actual payment/purchase/shipping facts.
 
@@ -133,22 +92,12 @@ Order MUST retain separate payment, procurement and logistics states with own au
 - **WHEN** Paid order lost in transit
 - **THEN** verified payment remains; loss and remedy states recorded independently, no false completion.
 
-### Requirement: Decision S07.01h
-Shop MUST apply the complete approved decision [S07.01h](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L131), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.01h source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.01i Receipt and storage notices
 From applicable verified pickup/delivery milestone without genuine handover, backend MUST send one 24h reminder and surface existing admin attention at 72h. Notify actual paid-storage start once if still uncollected; combine coincident notices where possible, suppress received units.
 
 #### Scenario: S07.01i Receipt and storage notices acceptance
 - **WHEN** Paid period ends but customer has not replied
 - **THEN** no timed completion, automatic charge/disposition or new retrieval workflow; actual material issue goes to existing admin exception.
-
-### Requirement: Decision S07.01i
-Shop MUST apply the complete approved decision [S07.01i](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L132), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S07.01i critical boundary
 - **WHEN** 24 hours and then 72 hours pass after eligible receipt-confirmation conditions without actual handover
@@ -161,26 +110,12 @@ Server MUST enforce stable order/purchase intent, ownership, atomic idempotency,
 - **WHEN** Two simultaneous web and Telegram submissions with stale quote
 - **THEN** one intent, stale terms blocked, actual funds protected; no silent substitution, duplicate order or payment.
 
-### Requirement: Decision S07.02a
-Shop MUST apply the complete approved decision [S07.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L134), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.02a source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
-
 ### Requirement: S07.02b Order item foundation
 Order header/items MUST preserve stable ownership, positive qty, accepted variant/price/currency and quote snapshot; one selected SKU line at launch, bundle composition versioned. Custom need not have invented SKU. Future one-to-many schema not cart authorization.
 
 #### Scenario: S07.02b Order item foundation acceptance
 - **WHEN** Quantity three of one SKU vs mixed distinct SKU
 - **THEN** one valid line with correct total; mixed cart rejected, no orphan items or rekeyed history.
-
-### Requirement: Decision S07.02b
-Shop MUST apply the complete approved decision [S07.02b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L135), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.02b source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
 ### Requirement: S07.02c Order material audit
 Order MUST record material changes with stable order/item, actor/time/reason and necessary before/after or evidence reference; accepted terms and actual financial/custody facts immutable. Corrections new events, redacted scoped admin access; no unchanged retry event.
@@ -189,19 +124,16 @@ Order MUST record material changes with stable order/item, actor/time/reason and
 - **WHEN** Same correction replayed or recipient edits saved profile
 - **THEN** one audited actual change only; historical snapshot remains; private data not exposed.
 
-### Requirement: Decision S07.02c
-Shop MUST apply the complete approved decision [S07.02c](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L136), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.02c source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
-
 ### Requirement: S07.02d Expiry renewal controls
 Quote lifetime MUST default to 24h from issuance, prospectively owner-configurable; existing issued expiry immutable. Owner toggle defaults ON, controls only eligible unpaid direct-China quote expiry renewals, not catalog monitoring, formed contracts or payment reconciliation.
 
 #### Scenario: S07.02d Expiry renewal controls acceptance
 - **WHEN** Owner turns renewal OFF while automatic source job is queued
 - **THEN** stop avoidable source work and publication after current-state check; preserve evidence and reconcile in-flight effects; explicit resume/manual refresh still available.
+
+#### Scenario: S07.02d critical boundary
+- **WHEN** The 24-hour issued quote expires with renewal OFF, then the customer returns; alternatively renewal ON encounters uncertain funds
+- **THEN** OFF waits for explicit resume or owner refresh; ON only schedules eligible deduplicated renewal; actual or uncertain funds and binding terms are protected
 
 ### Requirement: S07.02d Same-order reissue
 Renewal MUST keep stable order/intent history, use sufficient verified evidence first, dedupe per expired revision, require explicit material-term acceptance before new payable instructions, recheck current toggle/ownership/revision/payment/contract at claim and commit.
@@ -210,22 +142,12 @@ Renewal MUST keep stable order/intent history, use sufficient verified evidence 
 - **WHEN** ON receives expired unpaid quote with usable unchanged evidence; another quote has uncertain funds
 - **THEN** first may reissue without redundant agent call; second remains protected for reconciliation, not auto-renewed.
 
-### Requirement: Decision S07.02d
-Shop MUST apply the complete approved decision [S07.02d](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L137), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.02d critical boundary
-- **WHEN** The 24-hour issued quote expires with renewal OFF, then the customer returns; alternatively renewal ON encounters uncertain funds
-- **THEN** OFF waits for explicit resume or owner refresh; ON only schedules eligible deduplicated renewal; actual or uncertain funds and binding terms are protected
-
 ### Requirement: S07.02e One unpaid deadline
 Quote acceptance MUST NOT reset its issued deadline. After expiry follow ON/OFF policy, retain old receiving and quote revisions; never demand a second payment while actual or uncertain funds remain. Quote window is not a deferred Salam capital term.
 
 #### Scenario: S07.02e One unpaid deadline acceptance
 - **WHEN** Customer accepts at 23h and payment evidence arrives after 24h
 - **THEN** same intent preserves and reconciles actual receipt, no automatic formation, duplicate demand or concluded-contract expiry.
-
-### Requirement: Decision S07.02e
-Shop MUST apply the complete approved decision [S07.02e](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L138), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S07.02e critical boundary
 - **WHEN** A customer accepts a quote just before expiry and later sends funds
@@ -238,24 +160,10 @@ Owner MUST verify actual funds, personally purchase verified source and enter ge
 - **WHEN** Agent prepares in-bounds purchase during pending receipt
 - **THEN** no extra routine approval loop and no spend until valid authority/funds; owner records actual purchase and tracking evidence.
 
-### Requirement: Decision S07.03a
-Shop MUST apply the complete approved decision [S07.03a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L140), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.03a source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
-
 ### Requirement: S07.04a Manual marketplace and commission
 LakLak launch MUST use verified manual listing URL/price/availability and aggregate sales/settlement evidence, not required API. Owner manages effective-dated extensible commission profiles initially three reported types, verified rates/basis/applicability; actual statement fee governs reconciliation. Unknown mapping not zero.
 
 #### Scenario: S07.04a Manual marketplace and commission acceptance
 - **WHEN** Commission profile changes or source stale
 - **THEN** preserve historical version; suppress unsupported stock; forecast unknown where mapping absent; no invented sale or duplicate checkout.
-
-### Requirement: Decision S07.04a
-Shop MUST apply the complete approved decision [S07.04a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L142), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S07.04a source contract acceptance
-- **WHEN** the affected orders-and-quotes behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN
 

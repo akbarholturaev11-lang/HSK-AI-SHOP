@@ -13,7 +13,7 @@
 - S01–S02 business scope and isolation; S03–S05 design, identity and customer journeys; S06 catalog and agents; S07–S09 orders, finance, procurement and custody.
 - S10–S12 QR, admin and marketing; S13 shared data/API/recovery; S14 separately gated parent integration; S15–S17 security, analytics, CI and release.
 - Scope-specific DG precedes its implementation. S18.02a determines dependencies and flexible launch order, with LakLak target 15–18 January 2027.
-- Each decision is an individually named requirement with a pinned source reference. The trace register distinguishes specific critical boundary scenarios from source-contract scenarios. No source condition is superseded by a summary.
+- Each approved decision maps by stable ID to named technical contracts in [decision-traceability.json](decision-traceability.json), with exact pinned source references and excerpts. Reference-only requirements are consolidated; concrete critical boundary scenarios remain attached to applicable contracts. All operative source clauses, exclusions, owner corrections and OPEN facts remain controlling until complete semantic reconciliation; no summary supersedes them.
 
 ## Risks / Trade-offs
 

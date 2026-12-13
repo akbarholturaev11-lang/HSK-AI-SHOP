@@ -4,7 +4,7 @@ Move Shop planning into scoped, durable OpenSpec artifacts without losing approv
 
 ## What Changes
 
-- 18 scoped capability drafts, 157 individually linked approved decisions, 50 cross-cutting requirements and the phased execution contract.
+- 18 scoped capability drafts: 188 decision-specific contracts mapped to 157 approved decisions, 50 cross-cutting requirements and the phased execution contract; 25 original critical boundary scenarios retained.
 - Direct source acceptance and specific critical negative cases; preserve all source clauses and exclusions by reference.
 - One blocker register and one scoped task list. No application code or production action.
 

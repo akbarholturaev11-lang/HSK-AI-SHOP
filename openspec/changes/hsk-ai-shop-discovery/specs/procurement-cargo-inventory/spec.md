@@ -35,13 +35,6 @@ Procurement MUST use permitted manual-assisted verified supplier access, exact S
 - **WHEN** Primary listing changes or disappears
 - **THEN** revalidate exact alternative, preserve binding Salam price or obtain Custom authority; record real supplier order ID/receipt.
 
-### Requirement: Decision S09.01a
-Shop MUST apply the complete approved decision [S09.01a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L169), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.01a source contract acceptance
-- **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
-
 ### Requirement: S09.02a Procurement and actual facts
 Owner-only procurement MUST retain exact variant/quantity, supplier source, valid authority/funds, approved ceiling and cargo instructions; record actual order ID/cost/currency/quantity/time/evidence. Unknown purchase outcome reconciles before retry; actual discrepancies stay factual.
 
@@ -49,22 +42,12 @@ Owner-only procurement MUST retain exact variant/quantity, supplier source, vali
 - **WHEN** Supplier confirmation arrives after timeout or cancellation race
 - **THEN** no blind retry or fabricated success; reconcile actual purchase and lawful cancellation/settlement through existing domain rules.
 
-### Requirement: Decision S09.02a
-Shop MUST apply the complete approved decision [S09.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L171), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.02a source contract acceptance
-- **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
-
 ### Requirement: S09.02b Precontract versus binding exposure
 Before valid Salam formation Shop MUST verify exact goods, credible supply/delivery, fixed price/deadline/place and capacity; reissue material changes with consent. After formation seller bears actual cost changes including negative margin; seek exact compliant alternatives.
 
 #### Scenario: S09.02b Precontract versus binding exposure acceptance
 - **WHEN** Supplier price exceeds minimum-margin basis after valid formation
 - **THEN** no compulsory surcharge or auto-cancel; owner resolves seller obligation and buyer remedy; Custom extra scope requires new authorization/funds.
-
-### Requirement: Decision S09.02b
-Shop MUST apply the complete approved decision [S09.02b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L172), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S09.02b critical boundary
 - **WHEN** Actual supplier or freight cost rises after valid Salam formation or Custom scope is exceeded
@@ -76,6 +59,10 @@ Existing Cargo/Carriers registry MUST support versioned provider/service ordinar
 #### Scenario: S09.03a Carrier and locality configuration acceptance
 - **WHEN** A carrier is disabled while a parcel is in transit
 - **THEN** no automatic reassignment; maintain actual obligations; new quote uses verified eligible alternative or support.
+
+#### Scenario: S09.03a critical boundary
+- **WHEN** An order selects an unsupported air route, carrier arrival is unverified, or actual cargo cost changes
+- **THEN** only supported route/deadline and fixed eligible total may form Salam; estimates never create real tracking events; actual mandatory freight is seller expense
 
 ### Requirement: S09.03a Verified tracking and route cost
 Tracking MUST distinguish verified dispatch/arrival/custody and labeled schematic ETA/progress. Missing evidence is indeterminate; estimate stays below completion until verified arrival, freezes/revises on contradiction. Never trigger financial or receipt events from estimate.
@@ -91,26 +78,12 @@ Registry MUST add only free-storage days and paid-storage days to existing carri
 - **WHEN** Only part of parcel is accepted and storage terms change
 - **THEN** apply cutoff to accepted units only; preserve versioned actual terms and timestamps; one actual paid-start notice, no automatic expiry disposal.
 
-### Requirement: Decision S09.03a
-Shop MUST apply the complete approved decision [S09.03a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L174), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.03a critical boundary
-- **WHEN** An order selects an unsupported air route, carrier arrival is unverified, or actual cargo cost changes
-- **THEN** only supported route/deadline and fixed eligible total may form Salam; estimates never create real tracking events; actual mandatory freight is seller expense
-
 ### Requirement: S09.03b Simple batch association
 Initial normal order MUST associate one compatible cargo batch; multiple orders may share batch. Actual partial/split exceptions handled manually in existing workflow with received/outstanding qty and cost evidence. Extensible relationships, no automated splitting or separate orchestrator.
 
 #### Scenario: S09.03b Simple batch association acceptance
 - **WHEN** One consignment arrives partly in different batch
 - **THEN** record actual affected parcels/qty and attribution; no full receipt or duplicate cost.
-
-### Requirement: Decision S09.03b
-Shop MUST apply the complete approved decision [S09.03b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L175), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.03b source contract acceptance
-- **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 
 ### Requirement: S09.04a Custody and title boundaries
 Shop MUST distinguish owner, custody, verified qabd and affected quantity. Invoice, payment, physical arrival or tracking alone cannot establish title/qabd. Principal goods remain outside Shop sellable stock/FIFO until separate valid buyout and possession.
@@ -127,11 +100,15 @@ Ordinary change-of-mind return A MUST be available only before actual verified C
 - **THEN** block new ordinary A for accepted units; reconcile pending outcome before conflicting action; assess eligible unaccepted units separately.
 
 ### Requirement: S09.04a Voluntary buyout eligibility
-B MUST require eligible lawful goods, verified principal title/qabd and transferability, condition, approved resale route and actual LakLak eligibility, credible demand/revenue, supported costs/fees, current margin and budget/reserve. Owner approves exact proposal, customer independently agrees; no guaranteed buyout.
+B MUST require eligible lawful goods, verified principal title/qabd and transferability, condition, approved resale route and actual LakLak eligibility, credible demand/revenue, supported costs/fees, current margin and budget/reserve. Owner approves exact proposal, principal independently agrees with applicable self-dealing disclosure; no guaranteed buyout.
 
 #### Scenario: S09.04a Voluntary buyout eligibility acceptance
 - **WHEN** Non-educational Custom goods lack approved resale route or buyer declines
 - **THEN** no B offer or forced disposal; customer keeps title and lawful collection; no customer-owned resale service.
+
+#### Scenario: S09.04a critical boundary
+- **WHEN** Custom goods have been accepted by cargo; customer requests supplier return A or optional Shop buyout B
+- **THEN** A is unavailable for affected accepted units; B is separate voluntary purchase only after lawful title/qabd, supported economics/route/budget, exact owner approval and independent customer consent; refusal preserves customer title; no customer-owned resale
 
 ### Requirement: S09.04a Separate buyout payment
 Owner MUST personally verify and make B bank transfer externally and record actual settlement through existing Finance. No new retry lock, unknown-transfer workflow, additional confirmation or automatic payout. Unconfirmed payable remains open; record each distinct actual transfer once.
@@ -147,22 +124,12 @@ Shop MUST verify valid Salam rescission, full refundable capital settlement, law
 - **WHEN** Verified sale of 12 units; first lot 10 at 20 TJS, next 10 at 35 TJS, both eligible
 - **THEN** FIFO attributed cost 270 TJS; no future/damaged/principal units; return reverses traceable original allocation; later exact evidence corrects via auditable adjustment.
 
-### Requirement: Decision S09.04a
-Shop MUST apply the complete approved decision [S09.04a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L177), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.04a critical boundary
-- **WHEN** Custom goods have been accepted by cargo; customer requests supplier return A or optional Shop buyout B
-- **THEN** A is unavailable for affected accepted units; B is separate voluntary purchase only after lawful title/qabd, supported economics/route/budget, exact owner approval and independent customer consent; refusal preserves customer title; no customer-owned resale
-
 ### Requirement: S09.04b Shared stock update paths
 Verified automatic movements and authorized manual corrections MUST use same Shop inventory and reconciliation, idempotency and nonnegative balances. LakLak only verified timestamped external projections; no second WMS or inferred stock.
 
 #### Scenario: S09.04b Shared stock update paths acceptance
 - **WHEN** Manual correction repeats an already recorded receipt
 - **THEN** no double movement; preserve inbound/reserved/kit distinctions, owner-only actual spend/disposition.
-
-### Requirement: Decision S09.04b
-Shop MUST apply the complete approved decision [S09.04b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L178), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
 
 #### Scenario: S09.04b critical boundary
 - **WHEN** An automatic stock event and manual correction refer to the same actual movement
@@ -175,24 +142,10 @@ Backend MUST derive d=net units/in-stock days (7/30d), initial L=30 S=7 R=7, ROP
 - **WHEN** 10 sold over 10 in-stock days; sellable 15 incoming 5, no reservation
 - **THEN** d=1 ROP=37 target=44 position=20 Q=24 theoretical; arrival timing and constraints may reduce or block recommendation; unknown not zero.
 
-### Requirement: Decision S09.05a
-Shop MUST apply the complete approved decision [S09.05a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L180), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.05a source contract acceptance
-- **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
-
 ### Requirement: S09.05b Optional first shipment
 Initial assortment/hand-carry, flashcard test, delayed books, 60/30/10 allocation and seven-day review MUST remain optional hypotheses, not hardcoded launch, travel, budget or purchase gates. Owner decides based on actual cash, demand, risk and logistics.
 
 #### Scenario: S09.05b Optional first shipment acceptance
 - **WHEN** Owner chooses different assortment or ratio
 - **THEN** allow eligible proposal under existing controls, no automated purchase or compulsory schedule.
-
-### Requirement: Decision S09.05b
-Shop MUST apply the complete approved decision [S09.05b](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L181), including all operative clauses, owner corrections, exclusions, evidence conditions and referenced decisions. OPEN facts remain unresolved; the source remains controlling during migration.
-
-#### Scenario: S09.05b source contract acceptance
-- **WHEN** the affected procurement-cargo-inventory behavior, negative case or approval gate is evaluated
-- **THEN** demonstrate the applicable source decision's complete acceptance and exclusions with exact evidence; unverified cases remain OPEN; include the exact source acceptance in the decision traceability register
 

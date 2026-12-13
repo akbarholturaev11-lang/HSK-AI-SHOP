@@ -1,6 +1,6 @@
 ## 1. Discovery and applicable design gates
 
-- [ ] 1.1 Complete independent clause-level reconciliation of individual requirements, exclusions and cross-stage dependencies against pinned PLAN; refine source-contract scenarios into executable acceptance cases before affected implementation.
+- [ ] 1.1 Complete independent clause-level reconciliation of individual requirements, exclusions and cross-stage dependencies against pinned PLAN; refine decision-specific scenarios into executable acceptance cases before affected implementation.
 - [ ] 1.2 Resolve G0 evidence and financial settings for affected scope; verify legal/Sharia and actual provider constraints; keep unknown facts open.
 - [ ] 1.3 Approve shared Penpot baseline and complete scope-specific DG; align OpenSpec, revalidate and obtain separate implementation authorization.
 
