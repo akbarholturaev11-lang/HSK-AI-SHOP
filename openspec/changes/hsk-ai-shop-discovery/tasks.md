@@ -6,7 +6,7 @@
 
 ## 2. Scope contracts and implementation packages (not authorized)
 
-- [ ] 2.1 P1 Shared foundation: S02, S03 identity dependencies, S05, S13, S15. Refine exact source contracts, dependency, negative cases and tests before authorized work; record tested SHA and evidence.
+- [ ] 2.1 P1 Shared foundation: S02, S03 identity dependencies, S05, S13, S15. Deliver minimal shared durable job/outbox, operation identity, evidence references, fencing/recovery and scoped API authorization before dependent P2/P3/P4 operations (PLAN L329–331); P5 extends, not replaces, foundation. Refine exact source contracts, dependency, negative cases and tests before authorized work; record tested SHA and evidence.
 - [ ] 2.2 P2 Catalog and admin: S01, S03–S04, S06, S11; shared product/offer/source evidence and owner takeover. Refine exact source contracts, dependency, negative cases and tests before authorized work; record tested SHA and evidence.
 - [ ] 2.3 P3 Order and quote: S03–S05, S07, S08; verified identity, deadlines, consent and receipt routing. Refine exact source contracts, dependency, negative cases and tests before authorized work; record tested SHA and evidence.
 - [ ] 2.4 P4 Finance, procurement, custody and stock: S07–S09, S11, S13; independent China and LakLak activation gates. Refine exact source contracts, dependency, negative cases and tests before authorized work; record tested SHA and evidence.

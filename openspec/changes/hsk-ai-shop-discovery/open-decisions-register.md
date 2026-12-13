@@ -17,3 +17,19 @@ Source: [canonical readiness matrix](https://github.com/akbarholturaev11-lang/HS
 - Core-contract pass: all 157 approved decisions map to 188 explicit contracts; 157 repeated reference-only requirements removed, 25 concrete critical scenarios retained. Clarified conditional font selection, pickup eligibility, reserve scope, owner-handled B transfer and consent, and platform-specific policy. Full clause-level and remaining cross-stage reconciliation, technical evidence and design gates remain OPEN; strict validation is not semantic or runtime acceptance.
 - Resolve applicable design-dependent provider evidence, qualified contract/legal review, owner budget/reserve and actual runner feasibility; no approval assumed.
 - Complete scope-specific DG and align populated OpenSpec before explicit implementation authorization. Actual runtime, integration, recovery, release and physical device evidence remains unrun.
+
+## Readiness priorities (review of earlier architecture audits against v1.158)
+
+These are unresolved evidence/contract gates, not new business decisions. Independent screens may be prepared; affected design approval and activation stay gated.
+
+| Open evidence | Blocks | Existing authority |
+|---|---|---|
+| Actual permitted supplier access, runner trigger/fallback, evidence freshness and quote turnaround | China quote/payment design where dependent; affected agent activation | S06.04a, S06.07a, S07.02d |
+| Carrier consignee/parcel release, minimum billable tariff, seller freight, claims, custody and optional delivery | China fulfillment/pricing design and activation | S01.04, S07.01b–g, S09.03a/b |
+| Actual LakLak seller terms, custody/intake, stock/sale/return/settlement evidence and channel price/link restrictions | LakLak affected design and activation; not independent China work | S07.04a, S09.04a/b, S11.02a |
+| Lawful bank method, merchant/fiscal obligations, reliable unique transaction matching, verified refund destination and qualified Salam/agency formation review | affected checkout/Finance design and actual funds acceptance | S01.03–05, S08.01–03 |
+| Verified browser handoff resistant to attacker-initiated forwarded link; owner auth, recovery, session/step-up and approved same-origin admin isolation | private/auth and admin design acceptance | S03.02b, S11.06a, S15.01a, PLAN L771 |
+| Actual budget/reserve, usable FX, stress evidence and owner capacity | affected commitments/launch | S08.04b, S08.05a, S11.03a |
+| Cloudflare binding/privilege isolation, actual quotas and recovery; compatible subscription runner auth/transport | affected P1 deployment and agent acceptance | S02.01a, S13.02b, S13.04a |
+
+Cross-stage reconciliation pass: clarified one parcel handover intent (PLAN L511/659), exclusive actual receipt matching (S08.02a), customer-provided refund destination and principal allocation (L499), partial kit quantity (L507), external write scope (L739), safe rendering/admin isolation (L771), and shared deployment privilege (S02.01a). Prior audit proposals for mandatory original-payer refund, fixed renewal cap, cart expansion, new percentage reserve, new admin origin or mandatory paid hosting are not approved substitutions. Full clause-level review and actual evidence remain open.

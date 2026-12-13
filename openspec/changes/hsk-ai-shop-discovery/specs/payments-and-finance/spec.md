@@ -47,7 +47,7 @@ Owner MUST manage bank/logo, recipient, receiving account/card, optional genuine
 - **THEN** old intent remains reconcilable with immutable details; no silent replacement or loss of received funds.
 
 ### Requirement: S08.02a Owner receipt verification
-Owner MUST see original private receipt, expected amount/currency/order/method and verify unique actual provider funds. Reject evidence with reason, actor/time and localized resubmission path; rejection is not proof of no funds or cancellation.
+Owner MUST see private receipt, expected amount/currency/order/method and verify unique actual funds. One transaction cannot settle multiple orders without explicitly designed allocation. Reject evidence with reason, actor/time and localized resubmission; rejection is not proof of no funds or cancellation.
 
 #### Scenario: S08.02a Owner receipt verification acceptance
 - **WHEN** A receipt is rejected but bank later confirms the actual transfer
@@ -56,6 +56,10 @@ Owner MUST see original private receipt, expected amount/currency/order/method a
 #### Scenario: S08.02a critical boundary
 - **WHEN** Two orders claim identical amounts or the submitted screenshot is rejected despite actual funds
 - **THEN** actual unique bank transaction matching controls confirmation; rejected evidence is not proof of no funds, automatic cancellation or authority to purchase
+
+#### Scenario: S08.02a Owner receipt verification cross-stage boundary
+- **WHEN** Two customers claim the same actual 150 TJS transfer
+- **THEN** no duplicate settlement; ambiguous matching stays protected in reconciliation; do not demand repeat payment.
 
 ### Requirement: S08.02a Procurement task guard
 Unique verified receipt MUST atomically record ledger and funds notification. Exactly one durable procurement preparation task only after valid Salam formation or effective Custom authority and applicable verified funds; ready-to-purchase also needs verified source and spend/cancellation checks.
@@ -94,11 +98,15 @@ Agency cancellation MUST reconcile actual authorized expenses, earned fee under 
 - **THEN** reconcile actual recovery once for principal; no invented revenue, unauthorized fee or double refund.
 
 ### Requirement: S08.03a Refund evidence and partial disputes
-Owner MUST approve and manually transfer due refunds to verified lawful private customer destination, record actual bank evidence with idempotent append-only ledger. Uncertainty blocks only dependent entitlement/amount. No approval-as-payment, PIN/CVV/OTP request or unrelated delay.
+Owner MUST manually transfer due refunds using authenticated customer-provided destination reviewed for entitlement, bank/legal constraints and mismatches. Preserve masked destination revision and actual evidence. Allocate original principal against verified refundable receipts once; distinct lawful liabilities separate. No PIN/CVV/OTP or unrelated delay.
 
 #### Scenario: S08.03a Refund evidence and partial disputes acceptance
 - **WHEN** Part of refund is undisputed but another purchase is unresolved
 - **THEN** pay the due undisputed amount under applicable authority/deadlines; reconcile affected uncertainty without duplicate transfer.
+
+#### Scenario: S08.03a Refund evidence and partial disputes cross-stage boundary
+- **WHEN** Customer supplies a different destination and two receipts fund a partial refund
+- **THEN** verify entitlement and destination; resolve suspect mismatch before transfer; cap original principal by receipt allocations, not distinct buyout or lawful liability.
 
 ### Requirement: S08.03a Cancellation reasons and legal fallback
 Existing case MUST use contextual reason codes/questions and only necessary reasonably obtainable photos where relevant, with support-assisted fallback when proof unavailable. Preserve applicable mandatory rights, lawful deadlines, privacy and actual lifecycle snapshot.

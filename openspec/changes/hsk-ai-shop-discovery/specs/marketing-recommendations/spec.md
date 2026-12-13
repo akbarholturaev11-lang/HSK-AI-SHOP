@@ -36,11 +36,15 @@ Marketing MUST keep platform and authorized destination references extensible wi
 - **THEN** do not publish automatically; later approved verified channel reuses existing records without rewriting history.
 
 ### Requirement: S12.02a Automatic gated publishing
-Verified product publication MUST create one durable content job, validate localized creative, rights, offer and destination, schedule through authorized Zernio and recheck immediately before actual posting. Routine eligible organic posts need no per-post approval; unknown result reconciles, confirmed channel not reposted, pause respected.
+Verified product publication MUST create one durable job, validate creative, rights, offer, destination and current policy, schedule via authorized Zernio and recheck immediately before publication. All external writes obey same scope/pause and receipt reconciliation, including agent-accessible paths. Routine eligible posts need no owner approval; confirmed channels not repeated.
 
 #### Scenario: S12.02a Automatic gated publishing acceptance
 - **WHEN** Stockout occurs after schedule or integration cannot guarantee prepublication check
 - **THEN** adapt to independently eligible offer or hold/use authorized just-in-time dispatch; no blind retry or unsupported stock claim.
+
+#### Scenario: S12.02a Automatic gated publishing cross-stage boundary
+- **WHEN** Agent has independent Zernio access but Shop marketing is paused
+- **THEN** no direct external write bypasses pause/scope; reconcile actual outcomes and preserve resumable draft.
 
 ### Requirement: S12.02b Product-linked performance
 Marketing MUST link reusable materials and revisions to canonical product/offer and actual publication receipts, channel and observation time; reuse media and analytics. Separate views, visits, verified purchases and contribution, unknown attribution; no repeated full revenue credit.

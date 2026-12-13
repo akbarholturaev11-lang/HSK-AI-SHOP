@@ -22,11 +22,15 @@ Shop MUST use independent repository, one Worker/D1 authority for website, bot a
 - **THEN** reject duplication; use shared services; no unapproved cost or resource activation.
 
 ### Requirement: S02.01a Protect parent resources
-Shop MUST have separate named Worker, D1, R2 bindings, private evidence access and scoped credentials in existing Cloudflare account. Record read-only inventory and baseline/post-change download URL, TLS and metadata checks. Rollback affects only authorized Shop resources; parent release buckets/DNS/CORS/lifecycle unchanged.
+Shop MUST use distinct Worker/D1/R2 names, private evidence and scoped credentials within existing account. Restrict broader deployment privileges where resource scope unsupported; verify actual bindings, quotas, billing, read-only inventory and baseline/post-change parent downloads/TLS/metadata. Rollback only Shop.
 
 #### Scenario: S02.01a Protect parent resources acceptance
 - **WHEN** Shop deployment attempts to reuse a parent download bucket or broader access
 - **THEN** deny change; verify isolated bindings, account quotas/billing and actual parent download invariants; no parent mutation.
+
+#### Scenario: S02.01a Protect parent resources cross-stage boundary
+- **WHEN** Deployment privilege can reach parent resources even with separate bindings
+- **THEN** verify and restrict actual privilege and deployment configuration; no parent bucket/DNS/CORS/lifecycle changes; report residual shared-account risk.
 
 ### Requirement: S02.02 External fact ownership
 Shop MUST preserve external authority with minimal authorized projections, observed time, provenance, stale/unknown labels and reconciliation. LakLak owns its stock/sales/payouts; parent owns learning/entitlements; providers supply actual bank, carrier, source and social evidence. GitHub never stores runtime ledger, secrets or customer data.

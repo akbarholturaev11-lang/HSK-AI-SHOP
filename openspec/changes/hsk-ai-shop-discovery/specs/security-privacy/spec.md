@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Core security
-Shop MUST enforce HTTPS, server authorization, ownership, parameterized data access, safe rendering, redirect/webhook/session protections and least-privilege revocable agent credentials.
+Shop MUST enforce HTTPS, server authorization, ownership, parameterized data access, contextual escaping, validated URLs/media, no executable supplier/agent content, restricted CSP/session scope, webhook/redirect protections and revocable scoped credentials. Test admin isolation on approved same-origin routes.
 
 #### Scenario: Core security acceptance
 - **WHEN** Cross-account access, unsafe content or revoked credential is submitted
 - **THEN** the request is denied and private evidence is not exposed
+
+#### Scenario: Core security cross-stage boundary
+- **WHEN** Untrusted catalog content is displayed while owner is signed in
+- **THEN** no script execution or owner-authorized mutation from customer content; separate origin or changed auth policy requires explicit decision if warranted.
 
 ### Requirement: Account lifecycle
 Verified Shop deletion MUST stop new commitments/outreach and preserve active obligations with minimal lawful retention; deletion MUST NOT affect parent account.

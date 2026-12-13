@@ -79,11 +79,15 @@ Optional last-mile fee MUST be verified TJS, explicitly accepted before dispatch
 - **THEN** there is no extra mandatory pickup/international freight charge; any verified optional carrier delivery fee is separately accepted and paid to the carrier on receipt
 
 ### Requirement: S07.01g Manual delivery request
-Customer delivery request MUST enter canonical Orders/Batches; authorized operator manually obtains same carrier coverage/fee/terms, customer acceptance before dispatch, shares minimum necessary data and records actual request/outcome. No duplicate dispatch or independent customer arrangement required.
+Customer delivery request MUST use one effective handover intent per parcel in Orders/Batches. Operator verifies carrier coverage, fee and consent before dispatch, records actual request/result and shares minimum data. After possible dispatch, reconcile outcome and verify cancellation/no competing delivery before pickup or retry. No assumed carrier QR revocation.
 
 #### Scenario: S07.01g Manual delivery request acceptance
 - **WHEN** Carrier response is pending or uncertain
 - **THEN** show genuine pending; reconcile before repeat; no confirmed dispatch without evidence.
+
+#### Scenario: S07.01g Manual delivery request cross-stage boundary
+- **WHEN** A carrier delivery request may have been sent and the customer switches to pickup
+- **THEN** keep the existing intent pending resolution; no competing pickup or repeat request until verified safe; real handover reconciles.
 
 ### Requirement: S07.01h Independent lifecycle dimensions
 Order MUST retain separate payment, procurement and logistics states with own authorized evidence and cross-prerequisites; derived customer summary shows material exceptions. Refund or logistics failure never rewrites actual payment/purchase/shipping facts.

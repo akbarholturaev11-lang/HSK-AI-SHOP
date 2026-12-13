@@ -50,11 +50,15 @@ Bundle MUST have versioned exact component SKUs and positive qty; potential asse
 - **THEN** potential 3 kits, not additional marketplace quantity; packing 2 consumes A4/B2; competing single-item/kit commitments cannot double-count.
 
 ### Requirement: S06.01c Bundle version and channel
-Bundle fulfillment MUST independently verify China supplier kit/all required components and retain accepted composition/price snapshots; LakLak actual kit/component authority remains external. Reconcile return/disassembly without duplicate cost or fake quantity.
+Bundle fulfillment MUST verify each required China component or supplier kit; preserve accepted composition and price. Bind shipment quantity to exact order item, kit/component SKU and unit basis. Component receipt is not finished-kit handover until full accepted composition is actually handed over. LakLak remains external authority.
 
 #### Scenario: S06.01c Bundle version and channel acceptance
 - **WHEN** Bundle recipe changes after accepted order
 - **THEN** old composition/cost persists; local component count does not prove China availability or marketplace stock.
+
+#### Scenario: S06.01c Bundle version and channel cross-stage boundary
+- **WHEN** Two kits require two notebooks and four card packs; only notebooks arrive
+- **THEN** zero complete kits received; retain actual partial component events; no duplicate costs or stock.
 
 ### Requirement: S06.01d Material revisions and safe restoration
 Catalog MUST retain material revision IDs/actor/time/reason/before-after or reference/source evidence; unchanged polling updates freshness without false material revision. Restore via new authorized revision after current evidence, margin, permissions and media checks; no historical accepted/actual financial rewrite.
