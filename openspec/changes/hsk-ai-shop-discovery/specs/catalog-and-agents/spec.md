@@ -75,11 +75,11 @@ Intake MUST check existing catalog, attach exact source to existing SKU, add gen
 - **THEN** no duplicate SKU; preserve draft and ask necessary clarification only; exact variant evidence remains required.
 
 ### Requirement: S06.02a Verified intake evidence
-One intake MUST require explicit owner channel choice and photos/source link, verify authorized access, exact SKU/pack, price/currency, specs/media rights, availability, duplicate and cargo cost basis. Separate LakLak actual stock evidence from supplier availability.
+Intake MUST verify owner channel, source rights/access, exact SKU/pack/quantity, genuine non-discounted normally payable supplier price/currency/time, specifications/media, availability and cargo cost. Temporary/personal/conditional discounts separate; listing floor or unverified crossed-out price is not cost evidence. Hold if unsupported. LakLak stock verified independently.
 
 #### Scenario: S06.02a Verified intake evidence acceptance
-- **WHEN** Source inaccessible or product data ambiguous
-- **THEN** retain resumable draft, request necessary owner evidence; no guessed publication or purchase.
+- **WHEN** Only discounted listing floor or unverified reference price is visible
+- **THEN** hold affected costing and request exact variant non-discounted evidence; no guessed price, stock or duplicate listing.
 
 ### Requirement: S06.03a Scoped autonomous publication
 Authorized agent MUST prepare bilingual TJ/RU copy/media and validated eligible website offer after explicit channel selection and deterministic identity, evidence, price/margin, permission and halal checks. Routine conforming publication needs no owner approval; LakLak price read-only, no spend.
@@ -96,11 +96,11 @@ Existing catalog workflow MUST assess desired outcome, obstacles, time/effort an
 - **THEN** publish eligible base item without delay; new commitment requires existing owner authority; digital benefit is not physical inventory.
 
 ### Requirement: S06.04a Periodic verification and quote evidence
-Monitoring MUST support owner-configurable 12/24h with verified runner/source capability, record run ID, counts, evidence/time and deduped missed/partial failures. Quote eligibility uses sufficient verified server-side source evidence, not quote age alone. Unsupported quote stays inquiry/hold; manual continuation available. Exact freshness/default/timezone open.
+Monitoring MUST support owner-configurable 12/24h with verified runner/source, runs/evidence and deduped failures. Use verified non-discounted exact-SKU basis; temporary coupon changes alone do not establish durable source price change. Unsupported quote stays inquiry/hold; manual continuation available. Exact freshness/default/timezone open.
 
 #### Scenario: S06.04a Periodic verification and quote evidence acceptance
-- **WHEN** Runner unavailable, one quote has sufficient verified evidence and another does not
-- **THEN** first may proceed under other applicable guards without redundant AI call; second stays inquiry/hold until verified; no fabricated stock, price or payment eligibility.
+- **WHEN** Temporary coupon disappears or source is unavailable
+- **THEN** do not treat coupon change alone as durable price change; use sufficient verified exact-SKU evidence or hold; verify actual payable terms before purchase.
 
 #### Scenario: S06.04a critical boundary
 - **WHEN** A monitored offer is stale or upstream access is unavailable and another source has sufficient verified evidence

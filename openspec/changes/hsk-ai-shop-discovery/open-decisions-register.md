@@ -1,6 +1,6 @@
 # Open decisions and evidence gates
 
-Canonical source: [PLAN.md v1.158 readiness matrix and execution packages](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L310-L336). This is the actionable projection of the canonical matrix, not new policy or a parallel roadmap. All entries below are OPEN or DEFERRED. Approved policies are not reopened.
+Canonical source: [PLAN.md v1.159 readiness matrix and execution packages](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/63989c16f381e6c4952a985debcc2d532b1bee1b/PLAN.md#L310-L336). This is the actionable projection of the canonical matrix, not new policy or a parallel roadmap. All entries below are OPEN or DEFERRED. Approved policies are not reopened.
 
 | ID / status | Required evidence or remaining contract | Affected gate and next action |
 |---|---|---|
@@ -33,12 +33,14 @@ Evidence levels: DOC = provider documentation/public statement, REPO = exact rep
 
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
+Owner-approved clarification: use verified normally payable non-discounted exact variant/quantity price, not a temporary coupon or listing minimum. Example: selected variant displayed CNY 12 before discount and CNY 11 payable; 12 is the prospective basis only if the ordinary payable price is verified, 11 is actual cost only after evidenced purchase. Custom returns unused entrusted funds. See S01.04/S06.02a/S06.04a/S09.02b in v1.159. G0-01 remains open for actual exact-variant independent verification.
+
 - Product 549038916673 ([listing](https://item.taobao.com/item.htm?id=549038916673)): external index reported CNY 6.60; direct listing access from assistant was unavailable. Owner's logged-in screenshots show matching product title, pre-discount listing floor CNY 6.60 and discounted floor CNY 5.10. Selected connected four-grid 19×76 cm option, quantity 1: payable displayed CNY 11, pre-discount CNY 12. Ten variant prices displayed, CNY 5.10–37; product page advertises free domestic delivery for displayed context. Product image says 80×20 cm while selected option label says 19×76 cm; verify exact dimensions before committing. No purchase made. Personal address and screenshots not stored in Git.
 - Result: partial corroboration of listing identity and pre-discount floor, NOT independent exact-SKU price/access verification. Do not use index floor or personalized coupon as binding cost. Use existing S06.02a/S06.04a exact variant/quantity, verified payable terms, destination-specific freight and fresh evidence gates; unresolved dimensions or insufficient evidence remain hold/manual verification. Actual agent access and runner, stock and exact cargo-warehouse delivery price remain OPEN. Repeat with 1688/Pinduoduo and the actual authorized runner before applicable acceptance.
 
 ### Next permitted design preparation (existing P0 inventory)
 
-Use [PLAN L810–841](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L810-L841) and [control/authorization trace L787–806](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/5e8411e22581dc77cdd9993603db69651e52de25/PLAN.md#L787-L806), rather than duplicate screen inventories. Verified 26 logical families in the existing table: C01–C15, B01, A01–A07, Q01–Q02 and H01; these are not 26 finished screens.
+Use [PLAN L810–841](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/63989c16f381e6c4952a985debcc2d532b1bee1b/PLAN.md#L810-L841) and [control/authorization trace L787–806](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/63989c16f381e6c4952a985debcc2d532b1bee1b/PLAN.md#L787-L806), rather than duplicate screen inventories. Verified 26 logical families in the existing table: C01–C15, B01, A01–A07, Q01–Q02 and H01; these are not 26 finished screens.
 
 - Independent non-production design preparation: shared visual system, C01–C05 catalog/search/product/variant/inquiry, C11–C15 account/profile/favorites/addresses/settings/inbox/history/support/policies and A01/A02 shell/products. Only unaffected layouts and states may proceed; actual auth, quote/offer, legal and sensitive controls stay conditional on their G0 evidence. No final DG approval implied.
 - Dependent flows: C06–C10, B01 and A03–A06 use actual quote, bank, contract, carrier and owner authority evidence before affected design acceptance. A07/Q01 and Q02/H01 follow their approved dependencies; no premature marketing/parent activation.

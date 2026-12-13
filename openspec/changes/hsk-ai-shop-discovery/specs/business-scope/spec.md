@@ -86,11 +86,11 @@ Voluntary buyout MUST use current shared target/minimum margin settings. For sup
 - **THEN** target ceiling 75 TJS; maximum 90 TJS; unknown inputs or nonpositive ceiling yield no eligible proposal.
 
 ### Requirement: S01.04 Quote pricing evidence
-Prospective pricing MUST include verified timestamped FX, source cost, route tariff, packaging, applicable fees and actual rounding/discount math. Margin is contribution divided by revenue, not markup. Below-floor or unknown inputs block affected new publication/commitment.
+Prospective pricing MUST use verified normally payable non-discounted exact-SKU/quantity cost, timestamped FX, route tariff, packaging, fees and rounding; no listing floor or unverified reference price. Actual receipts determine actual costs; margin=contribution/revenue. Unknown or below-floor new commitment blocked; Custom unused principal returned.
 
 #### Scenario: S01.04 Quote pricing evidence acceptance
-- **WHEN** FX or carrier tariff is edited after accepted Salam
-- **THEN** new quotes use supported current inputs; accepted history, actual receipts and binding price remain unchanged.
+- **WHEN** Normally payable exact variant costs 12 CNY and actual authorized purchase costs 11 CNY with discount
+- **THEN** use 12 plus applicable costs for prospective pricing; record actual 11. Salam actual contribution reflects saving without repricing; Custom returns unused entrusted funds, no hidden spread.
 
 ### Requirement: S01.05 Delivery and buyer remedies
 Customer MUST receive actual contract, cancellation/remedy terms and affirmative consent before payment. Ordinary cargo 25–35 days is an estimate, not the contractual deadline; air only with verified service. Qualified local legal and Sharia clearance precedes affected activation.

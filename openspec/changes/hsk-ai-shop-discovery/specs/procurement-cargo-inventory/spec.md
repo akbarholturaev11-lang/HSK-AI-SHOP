@@ -43,11 +43,11 @@ Owner-only procurement MUST retain exact variant/quantity, supplier source, vali
 - **THEN** no blind retry or fabricated success; reconcile actual purchase and lawful cancellation/settlement through existing domain rules.
 
 ### Requirement: S09.02b Precontract versus binding exposure
-Before valid Salam formation Shop MUST verify exact goods, credible supply/delivery, fixed price/deadline/place and capacity; reissue material changes with consent. After formation seller bears actual cost changes including negative margin; seek exact compliant alternatives.
+Before valid Salam formation Shop MUST verify exact goods, non-discounted source cost, credible delivery, fixed total/deadline/place and capacity; material revision requires consent. After formation seller bears cost changes including negative margin; actual evidenced purchase cost reconciled without repricing. Custom uses actual authorized expense and returns unused funds.
 
 #### Scenario: S09.02b Precontract versus binding exposure acceptance
-- **WHEN** Supplier price exceeds minimum-margin basis after valid formation
-- **THEN** no compulsory surcharge or auto-cancel; owner resolves seller obligation and buyer remedy; Custom extra scope requires new authorization/funds.
+- **WHEN** A temporary discount ends before purchase or actual purchase is cheaper
+- **THEN** verify actual payable cost; before formation revalidate supported quote, after formation preserve fixed price and lawful rights; reconcile Custom actual expense and unused principal.
 
 #### Scenario: S09.02b critical boundary
 - **WHEN** Actual supplier or freight cost rises after valid Salam formation or Custom scope is exceeded
