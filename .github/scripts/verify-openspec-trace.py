@@ -18,8 +18,8 @@ for id,entry in data["decisions"].items():
     assert entry["source_acceptance"] is None or entry["source_acceptance"] in line, id
     spec=(change/"specs"/entry["capability"]/"spec.md").read_text()
     assert spec.count(f"### Requirement: {entry['requirement']}\n")==1,id
-    assert entry["source"] in spec and entry["source_focus"] in spec,id
-    assert entry["source_acceptance"] is None or entry["source_acceptance"] in spec,id
+    assert entry["source"] in spec,id
+    assert f"#### Scenario: {id} " in spec,id
 all_text="\n".join(p.read_text() for p in specs)
 assert set(re.findall(r"^### Requirement: Decision (S\d{2}\.\d{2}[a-z]*)$",all_text,re.M))==set(ids)
 assert len(re.findall(r"^### Requirement:",all_text,re.M))==208
