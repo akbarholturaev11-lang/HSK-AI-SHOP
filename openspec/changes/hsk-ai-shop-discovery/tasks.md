@@ -10,7 +10,7 @@ Execution contract (PLAN S17.01a/S17.05a/S18.02a): once the applicable scope has
 
 ### P1 — Shared foundation (PLAN L329; applicable DG first)
 
-- [ ] 2.1 Establish isolated frontend/Worker/shared contracts/D1 migration and test foundation. Sources: S02, S13, S15; [shop-foundation](specs/shop-foundation/spec.md), [data-api-recovery](specs/data-api-recovery/spec.md). Verify build/typecheck, scoped bindings and parent-resource isolation; use local/CI fixtures, no provisioning without approval.
+- [ ] 2.1 Establish isolated frontend/Worker/shared contracts/D1 migration and test foundation. Sources: S02, S13, S15; [shop-foundation](specs/shop-foundation/spec.md), [data-api-recovery](specs/data-api-recovery/spec.md). Verify build/typecheck, scoped bindings and parent-resource isolation; define minimal provider boundaries per S02.05 and verify protected portable export/recovery fixtures per S13.04a; use local/CI fixtures, no Railway or PostgreSQL implementation/provisioning without separate approval.
 - [ ] 2.2 Implement common server authorization, owner/agent/service scopes, protected evidence and safe rendering/session boundaries. Sources: S11.06a, S13.02, S15; [security-privacy](specs/security-privacy/spec.md). Deny cross-account, stale/revoked credentials and agent money operations; verify both REST/MCP paths where applicable.
 - [ ] 2.3 Implement shared durable operation IDs, job/lease/checkpoint/outbox, guarded atomic writes and recovery. Sources: S06.07a, S13.01a–04a. Test failed guard with no dependent write, concurrency, stale lease, interrupted evidence upload, restore/reconciliation; deterministic paths independent of AI. P2/P3/P4 use this foundation, P5 extends it.
 
