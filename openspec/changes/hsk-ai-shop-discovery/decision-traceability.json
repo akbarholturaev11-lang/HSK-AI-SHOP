@@ -1,13 +1,13 @@
 {
-  "source_commit": "2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43",
-  "source_plan_blob": "9e2673a9e266999d1da85fafcd848d4600f66977",
-  "source_version": "1.160",
+  "source_commit": "c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2",
+  "source_plan_blob": "36aebbeaf6803b23ac21c61e8e4c38dc77851396",
+  "source_version": "1.161",
   "mapping_kind": "157 pinned source decisions mapped to 188 explicit core contracts; 25 original concrete boundary scenarios preserved, repetitive reference-only requirements consolidated; complete clause-level reconciliation OPEN",
   "decisions": {
     "S01.01": {
       "capability": "business-scope",
       "source_line": 24,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L24",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L24",
       "source_focus": "initial market Tajikistan; audience Chinese-language learners, both HSK AI learners and external customers; Tajik primary language and Russian secondary; customer prices in TJS.",
       "source_acceptance": "TJ delivery accepted subject to actual coverage, non-TJ delivery not accepted, foreign-IP buyer may order for eligible TJ address, both locales render, prices TJS, guest/non-HSK buyer can purchase with required contact/order verification.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -20,7 +20,7 @@
     "S01.02": {
       "capability": "business-scope",
       "source_line": 25,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L25",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L25",
       "source_focus": "initial public retail catalog limited to goods related to learning Chinese or facilitating study; custom-order service has the explicit broader exception in S03.02a; four initial categories: Writing (practice notebooks, pens, LCD writing tablets), Memorization (flashcards, sticky tabs, markers), Books (HSK 2.0/3.0 and supplementary learning guides), and Sets (study bundles).",
       "source_acceptance": "all four categories available in approved catalog design, admin can add categories within scoped permissions, multi-category/tag filtering works without duplicate SKU, invalid/out-of-scope/unsupported products cannot be published, optional launch assortment decisions respected without hardcoded book exclusions per S09.05b.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -33,7 +33,7 @@
     "S01.03": {
       "capability": "business-scope",
       "source_line": 26,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L26",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L26",
       "source_focus": "one canonical product/SKU catalog with two independent sales-channel offers (LakLak in-stock and China preorder).",
       "source_acceptance": "same product with both offers, separate price/availability, independent stockout, unknown availability, LakLak external checkout only, shared website/Telegram preorder ID, parent feed excludes preorder while its flag is OFF and excludes stale/unverified offers of either channel, no duplicate SKU/order.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -52,7 +52,7 @@
     "S01.04": {
       "capability": "business-scope",
       "source_line": 27,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L27",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L27",
       "source_focus": "initial configurable target contribution margin 30%, minimum 20% after unit-level costs and applicable selling fees.",
       "source_acceptance": "verified current FX, complete cost components, fee and rounding math, below-floor and missing-input handling, source price distinction, immutable accepted history, pre-contract quote revision and fixed post-contract price. 30%/20% are initial policy defaults, adjustable after actual sales evidence.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -72,7 +72,7 @@
     "S01.05": {
       "capability": "business-scope",
       "source_line": 28,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L28",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L28",
       "source_focus": "LakLak purchases use LakLak payment, delivery and return process, subject to applicable mandatory consumer rights.",
       "source_acceptance": "before-purchase cancellation, after-purchase change of mind, genuine defect/wrong item, loss, failed sourcing, delayed delivery, mandatory-rights override, prior disclosure, recorded consent, actual purchase evidence, and refund reconciliation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -89,7 +89,7 @@
     "S01.06": {
       "capability": "business-scope",
       "source_line": 29,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L29",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L29",
       "source_focus": "initial operating model separates owner, external authorized agent and deterministic system.",
       "source_acceptance": "documented owner/agent/system responsibility matrix; order and notification workflow continues while external agent chat is closed; deterministic computations are reproducible; permission boundaries prevent unauthorized payment confirmation and procurement; monitoring failures surfaced; no duplicate jobs or orders.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -102,7 +102,7 @@
     "S02.01": {
       "capability": "shop-foundation",
       "source_line": 32,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L32",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L32",
       "source_focus": "one independent Shop GitHub repository for code, canonical agent rules/tasks and CI/CD; one shared logical Cloudflare Worker backend in the existing HSK AI Cloudflare account owning hskai.app, using separate Shop resources per S02.01a serving website, customer Telegram bot and admin, with one authoritative production D1 database and isolated local/CI test data and secrets per S13.04a, no permanent staging server.",
       "source_acceptance": "one canonical backend/production data authority, isolated test environment, media external to D1, scoped secrets, scheduled jobs, tested recoverability and quota alerts, no new load on parent except approved bounded integration, no unauthorized paid resource.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -115,7 +115,7 @@
     "S02.01a": {
       "capability": "shop-foundation",
       "source_line": 33,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L33",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L33",
       "source_focus": "host Shop in the existing HSK AI Cloudflare account that owns hskai.app, with its own uniquely named Worker, D1 database, Shop-specific R2 bucket(s) and scoped bindings/secrets/CI deployment credentials.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -128,7 +128,7 @@
     "S02.02": {
       "capability": "shop-foundation",
       "source_line": 34,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L34",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L34",
       "source_focus": "authoritative data ownership: Shop D1 owns canonical catalog and channel-offer mappings, direct China orders, necessary customer data, Shop financial ledger and durable agent/job operation state; LakLak owns its own actual marketplace stock, listing price, sales, payment and payout facts; HSK AI parent owns learner identity, HSK level, PRO, XP, Streak and reward eligibility; GitHub owns code, canonical rules, skills, tasks and approved decisions (no customer data/secrets/runtime ledger); Zernio supplies publication receipts/status and available social analytics; China suppliers supply verified upstream product facts, variant price and availability.",
       "source_acceptance": "one authority per field/action, source/time visible, conflicts and unavailable source tested, stale stock not advertised as available, duplicate imports/idempotency tested, no agent-specific private state required, no learner secrets or personal data in Git.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -141,7 +141,7 @@
     "S02.03": {
       "capability": "shop-foundation",
       "source_line": 35,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L35",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L35",
       "source_focus": "HSK AI (Railway/PostgreSQL) and Shop (Cloudflare/D1) remain independently operational systems within one ecosystem, connected solely through bounded secure API contracts.",
       "source_acceptance": "both-direction outage isolation, verified TJ feed with independent LakLak and China eligibility flags per S12.04a, no per-lesson network load, canonical admin entry, parent-authoritative rewards, scoped data and no learner-data clone, platform compatibility and rollback.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -154,7 +154,7 @@
     "S02.04": {
       "capability": "shop-foundation",
       "source_line": 36,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L36",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L36",
       "source_focus": "target public hostname shop.hskai.app under existing hskai.app brand, without buying another domain, conditional on verified same-account Custom Domain/TLS support under S02.01a and no unapproved cost.",
       "source_acceptance": "valid TLS, stable product/QR URLs and old redirects, channel attribution, private routes protected and non-indexed, isolated testing, existing parent site and app unaffected.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -167,7 +167,7 @@
     "S02.05": {
       "capability": "shop-foundation",
       "source_line": 37,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L37",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L37",
       "source_focus": "initial stack React + Vite frontend (website and canonical admin), Tailwind CSS, TypeScript + Hono shared Worker backend, Cloudflare D1, R2 product media subject to S02.01 cost/capability gates, Cloudflare Cron, Telegram Bot API, Zernio API, Vitest + Playwright, GitHub Actions CI/CD.",
       "source_acceptance": "one deployable logical backend, shared contracts, isolated environment config, no duplicated business logic, verified builds/tests/runtime compatibility and recoverable workflows.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -180,7 +180,7 @@
     "S03.01": {
       "capability": "design-and-identity",
       "source_line": 40,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L40",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L40",
       "source_focus": "use existing parent hsk-ai-ui skill as mandatory design reference, not a competing rulebook; existing HSK AI Shop logo and actual brand primary color, white/light neutral surfaces, simple legible typography, consistent product-image standard/proportions, light functional animation, mobile-first, concise nonredundant copy, coherent icons, minimal promotional banners.",
       "source_acceptance": "brand source verified, exact shared tokens recorded, complete responsive screen/control coverage and material flows reviewed under the approved baseline; inherited standard behavior is traceable and verified, not individually re-approved.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -193,7 +193,7 @@
     "S03.02": {
       "capability": "design-and-identity",
       "source_line": 41,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L41",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L41",
       "source_focus": "exactly three main mobile destinations: Home / Order (Заказать) / Profile.",
       "source_acceptance": "exactly three tabs, local-first Home, both search modes, zero-match CTA preserves query, error distinct from empty, custom quote lifecycle, unified active/history/status, no actual wallet, favorites/share and contextual recommendations.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -206,7 +206,7 @@
     "S03.02a": {
       "capability": "design-and-identity",
       "source_line": 42,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L42",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L42",
       "source_focus": "the custom China order service accepts non-educational products as well as educational goods.",
       "source_acceptance": "educational and non-educational eligible requests use the same quote workflow, prohibited/unfulfillable requests cannot proceed to payment, unrelated custom requests do not automatically enter public catalog or HSK AI recommendations.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -219,7 +219,7 @@
     "S03.02b": {
       "capability": "design-and-identity",
       "source_line": 43,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L43",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L43",
       "source_focus": "Profile visual direction is a compact marketplace-style screen, not a long vertical menu: account/sign-in row, settings access in header, compact icon grid for orders, favorites, returns, payments and support, contextual product recommendations beneath.",
       "source_acceptance": "compact profile, verified Telegram initial sign-in with provider-independent internal ID, guest browse, verified ownership and denied replay/other-account access.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -232,7 +232,7 @@
     "S03.02c": {
       "capability": "design-and-identity",
       "source_line": 44,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L44",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L44",
       "source_focus": "start with one stable unique internal Shop customer ID independent of Telegram ID or any external sign-in provider.",
       "source_acceptance": "Telegram sign-in creates or resolves exactly one internal customer, repeated verified login preserves same ID and commerce data, invalid/replayed proofs and cross-account access denied, guest browsing works, schema permits later provider extension without changing ownership keys, no Google/Apple UI or runtime dependency at launch.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -245,7 +245,7 @@
     "S03.02d": {
       "capability": "design-and-identity",
       "source_line": 45,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L45",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L45",
       "source_focus": "design for one stable opaque ecosystem-wide person/account reference shared across HSK AI Shop, existing HSK AI and future authorized products, independent of Telegram/Google/Apple provider IDs.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -258,7 +258,7 @@
     "S03.02e": {
       "capability": "design-and-identity",
       "source_line": 46,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L46",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L46",
       "source_focus": "HSK AI learning, Shop and future authorized products are parts of one brand and business, not separate customer ecosystems.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -271,7 +271,7 @@
     "S03.02f": {
       "capability": "design-and-identity",
       "source_line": 47,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L47",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L47",
       "source_focus": "the existing HSK AI backend is the intended single logical issuer and authority for canonical Global User ID and verified ecosystem identity association after the separately gated parent integration is enabled.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -288,7 +288,7 @@
     "S03.02g": {
       "capability": "design-and-identity",
       "source_line": 48,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L48",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L48",
       "source_focus": "after the separately authorized parent identity bridge is enabled, automatically associate the existing local Shop customer and parent ecosystem identity when both systems have securely verified ownership of the same actual Telegram account ID and the authoritative mapping is unambiguous, without unnecessary customer steps.",
       "source_acceptance": "same verified Telegram identity resolves one Global ID without extra customer steps, concurrent/repeated requests are safe, mismatched/unverified/conflicting IDs cannot link, parent outage preserves Shop commerce, recovery does not duplicate identities or alter historical ownership.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -301,7 +301,7 @@
     "S03.02h": {
       "capability": "design-and-identity",
       "source_line": 49,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L49",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L49",
       "source_focus": "automatically assign stable local Shop User ID, verified Telegram provider identity for initial sign-in, registration timestamp and necessary last-activity timestamp; retain Global User ID association only when verified under S03.02d–g, pending or absent before integration.",
       "source_acceptance": "first Telegram sign-in creates a minimal local account without extra fields; Global ID may be pending; relevant order/delivery details requested only as needed, preferences preserved, immutable order snapshots unaffected and access isolated.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -314,7 +314,7 @@
     "S03.03a": {
       "capability": "design-and-identity",
       "source_line": 51,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L51",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L51",
       "source_focus": "one shared minimal product-card component across Shop sections; mobile two-column product grid, consistent image proportions (square in approved concept), prominent TJS price, product name, truthful stock/preorder availability, heart control for Favorites, card tap opens product details.",
       "source_acceptance": "consistent card across all lists, two columns on supported mobile widths, same image ratio, price/name/status/heart, separate favorite vs card navigation and no false stock claims.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -327,7 +327,7 @@
     "S03.03b": {
       "capability": "design-and-identity",
       "source_line": 52,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L52",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L52",
       "source_focus": "all Shop agents and implementers MUST use one canonical shared component system across customer-facing Shop surfaces and reuse it in admin where appropriate; use consistent primary/secondary buttons, search fields, category/filter chips, quantity controls, toast, confirmation dialogs and loading states.",
       "source_acceptance": "reuse common components across representative screens; verify primary action hierarchy, no redundant content, local loading without blanking unrelated content, transient feedback, confirmation/cancellation, keyboard/focus and all applicable action states, double-tap/retry and reduced motion.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -340,7 +340,7 @@
     "S03.03c": {
       "capability": "design-and-identity",
       "source_line": 53,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L53",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L53",
       "source_focus": "launch with Light Mode only; Dark Mode deferred, no theme switch or speculative dark-mode implementation at launch.",
       "source_acceptance": "launch renders only approved light theme, consistent token use and original logo, no nonfunctional theme toggle; actual contrast/accessibility tested under S03.04.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -353,7 +353,7 @@
     "S03.03d": {
       "capability": "design-and-identity",
       "source_line": 54,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L54",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L54",
       "source_focus": "font family Inter subject to verification of license, actual Tajik and Russian Cyrillic glyph coverage and compatibility with parent UI references; if verification fails, propose an accessible licensed alternative for owner approval rather than silently substituting.",
       "source_acceptance": "central tokens, consistent baseline across representative screens, actual TJ/RU glyph and license evidence, accessible scaling and target checks, no guessed palette.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -366,7 +366,7 @@
     "S03.03e": {
       "capability": "design-and-identity",
       "source_line": 55,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L55",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L55",
       "source_focus": "Before implementing each release scope in S18.02a, obtain owner approval of the common versioned design system/component library and the complete clickable prototype of that scope, including its shared dependencies, linked to canonical decisions.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -384,7 +384,7 @@
     "S03.04": {
       "capability": "design-and-identity",
       "source_line": 56,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L56",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L56",
       "source_focus": "support Android and iPhone browsers, desktop and tablet responsive layouts, complete Tajik and Russian localized text without clipping or unintended overflow, graceful slow-network behavior, local stable skeleton/loading geometry without disruptive layout shifts, no inert controls, preserve relevant drafts/selection/scroll on back navigation where safe, virtual keyboard and safe-area handling, readable text and contrast, and real-device verification.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -397,7 +397,7 @@
     "S04.01a": {
       "capability": "customer-journeys",
       "source_line": 60,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L60",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L60",
       "source_focus": "from top to bottom, compact header with original Shop logo, language selector and notifications entry; search field; horizontally scrollable category chips including All and approved S01.02 categories; verified available LakLak goods first; personalized/contextual recommendations beneath using the single shared ranking engine S03.02; persistent three-destination bottom navigation Home/Order/Profile.",
       "source_acceptance": "header/search/chips/available-first/recommendations/bottom nav in order; no large banners; first product discovery unobstructed, category controls and source labels accurate, all applicable states under S03.03b/S03.04 tested.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -410,7 +410,7 @@
     "S04.01b": {
       "capability": "customer-journeys",
       "source_line": 61,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L61",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L61",
       "source_focus": "Back arrow and X must never perform the same action on the same screen.",
       "source_acceptance": "Back and clear have distinct semantics and accessible labels; clearing leaves user in search ready to type, does not navigate or reset source; field uses remaining width with inline X; no overlap/clipping at supported widths.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -423,7 +423,7 @@
     "S04.01c": {
       "capability": "customer-journeys",
       "source_line": 62,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L62",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L62",
       "source_focus": "one canonical product-detail component/template for both independent channel offers S01.03, not duplicate pages or product records.",
       "source_acceptance": "both channel-specific presentations, source-specific CTA routing, fixed accessible action bar, shared cards, actual variant-image-price changes, quantity/total correctness, missing/saved address path, valid/invalid combinations, independent offer stockout, no Shop LakLak checkout, no unauthorized payment/order.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -437,7 +437,7 @@
     "S04.01d": {
       "capability": "customer-journeys",
       "source_line": 63,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L63",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L63",
       "source_focus": "compact heading, one visually focused China custom-order marketing block with short localized text and primary CTA, followed by eligible popular/recommended products using shared cards and the contextual ranking engine S03.02; persistent three-tab navigation.",
       "source_acceptance": "focused CTA, separate form, query-prefill entry, shared product grid below, no permanent form clutter, both normal and search-origin flows, no loss of draft on return.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -450,7 +450,7 @@
     "S04.01e": {
       "capability": "customer-journeys",
       "source_line": 64,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L64",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L64",
       "source_focus": "separate request screen entered from Order CTA or automatically from no-match search with prefilled query per S04.01d.",
       "source_acceptance": "required/optional field behavior, prefilled search entry, draft recovery, secure customer verification, idempotent submission, no premature address requirement/payment, quote visible on site and notification attempted via bot, missing delivery data collected at acceptance.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -464,7 +464,7 @@
     "S04.01f": {
       "capability": "customer-journeys",
       "source_line": 65,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L65",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L65",
       "source_focus": "preserve compact marketplace-style design S03.02b: heading and settings gear, account/avatar and display name with truthful verified account indication when authenticated; guest sign-in CTA offers Telegram initially per S03.02c; no inactive Google/Apple buttons.",
       "source_acceptance": "both verified and guest profile states, six shortcuts with correct routes, settings access, real authentication and intended destination restoration, addresses reused safely at checkout, recommendations below controls and no functional dead ends.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -477,7 +477,7 @@
     "S04.01g": {
       "capability": "customer-journeys",
       "source_line": 66,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L66",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L66",
       "source_focus": "accessible Back and heading, three internal tabs Active / Requests / History, not additional main navigation.",
       "source_acceptance": "three internal tabs with accurate partition and states, distinct details/quote actions, verified milestones, no fabricated LakLak status, independently loaded available/recommended product continuation beneath each list including empty state, and preserved task priority.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -490,7 +490,7 @@
     "S04.01h": {
       "capability": "customer-journeys",
       "source_line": 67,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L67",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L67",
       "source_focus": "accessible Back control, heading and truthful total saved-product count; internal source filters All / In stock / From China; shared two-column product cards per S03.03a with filled heart for saved items.",
       "source_acceptance": "all three filters, accurate count, heart removal, updated price/stock, retained out-of-stock saves, cross-session ownership, distinct empty/error states, available/recommended product continuation below list.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -503,7 +503,7 @@
     "S04.01i": {
       "capability": "customer-journeys",
       "source_line": 68,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L68",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L68",
       "source_focus": "accessible Back control and heading; two internal tabs Active / History.",
       "source_acceptance": "both tabs, correct order linkage, eligibility, truthful status, actual refund verification, external LakLak handoff, product continuation beneath list, secure ownership and no duplicate request/refund.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -516,7 +516,7 @@
     "S04.01j": {
       "capability": "customer-journeys",
       "source_line": 69,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L69",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L69",
       "source_focus": "accessible Back and heading, three internal filters All / Payments / Refunds, chronological history grouped by month using actual transaction dates.",
       "source_acceptance": "three filters, correct month grouping, signed amount and pending status, real detail/receipt availability, no wallet controls, secure ownership and verified product continuation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -529,7 +529,7 @@
     "S04.01k": {
       "capability": "customer-journeys",
       "source_line": 70,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L70",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L70",
       "source_focus": "accessible Back and heading, compact help introduction, one primary Contact via Telegram CTA to the single Shop Telegram bot, then expandable localized FAQ entries covering ordering, delivery, payment and returns; answers open within site and reflect verified policies, not invented guarantees.",
       "source_acceptance": "public FAQ and support entry, correct bot route, secure order-context linkage, no duplicate chat infrastructure, accessible FAQ and available/recommended goods continuation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -542,7 +542,7 @@
     "S04.01l": {
       "capability": "customer-journeys",
       "source_line": 71,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L71",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L71",
       "source_focus": "accessible Back and heading; compact list of saved addresses with user-defined label, delivery location, recipient and masked contact preview, edit control and default-address selector.",
       "source_acceptance": "multiple addresses, single default, add/edit/remove, empty and failed-save states, correct default at checkout, ownership isolation, unchanged historical snapshots and product continuation below list.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -555,7 +555,7 @@
     "S04.01m": {
       "capability": "customer-journeys",
       "source_line": 72,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L72",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L72",
       "source_focus": "accessible Back and heading; compact grouped rows for Account (personal data, truthful linked Telegram status), General (Tajik/Russian language selector, separate order-notification and promotional-notification controls), Information (privacy policy, terms of use, about store), distinct sign-out and account deletion actions.",
       "source_acceptance": "both languages, independent notification controls and marketing default off, accurate Telegram state, working information links, separate safe sign-out/deletion, no recommendation grid or dark-mode toggle.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -568,7 +568,7 @@
     "S04.01n": {
       "capability": "customer-journeys",
       "source_line": 73,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L73",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L73",
       "source_focus": "accessible Back and heading, All / Orders / Offers internal filters, mark-all-read action, chronological messages grouped by actual date, per-message icon, concise localized title/body, actual timestamp and unread indicator.",
       "source_acceptance": "three filters, truthful event/date/unread state, mark-all-read and bell count synchronization, secure destination routing, deduplicated website/Telegram events, marketing opt-in and product continuation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -581,7 +581,7 @@
     "S04.02a": {
       "capability": "customer-journeys",
       "source_line": 75,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L75",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L75",
       "source_focus": "no cart tab, cart icon, Add to cart action, saved cart checkout or multi-product cart workflow in initial release.",
       "source_acceptance": "no dead cart controls, direct route for each channel, correct variant quantity and totals, no duplicate order, clear distinction between Favorites and checkout.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -594,7 +594,7 @@
     "S04.02b": {
       "capability": "customer-journeys",
       "source_line": 76,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L76",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L76",
       "source_focus": "returning from a product restores previous list scroll position; search return restores query, source mode, filters and results context; each main tab retains its own navigation/scroll state.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -607,7 +607,7 @@
     "S04.02c": {
       "capability": "customer-journeys",
       "source_line": 77,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L77",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L77",
       "source_focus": "applies to every applicable screen and agent; reuse common states/components per S03.03b and preserve state per S04.02b.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -620,7 +620,7 @@
     "S04.03a": {
       "capability": "customer-journeys",
       "source_line": 79,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L79",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L79",
       "source_focus": "dedicated accessible Back and heading; review/edit recipient and necessary contact or delivery details (reuse a valid saved address if applicable; do not require a residential delivery address for cargo-warehouse pickup per S07.01a), actual selected product image/title/SKU/variant/quantity, verified international cargo fulfillment and estimated range, disclosed optional last-mile delivery terms per S07.01a, fixed delivered Salam total including mandatory international cargo to the agreed pickup place, exact TJS payable amount and definite delivery deadline; Custom agency shows separately agreed fee, authorized actual expense basis and terms under S01.03/S01.04; separate later verified carrier-operated delivery fee only after explicit acceptance, paid directly to the carrier driver/taxi upon receipt (not a Shop payment) per S07.01e–g; clear localized order/return terms accessible before consent; one primary Proceed to payment CTA showing server-confirmed total.",
       "source_acceptance": "editable address when applicable, no mandatory residential address for warehouse pickup, exact item and quantity, verified final totals, visible delivery estimate and optional last-mile terms, no recommendations, real payment pending state, verified owner confirmation before procurement, safe retry and no duplicate charges.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -634,7 +634,7 @@
     "S04.04a": {
       "capability": "customer-journeys",
       "source_line": 81,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L81",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L81",
       "source_focus": "Pinduoduo-inspired visual shipment tracking, not a copy of its assets or promotional UI. (1) Top map with shipment route and vehicle marker; use actual confirmed carrier GPS when available and authorized, otherwise last confirmed logistics checkpoint with timestamp and clearly labeled schematic/estimated remaining route, no fabricated live position or actual driven path.",
       "source_acceptance": "real owner-entered carrier code and copy, separate order reference, accurate verified event history, distinguish real GPS from checkpoint/estimated route, truthful percentage or unknown fallback, changed ETA, privacy, receipt and eligible actions, and continued recommendations.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -647,7 +647,7 @@
     "S05.01a": {
       "capability": "telegram-notifications",
       "source_line": 87,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L87",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L87",
       "source_focus": "one standalone Shop bot and website are two customer interfaces to the same Shop Cloudflare Worker backend/API and authoritative production D1; the Admin Panel uses the same backend with separately authorized roles.",
       "source_acceptance": "both interfaces resolve same verified customer and order, same backend and authoritative D1, owner admin access separate, no duplicate order or notification, and failure of Telegram delivery does not fabricate state or corrupt website data.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -660,7 +660,7 @@
     "S05.02a": {
       "capability": "telegram-notifications",
       "source_line": 89,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L89",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L89",
       "source_focus": "localized /start greeting with short store introduction and one primary Open store action opening the shared Shop web interface, plus four compact entries My Orders, Order a product (custom request), Support and Settings (language/notification preferences).",
       "source_acceptance": "/start and all five menu actions resolve correct destination, both languages, shared account/order state, safe stale callbacks and recovery, no duplicate catalog or cart.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -673,7 +673,7 @@
     "S05.03a": {
       "capability": "telegram-notifications",
       "source_line": 91,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L91",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L91",
       "source_focus": "use one authoritative event/outbox mechanism for website inbox and Telegram per S04.01m/n and S05.01a, not independent order status or duplicate dispatch systems.",
       "source_acceptance": "each listed event maps to the correct audience and committed state, truthful ETA/refund/payment messaging, secure destination, idempotent retry, no unauthorized promotions or duplicate logical event, and visible website state during Telegram failure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -686,7 +686,7 @@
     "S05.03b": {
       "capability": "telegram-notifications",
       "source_line": 92,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L92",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L92",
       "source_focus": "persist one logical notification per eligible recipient and committed business event, with separate delivery records/state for the permitted website inbox and Telegram channels, reusing the existing shared event/outbox under S05.03a/S04.01m/n.",
       "source_acceptance": "one canonical recipient-event notification, independent channel delivery, Telegram failure leaves authorized website inbox intact, successful channel is not resent, unknown delivery remains explicit, no unauthorized recipient or duplicated business event.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -699,7 +699,7 @@
     "S05.04a": {
       "capability": "telegram-notifications",
       "source_line": 94,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L94",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L94",
       "source_focus": "use one frontend codebase, design system, deployment and shared authoritative Worker API/D1, with environment-specific adapters only where necessary.",
       "source_acceptance": "one frontend release serves both surfaces, real verified session for same customer, shared order/favorite/address state, deep link and back navigation, safe-area/keyboard on supported mobile devices, invalid/replayed auth rejected, failed auth recovery and no duplicate transactions.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -712,7 +712,7 @@
     "S06.01a": {
       "capability": "catalog-and-agents",
       "source_line": 98,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L98",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L98",
       "source_focus": "Product holds stable identity, localized name/description, categories/tags, common verified specifications and authorized media; SKU belongs to one Product and identifies actual variant combination (color, size, type, pack) with stable ID, variant-specific verified image/specifications and barcode when available; Offer binds an SKU to an independent sales channel (LakLak local inventory or China preorder) with authoritative channel price in TJS, availability/quantity when verified, delivery estimate, source/reference, timestamp and publication state.",
       "source_acceptance": "one product with multiple genuine SKUs, each with independent channel offers, distinct variant images, independent channel stock/price, accurate provenance, protected cost/margin and unchanged historical orders.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -725,7 +725,7 @@
     "S06.01b": {
       "capability": "catalog-and-agents",
       "source_line": 99,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L99",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L99",
       "source_focus": "one exact canonical SKU may be linked to multiple independent supplier/listing/variant references, without cloning Product, SKU or channel Offer simply because the upstream seller changes.",
       "source_acceptance": "two or more verified sources mapped to the same exact SKU, independent prices/stock/freshness, primary source unavailable with safe alternative evaluation, different variant/pack rejected, historical accepted quote and actual procurement evidence unchanged, no duplicate SKU or automatic purchase.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -738,7 +738,7 @@
     "S06.01c": {
       "capability": "catalog-and-agents",
       "source_line": 100,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L100",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L100",
       "source_focus": "a separately sellable kit is a canonical bundle SKU, with versioned composition referencing existing exact component SKUs and required positive integer quantities, independent channel offers, selling price and attributable cost calculated from its actual components plus applicable packaging/other costs under S01.04/S08.04.",
       "source_acceptance": "component quantity greater than one, limiting component exhausted, prepacked vs unallocated stock, competing single-item/kit commitments where Shop controls stock, duplicate assembly event, source staleness, unchanged historical composition/cost and no unauthorized LakLak stock updates or automatic purchases.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -752,7 +752,7 @@
     "S06.01d": {
       "capability": "catalog-and-agents",
       "source_line": 101,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L101",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L101",
       "source_focus": "retain auditable material changes to canonical Product/SKU/Offer, including customer-facing names/descriptions, media references, variant identity/specifications, bundle composition, channel price, cost/margin inputs, supplier source, verified availability and publication status.",
       "source_acceptance": "changed price/source/media and actor/reason evidence, unchanged polling without duplicate material revisions, concurrent conflicting updates handled, safe validated restoration, scoped private history and immutable historical accepted price/variant/source evidence.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -765,7 +765,7 @@
     "S06.01e": {
       "capability": "catalog-and-agents",
       "source_line": 102,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L102",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L102",
       "source_focus": "owner or scoped agent checks the existing catalog before adding a product, links the source to an existing exact SKU when it matches, adds a genuine new variant to the existing Product when appropriate, or creates a new Product/SKU for a genuinely new item.",
       "source_acceptance": "repeated identical intake does not create duplicate SKU, genuine variant can be added, new product can be created, unresolved ambiguity goes to owner without inventing facts.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -778,7 +778,7 @@
     "S06.02a": {
       "capability": "catalog-and-agents",
       "source_line": 104,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L104",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L104",
       "source_focus": "follow the platform-independent intake contract S06.06/S06.07; use one intake with photos/source URL and explicit owner channel selection, via agent or existing admin under S06.07a.",
       "source_acceptance": "explicit channel selection, verified exact source/SKU and price, separate local stock verification, duplicate detection, provenance, safe unavailable-source fallback and no publication of invented stock/specifications/cost.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -791,7 +791,7 @@
     "S06.03a": {
       "capability": "catalog-and-agents",
       "source_line": 106,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L106",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L106",
       "source_focus": "after explicit channel selection and verified intake per S06.02a/S06.06/S06.07, agent normalizes source evidence, matches existing Product/SKU, prepares localized TJ/RU title, description, category, tags and variant media, verifies media rights and accurate product representation, calculates complete attributable costs and direct-offer price within S01.04 (initial target contribution margin 30%, minimum 20%, configurable by owner), then passes mandatory deterministic validation for identity/deduplication, required fields, quality, availability, provenance, price/margin and permissions.",
       "source_acceptance": "verified intake through bilingual draft and gated website publication, independent social job, no routine owner approval loops, no duplicate products/posts, safe failure/resume and no unauthorized LakLak mutations or spending.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -804,7 +804,7 @@
     "S06.03b": {
       "capability": "catalog-and-agents",
       "source_line": 107,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L107",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L107",
       "source_focus": "as part of the existing catalog preparation workflow S06.03a, the authorized agent applies the Value Equation and Grand Slam Offer sequence to identify the actual desired outcome, evidence-backed likelihood of success, time to benefit, effort and obstacles before/during/after use.",
       "source_acceptance": "agent can identify outcome/obstacle/solution and prepare a verified appropriate value enhancement or explicitly choose none, truthful bilingual copy, valid QR/digital access, no duplicate inventory/cost, compliant margin and scoped publication.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -817,7 +817,7 @@
     "S06.04a": {
       "capability": "catalog-and-agents",
       "source_line": 109,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L109",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L109",
       "source_focus": "delegate periodic LakLak and China supplier price/availability verification to an authorized platform-independent agent per S06.07, running every 12 or 24 hours (owner-configurable; proposed initial default 12 hours, exact choice and schedule/timezone OPEN).",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -834,7 +834,7 @@
     "S06.05a": {
       "capability": "catalog-and-agents",
       "source_line": 111,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L111",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L111",
       "source_focus": "catalog product images use 1:1 aspect ratio, clean uncluttered background, centered accurately represented item, no unnecessary text, banner or advertisement on main image.",
       "source_acceptance": "consistent square catalog images, truthful variant association and product representation, no unnecessary clutter, verifiable rights, optimized assets and shared source for social derivatives.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -847,7 +847,7 @@
     "S06.06": {
       "capability": "catalog-and-agents",
       "source_line": 112,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L112",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L112",
       "source_focus": "Owner sends photos/link to the catalog agent or uses the same admin intake under S06.07a.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -860,7 +860,7 @@
     "S06.07": {
       "capability": "catalog-and-agents",
       "source_line": 117,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L117",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L117",
       "source_focus": "the catalog/operations agent is platform-independent: Codex, Claude Code, Antigravity, ChatGPT (Bro), or another authorized compatible agent may execute the same Shop workflow from its existing chat/workspace.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -873,7 +873,7 @@
     "S06.07a": {
       "capability": "catalog-and-agents",
       "source_line": 118,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L118",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L118",
       "source_focus": "use the owner's existing authorized AI subscriptions/workspaces for agent reasoning and tool execution wherever actually supported (e.g.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -894,7 +894,7 @@
     "S06.07b": {
       "capability": "catalog-and-agents",
       "source_line": 119,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L119",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L119",
       "source_focus": "preserve operational job state, outcomes, evidence and resume checkpoints in the already approved canonical D1 job mechanism under S06.07a; preserve reusable, verified technical lessons and durable operating rules in the existing canonical GitHub repository knowledge/operating contract.",
       "source_acceptance": "second compatible agent can resume existing task using D1 checkpoint and applicable verified repository lesson without repeating completed effects or known investigation; reusable lesson is traceable to evidence and accepted repository revision, obsolete guidance is corrected through normal review, no unauthorized knowledge or private data transfer.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -907,7 +907,7 @@
     "S07.01a": {
       "capability": "orders-and-quotes",
       "source_line": 124,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L124",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L124",
       "source_focus": "follow S07.03 supported quote, customer consent, reserved capacity, verified actual funds and valid Salam formation or effective Custom authority before owner purchase; pre-formation revisions only, post-formation seller exposure/agency authorization handled under S09.02b -> owner purchases exact supplier goods -> verified carrier acceptance for actual affected units at China cargo warehouse -> confirmed dispatch toward Tajikistan with real tracking data -> verified arrival at Tajik cargo warehouse -> confirm release/ready for collection -> customer chooses self-pickup at that cargo warehouse OR requests verified cargo-company-operated local delivery where available under S07.01e–g -> verified handover/receipt -> completion and financial reporting.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -920,7 +920,7 @@
     "S07.01b": {
       "capability": "orders-and-quotes",
       "source_line": 125,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L125",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L125",
       "source_focus": "the Tajik cargo warehouse employee hands the parcel directly to the customer for self-pickup; no separate Shop employee or Shop-owned warehouse is required for this scenario.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -933,7 +933,7 @@
     "S07.01c": {
       "capability": "orders-and-quotes",
       "source_line": 126,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L126",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L126",
       "source_focus": "customer provides the recipient telephone number to the cargo warehouse employee; in some cases the recipient name is also required; some carriers instead or additionally issue a special carrier-issued QR code (owner clarification, 2026-12-11).",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -946,7 +946,7 @@
     "S07.01d": {
       "capability": "orders-and-quotes",
       "source_line": 127,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L127",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L127",
       "source_focus": "both cargo warehouse self-pickup and local delivery use one authoritative Shop order completion workflow.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -963,7 +963,7 @@
     "S07.01e": {
       "capability": "orders-and-quotes",
       "source_line": 128,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L128",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L128",
       "source_focus": "Shop offers local delivery from the Tajik cargo warehouse only when the selected cargo company itself provides a verified delivery service for the customer's destination and parcel.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -976,7 +976,7 @@
     "S07.01f": {
       "capability": "orders-and-quotes",
       "source_line": 129,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L129",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L129",
       "source_focus": "when carrier-operated delivery is verified and selected per S07.01e, show the actual verified delivery fee in TJS and clear localized instructions in the shared website and Telegram bot that the customer pays that amount directly to the cargo company's delivery driver/taxi when receiving the parcel.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -993,7 +993,7 @@
     "S07.01g": {
       "capability": "orders-and-quotes",
       "source_line": 130,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L130",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L130",
       "source_focus": "the customer requests delivery in the shared Shop website/Telegram flow; the request appears in the existing Orders/Batches admin workflow.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1006,7 +1006,7 @@
     "S07.01h": {
       "capability": "orders-and-quotes",
       "source_line": 131,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L131",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L131",
       "source_focus": "one canonical Shop order has separately maintained payment, supplier procurement and logistics/fulfillment states, each driven by its own authorized verified evidence and valid transitions.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1019,7 +1019,7 @@
     "S07.01i": {
       "capability": "orders-and-quotes",
       "source_line": 132,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L132",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L132",
       "source_focus": "when collection/handover confirmation is due (verified ready-for-collection for pickup, or applicable actual delivery milestone for carrier delivery) and neither verified carrier handover nor authenticated customer receipt exists, send one deduplicated customer reminder after 24 hours using the existing S05.03 mechanism.",
       "source_acceptance": "one reminder at 24h if eligible, outstanding case visible at 72h, no reminder after verified receipt, no fabricated completion or duplicate notification.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1036,7 +1036,7 @@
     "S07.02a": {
       "capability": "orders-and-quotes",
       "source_line": 134,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L134",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L134",
       "source_focus": "require verified account ownership for private order actions; preserve one durable purchase intent and stable order reference across duplicate taps, concurrent requests, retries, connection loss and website/Telegram handoff; enforce server-side atomic uniqueness/idempotency and reconcile ambiguous outcomes before new submission or payment.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1049,7 +1049,7 @@
     "S07.02b": {
       "capability": "orders-and-quotes",
       "source_line": 135,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L135",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L135",
       "source_focus": "model one canonical order header and related order-item records in separate relational tables (conceptual names orders and order_items), with stable ownership, order and item identities.",
       "source_acceptance": "initial one-line positive-quantity order and correct total, immutable accepted item terms despite catalog edits, valid foreign-key ownership, no orphan items or duplicate purchase intent, future one-to-many schema extension without rewriting historical ownership; no initial cart/multi-line customer workflow.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1062,7 +1062,7 @@
     "S07.02c": {
       "capability": "orders-and-quotes",
       "source_line": 136,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L136",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L136",
       "source_focus": "preserve an auditable history of material changes to canonical order and item records, quote revisions, payment/procurement/fulfillment transitions, recipient/fulfillment amendments and exceptions using the existing shared audit/event mechanisms, not a parallel complex history system.",
       "source_acceptance": "trace who/when/what/why for material changes and corrections, preserve accepted history across catalog edits, distinguish independently evidenced lifecycle transitions, no duplicate material event for identical retry, no unauthorized sensitive access.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1075,7 +1075,7 @@
     "S07.02d": {
       "capability": "orders-and-quotes",
       "source_line": 137,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L137",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L137",
       "source_focus": "owner-confirmed 2026-12-13 A09: default validity of an issued direct China quote is 24 hours from issuance, configurable by the authorized owner in existing admin settings.",
       "source_acceptance": "default 24-hour validity, owner configuration and default ON toggle, ON eligible renewal on expiry, OFF expiry/explicit resume, expired quote retained, eligible unchanged quote reissued without duplicate order, material change requires acceptance, no usable basis held, supported pre-contract quote renews, pending/received funds protected, and REST/MCP/website/bot share the same domain rules. quote validity/renewal applies to nonbinding offers before valid contract formation; no stale-evidence payment bypass, repricing of concluded Salam or expiry of concluded obligations.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1093,7 +1093,7 @@
     "S07.02e": {
       "capability": "orders-and-quotes",
       "source_line": 138,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L138",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L138",
       "source_focus": "accepting a direct China quote does not start a new timer; use the remaining validity of that issued quote (24 hours by default, owner-configurable under S07.02d) for the unpaid payment instructions.",
       "source_acceptance": "accepting near expiry does not reset deadline; unpaid expired quote follows ON/OFF policy, same order resumes; changed price requires customer acceptance; pending/received/late funds remain reconcilable and no duplicate payment or procurement occurs.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1110,7 +1110,7 @@
     "S07.03a": {
       "capability": "orders-and-quotes",
       "source_line": 140,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L140",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L140",
       "source_focus": "Backend handles deterministic order/payment/receipt/notification/reconciliation/report operations per S08.02; owner or authorized agent prepares verified source/quote/procurement/logistics evidence per S06.07a, including exact supplier link/SKU/quantity.",
       "source_acceptance": "clear owner actionable tasks, verified payment before procurement, purchase receipt evidence, genuine tracking code fallback, shared order state, automatic eligible follow-up, safe exceptional escalation and no duplicate spend.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1123,7 +1123,7 @@
     "S07.04a": {
       "capability": "orders-and-quotes",
       "source_line": 142,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L142",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L142",
       "source_focus": "use manual entry and verification of LakLak listing URL, actual price, sellable availability and necessary aggregate sales/settlement evidence in existing Shop admin workflows at launch; automatic LakLak API synchronization is deferred, not a launch dependency.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1136,7 +1136,7 @@
     "S08.01a": {
       "capability": "payments-and-finance",
       "source_line": 148,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L148",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L148",
       "source_focus": "LakLak checkout and payment remain external under its own authority.",
       "source_acceptance": "correct amount and reference, verified recipient details, secure upload, one pending intent, no false paid status, owner verification and automatic downstream update, safe failure/retry, no LakLak checkout duplication.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1153,7 +1153,7 @@
     "S08.01b": {
       "capability": "payments-and-finance",
       "source_line": 149,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L149",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L149",
       "source_focus": "in the existing Finance section, Settings → Payment details, authorized owner can configure bank name/logo, recipient individual or organization, receiving account or card number, optional genuine payment QR, and active/inactive status without editing code or deploying.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1166,7 +1166,7 @@
     "S08.02a": {
       "capability": "payments-and-finance",
       "source_line": 151,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L151",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L151",
       "source_focus": "authorized owner sees order reference, verified expected amount/currency, method, necessary customer identifier and access-controlled original submitted receipt, with reminder to verify actual bank/provider receipt.",
       "source_acceptance": "approve only real verified funds; reject with reason, customer notification and corrected-evidence path; actual received funds reconciled even if evidence rejected; duplicate prevention; verified payment plus valid formation/agency authority creates one purchase task.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1184,7 +1184,7 @@
     "S08.02b": {
       "capability": "payments-and-finance",
       "source_line": 152,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L152",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L152",
       "source_focus": "use the existing Finance payment verification/reconciliation workflow and same canonical order/payment intent.",
       "source_acceptance": "TJS 150 quote and verified 140 received shows protected 140 and arithmetic difference 10, not a concluded Salam debt; a further verified 10 forms/settles only under the approved permissible sequence, otherwise return protected funds; verified 160 received shows 10 refund obligation; duplicate receipts cannot increase verified funds; screenshots alone cannot confirm money; actual refund completion requires evidence, owner authority retained.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1201,7 +1201,7 @@
     "S08.03a": {
       "capability": "payments-and-finance",
       "source_line": 154,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L154",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L154",
       "source_focus": "apply S01.03 contract type, actual formation, ownership and applicable consumer rights.",
       "source_acceptance": "no purchase full refund; concluded Salam voluntary request vs valid rescission, full capital repayment after actual purchase/in-transit/arrival without seller freight or resale-cost deduction, noncollection no automatic termination, delay/loss and nonconforming remedies, authorized agency expense/fee and unused funds reconciliation, unauthorized expense/agent breach, partial/duplicate/uncertain refund, supplier recovery and actual ownership, statutory/support fallback, no resale without title, no new payment authority.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1222,7 +1222,7 @@
     "S08.04a": {
       "capability": "payments-and-finance",
       "source_line": 158,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L158",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L158",
       "source_focus": "one authoritative Shop financial ledger with traceable source evidence and channel separation per S02.02; LakLak remains authoritative for marketplace transactions, fees and payouts.",
       "source_acceptance": "reconciled ledger, advance not profit, COGS only matched to recognized sales, unsold stock distinguished, payout not double revenue, refunds/fees/FX accounted once, margin and ROI formulas inspectable, missing evidence flagged, channel and period reporting.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1236,7 +1236,7 @@
     "S08.04b": {
       "capability": "payments-and-finance",
       "source_line": 159,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L159",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L159",
       "source_focus": "add a simple private weekly input within existing Shop Finance for actual owner work hours and optional owner-configured hourly value in TJS; owner time cost = actual hours × approved hourly value.",
       "source_acceptance": "known hours/rate calculation, explicit zero vs missing, changed rate, period filters, shared cost and paid salary nonduplication, separate financial/economic profit and no invented savings.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1249,7 +1249,7 @@
     "S08.04c": {
       "capability": "payments-and-finance",
       "source_line": 160,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L160",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L160",
       "source_focus": "use the existing canonical Finance and Analytics data, without a separate system.",
       "source_acceptance": "worked positive/zero/negative/missing-data fixtures, fee/refund and transfer reconciliation, source attribution and cohort dedupe, observed vs estimated labels, mixed currency/period and product mix cases, no double deduction.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1262,7 +1262,7 @@
     "S08.04d": {
       "capability": "payments-and-finance",
       "source_line": 161,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L161",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L161",
       "source_focus": "preserve independent authoritative ledgers and business-specific revenue, costs, liabilities, cash flow, contribution and net profit.",
       "source_acceptance": "separate and combined periods/currencies, shared costs and time reconciled, duplicate/refund/transfer prevention, Shop-to-PRO attribution without double revenue, missing/late source and access control cases; figures in discussion illustrative only.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1275,7 +1275,7 @@
     "S08.04e": {
       "capability": "payments-and-finance",
       "source_line": 162,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L162",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L162",
       "source_focus": "never delete or silently overwrite a posted financial ledger entry to correct an error.",
       "source_acceptance": "original entry preserved; correction traceable and applied exactly once; cash, liabilities, revenue and costs remain reconciled; duplicate/replayed corrections rejected; no false refund or payment completion.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1288,7 +1288,7 @@
     "S08.04f": {
       "capability": "payments-and-finance",
       "source_line": 163,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L163",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L163",
       "source_focus": "within the single canonical financial ledger, associate each verified cost with its relevant product/SKU or inventory lot, order/item, procurement/cargo batch, or general business expense scope, using stable canonical references and allocation records when a cost is shared.",
       "source_acceptance": "trace cost to actual source and relevant entity; shared batch cost allocations reconcile to verified total once; unit/order cost and contribution recalculate deterministically; unknown/estimated values are truthful; no duplicate ledger posting or double counting; corrections are linked and auditable.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1301,7 +1301,7 @@
     "S08.05a": {
       "capability": "payments-and-finance",
       "source_line": 165,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L165",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L165",
       "source_focus": "admin financial settings expose configurable target contribution margin (initial 30%), minimum (initial 20%), procurement budget and reserve, financial alert preferences and emergency pause of new direct orders.",
       "source_acceptance": "correct defaults, unconfigured limit safe state, owner-only changes and audit, margin/budget enforcement, daily reconciliation and exception handling, no duplicate allocations, pause/resume without abandoning existing orders, no unauthorized spend.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1320,7 +1320,7 @@
     "S09.01a": {
       "capability": "procurement-cargo-inventory",
       "source_line": 169,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L169",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L169",
       "source_focus": "do not lock Shop to one marketplace; Pinduoduo, 1688, Taobao and other eligible suppliers are candidate sources, not confirmed integrations.",
       "source_acceptance": "multiple eligible sources without duplicated catalog authority, exact verified procurement inputs, changed-listing handling, owner-only financial action, manual fallback, traceable purchase evidence and no unsupported automation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1333,7 +1333,7 @@
     "S09.02a": {
       "capability": "procurement-cargo-inventory",
       "source_line": 171,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L171",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L171",
       "source_focus": "valid Salam formation or effective Custom authority with applicable sufficient owner-verified funds creates or updates one durable procurement task; background source check is independent for the applicable order/item intent, accessible in authorized admin and through minimal owner notification.",
       "source_acceptance": "verified funds plus valid contract/authority and verified exact source creates one actionable task; exact supplier/variant/quantity and link; actual purchase reference/cost/evidence; changed-price revalidation; accurate ledger and notification; safe duplicate, ambiguous, cancellation and partial purchase handling.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1346,7 +1346,7 @@
     "S09.02b": {
       "capability": "procurement-cargo-inventory",
       "source_line": 172,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L172",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L172",
       "source_focus": "before valid Salam formation, verify sufficiently supported exact specification/quantity, actual sourcing and credible ability to deliver, FX, freight and attributable costs, fixed delivered total, definite agreed place and deadline, and applicable budget/reserve/capacity under S01.03/S01.04/S08.05a.",
       "source_acceptance": "unsupported quote not payable, verified new quote and explicit consent, late/partial/overpayment protected, fixed delivered price with increased/decreased cost and negative margin, alternate source without changing agreed specification, actual failure/delay buyer remedies, agency fee/actual expense/unused-funds reconciliation, no double receipt/purchase or unauthorized spend.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1363,7 +1363,7 @@
     "S09.03a": {
       "capability": "procurement-cargo-inventory",
       "source_line": 174,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L174",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L174",
       "source_focus": "consolidate compatible supplier orders into cargo lots where practical, maintain independent order/item/parcel identities and verified custody/intake evidence, actual dimensions/weight or explicitly estimated values, carrier charges and attributable allocation by billable weight/volume without double counting.",
       "source_acceptance": "consolidated shipment with independent orders, allocated charges reconcile, real codes, transparent simulated progress distinct from verified status, missing/late/partial/lost/damaged handling, verified warehouse and pickup/delivery completion.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1382,7 +1382,7 @@
     "S09.03b": {
       "capability": "procurement-cargo-inventory",
       "source_line": 175,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L175",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L175",
       "source_focus": "consolidate multiple compatible orders into one cargo batch under S09.03a; the normal initial workflow associates each order with one batch.",
       "source_acceptance": "multiple orders in a batch, simple ordinary order association, truthful manually recorded partial arrival and resolution without duplicated cost, lost evidence or premature completion.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1395,7 +1395,7 @@
     "S09.04a": {
       "capability": "procurement-cargo-inventory",
       "source_line": 177,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L177",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L177",
       "source_focus": "maintain independently identifiable stock by actual location, channel, canonical SKU/variant and lot; distinguish verified sellable stock, reserved, inbound, sold/handed over, returned pending inspection, damaged/non-sellable, lost and other evidenced movements.",
       "source_acceptance": "independent variant balances, inbound excluded from sellable, reserved not deducted twice, return/damage/partial receipt correct, no negative/duplicate movements, source freshness visible, alerts and auditable corrections.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1416,7 +1416,7 @@
     "S09.04b": {
       "capability": "procurement-cargo-inventory",
       "source_line": 178,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L178",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L178",
       "source_focus": "update Shop-controlled stock automatically from verified receipts, sales and other already approved inventory movements where reliable data is available, or through the existing authorized admin workflow when automated evidence access is unavailable or a correction is necessary.",
       "source_acceptance": "verified automatic movement and authorized manual correction update the same balance without duplicate counting; stale/unknown LakLak data stays truthful; existing inbound/reserved/kit distinctions are preserved.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1433,7 +1433,7 @@
     "S09.05a": {
       "capability": "procurement-cargo-inventory",
       "source_line": 180,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L180",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L180",
       "source_focus": "canonical NXT-018 replenishment calculation.",
       "source_acceptance": "baseline formula verified, independent SKUs, incoming/reservation correctness, late/partial shipment risk, zero/missing demand, MOQ/budget exceptions, slow-stock alert and owner-only purchases.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1446,7 +1446,7 @@
     "S09.05b": {
       "capability": "procurement-cargo-inventory",
       "source_line": 181,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L181",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L181",
       "source_focus": "Optional adjustable launch guidance, not mandatory procurement, launch acceptance, inventory, budgeting, assortment or scheduling constraints.",
       "source_acceptance": "scenarios editable/optional, no hardcoded 60/30/10 or assortment/date/travel gates, zero/unknown demand distinguished, actual approval required before purchase.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1459,7 +1459,7 @@
     "S10.01a": {
       "capability": "qr-and-rewards",
       "source_line": 185,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L185",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L185",
       "source_focus": "generate stable first-party QR links per eligible product or batch through authorized admin; destination may be managed within an allowlisted HSK AI/Shop routing policy without reprinting, with source attribution and audit of changes, no open redirect, private data or secrets in public codes.",
       "source_acceptance": "stable managed link, genuine downloadable scannable PNG/SVG, batch export, traceable source metrics, actual approved brand assets, lawful packaging, no automatic entitlement from public scan.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1472,7 +1472,7 @@
     "S10.02a": {
       "capability": "qr-and-rewards",
       "source_line": 187,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L187",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L187",
       "source_focus": "distinguish public product/batch QR navigation and attribution under S10.01a from unique opaque cryptographically random per-unit premium codes attached only to selected eligible goods.",
       "source_acceptance": "public QR never grants benefit, unique code claim with verified eligible account, scan not consumed, actual parent confirmation required, race/replay/expiry/unknown outcomes safe, clear benefit terms, audit and budget controls.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1485,7 +1485,7 @@
     "S10.03a": {
       "capability": "qr-and-rewards",
       "source_line": 189,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L189",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L189",
       "source_focus": "after authorized parent HSK AI authentication, determine current verified learner entitlement and campaign eligibility from the parent authority, not a Shop-local tariff assumption.",
       "source_acceptance": "new/FREE/TRIAL/PRO scenarios, existing rights preserved, valid configured offer and deadline visible, unsupported or unknown state fails safely, no scan-only consumption or duplicate grants.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1498,7 +1498,7 @@
     "S10.04a": {
       "capability": "qr-and-rewards",
       "source_line": 191,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L191",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L191",
       "source_focus": "parent HSK AI server verifies configured Streak, XP and successful HSK level completion milestones for eligible learner accounts; Shop receives only the necessary authenticated milestone proof and scoped account reference under S14.",
       "source_acceptance": "server-verified eligible milestone, one grant per configured milestone, real code and clear terms, valid destination, safe duplicates/expiry/outage, no fabricated redemption, no unauthorized financial commitment.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1511,7 +1511,7 @@
     "S10.05a": {
       "capability": "qr-and-rewards",
       "source_line": 193,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L193",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L193",
       "source_focus": "one canonical Shop admin UI for creating, editing, reviewing, pausing and monitoring campaigns, with two explicit campaign types: eligible per-unit QR -> HSK AI PRO offer per S10.02a/S10.03a, and verified learner milestone -> LakLak coupon per S10.04a.",
       "source_acceptance": "create and validate both types, owner budget authority, safe activation/pause/edit, preservation of granted benefits, duplicate/budget prevention, truthful auditable funnel and unavailable-provider handling.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1524,7 +1524,7 @@
     "S11.01a": {
       "capability": "admin-workflows",
       "source_line": 197,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L197",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L197",
       "source_focus": "one responsive admin UI with compact overview, notification and settings access, and four primary sections: Products (catalog, agent intake, stock/prices, QR), Orders/Batches (new orders, China procurement, cargo/logistics, receiving), Finance (payment verification, income/expenses, refunds, financial settings), Demand & Recommendations/Analytics (demand and sales, recommendations, campaigns/rewards, notifications and marketing).",
       "source_acceptance": "four primary sections, correct navigation and role-specific visibility, one canonical workflow per action, truthful overview, responsive layouts, no unauthorized financial actions or duplicate admin.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1537,7 +1537,7 @@
     "S11.02a": {
       "capability": "admin-workflows",
       "source_line": 199,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L199",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L199",
       "source_focus": "searchable/filterable canonical product list with active/draft/paused states, channel, actual price, availability, variant and freshness; add/edit product details/media/variants, inspect supplier and FX provenance, QR generation/export, pause/resume/archive, and agent task queue showing missing evidence, errors, draft/publication outcomes and actionable exceptions.",
       "source_acceptance": "positive/zero/restored/unknown LakLak stock, independently valid/invalid China offer, per-variant fallback, preserved identities and paid orders, correct CTA/price/ETA and parent channel flag enforcement, manual pause respected, safe concurrent/repeated events, task queue and all approved actions validated.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1550,7 +1550,7 @@
     "S11.03a": {
       "capability": "admin-workflows",
       "source_line": 201,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L201",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L201",
       "source_focus": "one direct Shop order inbox with searchable/filterable order references, product/variant, actual accepted amount, verified status, attention-required queue prioritized above routine orders, and compact clickable status counters for payment verification, procurement, transit and verified arrival/ready-for-collection.",
       "source_acceptance": "owner-action priority, correct filters and counter drilldown, canonical workflow links, cargo and independent order state, no duplicate finance or LakLak authority, truthful verified status and safe exceptions.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1563,7 +1563,7 @@
     "S11.04a": {
       "capability": "admin-workflows",
       "source_line": 203,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L203",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L203",
       "source_focus": "period filters today/week/month and channel/direction filters all/LakLak/China (aggregate: catalog + custom)/China catalog/Custom apply consistently to defined applicable financial metrics, trend and scoped Excel (.xlsx) report export.",
       "source_acceptance": "consistent period/channel filters and graph, inspectable source-backed metrics, separate cash/liabilities/receivables/stock, no duplicated expenses or false profit, real payment/refund proof, owner-only sensitive actions, scoped Excel export with correct totals.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1576,7 +1576,7 @@
     "S11.05a": {
       "capability": "admin-workflows",
       "source_line": 205,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L205",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L205",
       "source_focus": "compact dashboard with today/week/month date filters and applicable source/channel filters, truthful visitor counts, orders, conversion and product-request counts, ranked customer search demand and unmet demand, plus links to canonical acquisition sources, recommendation policy, demand forecasts/replenishment, promotions/rewards, marketing/Zernio publication status and notifications/alert history.",
       "source_acceptance": "consistent period/source scope, evidence-backed metrics and demand rankings, correct unavailable/error distinction, safe unknown/zero and duplicate handling, actual channel attribution only where supported, explainable next-batch recommendations and canonical action routing.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1589,7 +1589,7 @@
     "S11.06a": {
       "capability": "admin-workflows",
       "source_line": 207,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L207",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L207",
       "source_focus": "owner and scoped agents have separate authenticated identities, with server-enforced least privilege and no reliance on hiding UI buttons.",
       "source_acceptance": "owner/agent/system role tests and denied sensitive actions, no unauthorized cross-account access, audit provenance and redaction, emergency pause blocks new commitments while existing obligations continue, safe resume/retry, one canonical admin and verified auth.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1602,7 +1602,7 @@
     "S12.01a": {
       "capability": "marketing-recommendations",
       "source_line": 211,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L211",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L211",
       "source_focus": "use existing HSK AI content workflows and approved brand/design/copy rules where compatible rather than build a separate content factory; isolate Shop-specific catalog data, permissions, brand assets and destinations.",
       "source_acceptance": "verified product creates one reusable draft with truthful source-specific content and tracked links, eligible channels only, fresh pre-publication gates, shared workflow reuse and no unsupported publication.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1615,7 +1615,7 @@
     "S12.01b": {
       "capability": "marketing-recommendations",
       "source_line": 212,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L212",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L212",
       "source_focus": "keep initial Shop marketing destinations Instagram and Telegram under S12.01a/S12.02a, while allowing later separately authorized social networks or accounts to reuse the same canonical product-linked marketing materials, content jobs, publication records and analytics under S12.02b.",
       "source_acceptance": "the two initial channels use common data contracts; adding a subsequently approved channel does not require redesigning existing product/content history; existing publishing scope and attribution remain intact.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1628,7 +1628,7 @@
     "S12.02a": {
       "capability": "marketing-recommendations",
       "source_line": 214,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L214",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L214",
       "source_focus": "after canonical verified product publication create one durable content job, prepare truthful channel-specific creative, localized copy, authorized media, current offer price/availability and tracked destination using approved shared HSK AI content rules and calendar workflow; validate brand/design, claims, link, rights, offer eligibility and target account.",
       "source_acceptance": "one verified product triggers eligible job, automatic validation/scheduling/revalidation/publication without per-post owner approval, correct account and source link, stockout updates/stop, dedupe, safe partial/unknown outcome, pause/resume and truthful analytics.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1641,7 +1641,7 @@
     "S12.02b": {
       "capability": "marketing-recommendations",
       "source_line": 215,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L215",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L215",
       "source_focus": "use existing canonical catalog product/SKU/offer references, content jobs, campaign/creative revisions, authorized Zernio publication receipts and S12.03a/S16.01a analytics to associate relevant reusable marketing materials and actual per-channel results with the promoted products.",
       "source_acceptance": "trace an eligible material and actual publication to its relevant product(s), retrieve grounded performance from existing sources, distinguish missing/unknown outcomes and avoid duplicate attribution; use evidence in later content improvement.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1654,7 +1654,7 @@
     "S12.03a": {
       "capability": "marketing-recommendations",
       "source_line": 217,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L217",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L217",
       "source_focus": "maintain first-party stable source-specific short paths on shop.hskai.app for Instagram, Telegram, eligible parent HSK AI entry and public product/batch QR, with illustrative paths /ig, /tg, /app and /q/123; final routing and DNS remain subject to S02.04/S13/S14.",
       "source_acceptance": "source-specific stable links, correct validated routing and campaign mapping, durable dedupe, independent verified funnel events, unknown attribution handling, no external click counted as sale, no false conversion, privacy and cross-channel handoff tests.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1667,7 +1667,7 @@
     "S12.03b": {
       "capability": "marketing-recommendations",
       "source_line": 218,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L218",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L218",
       "source_focus": "use existing Shop order/checkout state, shared customer Telegram notification pipeline and existing Analytics/Feedback handling, not a separate outreach service or duplicate scheduler.",
       "source_acceptance": "0/1/2/3 attempts, stop on first or later reply/payment/opt-out, repeated checkout/cross-device and concurrent send/response, unknown LakLak outcome, pending transfer, consent and quiet hours, job restart/late delivery, hard 48-hour deadline, dedupe, truthful reason analytics and no sales pressure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1680,7 +1680,7 @@
     "S12.03c": {
       "capability": "marketing-recommendations",
       "source_line": 219,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L219",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L219",
       "source_focus": "use existing authorized Shop search and unmet-search aggregates, verified order/purchase outcomes, voluntarily supplied customer feedback and abandoned-purchase responses under S12.03b to identify real customer situations, goals, alternatives and purchasing barriers.",
       "source_acceptance": "traceable evidence and date/sample limits, verified vs inferred needs distinguished, useful actionable proposals linked to actual products and existing marketing skills, privacy-safe aggregate reporting, no fictitious customer claims or duplicate infrastructure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1693,7 +1693,7 @@
     "S12.04a": {
       "capability": "marketing-recommendations",
       "source_line": 221,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L221",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L221",
       "source_focus": "product recommendations must address a concrete observed learning difficulty rather than merely the learner's level or lesson completion.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1706,7 +1706,7 @@
     "S12.04b": {
       "capability": "marketing-recommendations",
       "source_line": 222,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L222",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L222",
       "source_focus": "complementary product (cross-sell) selection belongs to the existing recommendation algorithm, not a separate marketing feature or campaign engine.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1719,7 +1719,7 @@
     "S12.04c": {
       "capability": "marketing-recommendations",
       "source_line": 223,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L223",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L223",
       "source_focus": "after the separately gated parent integration is enabled, reuse and extend the existing HSK AI learning evidence and recommendation mechanisms for relevant personalized product suggestions in HSK AI and Shop, using verified Global User ID association under S03.02d–g and purpose-limited knowledge from Shop's actual commerce interactions.",
       "source_acceptance": "verified linked customer gets useful learning-informed Shop recommendations using existing mechanisms; known completed purchase informs repeat suppression/complement selection; unknown purchases are not fabricated; unlinked or parent-offline Shop stays functional with ordinary recommendations; no raw learner data export, duplicate personalized engine, forced sale or cross-account data leakage; existing learning and channel protections preserved.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1732,7 +1732,7 @@
     "S12.04d": {
       "capability": "marketing-recommendations",
       "source_line": 224,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L224",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L224",
       "source_focus": "after separately authorized identity and parent bridge activation, HSK AI may provide Shop with ranked recommended canonical product/offer references and their relative priority, bound to the verified Global User ID and applicable context; Shop may provide HSK AI only the necessary canonical product references for verified purchases, relevant product-interest signals and saved/favorite items, with enough status/source/freshness to distinguish observed facts from inference.",
       "source_acceptance": "linked eligible customer receives ranked relevant product references; necessary verified purchase/favorite/interest signals improve existing ranking without exposing unnecessary data; stale, unauthorized, absent and mismatched-account data are safely handled; standalone fallback works.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1745,7 +1745,7 @@
     "S12.04e": {
       "capability": "marketing-recommendations",
       "source_line": 225,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L225",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L225",
       "source_focus": "maintain direct product search for intentional shopping and relevant proactive product discovery via the existing unified recommendation mechanism (S12.04a–d), including authorized observed interests, so customers may discover useful products they were not explicitly searching for.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1758,7 +1758,7 @@
     "S12.04f": {
       "capability": "marketing-recommendations",
       "source_line": 226,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L226",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L226",
       "source_focus": "distinguish a product view as weak evidence, repeated product views and relevant search as intermediate evidence, favorites and checkout initiation as strong interest signals, and verified completed purchase as observed demand rather than inferred intent.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1771,7 +1771,7 @@
     "S13.01a": {
       "capability": "data-api-recovery",
       "source_line": 230,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L230",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L230",
       "source_focus": "Cloudflare D1 is the canonical Shop operational database; parent HSK AI retains independent Railway/PostgreSQL authority and integrates through bounded authenticated APIs only.",
       "source_acceptance": "one authoritative database per domain, no duplicate orders/events, correct currency and rounding, auditable mutations, independent outage behavior, backup/restore and integrity tests.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1784,7 +1784,7 @@
     "S13.02a": {
       "capability": "data-api-recovery",
       "source_line": 232,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L232",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L232",
       "source_focus": "website and Telegram Mini App share the canonical frontend and Shop backend; bot, admin and authorized agents use the same Cloudflare Worker domain services and bounded APIs, proposed first-party base shop.hskai.app/api/v1 per S02.04.",
       "source_acceptance": "one canonical backend and domain rules, scoped agent access, secure data isolation, duplicate prevention, independent failure handling and verified endpoint contracts/tests.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1797,7 +1797,7 @@
     "S13.02b": {
       "capability": "data-api-recovery",
       "source_line": 233,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L233",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L233",
       "source_focus": "one canonical versioned Shop REST API with documented machine-readable OpenAPI contracts and one thin standards-compatible remote MCP adapter (proposed first-party /mcp endpoint, final path/transport/version/auth contract OPEN).",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1810,7 +1810,7 @@
     "S13.03a": {
       "capability": "data-api-recovery",
       "source_line": 235,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L235",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L235",
       "source_focus": "serve optimized static assets and public catalog/media through appropriate Cloudflare caching, with bounded pagination, indexed D1 queries, versioned cache keys, source freshness and explicit invalidation; never cache private customer, admin, payment or entitlement responses in shared public cache.",
       "source_acceptance": "bounded query/asset loads, safe public-only cache, supported pre-contract quote without false stock claims, deduplicated jobs and retries, measured quota alerts, preservation of useful functions and safe handling of actual hard constraints, owner-controlled spend, and critical workflow isolation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1823,7 +1823,7 @@
     "S13.04a": {
       "capability": "data-api-recovery",
       "source_line": 237,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L237",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L237",
       "source_focus": "local development and isolated test fixtures -> mandatory GitHub CI/S1 pass -> main -> Cloudflare release under existing release authorization.",
       "source_acceptance": "no permanent extra environment, test/production isolation, CI before main, known-good release and verified data recovery, no unauthorized paid resources.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1841,7 +1841,7 @@
     "S14.01a": {
       "capability": "parent-integration",
       "source_line": 241,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L241",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L241",
       "source_focus": "retain independent HSK AI Railway/PostgreSQL and Shop Cloudflare/D1 systems.",
       "source_acceptance": "scoped exchange of only required metadata/proofs, parent-only learning evidence, independent ownership, optional China channel policy enforced, secure single admin entry, no cross-DB dependency and tested outage isolation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1854,7 +1854,7 @@
     "S14.02a": {
       "capability": "parent-integration",
       "source_line": 243,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L243",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L243",
       "source_focus": "reuse existing verified authentication/security mechanisms where compatible; no standalone authorization server or extra permanent infrastructure.",
       "source_acceptance": "scoped authenticated access only, no client secret exposure, safe replay/idempotency, revocation and rotation, account isolation and no new auth infrastructure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1867,7 +1867,7 @@
     "S14.03a": {
       "capability": "parent-integration",
       "source_line": 245,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L245",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L245",
       "source_focus": "use existing Shop and parent backend mechanisms for bounded asynchronous synchronization, versioned eligible catalog snapshots, freshness checks, durable pending events and reconciliation; no separate synchronization server or permanent infrastructure.",
       "source_acceptance": "independent outage scenarios in both directions, stale offer suppression, safe pending claims/rewards, recovery without duplicates, verified owner control, no extra server and no per-lesson synchronous dependency.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1880,7 +1880,7 @@
     "S14.04a": {
       "capability": "parent-integration",
       "source_line": 247,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L247",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L247",
       "source_focus": "use a single canonical parent recommendation algorithm and backend policy for iPhone PWA, Telegram Mini App shared path, Android Play and Android Direct; Desktop remains unchanged.",
       "source_acceptance": "consistent cross-device recommendation policy and frequency caps, safe per-platform gating, existing learning and account features preserved, Desktop unchanged, isolated outage and rollback, actual mobile-device/platform verification before launch.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1893,7 +1893,7 @@
     "S15.01a": {
       "capability": "security-privacy",
       "source_line": 251,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L251",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L251",
       "source_focus": "reuse verified native Cloudflare and existing HSK AI security mechanisms where compatible, without a separate security server or unnecessary paid infrastructure.",
       "source_acceptance": "mandatory controls verified for each exposed interface, scoped access, abuse limits, secret isolation, audit evidence and no unnecessary infrastructure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1906,7 +1906,7 @@
     "S15.02a": {
       "capability": "security-privacy",
       "source_line": 253,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L253",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L253",
       "source_focus": "reuse existing platform-independent agent management and canonical current-main rules per S06.06/S06.07; no separate security agent or permanent infrastructure.",
       "source_acceptance": "approved routine automation proceeds without needless owner intervention; malicious external instructions and unauthorized actions blocked; financial authority retained by owner; auditable task stop/recovery and no extra security infrastructure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1919,7 +1919,7 @@
     "S15.02b": {
       "capability": "security-privacy",
       "source_line": 254,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L254",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L254",
       "source_focus": "do not build a separate complex per-agent permissions panel, bespoke role matrix for each agent, or manual key-management workflow.",
       "source_acceptance": "common agent baseline through both API paths, server-side denial of owner-only operations, attributable agent actions, verified revocation, simple owner administration and no shared privileged credential.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1932,7 +1932,7 @@
     "S15.03a": {
       "capability": "security-privacy",
       "source_line": 256,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L256",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L256",
       "source_focus": "collect only data necessary for legitimate Shop account, order, fulfillment, support and lawful accounting purposes; provide clear localized privacy notice and applicable consent, separate optional marketing consent.",
       "source_acceptance": "least necessary data, protected evidence, cross-account denial, consent and deletion workflow, lawful retention, no raw parent learning data transfer, tested incident handling.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1950,7 +1950,7 @@
     "S15.04a": {
       "capability": "security-privacy",
       "source_line": 258,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L258",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L258",
       "source_focus": "integrate security acceptance into existing CI/S1 and targeted runtime smoke/recovery tests, not a separate testing system.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1963,7 +1963,7 @@
     "S16.01a": {
       "capability": "analytics-operations",
       "source_line": 262,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L262",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L262",
       "source_focus": "reuse approved canonical events, ledgers and reports from S08.04a/S09.05a/S10.05a/S11.05a/S12.03a/S12.04a.",
       "source_acceptance": "consistent definitions and reconciliation, useful compact reports, no duplicate events or infrastructure, and independent learning/commerce during analytics failure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1976,7 +1976,7 @@
     "S16.01b": {
       "capability": "analytics-operations",
       "source_line": 263,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L263",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L263",
       "source_focus": "reuse existing parent Learning Loop and canonical analytics, not an additional learner tracking system.",
       "source_acceptance": "verified source-to-account-to-first-lesson-to-PRO outcomes, matured cohort comparisons, unknown/duplicate handling, protected privacy, learning-first guardrails, reconciled financial metrics, and transparent limitations.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -1989,7 +1989,7 @@
     "S16.01c": {
       "capability": "analytics-operations",
       "source_line": 264,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L264",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L264",
       "source_focus": "retain necessary authorized canonical business events and authoritative order/stock/financial facts under S16.01a/b, and derive reusable daily/weekly/monthly aggregate statistics for reports and frequently accessed views where justified by actual query cost and freshness needs.",
       "source_acceptance": "report figures reconcile to authoritative facts for the same period, repeated processing does not duplicate results, corrected or late events update affected statistics, missing data remains explicit, no separate analytics server/database.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2002,7 +2002,7 @@
     "S16.02a": {
       "capability": "analytics-operations",
       "source_line": 266,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L266",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L266",
       "source_focus": "reuse canonical analytics, ledgers, inventory and existing job/outbox.",
       "source_acceptance": "accurate daily/weekly/monthly factual reports and material alerts even with AI disconnected; missing analysis labeled, manual continuation available, reconciliation/dedupe/privacy, no autonomous spend or commerce disruption.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2015,7 +2015,7 @@
     "S16.03a": {
       "capability": "analytics-operations",
       "source_line": 268,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L268",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L268",
       "source_focus": "reuse existing authorized Telegram admin notification path for new payment evidence needing owner confirmation, low stock/reorder recommendations, material operational failures and approved reports under S16.02a.",
       "source_acceptance": "verified authorized Telegram destination, actionable secure admin links, prompt critical alerts, no duplicate spam, bounded recovery and no disruption of order fulfillment.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2028,7 +2028,7 @@
     "S16.04a": {
       "capability": "analytics-operations",
       "source_line": 270,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L270",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L270",
       "source_focus": "monitor actual Cloudflare Worker/D1/storage capacity, latency/errors, webhook and job backlog, supplier/cargo/payment uncertainty, provider outages, stock freshness, parent synchronization, backups and agent health using existing verified platform/agent mechanisms; report truthful current status, unknown/failure and material changes to authorized owner via Telegram and existing admin.",
       "source_acceptance": "useful approved features preserved, actionable early alerts, truthful monitoring, evidence-based capacity recommendations, owner-authorized spending and safe incident handling.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2041,7 +2041,7 @@
     "S17.01a": {
       "capability": "quality-and-release",
       "source_line": 274,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L274",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L274",
       "source_focus": "keep PLAN.md as the single authoritative discovery and approved decision record; preserve all approved decisions and owner corrections, do not create competing plans or independently reinterpret agreed requirements.",
       "source_acceptance": "one canonical decision source, complete traceability into necessary OpenSpec artifacts, resolved material contradictions, verified actual tool results and final owner signoff before implementation.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2058,7 +2058,7 @@
     "S17.02a": {
       "capability": "quality-and-release",
       "source_line": 276,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L276",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L276",
       "source_focus": "every implemented requirement must have proportionate verified acceptance evidence before its task is marked complete.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2071,7 +2071,7 @@
     "S17.03a": {
       "capability": "quality-and-release",
       "source_line": 278,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L278",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L278",
       "source_focus": "verify responsive Shop website and shared Telegram Mini App on representative real iPhone/Safari, Android and desktop browser environments, customer Telegram bot/webview and authorized admin; verify affected HSK AI mobile clients per S14.04a, preserving Desktop integration scope unchanged.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2084,7 +2084,7 @@
     "S17.03b": {
       "capability": "quality-and-release",
       "source_line": 279,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L279",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L279",
       "source_focus": "additional owner requirement: marketing-skill-driven interface copy (2026-12-11).",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2097,7 +2097,7 @@
     "S17.03d": {
       "capability": "quality-and-release",
       "source_line": 291,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L291",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L291",
       "source_focus": "apply actual supplied skill guidance to customer-facing copy as required by S17.03b/c.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2110,7 +2110,7 @@
     "S17.03f": {
       "capability": "quality-and-release",
       "source_line": 293,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L293",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L293",
       "source_focus": "position HSK AI Shop as a specialist store connecting carefully selected Chinese-learning tools with useful digital learning support, rather than a generic internet store or a lowest-price retailer.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2123,7 +2123,7 @@
     "S17.03g": {
       "capability": "quality-and-release",
       "source_line": 294,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L294",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L294",
       "source_focus": "existing product, packaging and content workflows should consider genuine reasons customers would voluntarily show or recommend useful products to others.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2136,7 +2136,7 @@
     "S17.03i": {
       "capability": "quality-and-release",
       "source_line": 296,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L296",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L296",
       "source_focus": "use existing verified Analytics and Finance data to identify the largest actionable funnel or contribution bottleneck, including reach/content, reach-to-visit offer or CTA, visit-to-verified-purchase price/trust/checkout barriers, and sales-to-contribution cost/margin issues.",
       "source_acceptance": "traceable bottleneck and evidence, proportionate action within authorized scope, actual evaluation and safe rollback/exception handling, no duplicated infrastructure.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2149,7 +2149,7 @@
     "S17.04a": {
       "capability": "quality-and-release",
       "source_line": 298,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L298",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L298",
       "source_focus": "launch only after verified applicable feature acceptance, mandatory CI/S1, actual domain/DNS/TLS and Cloudflare configuration, payment and cargo readiness, Telegram bot/webhook and notification verification, customer policies, migration compatibility and tested backup/recovery.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
@@ -2162,7 +2162,7 @@
     "S17.05a": {
       "capability": "quality-and-release",
       "source_line": 300,
-      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L300",
+      "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L300",
       "source_focus": "maintain one traceable acceptance matrix linked to canonical approved decisions and necessary official OpenSpec tasks, not a parallel plan.",
       "source_acceptance": null,
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
