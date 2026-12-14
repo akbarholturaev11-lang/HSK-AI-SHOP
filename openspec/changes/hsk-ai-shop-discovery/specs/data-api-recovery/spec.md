@@ -61,9 +61,13 @@ Before affected access/writes/dispatch reopen after restore Shop MUST reconcile 
 - **THEN** block affected actions until reconcile real external effects and current privacy/permissions; recover/verify references; no blind replay or orphan deletion
 
 ### Requirement: S13.04a Shared account recovery
-Release readiness MUST verify actual backup retention, restore method, RPO/RTO and protected access if shared Cloudflare account unavailable, including parent downloads/domain. Isolated local/CI fixtures and existing native recovery preferred; no permanent staging.
+Release readiness MUST verify actual backup retention, restore method, RPO/RTO and protected access if shared Cloudflare account unavailable, including parent downloads/domain. Isolated local/CI fixtures and existing native recovery preferred; no permanent staging. Maintain protected versioned logical export/import with stable IDs, exact monetary/history/evidence/job/dedupe state and verified manifest; test representative fixtures. Future separately authorized Railway migration MUST dry-run conversion and verify data/constraints, atomic guards, access and external effects, fence source writes/dispatch, preserve one writer and active scheduler/webhook consumer, verify final delta and smoke tests before reopening; rollback after new writes requires reconciliation, not stale source restoration. Keep parent and Shop separate; no dual stack now.
 
 #### Scenario: S13.04a Shared account recovery acceptance
 - **WHEN** D1 restore or Cloudflare account access fails
 - **THEN** test supported recovery and actual limitations; no zero-loss claim or new paid infrastructure without approval.
 
+
+#### Scenario: S13.04a Future cross-provider cutover
+- **WHEN** a future authorized migration has pending payments, jobs or destination writes
+- **THEN** verify dry-run and final delta, reconcile actual effects and privacy/revocation state, preserve single writer/dispatcher and prevent stale rollback or duplicate effects; do not reopen until acceptance
