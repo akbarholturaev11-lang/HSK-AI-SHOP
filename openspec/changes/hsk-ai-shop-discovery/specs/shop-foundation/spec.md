@@ -54,9 +54,13 @@ Shop MUST target shop.hskai.app subject to same-account Custom Domain/TLS verifi
 - **THEN** old product links/QR remain valid; private routes stay protected; report routing blocker rather than buy domain or change parent DNS.
 
 ### Requirement: S02.05 Shared technology contracts
-Shop MUST use approved React/Vite, Tailwind, TypeScript/Hono, Worker/D1 and verified R2/Cron/Telegram/Zernio, Vitest/Playwright and Actions foundation. Reuse shared domain contracts and one AGENTS entry; verify dependencies/runtime before implementation, no speculative microservice or duplicate tracker.
+Shop MUST use approved React/Vite, Tailwind, TypeScript/Hono, Worker/D1 and verified R2/Cron/Telegram/Zernio, Vitest/Playwright and Actions foundation. Reuse shared domain contracts and one AGENTS entry; verify dependencies/runtime before implementation, no speculative microservice or duplicate tracker. Keep domain rules, authorization, API and job contracts independent of runtime and SQL dialect with minimal database/transaction, storage, scheduler and runtime/config boundaries; D1 atomic invariants remain mandatory. Preserve stable routes and IDs, permit future verified R2 access from Railway, and test provider-neutral domain contracts against D1 fixtures. No second backend, PostgreSQL adapter, dual writes or Railway provisioning now.
 
 #### Scenario: S02.05 Shared technology contracts acceptance
 - **WHEN** A provider or runtime incompatibility is discovered
 - **THEN** document actual blocker and reconcile minimal alternative explicitly; no unapproved replacement or provisioning.
 
+
+#### Scenario: S02.05 Future provider portability
+- **WHEN** implementing the initial Shop domain or adding a provider-specific operation
+- **THEN** keep provider calls inside minimal adapters, verify actual D1 invariants and unchanged public contracts, without implementing a second runtime or database
