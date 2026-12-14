@@ -1,6 +1,6 @@
 ## Context
 
-[PLAN.md v1.160](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/2a14eee3ca3e3f8e3c5e3833833c27c75eb41f43/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
+[PLAN.md v1.161](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
 
 ## Goals / Non-Goals
 
@@ -18,7 +18,7 @@
 ## Risks / Trade-offs
 
 - Actual carrier release/tariffs, LakLak seller/custody/fees, bank/merchant, sourcing, funding and runner evidence remain open. Qualified Hanafi-oriented Sharia and Tajik legal review required where applicable.
-- Shared Cloudflare and runner dependencies require recovery evidence; D1/R2 and external effects are not atomic.
+- Shared Cloudflare and runner dependencies require recovery evidence; D1/R2 and external effects are not atomic. S02.05/S13.04a require minimal provider boundaries and portable recovery evidence now; future Railway/PostgreSQL move is separately authorized with a single writer/dispatcher, verified conversion and safe rollback. No second runtime now.
 - Source linking and exact source excerpt checks are not independent semantic equivalence or implementation tests. Source remains intact until detailed migration review.
 
 ## Migration Plan
