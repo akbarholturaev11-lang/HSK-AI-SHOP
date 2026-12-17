@@ -43,11 +43,11 @@ Individual Custom requests MUST allow eligible educational and noneducational go
 - **THEN** reject or hold affected quote with truthful explanation; no payment, purchase or automatic catalog entry.
 
 ### Requirement: S03.02b Telegram browser handoff
-Initial private Shop actions MUST require verified Telegram sign-in linked to stable local ID. Short-lived single-use proof binds initiating browser session and actual Telegram user; prevent replay and attacker-initiated forwarded-link takeover. Guest browsing remains; contact data is not auth. Exact secure protocol and UX require evidence before affected DG.
+Private Shop actions MUST use a verified customer session under PLAN §3A. Reuse eligible HSK AI sign-in, including accounts without Telegram. Keep direct verified Telegram entry for new buyers and independent fallback. Short-lived single-use proof binds initiating browser session and actual Telegram user; prevent replay and attacker-initiated forwarded-link takeover. Guest browsing remains; contact data is not auth. Exact secure protocol and UX require evidence before affected DG.
 
 #### Scenario: S03.02b Telegram browser handoff acceptance
 - **WHEN** A forwarded, expired or replayed login token is used
-- **THEN** deny takeover, preserve permissible original draft/destination and safe retry; no additional login provider at launch.
+- **THEN** deny takeover, preserve permissible original draft/destination and safe retry; no unauthenticated fallback.
 
 #### Scenario: S03.02b Telegram browser handoff cross-stage boundary
 - **WHEN** An attacker initiates login in their own browser and sends its bot link to another customer
@@ -56,9 +56,19 @@ Initial private Shop actions MUST require verified Telegram sign-in linked to st
 ### Requirement: S03.02c Stable local identity
 All customer commerce records MUST reference provider-independent local ID; verified Telegram identity uniquely resolves same customer across browser/Mini App. Provider mapping may later extend without rekeying; no speculative OAuth or automatic account merge.
 
+Shop MUST use the same logical HSK AI account both ways with isolated sessions and guest browsing. Direct Shop signup MUST NOT require a course profile, Telegram for already verified federated customers or native install.
+
+#### Scenario: ID-01 First entry from either product
+- **WHEN** an eligible HSK AI session without Telegram opens Shop or a new buyer starts in Shop then enters learning in the same issuer browser
+- **THEN** resume the verified account without a second routine login, allow Shop orders and Inbox independently and create a learner only on intentional learning enrollment
+
+#### Scenario: ID-02 Restore only the intended action
+- **WHEN** login returns to a changed quote or abandoned private draft
+- **THEN** revalidate terms and ownership, never auto-submit or reset a deadline, and clear previous private state on account change
+
 #### Scenario: S03.02c Stable local identity acceptance
 - **WHEN** Repeated login or different customer with same display name
-- **THEN** same verified identity resolves same history; other account denied; Google/Apple remain deferred and no parent DB credential used.
+- **THEN** same verified identity resolves same history; other account denied; direct Shop Google/Apple adapters remain deferred and no parent DB credential used.
 
 ### Requirement: S03.02d Global ID is correlation only
 Ecosystem Global ID MUST be opaque stable correlation, never auth or proof itself. Preserve independent internal keys, separate databases and verified ownership association; no merge by matching contact/name or equal numeric local IDs.
@@ -75,7 +85,7 @@ Shop and learning MUST support one coherent brand/business and authorized consol
 - **THEN** core operation continues independently; no duplicate identity claim, learner history clone or mandatory parent dependency.
 
 ### Requirement: S03.02f Parent-issued Global identity
-Parent MUST be sole canonical Global ID issuer after bridge approval; local verified Telegram account and commerce remain independent. Offline/disabled/unresolved mapping stays pending, never independently mint canonical ID; reconcile idempotently after recovery.
+Parent MUST be sole canonical Global ID issuer under P3 independent of P7; local verified Telegram account and commerce remain independent. Offline/disabled/unresolved mapping stays pending, never independently mint canonical ID; reconcile idempotently after recovery.
 
 #### Scenario: S03.02f Parent-issued Global identity acceptance
 - **WHEN** New verified Shop account registers while parent unavailable
@@ -86,11 +96,11 @@ Parent MUST be sole canonical Global ID issuer after bridge approval; local veri
 - **THEN** the identity association does not create learner enrollment, activity, audience membership or alter conversion denominators
 
 ### Requirement: S03.02g Verified automatic association
-Enabled bridge MUST associate only unambiguous server-verified same actual Telegram account ownership in both systems, without redundant routine confirmation. Use scoped inter-service proof, unique mapping, consent and revocation; conflict needs verified resolution.
+The Telegram path MUST associate only unambiguous server-verified same actual Telegram account ownership in both systems, without redundant routine confirmation. Use scoped inter-service proof, unique mapping, consent and revocation; conflict needs verified resolution.
 
 #### Scenario: S03.02g Verified automatic association acceptance
 - **WHEN** Two simultaneous association requests or mismatch between verified identities
-- **THEN** one canonical mapping for same verified identity; mismatch/conflict never overwrites or merges; no implied SSO or data-export authority.
+- **THEN** one canonical mapping for same verified identity; mismatch/conflict never overwrites or merges; association alone issues no session and grants no data export.
 
 ### Requirement: S03.02h Progressive customer data
 Shop MUST assign local ID, verified provider identity, registration and necessary activity timestamp; collect language and only necessary recipient name/phone/address progressively. Pickup needs no residential address. No birthdate, gender or email at initial sign-in; preserve submitted snapshots.

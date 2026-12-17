@@ -43,7 +43,7 @@ One logical notification MUST have separate permitted inbox and Telegram dispatc
 - **THEN** inbox remains; unknown recorded, no blind resend or inferred read.
 
 ### Requirement: S05.04a Shared web and verified Mini App
-Browser and Mini App MUST use one frontend/release and shared account/order/favorite/address/settings state. Mini App server verifies cryptographic launch data freshness/replay, never initDataUnsafe; browser uses verified Telegram handoff. Adapt host back/viewport/safe area/keyboard only as needed.
+Browser and Mini App MUST use one frontend/release and shared account/order/favorite/address/settings state. Mini App server verifies cryptographic launch data freshness/replay, never initDataUnsafe; browser uses HSK AI SSO with verified Telegram fallback. Bot delivery requires verified permitted chat access, independent of sign-in. Without it, preserve website status, cases and Inbox. Adapt host back/viewport/safe area/keyboard only as needed.
 
 #### Scenario: S05.04a Shared web and verified Mini App acceptance
 - **WHEN** Invalid or replayed launch proof then browser fallback

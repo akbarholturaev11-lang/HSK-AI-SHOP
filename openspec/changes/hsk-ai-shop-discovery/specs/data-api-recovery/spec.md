@@ -24,6 +24,12 @@ Recovery MUST reconcile actual post-backup effects, deletion/consent/revocation,
 ### Requirement: S13.01a Atomic database guards
 D1 MUST use exact monetary units, stable IDs, constraints and guarded atomic state/ledger/outbox writes. Zero-row conditional update must not permit dependent writes; external calls remain outside SQL transactions. Physical schema and supported atomicity need actual tests.
 
+P3 MUST serialize verified issuer and Telegram bindings, preserve local commerce keys and reject stale events after unlink or deletion.
+
+#### Scenario: ID-04 Concurrent migration
+- **WHEN** two devices resolve the same proven legacy owner or present contradictory existing mappings
+- **THEN** one equivalent mapping wins, conflicts expose no foreign state, retries cannot transfer orders and no learner is auto-created
+
 #### Scenario: S13.01a Atomic database guards acceptance
 - **WHEN** Concurrent purchase/cancel or reserve/stock guard rejects a write
 - **THEN** no dependent ledger/event/outbox mutation; invariant and injected-failure tests prove conservation and idempotency.
@@ -61,7 +67,11 @@ Before affected access/writes/dispatch reopen after restore Shop MUST reconcile 
 - **THEN** block affected actions until reconcile real external effects and current privacy/permissions; recover/verify references; no blind replay or orphan deletion
 
 ### Requirement: S13.04a Shared account recovery
-Release readiness MUST verify actual backup retention, restore method, RPO/RTO and protected access if shared Cloudflare account unavailable, including parent downloads/domain. Isolated local/CI fixtures and existing native recovery preferred; no permanent staging. Maintain protected versioned logical export/import with stable IDs, exact monetary/history/evidence/job/dedupe state and verified manifest; test representative fixtures. Future separately authorized Railway migration MUST dry-run conversion and verify data/constraints, atomic guards, access and external effects, fence source writes/dispatch, preserve one writer and active scheduler/webhook consumer, verify final delta and smoke tests before reopening; rollback after new writes requires reconciliation, not stale source restoration. Keep parent and Shop separate; no dual stack now.
+Release readiness MUST verify actual backup retention, restore method, RPO/RTO and protected access if shared Cloudflare account unavailable, including parent downloads/domain. Isolated local/CI fixtures and existing native recovery preferred; no permanent staging. Maintain protected versioned logical export/import with stable IDs, exact monetary/history/evidence/job/dedupe state and verified manifest; test representative fixtures. Keep parent and Shop separate. No dual stack now.
+
+#### Scenario: Future separately authorized Railway migration
+- **WHEN** a migration is authorized
+- **THEN** the migration MUST dry-run conversion and verify data/constraints, atomic guards, access and external effects, fence source writes/dispatch, preserve one writer and active scheduler/webhook consumer, verify final delta and smoke tests before reopening; rollback after new writes requires reconciliation, not stale source restoration.
 
 #### Scenario: S13.04a Shared account recovery acceptance
 - **WHEN** D1 restore or Cloudflare account access fails

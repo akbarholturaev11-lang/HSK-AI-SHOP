@@ -57,14 +57,14 @@ Custom form MUST require nonblank product name/description, positive integer qty
 - **THEN** resume same draft safely; one request, no initial payment or compulsory recipient/address/locality field.
 
 ### Requirement: S04.01e Custom quote acceptance
-Verified inquiry MUST show pending/ready/expired/unsupported in My Orders and appropriate bot notification. At quote acceptance collect necessary recipient/contact/locality, supported route/timing and reviewed agency supplier expense, agreed service fee and funded freight authority before payment.
+Verified inquiry MUST show pending/ready/expired/unsupported in My Orders and Inbox, with bot notification only when permitted. At quote acceptance collect necessary recipient/contact/locality, supported route/timing and reviewed agency supplier expense, agreed service fee and funded freight authority before payment.
 
 #### Scenario: S04.01e Custom quote acceptance acceptance
 - **WHEN** Agent cannot source eligible goods or customer receives a quote
 - **THEN** unsupported stays blocked, no invented price; eligible quote proceeds through consent, owner actual funds verification and purchase rules.
 
 ### Requirement: S04.01f Profile shortcuts
-Profile MUST show compact verified account/sign-in row, settings gear, exactly six shortcuts in three-column/two-row grid: Orders, Favorites, Returns, Payments, Support, Addresses; recommendations below. No inactive provider buttons or wallet; private shortcuts authenticate and resume intended action.
+Profile MUST support one HSK AI entry, resume a verified session without a second routine prompt, and show compact verified account/sign-in row, settings gear, exactly six shortcuts in three-column/two-row grid: Orders, Favorites, Returns, Payments, Support, Addresses; recommendations below. No inactive provider buttons or wallet; private shortcuts authenticate and resume intended action.
 
 #### Scenario: S04.01f Profile shortcuts acceptance
 - **WHEN** Guest opens Addresses or Payments
@@ -99,7 +99,7 @@ Read-only Payments history MUST use exactly All/Payments/Refunds, actual dates g
 - **THEN** show actual pending state, not completed inflow; confirmed B never appears in original Payments/Refunds filters or as second ledger entry.
 
 ### Requirement: S04.01k Support ownership
-Support MUST provide public localized FAQ, primary Telegram contact and existing single bot workflow, no separate live chat. Private context uses short-lived opaque reference after verified ownership; support details excluded from ranking/public analytics. Recommendations below FAQ, not during case action.
+Support MUST provide public localized FAQ, primary Telegram contact and existing single bot workflow, no separate live chat. An authenticated customer without Telegram retains web case access. Private bot context requires verified Telegram binding and a short-lived opaque reference after verified ownership; support details excluded from ranking/public analytics. Recommendations below FAQ, not during case action.
 
 #### Scenario: S04.01k Support ownership acceptance
 - **WHEN** Order support deep link expires or is forwarded

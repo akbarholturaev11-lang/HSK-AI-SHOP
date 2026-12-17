@@ -15,7 +15,7 @@ Parent integration MUST preserve shared ranking policy and platform-specific eli
 - **THEN** learner registration and conversion denominators are unchanged
 
 ### Requirement: S14.01a Scoped parent data authority
-Bridge MUST exchange only verified milestone proof/scoped identity, eligible catalog/claims and parent confirmation, necessary admin entry/alerts/aggregates and S12.04d signals. Parent owns raw learning, PRO and ranking; Shop owns commerce; LakLak external authority. No shared DB or per-lesson request.
+The P7 business bridge MUST exchange only verified milestone proof/scoped identity, eligible catalog/claims and parent confirmation, necessary admin entry/alerts/aggregates and S12.04d signals. Parent owns raw learning, PRO and ranking; Shop owns commerce; LakLak external authority. No shared DB or per-lesson request.
 
 #### Scenario: S14.01a Scoped parent data authority acceptance
 - **WHEN** Shop unavailable or parent rejects claim
@@ -24,12 +24,26 @@ Bridge MUST exchange only verified milestone proof/scoped identity, eligible cat
 ### Requirement: S14.02a Interservice authentication
 Bridge MUST use verified compatible HTTPS server-held scoped directional credentials, sender/recipient/expiry/replay and account binding, rotation/revocation, durable idempotency; no client secrets or custom crypto scheme. Parent admin entry only after verified auth compatibility.
 
+P3 MUST use a distinct customer issuer with code, S256 PKCE, authenticated exchange, registered redirect, state and nonce. Verify signature, issuer, audience, subject, expiry and owner per PLAN §3A.
+
+#### Scenario: ID-03 Reject invalid exchange and replay
+- **WHEN** callback races a duplicate or presents a substituted issuer, owner, return target, state, PKCE proof, expired code or invalid signature
+- **THEN** only customer proof qualifies, never service, admin, linking, QR or P7 tokens. At most one correctly bound exchange succeeds and no invalid exchange can change customer, grant admin or mutate an order
+
+#### Scenario: ID-07 Browser and native continuity
+- **WHEN** Safari, installed PWA, Telegram WebView or Android Direct or Play cannot establish initiator continuity
+- **THEN** no secret crosses the URL, no attacker browser is authorized, interactive authentication remains available and desktop learner behavior is unchanged
+
 #### Scenario: S14.02a Interservice authentication acceptance
 - **WHEN** Credential revoked or replayed milestone proof
 - **THEN** deny affected operation, no duplicate grant or cross-account access; independent workflows continue.
 
 ### Requirement: S14.03a Asynchronous sync and recovery
-Bridge MUST default OFF, use bounded asynchronous versioned eligible snapshots, freshness, durable pending events and owner kill switch. Suppress stale offers, defer dependent claims/Global ID association on outage; recover idempotently and reconcile unknown/conflicts before retry.
+P7 business bridge MUST default OFF, use bounded asynchronous versioned eligible snapshots, freshness, durable pending events and owner kill switch. Suppress stale offers, defer dependent claims on outage. P3 identity reconciliation pauses independently on issuer outage; recover idempotently and reconcile unknown/conflicts before retry.
+
+#### Scenario: ID-05 Partial outage and rollback
+- **WHEN** the issuer is unavailable, revocation freshness expires or P7 is switched off
+- **THEN** P7 alone cannot disable login, stale federated proof cannot grant access, eligible verified local service continues and recovery cannot reissue a session from a mapping event
 
 #### Scenario: S14.03a Asynchronous sync and recovery acceptance
 - **WHEN** Either system fails then recovers

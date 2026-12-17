@@ -75,7 +75,11 @@ Intake MUST check existing catalog, attach exact source to existing SKU, add gen
 - **THEN** no duplicate SKU; preserve draft and ask necessary clarification only; exact variant evidence remains required.
 
 ### Requirement: S06.02a Verified intake evidence
-Intake MUST verify owner channel, source rights/access, exact SKU/pack/quantity, genuine non-discounted normally payable supplier price/currency/time, specifications/media, availability and cargo cost. Temporary/personal/conditional discounts separate; listing floor or unverified crossed-out price is not cost evidence. If source search/inspection fails, request copyable Chinese search keywords be used by owner and only missing URL/screenshots; validate returned evidence and resume same task. Hold unsupported costing. LakLak stock verified independently.
+Intake MUST verify owner channel, source rights/access, exact SKU/pack/quantity, genuine non-discounted normally payable supplier price/currency/time, specifications/media, availability and cargo cost. Temporary/personal/conditional discounts separate; listing floor or unverified crossed-out price is not cost evidence. Hold unsupported costing. LakLak stock verified independently.
+
+#### Scenario: Missing supplier evidence
+- **WHEN** source search or inspection fails
+- **THEN** provide copyable Chinese search keywords to the owner, request only missing URL or screenshots, validate returned evidence and resume the same task.
 
 #### Scenario: S06.02a Owner-assisted supplier search boundary
 - **WHEN** Agent cannot locate or inspect a product through permitted source access

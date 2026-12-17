@@ -1,6 +1,6 @@
 ## Context
 
-[PLAN.md v1.161](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/c4487aa5bf11a740dcfe6802a373ef4aa56ce5c2/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
+[PLAN.md v1.162](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
 
 ## Goals / Non-Goals
 
@@ -15,13 +15,21 @@
 - Scope-specific DG precedes its implementation. S18.02a determines dependencies and flexible launch order, with LakLak target 15–18 January 2027.
 - Each approved decision maps by stable ID to named technical contracts in [decision-traceability.json](decision-traceability.json), with exact pinned source references and excerpts. Reference-only requirements are consolidated; concrete critical boundary scenarios remain attached to applicable contracts. All operative source clauses, exclusions, owner corrections and OPEN facts remain controlling until complete semantic reconciliation; no summary supersedes them.
 
+### Shared customer account
+
+[PLAN §3A](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L866) governs P3 customer identity independently of the P7 business bridge. Use the existing parent backend as the sole issuer, Shop as a confidential client and separate host sessions. An opaque global mapping never authorizes a request. Verified Telegram remains a local route during an outage. Account linkage, login, notification permission and learner enrollment have different evidence. A non-Telegram HSK AI buyer can use web checkout, Inbox and existing cases. No duplicated Shop OAuth provider stack.
+
 ## Risks / Trade-offs
+
+- A central issuer increases outage and revocation impact. Bound federated session freshness, enforce local revocation and isolate optional host shortcuts. Never share cookies across subdomains. Unrelated unlinked accounts cannot be safely deduplicated without proof.
 
 - Actual carrier release/tariffs, LakLak seller/custody/fees, bank/merchant, sourcing, funding and runner evidence remain open. Qualified Hanafi-oriented Sharia and Tajik legal review required where applicable.
 - Shared Cloudflare and runner dependencies require recovery evidence; D1/R2 and external effects are not atomic. S02.05/S13.04a require minimal provider boundaries and portable recovery evidence now; future Railway/PostgreSQL move is separately authorized with a single writer/dispatcher, verified conversion and safe rollback. No second runtime now.
 - Source linking and exact source excerpt checks are not independent semantic equivalence or implementation tests. Source remains intact until detailed migration review.
 
 ## Migration Plan
+
+Use additive nullable bindings, audit legacy collisions, verify unique owners with fixtures and stage both issuer and client behind independent switches. Restore and reconcile revocations before enabling sessions. Rollback stops exchanges, invalidates affected sessions and keeps orders and verified local recovery intact. Follow §3A ID-01 through ID-07.
 
 Review decision-specific requirements and linked technical contracts, resolve applicable blockers, align approved Penpot design, obtain explicit implementation authorization, and implement/test existing packages by dependency. CI validates checked-in draft artifacts; no automatic deployment or merge.
 

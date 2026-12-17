@@ -14,6 +14,12 @@ Shop MUST enforce HTTPS, server authorization, ownership, parameterized data acc
 ### Requirement: Account lifecycle
 Verified Shop deletion MUST stop new commitments/outreach and preserve active obligations with minimal lawful retention; deletion MUST NOT affect parent account.
 
+Shop MUST isolate host sessions, clear private state on local logout, prevent immediate automatic re-entry and propagate authenticated global revocations with bounded freshness. It MUST reverify sensitive changes and prevent deletion from silently recreating a Shop profile.
+
+#### Scenario: ID-06 Logout, recovery and deletion
+- **WHEN** an account with an outstanding refund signs out, revokes all sessions, removes a provider or requests deletion
+- **THEN** enforce scope and recent proof, preserve protected recovery and the obligation, deny stale sessions and prevent cross-product deletion or old history exposure on re-registration
+
 #### Scenario: Account lifecycle acceptance
 - **WHEN** Deletion arrives during an unresolved paid order
 - **THEN** new orders and outreach stop while necessary service and due refunds remain accessible
