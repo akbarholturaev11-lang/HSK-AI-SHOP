@@ -38,6 +38,10 @@ P3 MUST serialize verified issuer and Telegram bindings, preserve local commerce
 - **WHEN** a Google buyer pairs a private chat or two accounts compete for the same recipient
 - **THEN** bind the permitted recipient to at most one owner under a versioned write. No new login method, buyer, duplicate order or replacement of conflicting ownership.
 
+#### Scenario: One key across two adapters
+- **WHEN** REST commits a checkpoint and an authorized MCP client retries with the same actor, job, operation key and payload after response loss
+- **THEN** return the recorded result once. A changed payload conflicts, a revoked actor gets no stored data and no duplicate audit effect or dispatch is created.
+
 #### Scenario: S13.01a Atomic database guards acceptance
 - **WHEN** Concurrent purchase/cancel or reserve/stock guard rejects a write
 - **THEN** no dependent ledger/event/outbox mutation; invariant and injected-failure tests prove conservation and idempotency.

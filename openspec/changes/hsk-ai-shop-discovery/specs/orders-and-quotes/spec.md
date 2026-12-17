@@ -3,6 +3,10 @@
 ### Requirement: Stable order lifecycle
 Order payment, procurement, logistics and customer summary MUST remain independently evidenced. One durable intent survives retries, quote revisions and channel handoff.
 
+#### Scenario: Contact check loses a race
+- **WHEN** the last verified channel is revoked after review but before the first new order commit or first payable instruction
+- **THEN** preserve the draft and existing intent, reject the affected new action and leave no new reservation, payable instruction or duplicate outbox event. Existing receipts and refunds remain accessible.
+
 #### Scenario: Stable order lifecycle acceptance
 - **WHEN** A customer submits the same order concurrently
 - **THEN** one canonical intent survives with no duplicated reservation or payment

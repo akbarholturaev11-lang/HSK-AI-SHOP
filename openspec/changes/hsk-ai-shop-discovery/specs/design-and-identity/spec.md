@@ -64,7 +64,7 @@ Shop MUST use the same logical HSK AI account both ways with isolated sessions a
 
 #### Scenario: ID-01 First entry from either product
 - **WHEN** an eligible HSK AI session without Telegram opens Shop or a new buyer starts in Shop then enters learning in the same issuer browser
-- **THEN** resume the verified account without a second routine login, allow Shop orders and Inbox independently and create a learner only on intentional learning enrollment
+- **THEN** resume the verified account without a second routine login, keep Inbox accessible, use verified Push for a new order without Telegram and create a learner only on intentional learning enrollment
 
 #### Scenario: ID-01 One sign-in action for first and return visits
 - **WHEN** a buyer continues with a verified provider through HSK AI for the first time and later uses the same identity from a new device

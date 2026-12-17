@@ -5,6 +5,7 @@ on:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
       - .github/scripts/verify-openspec-trace.py
+      - .github/scripts/shop-task.py
       - openspec/**
   push:
     branches: [main]
@@ -12,6 +13,7 @@ on:
       - PLAN.md
       - .github/workflows/openspec-planning.yml
       - .github/scripts/verify-openspec-trace.py
+      - .github/scripts/shop-task.py
       - openspec/**
   workflow_dispatch:
 permissions:
@@ -52,6 +54,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shop-openspec-evidence"
           openspec context --json > "$RUNNER_TEMP/shop-openspec-evidence/context.json"
           openspec status --change hsk-ai-shop-discovery --json | tee "$RUNNER_TEMP/shop-openspec-evidence/status.json"
+          openspec instructions apply --change hsk-ai-shop-discovery --json > "$RUNNER_TEMP/shop-openspec-evidence/apply.json"
+          python3 .github/scripts/shop-task.py --check --apply "$RUNNER_TEMP/shop-openspec-evidence/apply.json"
           set -o pipefail
           openspec validate hsk-ai-shop-discovery --strict --json | tee "$RUNNER_TEMP/shop-openspec-evidence/strict-validation.json"
       - name: Upload validation evidence

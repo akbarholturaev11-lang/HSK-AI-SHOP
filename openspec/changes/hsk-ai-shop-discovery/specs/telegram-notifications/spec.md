@@ -62,6 +62,10 @@ One logical notification MUST have automatic Inbox and separate selected Web Pus
 - **WHEN** a customer selects Connect or a revoked recipient still has messages queued
 - **THEN** require a verified private Shop bot sender, matching owner, correct purpose and explicit delivery choice. Pair a Google-only owner with a separate one-use code in the signed-in browser. Refuse stale, forwarded, duplicate or conflicting changes. Stop queued sends after revocation without affecting sign-in.
 
+#### Scenario: Replace a device during dispatch
+- **WHEN** Telegram pairing fails while Push is active, succeeds on retry and a worker still holds the prior destination revision
+- **THEN** retain Push until verified replacement, invalidate the old queued target, keep one Inbox record and never silently send an old event to both destinations.
+
 #### Scenario: S05.03b Independent delivery records acceptance
 - **WHEN** Inbox available and Telegram send outcome unknown
 - **THEN** inbox remains; unknown recorded, no blind resend or inferred read.
