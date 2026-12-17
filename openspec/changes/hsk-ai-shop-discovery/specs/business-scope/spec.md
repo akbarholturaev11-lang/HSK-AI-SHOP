@@ -24,6 +24,10 @@ Concluded Salam price and delivery term MUST remain binding; actual freight over
 ### Requirement: S01.01 Market and language
 Shop MUST support Tajik primary and Russian secondary, TJS prices and worldwide browsing. Actual delivery eligibility depends on supported Tajik address, not IP or learner enrollment; parent recommendations remain TJ-only.
 
+#### Scenario: Public entry and direct purchase
+- **WHEN** a visitor follows a public product link and chooses LakLak or a direct Shop order
+- **THEN** the external listing opens without Shop signup. A direct order requires verified access under §3A and no previous learner membership.
+
 #### Scenario: S01.01 Market and language acceptance
 - **WHEN** Foreign IP customer chooses supported TJ pickup
 - **THEN** permit verified local Shop commerce; unsupported non-TJ delivery blocked; no extra country features.

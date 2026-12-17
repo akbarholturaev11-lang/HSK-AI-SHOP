@@ -24,6 +24,10 @@ Shop bot MUST share Worker/D1 and verified account/order state with web and sepa
 ### Requirement: S05.02a Bot menu and callbacks
 Bot MUST offer localized /start with Open store plus My Orders, Order a product, Support, Settings; route context to shared web workflows, not duplicate catalog/cart/chat checkout. Validate callback ownership/expiry/replay and dedupe updates.
 
+#### Scenario: ID-03 Shop verification in the HSK AI bot
+- **WHEN** a Shop challenge, plain start command or forwarded link reaches the learning bot
+- **THEN** route a valid Shop purpose before generic learner onboarding. Never grant a browser session from a plain start or forwarded link, create a learner from a Shop proof or infer outreach permission.
+
 #### Scenario: S05.02a Bot menu and callbacks acceptance
 - **WHEN** Old keyboard callback or repeated update is received
 - **THEN** safe authorized destination/recovery; no second order/payment or stale auth bypass.

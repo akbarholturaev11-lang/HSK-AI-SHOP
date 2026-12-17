@@ -44,7 +44,7 @@ Parent bridge MUST default OFF and use bounded authenticated cached offers, not 
 
 #### Scenario: S02.03 Isolated ecosystem integration acceptance
 - **WHEN** Shop or parent fails independently
-- **THEN** learning/auth/progress and standalone Shop commerce continue respectively; dependent features defer, no stale eligible claim; verify current parent source and tests before P3 customer SSO and again for P7 business features.
+- **THEN** unaffected learning, progress and Shop operations continue. During issuer outages keep public browsing, valid independent Shop proof and recovery. New issuer-only access waits. Defer dependent claims. Recheck parent source in P3 and independently for P7.
 
 ### Requirement: S02.04 Stable routes and private access
 Shop MUST target shop.hskai.app subject to same-account Custom Domain/TLS verification; stable product slug/redirect and QR routes, versioned /api/v1, private /orders and /admin with real auth plus noindex, no PII in public tracking links. Verify reachability and parent DNS rollback before change.
@@ -54,7 +54,7 @@ Shop MUST target shop.hskai.app subject to same-account Custom Domain/TLS verifi
 - **THEN** old product links/QR remain valid; private routes stay protected; report routing blocker rather than buy domain or change parent DNS.
 
 ### Requirement: S02.05 Shared technology contracts
-Shop MUST use approved React/Vite, Tailwind, TypeScript/Hono, Worker/D1 and verified R2/Cron/Telegram/Zernio, Vitest/Playwright and Actions foundation. Reuse domain contracts and one AGENTS entry. Verify dependencies/runtime first. No speculative microservice or duplicate tracker. Keep domain rules, authorization, API and job contracts independent of runtime and SQL dialect with minimal database/transaction, storage, scheduler and runtime/config boundaries; D1 atomic invariants remain mandatory.
+Shop MUST use approved React/Vite, Tailwind, TypeScript/Hono, Worker/D1 and verified R2/Cron/Telegram/Zernio, Vitest/Playwright and Actions foundation. Reuse domain contracts and one AGENTS entry. Verify runtime and dependencies. No speculative microservice or duplicate tracker. Keep domain rules, authorization, API and job contracts independent of runtime and SQL dialect with minimal database/transaction, storage, scheduler and runtime/config boundaries; D1 atomic invariants remain mandatory.
 
 #### Scenario: Storage and runtime portability
 - **WHEN** building the current D1 implementation

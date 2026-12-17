@@ -8,7 +8,7 @@ Each release scope MUST use one approved versioned Penpot design system and comp
 - **THEN** its implementation is blocked without blocking an independently approved scope
 
 ### Requirement: Independent customer identity
-Shop MUST preserve a stable verified internal customer identity with minimal progressive data, safe Telegram handoff and independent parent association; Shop-only Global ID MUST NOT enroll a learner.
+Shop MUST preserve a stable verified internal customer identity with minimal progressive data, safe Telegram handoff and independent parent association; an HSK AI account opened through Shop MUST NOT enroll a learner.
 
 #### Scenario: Independent customer identity acceptance
 - **WHEN** A forwarded login link is opened by someone other than its initiating customer
@@ -54,13 +54,17 @@ Private Shop actions MUST use a verified customer session under PLAN §3A. Reuse
 - **THEN** opening the link alone cannot authorize the attacker's browser; require evidence of a safe verified handoff before accepting the design.
 
 ### Requirement: S03.02c Stable local identity
-All customer commerce records MUST reference provider-independent local ID; verified Telegram identity uniquely resolves same customer across browser/Mini App. Provider mapping may later extend without rekeying; no speculative OAuth or automatic account merge.
+All customer commerce records MUST reference provider-independent local ID; verified Telegram identity uniquely resolves same customer across browser/Mini App. Bind the HSK AI client subject without rekeying. No automatic merge.
 
-Shop MUST use the same logical HSK AI account both ways with isolated sessions and guest browsing. Direct Shop signup MUST NOT require a course profile, Telegram for already verified federated customers or native install.
+Shop MUST use the same logical HSK AI account both ways with isolated sessions and guest browsing. Shop entry MUST NOT require a course profile, Telegram for verified HSK AI customers or native install.
 
 #### Scenario: ID-01 First entry from either product
 - **WHEN** an eligible HSK AI session without Telegram opens Shop or a new buyer starts in Shop then enters learning in the same issuer browser
 - **THEN** resume the verified account without a second routine login, allow Shop orders and Inbox independently and create a learner only on intentional learning enrollment
+
+#### Scenario: ID-01 One sign-in action for first and return visits
+- **WHEN** a buyer continues with a verified provider through HSK AI for the first time and later uses the same identity from a new device
+- **THEN** resolve the existing owner before any create. Confirm again when needed. Preserve the same Shop history and avoid learner onboarding, trial activation, reminders and referral events until explicit learning entry.
 
 #### Scenario: ID-02 Restore only the intended action
 - **WHEN** login returns to a changed quote or abandoned private draft
@@ -87,12 +91,16 @@ Shop and learning MUST support one coherent brand/business and authorized consol
 ### Requirement: S03.02f Parent-issued Global identity
 Parent MUST be sole canonical Global ID issuer under P3 independent of P7; local verified Telegram account and commerce remain independent. Offline/disabled/unresolved mapping stays pending, never independently mint canonical ID; reconcile idempotently after recovery.
 
+#### Scenario: ID-04 First learning entry after shopping
+- **WHEN** a Shop buyer opens a learning link twice concurrently or an existing learner returns from Shop
+- **THEN** create at most one learner on explicit enrollment. Keep prior progress and eligibility, count only real learner entries and grant no additional trial for shopping.
+
 #### Scenario: S03.02f Parent-issued Global identity acceptance
 - **WHEN** New verified Shop account registers while parent unavailable
 - **THEN** local purchase possible; later request canonical issuance without learner enrollment; conflicts stay pending without local rekey or unauthorized access.
 
 #### Scenario: S03.02f critical boundary
-- **WHEN** A Shop-only customer receives a parent-authoritative Global ID before learner signup
+- **WHEN** HSK AI creates a shared account for a Shop buyer before learner signup
 - **THEN** the identity association does not create learner enrollment, activity, audience membership or alter conversion denominators
 
 ### Requirement: S03.02g Verified automatic association

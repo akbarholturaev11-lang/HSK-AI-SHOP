@@ -30,6 +30,10 @@ P3 MUST serialize verified issuer and Telegram bindings, preserve local commerce
 - **WHEN** two devices resolve the same proven legacy owner or present contradictory existing mappings
 - **THEN** one equivalent mapping wins, conflicts expose no foreign state, retries cannot transfer orders and no learner is auto-created
 
+#### Scenario: ID-04 Binding removal and delayed callbacks
+- **WHEN** a customer completes deletion and a delayed login result, restored snapshot or old update attempts to recreate the binding
+- **THEN** allow zero active bindings on the deleted customer. Reject stale writes without changing historical ownership. New explicit registration uses a new customer key.
+
 #### Scenario: S13.01a Atomic database guards acceptance
 - **WHEN** Concurrent purchase/cancel or reserve/stock guard rejects a write
 - **THEN** no dependent ledger/event/outbox mutation; invariant and injected-failure tests prove conservation and idempotency.

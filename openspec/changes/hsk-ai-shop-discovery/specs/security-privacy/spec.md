@@ -59,6 +59,10 @@ Verified Shop deletion MUST atomically stop new commitments, renewals, promotion
 ### Requirement: S15.03a Completion and re-registration
 When material obligations resolve, existing deletion MUST continue automatically without new confirmation; remove unnecessary profile/favorites/marketing links/sessions, revoke Shop credentials and retain only lawful restricted minimized evidence. Never delete parent/LakLak accounts or auto-expose retained records on re-registration.
 
+#### Scenario: ID-06 Product-specific removal
+- **WHEN** a buyer removes learner membership, deletes Shop membership or signs out everywhere
+- **THEN** preserve the other membership and its ownership. Invalidate affected sessions and stale callbacks. Global logout deletes neither membership. An active issuer session cannot silently restore deleted Shop data.
+
 #### Scenario: S15.03a Completion and re-registration acceptance
 - **WHEN** Former customer uses same Telegram ID after deletion
 - **THEN** new safe account does not automatically attach retained private history; parent learning/PRO unchanged; actual legal deadlines remain review gate.

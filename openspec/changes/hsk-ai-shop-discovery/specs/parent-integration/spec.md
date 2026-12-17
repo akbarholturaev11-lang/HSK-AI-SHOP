@@ -24,7 +24,7 @@ The P7 business bridge MUST exchange only verified milestone proof/scoped identi
 ### Requirement: S14.02a Interservice authentication
 Bridge MUST use verified compatible HTTPS server-held scoped directional credentials, sender/recipient/expiry/replay and account binding, rotation/revocation, durable idempotency; no client secrets or custom crypto scheme. Parent admin entry only after verified auth compatibility.
 
-P3 MUST use a distinct customer issuer with code, S256 PKCE, authenticated exchange, registered redirect, state and nonce. Verify signature, issuer, audience, subject, expiry and owner per PLAN §3A.
+P3 MUST use HSK AI as sole customer issuer. Use code, S256 PKCE, authenticated exchange, exact redirect, state and nonce. Verify signature, issuer, audience, subject, expiry and owner per PLAN §3A.
 
 #### Scenario: ID-03 Reject invalid exchange and replay
 - **WHEN** callback races a duplicate or presents a substituted issuer, owner, return target, state, PKCE proof, expired code or invalid signature
@@ -33,6 +33,10 @@ P3 MUST use a distinct customer issuer with code, S256 PKCE, authenticated excha
 #### Scenario: ID-07 Browser and native continuity
 - **WHEN** Safari, installed PWA, Telegram WebView or Android Direct or Play cannot establish initiator continuity
 - **THEN** no secret crosses the URL, no attacker browser is authorized, interactive authentication remains available and desktop learner behavior is unchanged
+
+#### Scenario: ID-07 Parent sessions and platform entry
+- **WHEN** the existing HSK AI browser, Telegram or Android path opens a Shop destination
+- **THEN** check the original actor, purpose and session. A learner-only handoff, deep link or generic registration cannot issue Shop access. Preserve existing learner routes, verify each host and require interactive proof where continuity fails.
 
 #### Scenario: S14.02a Interservice authentication acceptance
 - **WHEN** Credential revoked or replayed milestone proof

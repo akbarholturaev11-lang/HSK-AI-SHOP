@@ -15,7 +15,11 @@ Before affected release, acceptance MUST verify representative business walkthro
 - **THEN** the affected activation remains blocked, not marked successful
 
 ### Requirement: S18.02a phased execution order
-Shop MUST follow [S18.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8cdada924b1264cb84fe7811ff0da08657179416/PLAN.md#L326) and the existing P0–P8 dependencies. LakLak readiness target 15–18 January 2027 is not a mandatory first release. Each scope requires its own applicable design, planning, implementation and release approvals. Verify P3 sign-in on both systems before rollout, independently of P7. No scope may use an unready capability.
+Shop MUST follow [S18.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/fe359cbbc3a310dbbaa3cbffddeb1a2f8eddce47/PLAN.md#L326) and the existing P0–P8 dependencies. LakLak readiness target 15–18 January 2027 is not a mandatory first release. Each scope requires its own applicable design, planning, implementation and release approvals. Verify P3 sign-in on both systems before rollout, independently of P7. No scope may use an unready capability.
+
+#### Scenario: P3 joint acceptance
+- **WHEN** either repository is missing compatible code, a mandatory CI/S1 result or required ID-01 through ID-07 evidence
+- **THEN** keep 2.7 open and customer SSO disabled. Record both tested revisions together before P6 real-flow checks. Leave P7 independent.
 
 #### Scenario: China scope ready before LakLak
 - **WHEN** shared prerequisites and applicable China scope evidence are accepted before LakLak

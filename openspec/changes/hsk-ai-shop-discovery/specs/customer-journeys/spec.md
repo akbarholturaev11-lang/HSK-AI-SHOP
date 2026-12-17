@@ -36,7 +36,11 @@ One product detail MUST show gallery, share/back, actual selected offer price/av
 - **THEN** only eligible offer actions available; actual variant image/total update, no silent substitution, no unsupported LakLak deep link or duplicate checkout.
 
 ### Requirement: S04.01c Direct order sheet
-China order sheet MUST preserve selected variant/quantity, prompt necessary missing recipient/contact/locality immediately, reuse editable saved data and server total. Preliminary route-dependent price labeled; fixed delivered Salam total/warehouse/deadline before acceptance. No home address for pickup.
+China order sheet MUST preserve selected variant/quantity, show saved fields only to the verified owner, ask only for missing required recipient/contact/locality and reuse the server total. Preliminary route-dependent price labeled; fixed delivered Salam total/warehouse/deadline before acceptance. No home address for pickup.
+
+#### Scenario: ID-02 Resume a guest selection
+- **WHEN** a guest selects a SKU and quantity in C04 and returns after verification
+- **THEN** restore only the permitted selection. Reuse valid recipient and pickup details in C06, allow edits, revalidate changes and wait for explicit confirmation. No order is placed by signing in.
 
 #### Scenario: S04.01c Direct order sheet acceptance
 - **WHEN** User closes sheet, signs in and resumes
@@ -51,6 +55,10 @@ Order tab MUST show focused custom CTA then verified contextual products, separa
 
 ### Requirement: S04.01e Custom inquiry form
 Custom form MUST require nonblank product name/description, positive integer qty default 1, optional photo/source/preferences; one Get price action disabled on invalid required data. Guest may draft; submit after real verified sign-in with ownership, attachment validation and idempotency.
+
+#### Scenario: ID-02 Resume an inquiry
+- **WHEN** a guest drafts a custom request in C05 and signs in
+- **THEN** restore the permitted draft for the verified initiator. Recheck attachment ownership. Require deliberate submission once and no delivery address or payment to request a quote.
 
 #### Scenario: S04.01e Custom inquiry form acceptance
 - **WHEN** Guest fills request then signs in or retries upload
