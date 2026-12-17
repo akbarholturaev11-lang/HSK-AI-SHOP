@@ -1,0 +1,71 @@
+name: Shop OpenSpec planning gate
+on:
+  pull_request:
+    paths:
+      - PLAN.md
+      - .github/workflows/openspec-planning.yml
+      - .github/scripts/verify-openspec-trace.py
+      - .github/scripts/shop-task.py
+      - openspec/**
+  push:
+    branches: [main]
+    paths:
+      - PLAN.md
+      - .github/workflows/openspec-planning.yml
+      - .github/scripts/verify-openspec-trace.py
+      - .github/scripts/shop-task.py
+      - openspec/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  planning-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OPENSPEC_TELEMETRY: "0"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify single discovery plan and ordered gate
+        run: |
+          python3 - <<'PY'
+          import pathlib,re
+          plan=pathlib.Path("PLAN.md").read_text()
+          stages=re.findall(r"^### S(\d{2}) —",plan,re.M)
+          assert stages==[f"{i:02d}" for i in range(1,19)], stages
+          ids=re.findall(r"^S(\d{2}\.\d{2}) ",plan,re.M)
+          assert len(ids)==len(set(ids)) and len(ids)>=70
+          assert "Current stage:" in plan and "Next decision:" in plan
+          print(f"Discovery structure: {len(stages)} ordered stages, {len(ids)} unique decision groups")
+          PY
+      - name: Install pinned official CLI
+        run: |
+          node --version
+          npm install --global @fission-ai/openspec@2.0.0
+          openspec --version
+      - name: Verify checked-in OpenSpec source coverage and strict validity
+        run: |
+          test -f openspec/config.yaml
+          python3 .github/scripts/verify-openspec-trace.py
+          mkdir -p "$RUNNER_TEMP/shop-openspec-evidence"
+          openspec context --json > "$RUNNER_TEMP/shop-openspec-evidence/context.json"
+          openspec status --change hsk-ai-shop-discovery --json | tee "$RUNNER_TEMP/shop-openspec-evidence/status.json"
+          openspec instructions apply --change hsk-ai-shop-discovery --json > "$RUNNER_TEMP/shop-openspec-evidence/apply.json"
+          python3 .github/scripts/shop-task.py --check --apply "$RUNNER_TEMP/shop-openspec-evidence/apply.json"
+          set -o pipefail
+          openspec validate hsk-ai-shop-discovery --strict --json | tee "$RUNNER_TEMP/shop-openspec-evidence/strict-validation.json"
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shop-openspec-validation
+          path: |
+            openspec/config.yaml
+            openspec/changes/hsk-ai-shop-discovery/
+            ${{ runner.temp }}/shop-openspec-evidence/
+          if-no-files-found: error
+          retention-days: 7

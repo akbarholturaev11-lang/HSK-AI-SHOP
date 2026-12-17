@@ -1,0 +1,130 @@
+## Context
+
+[PLAN.md v1.166](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md) is the approved business source. Source-bound technical drafts remain applicable: [logical ERD](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L340-L440), [field dictionary](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L441-L585), [state/transition matrix](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L586-L745), [REST/MCP and UI control trace](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L746-L858), [packages and readiness](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L310-L336). These are not physical migrations or implemented endpoints.
+
+## Goals / Non-Goals
+
+- One independent Shop Worker/D1, shared frontend and backend domain authority; preserve parent Railway/PostgreSQL and external LakLak authority.
+- Existing job/outbox/evidence, owner-controlled finance and deterministic backend independent of AI.
+- No extra permanent servers, payment automation authority, duplicated inventory, unapproved features or premature parent bridge.
+
+## Decisions
+
+- S01–S02 business scope and isolation; S03–S05 design, identity and customer journeys; S06 catalog and agents; S07–S09 orders, finance, procurement and custody.
+- S10–S12 QR, admin and marketing; S13 shared data/API/recovery; S14 separately gated parent integration; S15–S17 security, analytics, CI and release.
+- Scope-specific DG precedes its implementation. S18.02a determines dependencies and flexible launch order, with LakLak target 15–18 January 2027.
+- Each approved decision maps by stable ID to named technical contracts in [decision-traceability.json](decision-traceability.json), with exact pinned source references and excerpts. Reference-only requirements are consolidated; concrete critical boundary scenarios remain attached to applicable contracts. All operative source clauses, exclusions, owner corrections and OPEN facts remain controlling until complete semantic reconciliation; no summary supersedes them.
+
+### Shared customer account
+
+[PLAN §3A](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L866) governs P3 customer identity independently of the P7 business bridge. Use the existing parent backend as the sole issuer, Shop as a confidential client and separate host sessions. An opaque global mapping never authorizes a request. Verified Telegram remains a local route during an outage. Account linkage, login, notification permission and learner enrollment have different evidence. A non-Telegram buyer can use verified Web Push for new orders. Inbox and existing cases remain accessible even if both delivery methods fail. The [C11 decision table](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L892) governs Google and Telegram choice, direct HSK AI entry and draft return. Current Shop terms and privacy evidence are checked independently. A valid HSK AI session can require a new Shop acknowledgement without another sign-in.
+
+For Telegram, authenticate with the HSK AI bot and require proof returned to the initiating browser. Do not chain a second bot into login. Before a new inquiry or checkout require verified Shop Web Push or Shop bot updates under C14.5. C14.6 covers installation and browser handoff. A private verified destination with explicit delivery consent grants only messages. Keep the web Inbox and order status available on refusal or failure.
+
+Task 2.7 has one contract, one test matrix and one acceptance record. See [HSK AI and Shop responsibilities](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L980). HSK AI resolves the person before deciding whether a learner profile is needed. A Shop entry can create an account without a learner, referral, trial or learning event. An explicit request to start learning creates at most one membership or resumes existing progress. The same account must survive concurrent login, method changes and product-specific deletion within the approved scope.
+
+Migrate verified provider links before enabling issuance. Keep legacy clients on compatible reads and one authoritative writer. Shop maps a client-scoped opaque subject to its existing customer key. Unknown or conflicting ownership stops private access until verified. Retain migration and revocation history through rollback. P6 reuses both repositories’ test results and repeats the real customer journeys.
+
+### How to use one change
+
+[Tasks](tasks.md) is the only execution checklist. The package number in PLAN identifies a business outcome. The new step ID identifies a unit of work or evidence. Never use OpenSpec's generated row ordinal as a stable ID. Each direct dependency must be evidenced for the selected scope or the step remains open. Check the associated gate rows in the [register](open-decisions-register.md) only where relevant. Changing the scope invalidates only affected evidence.
+
+| Previous task IDs at v1.165 | Current groups | Shared work and boundary |
+|---|---|---|
+| 1.1–1.3 | 1 | One source and design review for each applicable scope. Reuse shared baseline approval. |
+| 2.1–2.3 | 2–3 | Single workspace, shared actor policies, guarded writes, job leases, common dispatch and recovery. |
+| 2.4–2.6 | 4–6 | The same SKU and offer serve admin, evidence intake and public screens. No inventory mutation from browsing. |
+| 2.7 | 7 | Both repositories share the same fixtures. 7.17 is the only joint acceptance. Earlier steps cannot activate SSO. |
+| 2.8–2.10 | 8–9 | Reuse group 7 contact state and a single order intent. Payment UI consumes the guarded group 10 contract. |
+| 2.11–2.12 | 10 | One ledger, one owner funding policy and one immutable receiving revision per instruction. Tariff configuration moves ahead of pricing. |
+| 2.13–2.15 | 10.3 and 11–12 | Carrier setup is shared. Actual custody controls returns. Separate refund obligations from voluntary buyout. |
+| 2.16–2.17 | 13–14 plus 4.5 | One queue and finance projection. Marketplace and direct facts are independent consumers. |
+| 2.18–2.21 | 15–16 | Build runner selection on group 3, use the same outbox for verified organic dispatch and avoid a second tracking system. |
+| 2.22–2.24 and 3.1 | 17 | Separate actual walkthroughs, shared regression evidence. Unit and negative checks travel with the producing step. |
+| 2.25–2.27 | 18 | Commercial integration remains independently disabled. Reuse the verified identities only. |
+| 2.28 and 3.2 | 19 | One revision-specific release decision and one handoff for each released slice. |
+
+### First implementation after approval
+
+The current Shop tree is a planning tree. The paths in tasks are proposed targets, not proof that any runtime exists. Start at 2.1 only after 1.8 for this scope. Recheck the tree for intervening implementations before creating files. Do not initialize another OpenSpec project or create a second package manager lockfile.
+
+| Step | Minimum deliverable | Boundary to preserve |
+|---|---|---|
+| 2.1 | Root package and locked workspaces, strict TypeScript configuration, local React/Vite/Tailwind shell, Hono entry, importable shared contract and a smoke test for each entry. Document chosen commands. | No service account, cloud mutation, runtime secrets, application features or invented branding. |
+| 2.2–2.4 | Isolated binding validator, local health response schema and router. Proposed first read is GET /api/v1/health. Return a small non-sensitive response checked against the reviewed schema. | Fail closed on private namespaces by default. Do not fetch HSK AI, suppliers or production storage for a health response. |
+| 2.5–2.6 | Test the guarded-write primitive against local D1 seeded with an old revision, a stale competing write and an empty state. Document migration, restoration and runner setup. | A transaction that commits zero guarded rows must not commit dependent writes. Do not assume SQL behavior from an unrelated mock database. |
+
+Proposed npm scripts for 2.1 are `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` (non-interactive Vitest), `npm run build` and, when browser flows exist, `npm run test:e2e` (Playwright). Install dependencies under the repository's approved tooling. These are future commands to define and verify, not evidence of a passing application today.
+
+#### First local test cases
+
+These proposed names and payloads are an implementation starting point for G1 review. Reuse a compatible existing contract if one appears before coding. The response is a local process check only. Provider readiness needs separate evidence.
+
+| Test | Setup and action | Expected result |
+|---|---|---|
+| 2.1 shell | In a clean checkout install once from the lockfile, run lint, types, tests and build with provider credentials absent. Import the same test contract in both workspaces. | All five commands exit zero. A temporary missing export fails type checking. Restore the fixture before commit. |
+| 2.2 isolation | Supply only test bindings and a fabricated non-local target, then remove a required binding. | Reject unsafe or missing bindings before access. A local fixture opens with no calls to parent services. |
+| 2.3–2.4 contract | Use a local test client with no session. GET /api/v1/health twice, then POST to it. | GET 200 with JSON {"status":"ok"}. POST 405 with {"error":{"code":"method_not_allowed"}} and Allow GET. No credentials, binding names, stack traces, cookies or database writes in either path. |
+| 2.5 race | Seed one disposable test row revision 4. Send two different operation IDs against that revision from independent clients. Replay the winner when 3.4 lands. | One row at revision 5. Only the winning operation has an effect. The losing operation leaves no side effect. A replay adds nothing. |
+| 2.6 regression | Introduce a failing contract check in an isolated fixture, run the same CI commands and remove the failure. | The failing run blocks the dependent build or merge. A clean rerun passes on the recorded head. |
+
+### Common implementation contract
+
+- Each mutation validates the authenticated principal and field permissions before returning even a cached result. Validate the target, current revision or lease, payload and idempotency key. A repeat returns its prior result only to an authorized caller. A changed payload conflicts. Commit the business fact, audit and deduplicated outbox effect together. Fence rejected writes. Reconcile unknown outcomes before external retry.
+- Use one reviewed operation definition per action across the API, authorized agent adapter, bot and UI. Derive input names and effects from the linked PLAN tables. For each changed contract bind request and response examples, required fields, owner, public/private projection, conflict and retry cases to its step test. Reads need no artificial write key. Never let an agent spend or confirm actual money.
+- Test new fields with a clean database, upgrade and isolated restore. Retain historical references and protected evidence. Use reversible flags and compatible reads. Never use destructive rollback for payments, receipts or identity history. Review irreversible or ambiguous migration choices before execution.
+- Every customer-facing control maps to the approved editable board, breakpoint and TJ/RU variant, normal and adverse state, authorized operation or local transition, return target and a test. Include keyboard, safe area, Back, failure and resume. Source inventory **HSK_AI_SHOP_ALL_SCREENS_v1.165.md** has 79 IDs. It specifies intended behavior, not DG approval. Parent H01.2–4 designs remain conditional.
+- Aim for one small verified change at a time. The acting model may implement a reviewed interface or isolated fixture. It must surface a missing contract, operator authority, money rule, unique-owner conflict or external capability rather than improvise. No substitute provider or paid fallback. Batch adjacent low-risk steps in one PR where appropriate. Do not use a large model merely to wait for CI.
+
+### Release selection
+
+Use the task helper with a step ID for one assignment. Add --source for source lines. Add --scope catalog,agents --path for the ordered prerequisites of a catalog release with agent assistance. Other base scopes are custom, laklak and organic. Include every selected option as a comma-separated key in the same argument. The helper does not record approvals. A dependency list is a planning aid, never a launch decision.
+
+| Key in tasks.md | Include when |
+|---|---|
+| buyout, agents, qr, feedback, reports | Voluntary Custom buyout, an agent-assisted step, public QR, abandoned-case feedback or reporting is in scope, respectively. Automatic dependencies stay included. |
+| p7 | Include in a release with the parent commercial bridge, plus the applicable features below. A standalone commerce scope is required. |
+| placements, campaigns, units, milestones, finance | Parent recommendation placement, campaign policy, unit claim, learner milestone or parent finance projection. Unit and milestone flows depend on campaign policy. |
+
+A release uses the dependency closure of its actual scope. In particular, standard catalog and custom agency walkthroughs use the same code where the domain is shared. They have different formation, custody and settlement checks. Running a shared contract test does not require activation of both commercial paths.
+
+| Scope | Walkthrough before 17.5 | Conditional evidence |
+|---|---|---|
+| China catalog | 17.1 | Actual approved formation and carrier evidence. Include public QR, stock or automation only when used. |
+| Custom | 17.2 | Verified agency authority, fee and expense settlement. Include 12.5 and relevant stock and provider evidence if B is enabled. |
+| LakLak | 17.3 | Actual seller, lawful ownership, verified inventory, external listing, cost and settlement terms. No dependency on customer login, carrier checkout or Shop bank collection for an external listing. |
+| Organic marketing | 17.4 | Actual channel and job evidence. 16.5 only if approved and enabled. Publishing alone cannot unlock P7. |
+
+Include 15.2 for each enabled agent-assisted operation, 16.1 for public QR, 16.4/16.7 for applicable analytics and monitoring, and the full relevant custody, payment, support and recovery evidence. Do not postpone a required capability by classifying it as optional. Only confirmed scope decisions may exclude work. 17.5 cannot be satisfied solely by 3.8. Group 18 requires a standalone commerce walkthrough and 17.5. The commercial switch never gates authentication.
+
+### Evidence
+
+Use the existing PR or test report. Keep a single row for a shared proof and reference it from consuming steps. A task ID, test name and scope together identify the case. A case is open until it has an actual result. Do not put secrets, raw customer data or protected evidence in repository files.
+
+| Step and scope | Setup and action | Expected and negative | Actual, environment, exact SHA | Evidence, approval and recovery |
+|---|---|---|---|---|
+| 2.5 · illustrative only | Local D1 fixture, submit two writes against revision 4 | One advances to 5. Loser emits no event. | NOT RUN · no runtime | Attach result and restore proof in implementation PR. |
+
+Before merge, rerun mandatory CI/S1 on the exact relevant heads. Before release, attach applicable device and provider evidence. Neither implementation nor activation is authorized by planning checks.
+
+### Checklist transition
+
+The current discovery verifier rejects completed boxes. Preserve that safeguard during planning. With explicit implementation authorization for the affected scope, update that planning-only guard in the same reviewed change as the first closure. Require concrete task evidence, reviewed dependencies and scope for every checked step. Preserve all source, coverage and strict checks. An agent may never bypass a failing check to report progress.
+
+## Risks / Trade-offs
+
+- A central issuer increases outage and revocation impact. Bound federated session freshness, enforce local revocation and isolate optional host shortcuts. Never share cookies across subdomains. Unrelated unlinked accounts cannot be safely deduplicated without proof.
+
+- Actual carrier release/tariffs, LakLak seller/custody/fees, bank/merchant, sourcing, funding and runner evidence remain open. Qualified Hanafi-oriented Sharia and Tajik legal review required where applicable.
+- Shared Cloudflare and runner dependencies require recovery evidence; D1/R2 and external effects are not atomic. S02.05/S13.04a require minimal provider boundaries and portable recovery evidence now; future Railway/PostgreSQL move is separately authorized with a single writer/dispatcher, verified conversion and safe rollback. No second runtime now.
+- Source linking and exact source excerpt checks are not independent semantic equivalence or implementation tests. Source remains intact until detailed migration review.
+
+## Migration Plan
+
+Use additive nullable bindings, audit legacy collisions, verify unique owners with fixtures and stage both issuer and client behind independent switches. Restore and reconcile revocations before enabling sessions. Rollback stops exchanges, invalidates affected sessions and keeps orders and verified local recovery intact. Follow §3A ID-01 through ID-07.
+
+Review decision-specific requirements and linked technical contracts, resolve applicable blockers, align approved Penpot design, obtain explicit implementation authorization, and implement/test existing packages by dependency. CI validates checked-in draft artifacts; no automatic deployment or merge.
+
+## Open Questions
+
+See [open-decisions-register.md](open-decisions-register.md). No unknown item is treated as resolved.
