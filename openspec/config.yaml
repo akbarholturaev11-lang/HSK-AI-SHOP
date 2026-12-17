@@ -1,0 +1,5 @@
+schema: spec-driven
+context: |
+  PLAN.md is the canonical approved business record until semantic migration is accepted.
+  Planning only; no implementation, spending, deployment or merge authority.
+  Each scope needs applicable design, legal/provider and acceptance gates.
