@@ -34,6 +34,10 @@ P3 MUST serialize verified issuer and Telegram bindings, preserve local commerce
 - **WHEN** a customer completes deletion and a delayed login result, restored snapshot or old update attempts to recreate the binding
 - **THEN** allow zero active bindings on the deleted customer. Reject stale writes without changing historical ownership. New explicit registration uses a new customer key.
 
+#### Scenario: ID-04 Separate owner and delivery records
+- **WHEN** a Google buyer pairs a private chat or two accounts compete for the same recipient
+- **THEN** bind the permitted recipient to at most one owner under a versioned write. No new login method, buyer, duplicate order or replacement of conflicting ownership.
+
 #### Scenario: S13.01a Atomic database guards acceptance
 - **WHEN** Concurrent purchase/cancel or reserve/stock guard rejects a write
 - **THEN** no dependent ledger/event/outbox mutation; invariant and injected-failure tests prove conservation and idempotency.

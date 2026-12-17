@@ -38,6 +38,10 @@ P3 MUST use HSK AI as sole customer issuer. Use code, S256 PKCE, authenticated e
 - **WHEN** the existing HSK AI browser, Telegram or Android path opens a Shop destination
 - **THEN** check the original actor, purpose and session. A learner-only handoff, deep link or generic registration cannot issue Shop access. Preserve existing learner routes, verify each host and require interactive proof where continuity fails.
 
+#### Scenario: ID-07 Supported Google context
+- **WHEN** Google cannot be used in the Instagram browser
+- **THEN** start and finish in a supported browser with only public product selection transferred. Preserve Shop purpose. No cross-browser session, private draft in URL or forced Telegram login.
+
 #### Scenario: S14.02a Interservice authentication acceptance
 - **WHEN** Credential revoked or replayed milestone proof
 - **THEN** deny affected operation, no duplicate grant or cross-account access; independent workflows continue.

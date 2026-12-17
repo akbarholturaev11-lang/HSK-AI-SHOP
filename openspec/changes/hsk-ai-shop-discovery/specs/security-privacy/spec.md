@@ -48,6 +48,10 @@ Agents MUST share predefined least-privilege REST/MCP baseline with task-specifi
 ### Requirement: S15.03a Pending deletion obligations
 Verified Shop deletion MUST atomically stop new commitments, renewals, promotion and unnecessary processing. Active payment/refund/custody/buyout obligations keep minimum secure access for lawful resolution; no obligations means deletion without avoidable delay.
 
+#### Scenario: ID-02 Required acknowledgements
+- **WHEN** the terms or privacy checkbox is empty, a document changes mid-flow or the owner already accepted current documents
+- **THEN** enforce both unchecked-by-default controls server-side when due and bind evidence to the correct owner. Reject stale acceptance and request only missing requirements. No bundled purchase, promotion or chat permission. Preserve existing service and remedies.
+
 #### Scenario: S15.03a Pending deletion obligations acceptance
 - **WHEN** Deletion races checkout, payment evidence or scheduled outreach
 - **THEN** deny new commitment/outreach, reconcile actual earlier effects and preserve existing rights; no inferred cancellation, consent or forfeiture.

@@ -22,11 +22,15 @@ Shop bot MUST share Worker/D1 and verified account/order state with web and sepa
 - **THEN** website status/inbox remains authoritative; record actual delivery failure without duplicate order or false state.
 
 ### Requirement: S05.02a Bot menu and callbacks
-Bot MUST offer localized /start with Open store plus My Orders, Order a product, Support, Settings; route context to shared web workflows, not duplicate catalog/cart/chat checkout. Validate callback ownership/expiry/replay and dedupe updates.
+Bot MUST offer localized /start with Open store plus My Orders, Order a product, Support, Settings; route context to shared web workflows, not duplicate catalog/cart/chat checkout. Validate callback ownership/expiry/replay and dedupe updates. Primary sign-in uses the HSK AI bot. Shop bot updates MUST remain optional and separate.
 
 #### Scenario: ID-03 Shop verification in the HSK AI bot
 - **WHEN** a Shop challenge, plain start command or forwarded link reaches the learning bot
 - **THEN** route a valid Shop purpose before generic learner onboarding. Never grant a browser session from a plain start or forwarded link, create a learner from a Shop proof or infer outreach permission.
+
+#### Scenario: ID-03 Telegram return and forwarding
+- **WHEN** an Instagram buyer chooses Telegram and confirms in the HSK AI bot
+- **THEN** require proof returned to the original browser. Start or polling approval alone cannot finish login. Reject swapped purposes, expired codes and forwarded links. No Shop bot prerequisite.
 
 #### Scenario: S05.02a Bot menu and callbacks acceptance
 - **WHEN** Old keyboard callback or repeated update is received
@@ -35,12 +39,20 @@ Bot MUST offer localized /start with Open store plus My Orders, Order a product,
 ### Requirement: S05.03a Committed notification triggers
 Shared outbox MUST emit localized verified quote, funds, purchase, dispatch, delay, readiness and actual refund events; owner receives new request/payment review/ready purchase/low-stock/material exceptions. One recipient/event/channel dedupe; private previews redacted, promotional opt-in, no fabricated exactly-once delivery.
 
+#### Scenario: ID-05 One invitation after confirmed purchase
+- **WHEN** the first eligible direct purchase has verified funds and confirmed formation or agency authority
+- **THEN** offer Connect or Later once on an authenticated C08 view, including delayed confirmation. Suppress for pending review, cancelled orders, LakLak, prior dismissal and connected buyers.
+
 #### Scenario: S05.03a Committed notification triggers acceptance
 - **WHEN** An estimated arrival or approved-but-unpaid refund exists
 - **THEN** no false arrival/refund message; actual pickup instructions and verified optional delivery terms/reminders only when eligible.
 
 ### Requirement: S05.03b Independent delivery records
 One logical notification MUST have separate permitted inbox and Telegram dispatch states; read/unread separate. Confirmed channel never resent due to other failure; unknown external result reconciled before retry. Owner alert policy Telegram only; no extra Push provider.
+
+#### Scenario: ID-06 Authorize the delivery destination
+- **WHEN** a customer selects Connect or a revoked recipient still has messages queued
+- **THEN** require a verified private Shop bot sender, matching owner, correct purpose and explicit delivery choice. Pair a Google-only owner with a separate one-use code in the signed-in browser. Refuse stale, forwarded, duplicate or conflicting changes. Stop queued sends after revocation without affecting sign-in.
 
 #### Scenario: S05.03b Independent delivery records acceptance
 - **WHEN** Inbox available and Telegram send outcome unknown

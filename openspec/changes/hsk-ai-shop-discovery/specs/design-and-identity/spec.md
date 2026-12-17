@@ -43,7 +43,11 @@ Individual Custom requests MUST allow eligible educational and noneducational go
 - **THEN** reject or hold affected quote with truthful explanation; no payment, purchase or automatic catalog entry.
 
 ### Requirement: S03.02b Telegram browser handoff
-Private Shop actions MUST use a verified customer session under PLAN §3A. Reuse eligible HSK AI sign-in, including accounts without Telegram. Keep direct verified Telegram entry for new buyers and independent fallback. Short-lived single-use proof binds initiating browser session and actual Telegram user; prevent replay and attacker-initiated forwarded-link takeover. Guest browsing remains; contact data is not auth. Exact secure protocol and UX require evidence before affected DG.
+Private Shop actions MUST use a verified customer session under PLAN §3A. Reuse eligible HSK AI sign-in, including accounts without Telegram. Offer Google and Telegram through HSK AI on one sheet. Keep verified Shop Telegram fallback for outages. Short-lived single-use proof binds initiating browser session and actual Telegram user; prevent replay and attacker-initiated forwarded-link takeover. Guest browsing remains; contact data is not auth. Verify the design before DG.
+
+#### Scenario: ID-01 Existing HSK AI session or first use
+- **WHEN** an eligible HSK AI owner arrives or a guest signs in
+- **THEN** skip the chooser for a verified owner. Otherwise use one method for lookup or verified first creation. Never require a second bot Start. Show only outstanding acknowledgements when the owner is known.
 
 #### Scenario: S03.02b Telegram browser handoff acceptance
 - **WHEN** A forwarded, expired or replayed login token is used

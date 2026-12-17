@@ -74,6 +74,10 @@ Verified inquiry MUST show pending/ready/expired/unsupported in My Orders and In
 ### Requirement: S04.01f Profile shortcuts
 Profile MUST support one HSK AI entry, resume a verified session without a second routine prompt, and show compact verified account/sign-in row, settings gear, exactly six shortcuts in three-column/two-row grid: Orders, Favorites, Returns, Payments, Support, Addresses; recommendations below. No inactive provider buttons or wallet; private shortcuts authenticate and resume intended action.
 
+#### Scenario: ID-02 Return from Instagram
+- **WHEN** a guest continues with a valid SKU and quantity, then signs in or cancels
+- **THEN** show the shared C11 sheet directly when needed. Preserve public selection on cancellation. On success revalidate it and resume C06 without resubmission. Keep viewing and LakLak public.
+
 #### Scenario: S04.01f Profile shortcuts acceptance
 - **WHEN** Guest opens Addresses or Payments
 - **THEN** real verified Shop sign-in required, restore destination; public support and nonpersonal recommendations available; no private data exposure.
@@ -122,6 +126,10 @@ Verified customer MUST manage multiple saved addresses with at most one default,
 
 ### Requirement: S04.01m Settings and deletion UI
 Settings MUST include account/link status, TJ/RU, separate order and promo notifications (promo OFF/opt-in), verified legal pages, separate sign-out/deletion. No dark mode, recommendations or separate personalization toggle. Pending deletion displays obligations and retains necessary service; no repeated final confirmation.
+
+#### Scenario: ID-05 Later and reconnect
+- **WHEN** a buyer chooses Later on C08 or loses Shop bot delivery
+- **THEN** keep order status and Inbox available. Suppress repeat invitations across devices. Let C14 enable, retry or disconnect order messages independently of login and marketing.
 
 #### Scenario: S04.01m Settings and deletion UI acceptance
 - **WHEN** Customer signs out or requests deletion with unpaid refund

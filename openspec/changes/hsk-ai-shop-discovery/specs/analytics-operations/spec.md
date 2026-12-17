@@ -31,6 +31,10 @@ Analytics MUST reuse canonical events/ledger with explicit grain/source/window/n
 ### Requirement: S16.01b Learning impact evaluation
 Parent analytics MUST distinguish Shop-origin verified accounts, activation/first lesson, matured D1/D7/D30, PRO and supported outcomes; compare eligible comparable cohorts, exposure vs assignment, randomized where approved/feasible, observational descriptive. Preserve privacy and parent revenue authority, learning guardrails.
 
+#### Scenario: Account entry and optional delivery
+- **WHEN** a buyer resumes and confirms a purchase but skips Shop bot connection
+- **THEN** count the successful return and purchase once. Record a separate skip without learner activation, failed checkout, raw account or chat details.
+
 #### Scenario: S16.01b Learning impact evaluation acceptance
 - **WHEN** Small immature cohort or material adverse learning signal
 - **THEN** no causal/winner claim; review/pause affected recommendations without blocking learning; exact thresholds open.
