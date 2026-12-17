@@ -127,9 +127,9 @@ Verified customer MUST manage multiple saved addresses with at most one default,
 ### Requirement: S04.01m Settings and deletion UI
 Settings MUST include account/link status, TJ/RU, separate order and promo notifications (promo OFF/opt-in), verified legal pages, separate sign-out/deletion. No dark mode, recommendations or separate personalization toggle. Pending deletion displays obligations and retains necessary service; no repeated final confirmation.
 
-#### Scenario: ID-05 Later and reconnect
-- **WHEN** a buyer chooses Later on C08 or loses Shop bot delivery
-- **THEN** keep order status and Inbox available. Suppress repeat invitations across devices. Let C14 enable, retry or disconnect order messages independently of login and marketing.
+#### Scenario: ID-05 Restore reachability
+- **WHEN** the last external destination becomes invalid
+- **THEN** keep order status and Inbox available. Preserve existing payments, refunds and support. Require C14.5 before the next new submission. Allow repair, switching and revocation without marketing consent.
 
 #### Scenario: S04.01m Settings and deletion UI acceptance
 - **WHEN** Customer signs out or requests deletion with unpaid refund
@@ -165,6 +165,10 @@ Each block MUST load independently with accessible local skeleton matching geome
 
 ### Requirement: S04.03a Checkout routing and commitment
 China checkout MUST resolve configured locality, actual eligible ordinary/air service, warehouse, selected SKU/qty, exact server TJS total and definite deadline, visible estimates and consent/remedies. One supported service needs no selector; unsupported route blocks affected order; nearby pickup only explicit choice. No recommendations/cart.
+
+#### Scenario: ID-02 Verified checkout and inquiry
+- **WHEN** the buyer returns from C14.5 or C14.6
+- **THEN** restore the authorized selection and revalidate the channel, quantity, terms, price and deadline before explicit submission. Collect the order phone once at checkout. Keep browsing, favorites and LakLak independent.
 
 #### Scenario: S04.03a Checkout routing and commitment acceptance
 - **WHEN** Customer changes locality before payment or selects unsupported route

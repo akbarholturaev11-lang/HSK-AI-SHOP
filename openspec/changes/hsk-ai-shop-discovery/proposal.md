@@ -1,10 +1,10 @@
 ## Why
 
-Move Shop planning into scoped, durable OpenSpec artifacts without losing approved business decisions. Canonical source: [PLAN.md v1.164](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/ce02ce9cf9e0c313ff0b30bffd4297e585e8f8c9/PLAN.md).
+Move Shop planning into scoped, durable OpenSpec artifacts without losing approved business decisions. Canonical source: [PLAN.md v1.165](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/f44616842911ad7c129d52ab670a6e05de87624f/PLAN.md).
 
 ## What Changes
 
-- **BREAKING** for the draft login contract: [customer SSO](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/ce02ce9cf9e0c313ff0b30bffd4297e585e8f8c9/PLAN.md#L866) moves to P3. Existing HSK AI customers can enter Shop without registering again. A first-time Shop buyer can use Google or Telegram without learning membership. Reuse the [entry and notification flow](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/ce02ce9cf9e0c313ff0b30bffd4297e585e8f8c9/PLAN.md#L892) for returning owners. Shop bot messages are optional after purchase. Task 2.7 includes both sides in one acceptance record. See [HSK AI and Shop responsibilities](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/ce02ce9cf9e0c313ff0b30bffd4297e585e8f8c9/PLAN.md#L972). P7 remains independently gated.
+- **BREAKING** for the draft login contract: [customer SSO](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/f44616842911ad7c129d52ab670a6e05de87624f/PLAN.md#L866) moves to P3. Existing HSK AI customers can enter Shop without registering again. A first-time Shop buyer can use Google or Telegram without learning membership. Reuse the [entry and notification flow](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/f44616842911ad7c129d52ab670a6e05de87624f/PLAN.md#L892) for returning owners. A verified Web Push device or Shop bot is required before a new request or order. Inbox stays automatic. Task 2.7 includes both sides in one acceptance record. See [HSK AI and Shop responsibilities](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/f44616842911ad7c129d52ab670a6e05de87624f/PLAN.md#L980). P7 remains independently gated.
 
 - 18 scoped capability drafts: 188 decision-specific contracts mapped to 157 approved decisions, 50 cross-cutting requirements and the phased execution contract; 25 original critical boundary scenarios retained.
 - Direct source acceptance and specific critical negative cases; preserve all source clauses and exclusions by reference.

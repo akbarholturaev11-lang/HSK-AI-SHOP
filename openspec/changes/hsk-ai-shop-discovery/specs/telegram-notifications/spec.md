@@ -22,7 +22,7 @@ Shop bot MUST share Worker/D1 and verified account/order state with web and sepa
 - **THEN** website status/inbox remains authoritative; record actual delivery failure without duplicate order or false state.
 
 ### Requirement: S05.02a Bot menu and callbacks
-Bot MUST offer localized /start with Open store plus My Orders, Order a product, Support, Settings; route context to shared web workflows, not duplicate catalog/cart/chat checkout. Validate callback ownership/expiry/replay and dedupe updates. Primary sign-in uses the HSK AI bot. Shop bot updates MUST remain optional and separate.
+Bot MUST offer localized /start with Open store plus My Orders, Order a product, Support, Settings; route context to shared web workflows, not duplicate catalog/cart/chat checkout. Validate callback ownership/expiry/replay and dedupe updates. Primary sign-in uses the HSK AI bot. Shop bot pairing MUST be separate from login and is optional when Web Push is verified.
 
 #### Scenario: ID-03 Shop verification in the HSK AI bot
 - **WHEN** a Shop challenge, plain start command or forwarded link reaches the learning bot
@@ -37,18 +37,26 @@ Bot MUST offer localized /start with Open store plus My Orders, Order a product,
 - **THEN** safe authorized destination/recovery; no second order/payment or stale auth bypass.
 
 ### Requirement: S05.03a Committed notification triggers
-Shared outbox MUST emit localized verified quote, funds, purchase, dispatch, delay, readiness and actual refund events; owner receives new request/payment review/ready purchase/low-stock/material exceptions. One recipient/event/channel dedupe; private previews redacted, promotional opt-in, no fabricated exactly-once delivery.
+New orders and custom requests MUST require one verified Web Push or Shop bot destination. Shared outbox MUST emit localized verified quote, funds, purchase, dispatch, delay, readiness and actual refund events; owner receives new request/payment review/ready purchase/low-stock/material exceptions. One recipient/event/channel dedupe; private previews redacted, promotional opt-in, no fabricated exactly-once delivery.
 
-#### Scenario: ID-05 One invitation after confirmed purchase
-- **WHEN** the first eligible direct purchase has verified funds and confirmed formation or agency authority
-- **THEN** offer Connect or Later once on an authenticated C08 view, including delayed confirmation. Suppress for pending review, cancelled orders, LakLak, prior dismissal and connected buyers.
+#### Scenario: ID-05 One verified route before submission
+- **WHEN** a new inquiry or checkout lacks a verified active channel
+- **THEN** require C14.5 before committing. Allow Back and draft recovery. No Later bypass. Reuse a verified route, never require both and never auto-submit.
+
+#### Scenario: ID-07 Web Push device readiness
+- **WHEN** a browser offers installation or the user grants permission
+- **THEN** require authenticated subscription and test receipt at the selected device. Exercise Android without installation, iPhone Home Screen, embedded browser exit, denial, timeout and Telegram fallback.
+
+#### Scenario: ID-06 Device changes
+- **WHEN** an endpoint expires, the user signs out on that device, switches accounts or replaces the selected route
+- **THEN** suppress stale sends, isolate the new owner and keep Inbox independent. Recheck ownership on notification tap. Do not treat a provider acknowledgement as a read.
 
 #### Scenario: S05.03a Committed notification triggers acceptance
 - **WHEN** An estimated arrival or approved-but-unpaid refund exists
 - **THEN** no false arrival/refund message; actual pickup instructions and verified optional delivery terms/reminders only when eligible.
 
 ### Requirement: S05.03b Independent delivery records
-One logical notification MUST have separate permitted inbox and Telegram dispatch states; read/unread separate. Confirmed channel never resent due to other failure; unknown external result reconciled before retry. Owner alert policy Telegram only; no extra Push provider.
+One logical notification MUST have automatic Inbox and separate selected Web Push or Telegram dispatch states; read/unread separate. Confirmed channel never resent due to other failure; unknown external result reconciled before retry. Owner alerts stay Telegram-only.
 
 #### Scenario: ID-06 Authorize the delivery destination
 - **WHEN** a customer selects Connect or a revoked recipient still has messages queued
