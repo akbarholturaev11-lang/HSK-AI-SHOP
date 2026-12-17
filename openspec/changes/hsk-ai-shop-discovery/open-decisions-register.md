@@ -43,6 +43,14 @@ Scope `laklak` selected by owner 2026-12-17. Applicable rows: G0-03, G0-06, G0-0
 | G0-06 | No new evidence 2026-12-17 | — | 600 TJS owner-reported total stays unverified; reserve unset. | Usable funds and reserve before first LakLak stock purchase (10.2, 10.5). |
 | G0-07 | Owner Penpot export `HSK AI SHOP 1.penpot`, sha256 fe5c02c894f93b8253e4e7d8414f210dfe45f6123bd7070fe79f87718cb89d2f, Penpot 2.18.6, received 2026-12-17 | ACTUAL (design file) | One page, 35 phone boards (392×852), one flow `HSK AI SHOP · TJ`. All text Tajik, font Inter only. Brand appears as text, no logo asset; one demo product image. | Original logo file, Inter licence and TJ/RU glyph check, RU walkthrough, admin boards, MCP round trip. |
 
+Owner decision 2026-12-17: the Shop uses the HSK AI knot mark. Master vector: HSK-AI-Bot `branding/hsk-ai-logo.svg` at main d9ad36149942ed744b2e42c01ad8a9899980f351, blob 171a49f9093367cc88d3a81b83133a85e8bb4be9; colors per its README (ground #F0614C → #C02F32, gold #F7C948 → #D9920F). The owner's 639px JPEG is a cropped raster of the same mark and is not a design source.
+
+| Gate | Source and date | Level | Verified result | Still missing |
+|---|---|---|---|---|
+| G0-07 font | Inter 4.001 from npm `@fontsource/inter` 5.3.2 (OFL-1.1), cmap read 2026-12-17 | DOC | All 12 Tajik letters (Ғ ғ Ӣ ӣ Қ қ Ӯ ӯ Ҳ ҳ Ҷ ҷ) and all 66 Russian letters present. | Rendering check for clipping on real boards in TJ and RU. |
+| G0-07 color | HSK-AI-Bot `app/static/course_v3_data/design-tokens.css` at d9ad361 compared with the owner's Penpot export | REPO | Most Penpot colors are parent tokens (ink #211D17, secondary #665D50, cinnabar-dark #B23530, card #FBF6ED, jade-ink #175B3A, gold-ink #725000, divider #EAE0CC). About ten near-token values are not tokens (for example #211C19, #635550, #27634A). | Owner decision whether the Shop palette is the parent token set; then snap the off-token values. |
+| S17.03c archives | Commit 3805ef61c9880f3824342af0a807947789f2288b, read 2026-12-17 | REPO | Both blobs present with the recorded sizes (5348652 and 25679 bytes) and SHA-256. They are not in the current main tree. The repository is now public, so both archives are downloadable from that commit. | Owner decision on the archives' public availability against "no wider distribution". |
+
 Owner decision 2026-12-17: in the LakLak slice, a true no-match search (C02.3, task 6.3) shows the custom order entry as "coming soon" and it opens nothing until the custom order flow is in scope. TJ and RU copy to be confirmed at task 1.5.
 
 ### G0-01 supplier comparison — Taobao, 2026-12-13

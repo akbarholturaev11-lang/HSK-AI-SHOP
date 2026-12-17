@@ -97,6 +97,46 @@ A release uses the dependency closure of its actual scope. In particular, standa
 
 Include 15.2 for each enabled agent-assisted operation, 16.1 for public QR, 16.4/16.7 for applicable analytics and monitoring, and the full relevant custody, payment, support and recovery evidence. Do not postpone a required capability by classifying it as optional. Only confirmed scope decisions may exclude work. 17.5 cannot be satisfied solely by 3.8. Group 18 requires a standalone commerce walkthrough and 17.5. The commercial switch never gates authentication.
 
+### LakLak offer verification contract (tasks 1.6–1.7, scope laklak)
+
+Proposed 2026-12-17 for G1 review. Sources: PLAN S13.02 catalog and stock operations, the `offers` row of the S13.01 data dictionary, S07.04a, S09.04a/b, S11.02a and task 13.3. Names, paths and types are proposals, not approved contracts.
+
+Operation `offer.verify_laklak`. Proposed route `POST /api/v1/admin/offers/{offer_id}/laklak-verification`; the admin screen calls the same domain service. No MCP tool in this slice, because agent scope is not selected.
+
+| Part | Contract |
+|---|---|
+| Actor | Owner signed in to Shop admin. No customer, agent or system actor in this slice. |
+| Request | `operation_key` (client UUID), `expected_revision` (integer ≥ 1), `listing_url` (https on a LakLak-owned host; exact host list OPEN), `price_tjs_minor` (integer > 0, or null when LakLak shows none), `availability_state` (`verified_available`, `verified_unavailable` or `unknown`), `available_qty` (integer ≥ 0, only with `verified_available`), `observed_at` (UTC instant, not in the future), `evidence_note` (optional short text). |
+| Allowed response | 200 with the public projection: offer id, new revision, price, availability state, `observed_at`, `stale_after` and destination. An exact replay returns the same body. |
+| Side effects | One D1 batch: advance the `offers` row, insert one `operation_journal` row and one audit event. No outbox effect in this slice. |
+| Denials, all without side effects | 401 no session. 403 not owner. 404 unknown offer or channel other than LakLak. 422 invalid field (non-https or foreign host, price ≤ 0, quantity without `verified_available`, future `observed_at`). 409 `revision_conflict` for a stale revision. 409 `operation_key_reused` for a known key with a different payload. |
+| Retry and unknown result | The client keeps its `operation_key` and retries after a timeout. A committed first attempt returns `replayed`; an uncommitted one applies once. The operation calls nothing external, so no external effect needs reconciliation. |
+| Projection rules | `verified_unavailable` removes the in-stock claim and the LakLak button. `unknown` or stale is never shown as zero. No China fallback in this slice, because S11.02a needs an eligible China offer. A click on the LakLak link is not a sale. |
+
+Allowed: owner, revision 3, new key, price 3900, `verified_available`, observed 2026-12-17T09:00Z → 200, revision 4. Denied: the same body after another write moved the offer to revision 4 → 409 `revision_conflict`; the row stays at 4 with no new journal or audit row.
+
+Proposed store for the same operation (no migration in this step):
+
+| Column of `offers` | Type and rule |
+|---|---|
+| `id` | TEXT primary key |
+| `sku_id` | TEXT NOT NULL, foreign key to `skus`, ON DELETE RESTRICT |
+| `channel` | TEXT, CHECK in (`laklak`, `china_catalog`); UNIQUE (`sku_id`, `channel`) |
+| `status` | TEXT, CHECK in (`active`, `paused`, `archived`); offers are archived, never deleted |
+| `price_tjs_minor` | INTEGER NULL, CHECK > 0 |
+| `availability_state` | TEXT NOT NULL, CHECK in the three states above |
+| `available_qty` | INTEGER NULL, CHECK ≥ 0 and NULL unless `verified_available` |
+| `destination_ref` | TEXT NULL, the verified listing URL |
+| `source_ref` | TEXT NOT NULL, `manual` in this slice |
+| `observed_at` | TEXT NULL, UTC ISO instant |
+| `revision`, `last_operation_key` | INTEGER ≥ 1 and TEXT, required by `guardedWrite` in `backend/src/db.ts` |
+
+Concurrency probe, local Miniflare D1 only: seed one LakLak offer at revision 3. Send two different keys against revision 3 → one row at revision 4, one `conflict`, exactly one journal row and one audit row. Replay the winner → `replayed`, no new rows. Reuse the winning key with a new price → `key_reused`, no rows. The generic primitive already passes this shape in the 2.5 backend tests; the offer probe runs with tasks 4.x and 13.3.
+
+Recovery: LakLak stays the authority. After a restore, every LakLak offer observed before the restore point shows as `unknown` until the owner verifies it again; no stock claim survives the restore unverified.
+
+Open for G1: freshness threshold, exact LakLak host list, the physical `audit_events` schema, the `skus` table from tasks 3.x, and D1 batch atomicity on a real Cloudflare database (only local Miniflare is tested).
+
 ### Evidence
 
 Use the existing PR or test report. Keep a single row for a shared proof and reference it from consuming steps. A task ID, test name and scope together identify the case. A case is open until it has an actual result. Do not put secrets, raw customer data or protected evidence in repository files.
