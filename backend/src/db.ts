@@ -1,0 +1,128 @@
+// Step 2.5. Guarded write primitive for D1 (PLAN S13.01a atomic guards).
+//
+// One D1 batch runs as one transaction. The batch:
+//   1. advances the target row only if its revision still matches;
+//   2. records the operation in operation_journal only if step 1 won;
+//   3. writes dependent rows only if step 1 won.
+// Steps 2 and 3 use INSERT ... SELECT ... WHERE EXISTS(<won>), so a losing
+// guard commits zero dependent rows, with no reliance on changes() ordering.
+//
+// A guarded table must have columns: id TEXT, revision INTEGER and
+// last_operation_key TEXT.
+
+const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
+
+function ident(name: string): string {
+  if (!IDENTIFIER.test(name)) throw new Error(`unsafe identifier: ${name}`);
+  return name;
+}
+
+export type SqlValue = string | number | null;
+
+export interface DependentInsert {
+  table: string;
+  values: Record<string, SqlValue>;
+}
+
+export interface GuardedWrite {
+  table: string;
+  id: string;
+  expectedRevision: number;
+  operation: { key: string; actor: string; action: string; payloadHash: string };
+  set?: Record<string, SqlValue>;
+  dependents?: DependentInsert[];
+}
+
+export type GuardedResult =
+  | { outcome: "applied"; revision: number }
+  | { outcome: "replayed"; revision: number }
+  | { outcome: "conflict" }
+  | { outcome: "key_reused" };
+
+interface JournalRow {
+  payload_hash: string;
+  actor: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  result_revision: number;
+}
+
+async function priorResult(db: D1Database, w: GuardedWrite): Promise<GuardedResult | null> {
+  const row = await db
+    .prepare(
+      "SELECT payload_hash, actor, action, resource_type, resource_id, result_revision FROM operation_journal WHERE operation_key = ?",
+    )
+    .bind(w.operation.key)
+    .first<JournalRow>();
+  if (row === null) return null;
+  const same =
+    row.payload_hash === w.operation.payloadHash &&
+    row.actor === w.operation.actor &&
+    row.action === w.operation.action &&
+    row.resource_type === w.table &&
+    row.resource_id === w.id;
+  // A repeat returns its prior result. A changed payload under the same key
+  // conflicts and has no effect (design.md, common implementation contract).
+  return same ? { outcome: "replayed", revision: row.result_revision } : { outcome: "key_reused" };
+}
+
+export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<GuardedResult> {
+  if (!Number.isSafeInteger(w.expectedRevision) || w.expectedRevision < 0) {
+    throw new Error("expectedRevision must be a non-negative integer");
+  }
+  const prior = await priorResult(db, w);
+  if (prior !== null) return prior;
+
+  const table = ident(w.table);
+  const next = w.expectedRevision + 1;
+  const setEntries = Object.entries(w.set ?? {});
+  for (const [column] of setEntries) {
+    if (["id", "revision", "last_operation_key"].includes(column)) {
+      throw new Error(`column ${column} is managed by the guard`);
+    }
+  }
+  const setSql = setEntries.map(([column]) => `, ${ident(column)} = ?`).join("");
+  const won = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = ? AND last_operation_key = ?)`;
+  const wonParams: SqlValue[] = [w.id, next, w.operation.key];
+
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?`,
+      )
+      .bind(next, w.operation.key, ...setEntries.map(([, v]) => v), w.id, w.expectedRevision),
+    db
+      .prepare(
+        `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${won}`,
+      )
+      .bind(
+        w.operation.key,
+        w.operation.actor,
+        w.operation.action,
+        w.operation.payloadHash,
+        table,
+        w.id,
+        w.expectedRevision,
+        next,
+        ...wonParams,
+      ),
+  ];
+  for (const dep of w.dependents ?? []) {
+    const cols = Object.keys(dep.values).map(ident);
+    if (cols.length === 0) throw new Error("dependent insert needs at least one column");
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO ${ident(dep.table)} (${cols.join(", ")}) SELECT ${cols.map(() => "?").join(", ")} WHERE ${won}`,
+        )
+        .bind(...Object.values(dep.values), ...wonParams),
+    );
+  }
+
+  const results = await db.batch(statements);
+  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next };
+  // Lost the guard. If the same key won concurrently, return its result.
+  return (await priorResult(db, w)) ?? { outcome: "conflict" };
+}
