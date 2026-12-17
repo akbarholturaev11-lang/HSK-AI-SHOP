@@ -452,12 +452,12 @@
       "source_line": 64,
       "source": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L64",
       "source_focus": "separate request screen entered from Order CTA or automatically from no-match search with prefilled query per S04.01d.",
-      "source_acceptance": "required/optional field behavior, prefilled search entry, draft recovery, secure customer verification, idempotent submission, no premature address requirement/payment, quote visible on site and notification attempted via bot, missing delivery data collected at acceptance.",
+      "source_acceptance": "required/optional field behavior, prefilled search entry, draft recovery, secure customer verification, idempotent submission, no premature address requirement/payment, found result visible on site and notification attempted via bot opening checkout directly, missing delivery data collected at checkout.",
       "semantic_review": "PARTIAL_CORE_CONTRACTS",
       "review_scope": "Explicit product, interface, identity and catalog contracts checked against pinned PLAN.md; full clause-level coverage remains OPEN",
       "atomic_requirements": [
         "S04.01e Custom inquiry form",
-        "S04.01e Custom quote acceptance"
+        "S04.01e Custom found to checkout"
       ],
       "source_link_location": "decision-traceability.json"
     },
