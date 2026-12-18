@@ -23,14 +23,20 @@ function fail(c: Context<AppEnv>, code: ErrorCode, headers?: Record<string, stri
 
 export const app = new Hono<AppEnv>();
 
+function responseHeaders(c: Context<AppEnv>): Record<string, string> {
+  return {
+    [REQUEST_ID_HEADER]: c.get("requestId"),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
 app.use("*", async (c, next) => {
   c.set("requestId", crypto.randomUUID());
   // Fail closed before any route touches a binding.
   validateEnv(c.env);
   await next();
-  c.header(REQUEST_ID_HEADER, c.get("requestId"));
-  c.header("Cache-Control", "no-store");
-  c.header("X-Content-Type-Options", "nosniff");
+  for (const [name, value] of Object.entries(responseHeaders(c))) c.header(name, value);
 });
 
 // Public.
@@ -47,11 +53,15 @@ for (const group of ["owner", "customer", "agent", "webhook"] as const) {
 app.notFound((c) => fail(c, "not_found"));
 
 app.onError((err, c) => {
-  // Never return stack traces, binding names or messages to the client.
-  if (err instanceof BindingError) console.error("binding validation failed");
-  else console.error("unhandled error");
   if (!c.get("requestId")) c.set("requestId", crypto.randomUUID());
-  return fail(c, "internal_error");
+  const requestId = c.get("requestId");
+  // Log only a fixed label and the request id: never binding names,
+  // messages, secrets or stack traces.
+  console.error(err instanceof BindingError ? "binding validation failed" : "unhandled error", {
+    requestId,
+  });
+  // The middleware may have thrown before adding these, so set them here.
+  return fail(c, "internal_error", responseHeaders(c));
 });
 
 export default app;

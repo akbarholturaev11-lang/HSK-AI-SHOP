@@ -51,6 +51,26 @@ describe("2.4 health", () => {
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({ error: { code: "internal_error" } });
     expect(text).not.toMatch(FORBIDDEN);
+    expect(res.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("logs only a fixed label and the request id for the missing-binding 500", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const env = testEnvBindings();
+      delete env["SHOP_MEDIA"];
+      const res = await request("/api/v1/health", undefined, env);
+      expect(res.status).toBe(500);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = JSON.stringify(errorSpy.mock.calls[0]);
+      expect(logged).toContain(res.headers.get("x-request-id") ?? "missing");
+      expect(logged).not.toMatch(FORBIDDEN);
+      expect(logged).not.toMatch(/at \S+ \(|Error:/);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 

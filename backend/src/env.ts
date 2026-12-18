@@ -103,6 +103,13 @@ export function validateWranglerConfig(config: WranglerConfig): void {
     ...(config.r2_buckets ?? []).map((b) => b.binding),
   ];
   if (new Set(bindings).size !== bindings.length) throw new BindingError("duplicate binding");
+  // The Worker cannot start without its own database and media bucket.
+  if (!(config.d1_databases ?? []).some((d) => d.binding === "SHOP_DB")) {
+    throw new BindingError("missing D1 binding SHOP_DB");
+  }
+  if (!(config.r2_buckets ?? []).some((b) => b.binding === "SHOP_MEDIA")) {
+    throw new BindingError("missing R2 binding SHOP_MEDIA");
+  }
   for (const key of Object.keys(config.vars ?? {})) {
     if (SECRET_NAME.test(key)) throw new BindingError(`credential in vars: ${key}`);
   }

@@ -61,6 +61,40 @@ describe("2.2 wrangler configuration", () => {
     expect(() => validateWranglerConfig({ ...base, workers_dev: true })).toThrow();
   });
 
+  it("rejects a config without the SHOP_DB D1 binding", () => {
+    expect(() => validateWranglerConfig({ ...base, d1_databases: [] })).toThrow(
+      /missing D1 binding SHOP_DB/,
+    );
+    expect(() => {
+      const rest: WranglerConfig = { ...base };
+      delete rest.d1_databases;
+      validateWranglerConfig(rest);
+    }).toThrow(/missing D1 binding SHOP_DB/);
+    expect(() =>
+      validateWranglerConfig({
+        ...base,
+        d1_databases: [{ binding: "OTHER_DB", database_name: "hsk-ai-shop-local" }],
+      }),
+    ).toThrow(BindingError);
+  });
+
+  it("rejects a config without the SHOP_MEDIA R2 binding", () => {
+    expect(() => validateWranglerConfig({ ...base, r2_buckets: [] })).toThrow(
+      /missing R2 binding SHOP_MEDIA/,
+    );
+    expect(() => {
+      const rest: WranglerConfig = { ...base };
+      delete rest.r2_buckets;
+      validateWranglerConfig(rest);
+    }).toThrow(/missing R2 binding SHOP_MEDIA/);
+    expect(() =>
+      validateWranglerConfig({
+        ...base,
+        r2_buckets: [{ binding: "OTHER_MEDIA", bucket_name: "hsk-ai-shop-media-local" }],
+      }),
+    ).toThrow(BindingError);
+  });
+
   it("rejects a credential placed in vars", () => {
     expect(() =>
       validateWranglerConfig({ ...base, vars: { ...base.vars, ZERNIO_API_KEY: "x" } }),

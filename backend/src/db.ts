@@ -10,6 +10,8 @@
 // A guarded table must have columns: id TEXT, revision INTEGER and
 // last_operation_key TEXT.
 
+import { operationKeySchema } from "@hsk-ai-shop/shared";
+
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
 
 function ident(name: string): string {
@@ -67,7 +69,23 @@ async function priorResult(db: D1Database, w: GuardedWrite): Promise<GuardedResu
   return same ? { outcome: "replayed", revision: row.result_revision } : { outcome: "key_reused" };
 }
 
+// SQLite reports a duplicate operation_journal key as a UNIQUE failure on its
+// primary key column; some D1 layers phrase it as a PRIMARY KEY failure.
+const JOURNAL_KEY_CONFLICT =
+  /(UNIQUE|PRIMARY KEY) constraint failed: operation_journal\.operation_key/;
+
+function isJournalKeyConflict(err: unknown): boolean {
+  for (let e: unknown = err; e instanceof Error; e = e.cause) {
+    if (JOURNAL_KEY_CONFLICT.test(e.message)) return true;
+  }
+  return false;
+}
+
 export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<GuardedResult> {
+  // Reject a malformed key before any database call.
+  if (!operationKeySchema.safeParse(w.operation.key).success) {
+    throw new Error("invalid operation key");
+  }
   if (!Number.isSafeInteger(w.expectedRevision) || w.expectedRevision < 0) {
     throw new Error("expectedRevision must be a non-negative integer");
   }
@@ -121,7 +139,18 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
     );
   }
 
-  const results = await db.batch(statements);
+  let results: D1Result[];
+  try {
+    results = await db.batch(statements);
+  } catch (err) {
+    // Same-key race: both callers passed priorResult() before either
+    // committed. The winner set revision = next and last_operation_key = key,
+    // so the loser's EXISTS guard is true and its journal insert hits the
+    // primary key. The failed batch rolls back as a whole; report the
+    // winner's result instead of the constraint error.
+    if (!isJournalKeyConflict(err)) throw err;
+    return (await priorResult(db, w)) ?? { outcome: "conflict" };
+  }
   if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next };
   // Lost the guard. If the same key won concurrently, return its result.
   return (await priorResult(db, w)) ?? { outcome: "conflict" };
