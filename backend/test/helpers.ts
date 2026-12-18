@@ -127,3 +127,11 @@ export function journalLookupBarrier(parties: number) {
       },
     }) as D1Database;
 }
+
+// Owner credentials are live only for an active operator row (review fix
+// after 3.2), so tests that issue owner tokens create their operators first.
+export async function seedOperators(db: D1Database, ids: readonly string[]): Promise<void> {
+  for (const id of ids) {
+    await db.prepare("INSERT OR IGNORE INTO operators (id, display_name) VALUES (?, ?)").bind(id, `Operator ${id}`).run();
+  }
+}

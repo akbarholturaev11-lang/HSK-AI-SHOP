@@ -12,7 +12,7 @@ import {
   revokePrincipal,
 } from "../src/auth/credentials";
 import { guardedWrite } from "../src/db";
-import { applyMigrations, localD1, testEnvBindings } from "./helpers";
+import { applyMigrations, localD1, testEnvBindings, seedOperators } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -20,6 +20,7 @@ let db: D1Database;
 beforeEach(async () => {
   ({ mf, db } = await localD1());
   await applyMigrations(db);
+  await seedOperators(db, ["akbarshoh", "o"]);
 });
 afterEach(async () => {
   await mf?.dispose();

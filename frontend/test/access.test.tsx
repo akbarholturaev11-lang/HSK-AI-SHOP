@@ -7,7 +7,7 @@ import type { PauseState } from "@hsk-ai-shop/shared";
 import { ApiError, createClient, newOperationKey, STEP_UP_HEADER, type Ceremonies } from "../src/admin/access/api";
 import { COPY, initialLang } from "../src/admin/access/copy";
 import { AccessView, EnrollView, SignInView } from "../src/admin/access/views";
-import { AdminApp } from "../src/admin/AdminApp";
+import { AdminApp, ENROLL_PATH, SETTINGS_PATH, runEnroll, takeSessionLoad, type Screen } from "../src/admin/AdminApp";
 import { takeGrant } from "../src/App";
 
 interface Call {
@@ -188,6 +188,54 @@ describe("3.2 operator views", () => {
     const html = renderToString(<AdminApp client={client} path="/admin/settings" grant={null} supported navigate={noop} />);
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain(COPY.tj.accessControl);
+  });
+});
+
+describe("3.2 after enrollment", () => {
+  const noop = () => undefined;
+  it("moves to /admin/settings, shows the enrolled notice and makes no /owner/me call", async () => {
+    // Enrollment on /admin/enroll: the client posts the two ceremony calls.
+    const f = fakeFetch([
+      { status: 200, json: { public_key: { challenge: "abc" } } },
+      { status: 200, json: { enrolled: true } },
+    ]);
+    const client = createClient({ fetch: f.fn, ceremonies, newKey: () => "e".repeat(20) });
+    const screens: Screen[] = [];
+    const paths: string[] = [];
+    const skipNextLoad = { current: false };
+    expect(takeSessionLoad(true, skipNextLoad)).toBe(false);
+    await runEnroll(client, "hskg_abcdefghijklmnop", {
+      navigate: (p) => paths.push(p),
+      setScreen: (s) => screens.push(s),
+      skipNextLoad,
+    });
+    expect(paths).toEqual([SETTINGS_PATH]);
+    const last = screens.at(-1);
+    expect(last).toEqual({ kind: "signin", notice: "enrolled", pending: false });
+    // The path change to /admin/settings does not load the session, so the
+    // notice is not replaced by "loading" and no /owner/me request is sent.
+    expect(takeSessionLoad(false, skipNextLoad)).toBe(false);
+    expect(f.calls.map((c) => c.url)).toEqual([
+      "/api/v1/operator-auth/enroll/options",
+      "/api/v1/operator-auth/enroll/verify",
+    ]);
+    expect(f.calls.some((c) => c.url.endsWith("/owner/me"))).toBe(false);
+    // Only that one move is skipped; a later path change loads as usual.
+    expect(takeSessionLoad(false, skipNextLoad)).toBe(true);
+    if (last?.kind !== "signin") throw new Error("expected sign-in screen");
+    const html = renderToString(<SignInView copy={COPY.tj} notice={last.notice} pending={last.pending} supported onSignIn={noop} />);
+    expect(html).toContain(COPY.tj.enrollDone);
+    expect(ENROLL_PATH).not.toBe(SETTINGS_PATH);
+  });
+
+  it("a failed enrollment stays on the enroll page and sets no skip", async () => {
+    const f = fakeFetch([{ status: 401, json: { error: { code: "unauthorized", request_id: "r" } } }]);
+    const client = createClient({ fetch: f.fn, ceremonies, newKey: () => "e".repeat(20) });
+    const screens: Screen[] = [];
+    const skipNextLoad = { current: false };
+    await runEnroll(client, "hskg_abcdefghijklmnop", { navigate: () => undefined, setScreen: (s) => screens.push(s), skipNextLoad });
+    expect(screens.at(-1)).toEqual({ kind: "enroll", state: "invalid" });
+    expect(skipNextLoad.current).toBe(false);
   });
 });
 

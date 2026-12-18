@@ -60,3 +60,12 @@ export async function jsonBody(c: AppContext, maxBytes = 16_384): Promise<unknow
     return undefined;
   }
 }
+
+// Step 3.2. Shape of a WebAuthn ceremony response before it reaches a
+// verifier or a database bind: id and type are required, as is the client
+// data. Shared by sign-in, enrollment and step-up.
+export function isCeremonyResponse(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as { id?: unknown; type?: unknown; response?: { clientDataJSON?: unknown } };
+  return typeof v.id === "string" && v.type === "public-key" && typeof v.response?.clientDataJSON === "string";
+}

@@ -12,9 +12,11 @@
 //
 // Step 3.1: when a credential made the request, step 1 also requires that
 // credential to be unrevoked and unexpired at commit time, so a revocation
-// that lands between authorization and write still stops the write.
+// that lands between authorization and write still stops the write. An owner
+// credential also needs its operator to be active.
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
+import { OWNER_ACTIVE } from "./auth/credentials";
 
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -114,7 +116,7 @@ const RECEIPT_SQL = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE}`;
 async function credentialLive(db: D1Database, id: string): Promise<boolean> {
   const row = await db
     .prepare(
-      "SELECT 1 AS ok FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+      `SELECT 1 AS ok FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND ${OWNER_ACTIVE}`,
     )
     .bind(id)
     .first<{ ok: number }>();
@@ -127,7 +129,7 @@ function guardClauses(credentialId: string | null, pauses: readonly string[]): {
   let sql = "";
   const params: SqlValue[] = [];
   if (credentialId !== null) {
-    sql += " AND EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+    sql += ` AND EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND ${OWNER_ACTIVE})`;
     params.push(credentialId);
   }
   if (pauses.length > 0) {

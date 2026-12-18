@@ -49,7 +49,7 @@ const optionsEnvelope = z.object({ public_key: z.record(z.string(), z.unknown())
 const pausesEnvelope = z.object({ pauses: z.array(pauseStateSchema) }).strict();
 const receiptSchema = z.object({ receipt_id: z.string(), expires_at: z.string() }).strict();
 
-// Operation keys: 32 random bytes, base64url, fits operationKeySchema.
+// Operation keys: 24 random bytes (32 base64url chars), fits operationKeySchema.
 export function newOperationKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(24));
   let s = "";

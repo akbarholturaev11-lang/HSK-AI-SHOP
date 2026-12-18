@@ -8,7 +8,7 @@ import { issueCredential, resolveCredential, revokeCredential } from "../src/aut
 import type { Principal } from "../src/auth/policy";
 import { assertEvidenceUsable, issueTicket, loadEvidence, redeemTicket, uploadEvidence } from "../src/evidence/store";
 import { inspectEvidence, MAX_EVIDENCE_BYTES } from "../src/evidence/sniff";
-import { applyMigrations, localStack, testEnvBindings } from "./helpers";
+import { applyMigrations, localStack, testEnvBindings, seedOperators } from "./helpers";
 
 const ORIGIN = "http://localhost:5173";
 const COOKIE = "__Host-hsk_shop_owner";
@@ -87,6 +87,7 @@ let tokens: Record<"owner" | "custA" | "custB" | "agent" | "agentNoScope" | "ser
 beforeEach(async () => {
   ({ mf, db, media } = await localStack());
   await applyMigrations(db);
+  await seedOperators(db, ["op-1"]);
   const issue = async (kind: Principal["kind"], ref: string, scopes?: string[]) =>
     (await issueCredential(db, { kind, ref, ttlSeconds: 3600, ...(scopes ? { scopes } : {}) })).token;
   tokens = {

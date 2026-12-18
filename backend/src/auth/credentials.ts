@@ -71,8 +71,13 @@ interface CredentialRow {
   expires_at: string;
 }
 
+// An owner credential is live only while its operator is active, so
+// disabling an operator ends its sessions even before they are revoked.
+export const OWNER_ACTIVE =
+  "(principal_kind <> 'owner' OR EXISTS (SELECT 1 FROM operators WHERE operators.id = principal_ref AND operators.status = 'active'))";
+
 // Returns the live principal for a token, or null when the token is unknown,
-// malformed, revoked or expired. The kind comes from the stored row; the
+// malformed, revoked, expired or belongs to a disabled operator. The kind comes from the stored row; the
 // token prefix is only a pre-check and must agree with it.
 export async function resolveCredential(
   db: D1Database,
@@ -83,7 +88,8 @@ export async function resolveCredential(
   if (prefixKind === null) return null;
   const row = await db
     .prepare(
-      "SELECT id, principal_kind, principal_ref, scopes, expires_at FROM auth_credentials WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ?",
+      `SELECT id, principal_kind, principal_ref, scopes, expires_at FROM auth_credentials
+       WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}`,
     )
     .bind(await digestToken(token), now.toISOString())
     .first<CredentialRow>();

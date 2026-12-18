@@ -8,7 +8,7 @@ import { issueCredential, revokeCredential } from "../src/auth/credentials";
 import { auditDetail, auditInsert } from "../src/audit";
 import { guardedWrite } from "../src/db";
 import { eventPayload, runUpdate, storedResult, type UpdateCommand } from "../src/operations";
-import { applyMigrations, journalLookupBarrier, localD1, testEnvBindings } from "./helpers";
+import { applyMigrations, journalLookupBarrier, localD1, testEnvBindings, seedOperators } from "./helpers";
 
 const ORIGIN = "http://localhost:5173";
 const COOKIE = "__Host-hsk_shop_owner";
@@ -18,6 +18,7 @@ let db: D1Database;
 beforeEach(async () => {
   ({ mf, db } = await localD1());
   await applyMigrations(db);
+  await seedOperators(db, ["op-1"]);
 });
 afterEach(async () => {
   await mf?.dispose();

@@ -21,7 +21,7 @@ import {
 export const SETTINGS_PATH = "/admin/settings";
 export const ENROLL_PATH = "/admin/enroll";
 
-type Screen =
+export type Screen =
   | { kind: "loading" }
   | { kind: "load_error" }
   | { kind: "signin"; notice: SignInNotice; pending: boolean }
@@ -41,6 +41,38 @@ function codeOf(e: unknown): string {
   return e instanceof ApiError ? e.code : "network";
 }
 
+// After a passkey is added, the enroll page moves to /admin/settings and
+// shows "key created, now sign in". The move changes the path, which would
+// normally load the session; that load would fail with 401 (there is no
+// session yet), flash the loading state and erase the notice. The flag set
+// here makes the next path change skip that one load.
+export async function runEnroll(
+  client: Pick<AccessClient, "enroll">,
+  grant: string,
+  deps: { navigate: (path: string) => void; setScreen: (s: Screen) => void; skipNextLoad: { current: boolean } },
+): Promise<void> {
+  deps.setScreen({ kind: "enroll", state: "pending" });
+  try {
+    await client.enroll(grant);
+    deps.skipNextLoad.current = true;
+    deps.navigate(SETTINGS_PATH);
+    deps.setScreen({ kind: "signin", notice: "enrolled", pending: false });
+  } catch (e) {
+    deps.setScreen({ kind: "enroll", state: codeOf(e) === "unauthorized" ? "invalid" : "failed" });
+  }
+}
+
+// Whether a path change should load the session. Consumes the flag that
+// runEnroll sets, so only the one move right after enrollment is skipped.
+export function takeSessionLoad(enrolling: boolean, skipNextLoad: { current: boolean }): boolean {
+  if (enrolling) return false;
+  if (skipNextLoad.current) {
+    skipNextLoad.current = false;
+    return false;
+  }
+  return true;
+}
+
 export function AdminApp({ client, path, grant, supported, storage, navigate }: AdminAppProps) {
   const [lang, setLang] = useState<Lang>(() => initialLang(storage));
   const copy = COPY[lang];
@@ -54,6 +86,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
   const [signingOut, setSigningOut] = useState(false);
   // The last failed pause change, retried with the same operation key.
   const pending = useRef<{ scope: PauseScope; active: boolean; revision: number; key: string } | null>(null);
+  const skipNextLoad = useRef(false);
 
   useEffect(() => {
     if (typeof document !== "undefined") document.documentElement.lang = copy.htmlLang;
@@ -94,10 +127,9 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
   }, [client, loadPauses]);
 
   useEffect(() => {
-    if (!enrolling) {
-      if (path !== SETTINGS_PATH) navigate(SETTINGS_PATH);
-      void loadSession();
-    }
+    if (!takeSessionLoad(enrolling, skipNextLoad)) return;
+    if (path !== SETTINGS_PATH) navigate(SETTINGS_PATH);
+    void loadSession();
   }, [enrolling, path, navigate, loadSession]);
 
   const signIn = async () => {
@@ -112,14 +144,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
 
   const enroll = async () => {
     if (grant === null) return;
-    setScreen({ kind: "enroll", state: "pending" });
-    try {
-      await client.enroll(grant);
-      navigate(SETTINGS_PATH);
-      setScreen({ kind: "signin", notice: "enrolled", pending: false });
-    } catch (e) {
-      setScreen({ kind: "enroll", state: codeOf(e) === "unauthorized" ? "invalid" : "failed" });
-    }
+    await runEnroll(client, grant, { navigate, setScreen, skipNextLoad });
   };
 
   const change = async (attempt: { scope: PauseScope; active: boolean; revision: number; key: string }) => {

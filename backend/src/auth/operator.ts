@@ -206,10 +206,15 @@ export async function finishRegistration(
   const { credential } = result.registrationInfo;
   // Consume the grant and store the passkey together; a second use of the
   // same grant inserts nothing.
-  const [consumed] = await db.batch([
+  // The grant must still be unexpired at commit, not only when it was read.
+  // A passkey id that is already registered fails the insert, which rolls
+  // the whole batch back, so the grant stays unused.
+  let consumed: D1Result | undefined;
+  try {
+    [consumed] = await db.batch([
     db
-      .prepare("UPDATE operator_enrollment_grants SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL")
-      .bind(iso(now), grant.id),
+      .prepare("UPDATE operator_enrollment_grants SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?")
+      .bind(iso(now), grant.id, iso(now)),
     db
       .prepare(
         `INSERT INTO operator_passkeys (id, operator_id, public_key, sign_count, transports)
@@ -224,8 +229,21 @@ export async function finishRegistration(
         grant.id,
         iso(now),
       ),
-  ]);
+    ]);
+  } catch (err) {
+    if (isDuplicatePasskey(err)) return false;
+    throw err;
+  }
   return (consumed?.meta.changes ?? 0) === 1;
+}
+
+const DUPLICATE_PASSKEY = /(UNIQUE|PRIMARY KEY) constraint failed: operator_passkeys\.id/;
+
+function isDuplicatePasskey(err: unknown): boolean {
+  for (let e: unknown = err; e instanceof Error; e = e.cause) {
+    if (DUPLICATE_PASSKEY.test(e.message)) return true;
+  }
+  return false;
 }
 
 // -------------------------------------------------------------------- login
@@ -259,6 +277,7 @@ async function verifyAssertion(
   response: AuthenticationResponseJSON,
   challenge: string,
   operatorId: string | null,
+  now: Date,
 ): Promise<PasskeyRow | null> {
   const passkey = await db
     .prepare(
@@ -291,7 +310,7 @@ async function verifyAssertion(
   if (!result.verified) return null;
   await db
     .prepare("UPDATE operator_passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?")
-    .bind(result.authenticationInfo.newCounter, iso(new Date()), passkey.id)
+    .bind(result.authenticationInfo.newCounter, iso(now), passkey.id)
     .run();
   return passkey;
 }
@@ -304,7 +323,7 @@ export async function finishLogin(
 ): Promise<{ token: string; expiresAt: string; credentialId: string } | null> {
   const challenge = await takeChallenge(db, "login", response.response.clientDataJSON, now);
   if (challenge === null) return null;
-  const passkey = await verifyAssertion(db, rp, response, challenge.challenge, null);
+  const passkey = await verifyAssertion(db, rp, response, challenge.challenge, null, now);
   if (passkey === null) return null;
   const issued = await issueCredential(db, {
     kind: "owner",
@@ -376,7 +395,7 @@ export async function finishStepUp(
   if (principal.kind !== "owner") return null;
   const challenge = await takeChallenge(db, "step_up", response.response.clientDataJSON, now);
   if (challenge === null || challenge.session_credential_id !== principal.credentialId) return null;
-  const passkey = await verifyAssertion(db, rp, response, challenge.challenge, principal.ref);
+  const passkey = await verifyAssertion(db, rp, response, challenge.challenge, principal.ref, now);
   if (passkey === null) return null;
   const receiptId = crypto.randomUUID();
   const expiresAt = later(now, RECEIPT_TTL_MS);
@@ -406,4 +425,17 @@ export async function revokePasskey(db: D1Database, passkeyId: string, now: Date
       .bind(iso(now), row.operator_id),
   ]);
   return true;
+}
+
+// Disabling an operator and revoking all of its owner sessions happen in one
+// batch. Even without the revocation, an owner credential of a disabled
+// operator no longer resolves or passes a guarded write.
+export async function disableOperator(db: D1Database, operatorId: string, now: Date = new Date()): Promise<boolean> {
+  const [disabled] = await db.batch([
+    db.prepare("UPDATE operators SET status = 'disabled' WHERE id = ? AND status = 'active'").bind(operatorId),
+    db
+      .prepare("UPDATE auth_credentials SET revoked_at = ? WHERE principal_kind = 'owner' AND principal_ref = ? AND revoked_at IS NULL")
+      .bind(iso(now), operatorId),
+  ]);
+  return (disabled?.meta.changes ?? 0) === 1;
 }

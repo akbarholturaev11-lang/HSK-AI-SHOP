@@ -11,7 +11,7 @@ import {
   SESSION_TTL_SECONDS,
 } from "../auth/operator";
 import { resolveCredential, revokeCredential } from "../auth/credentials";
-import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
+import { fail, isCeremonyResponse, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
 export const OWNER_COOKIE = "__Host-hsk_shop_owner";
 
@@ -20,12 +20,6 @@ export const operatorAuth = new Hono<AppEnv>();
 function rp(c: AppContext) {
   const { origin, rpId } = c.get("config");
   return { origin, rpId };
-}
-
-function isCeremonyResponse(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const v = value as { id?: unknown; type?: unknown; response?: { clientDataJSON?: unknown } };
-  return typeof v.id === "string" && v.type === "public-key" && typeof v.response?.clientDataJSON === "string";
 }
 
 operatorAuth.use("*", async (c, next) => {

@@ -14,7 +14,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { runUpdate, storedResult } from "../operations";
-import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
+import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
@@ -172,8 +172,8 @@ owner.post("/step-up/options", async (c) => {
 });
 
 owner.post("/step-up/verify", async (c) => {
-  const body = (await jsonBody(c)) as { response?: { id?: unknown; response?: { clientDataJSON?: unknown } } } | undefined;
-  if (!body || Object.keys(body).length !== 1 || typeof body.response?.response?.clientDataJSON !== "string") {
+  const body = (await jsonBody(c)) as { response?: unknown } | undefined;
+  if (!body || Object.keys(body).length !== 1 || !isCeremonyResponse(body.response)) {
     return fail(c, "invalid_request");
   }
   const receipt = await finishStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.response as AuthenticationResponseJSON);

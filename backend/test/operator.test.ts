@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
-import { createEnrollmentGrant, createOperator, revokePasskey } from "../src/auth/operator";
-import { issueCredential } from "../src/auth/credentials";
+import { createEnrollmentGrant, createOperator, disableOperator, revokePasskey } from "../src/auth/operator";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { authorize, type Principal } from "../src/auth/policy";
 import { guardedWrite } from "../src/db";
 import { applyMigrations, localD1, testEnvBindings } from "./helpers";
@@ -256,5 +256,99 @@ describe("3.2 pause and step-up", () => {
     const agentCred = await issueCredential(db, { kind: "agent", ref: "a", ttlSeconds: 3600, scopes: ["catalog.prepare"] });
     const res = await post("/api/v1/owner/pauses/new_orders", { active: false, expected_revision: 1 }, { ...cookie(agentCred.token), "Idempotency-Key": key() });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("review fixes after 3.2", () => {
+  async function owner() {
+    const pk = await FakePasskey.create();
+    const { operatorId } = await enroll(pk);
+    const { token } = await signIn(pk);
+    return { pk, operatorId, token: token as string };
+  }
+
+  it("disabling an operator ends its open sessions for reads at once", async () => {
+    const { operatorId, token } = await owner();
+    expect((await get("/api/v1/owner/me", cookie(token))).status).toBe(200);
+    expect((await get("/api/v1/owner/pauses", cookie(token))).status).toBe(200);
+    expect(await disableOperator(db, operatorId)).toBe(true);
+    expect((await get("/api/v1/owner/me", cookie(token))).status).toBe(401);
+    expect((await get("/api/v1/owner/pauses", cookie(token))).status).toBe(401);
+    const live = await db
+      .prepare("SELECT COUNT(*) AS n FROM auth_credentials WHERE principal_kind = 'owner' AND principal_ref = ? AND revoked_at IS NULL")
+      .bind(operatorId)
+      .first<{ n: number }>();
+    expect(live?.n).toBe(0);
+    expect(await disableOperator(db, operatorId)).toBe(false);
+  });
+
+  it("a disabled operator's credential is refused even before it is revoked", async () => {
+    const { operatorId, token } = await owner();
+    // Status changed by itself (no revocation): reads and the guarded write
+    // still refuse the credential.
+    await db.prepare("UPDATE operators SET status = 'disabled' WHERE id = ?").bind(operatorId).run();
+    expect(await resolveCredential(db, token)).toBeNull();
+    expect((await get("/api/v1/owner/me", cookie(token))).status).toBe(401);
+    const cred = await db.prepare("SELECT id FROM auth_credentials WHERE principal_ref = ? AND revoked_at IS NULL").bind(operatorId).first<{ id: string }>();
+    if (cred === null) throw new Error("credential missing");
+    const result = await guardedWrite(db, {
+      table: "shop_pauses",
+      id: "new_orders",
+      expectedRevision: 1,
+      operation: { key: key(), actor: `owner:${operatorId}`, action: "shop.set_pause", payloadHash: "h" },
+      credentialId: cred.id,
+      set: { active: 1 },
+    });
+    expect(result).toEqual({ outcome: "revoked" });
+    expect(await db.prepare("SELECT revision, active FROM shop_pauses WHERE id = 'new_orders'").first()).toEqual({ revision: 1, active: 0 });
+  });
+
+  it("a write through the pause route stops once the operator is disabled", async () => {
+    const { operatorId, token } = await owner();
+    await disableOperator(db, operatorId);
+    const res = await post("/api/v1/owner/pauses/new_orders", { active: true, expected_revision: 1 }, { ...cookie(token), "Idempotency-Key": key() });
+    expect(res.status).toBe(401);
+    expect(await db.prepare("SELECT revision FROM shop_pauses WHERE id = 'new_orders'").first()).toEqual({ revision: 1 });
+  });
+
+  it("step-up verify refuses a response without a valid id or type with 400, not 500", async () => {
+    const { pk, token } = await owner();
+    const opts = (await (
+      await post("/api/v1/owner/step-up/options", { action: "shop.set_pause", resource_id: "new_orders", body: { active: false, expected_revision: 1 } }, cookie(token))
+    ).json()) as { public_key: { challenge: string; rpId?: string } };
+    const good = (await pk.assert(opts.public_key, ORIGIN)) as unknown as Record<string, unknown>;
+    const noId = { ...good };
+    delete noId.id;
+    const badType = { ...good, type: "password" };
+    const numericId = { ...good, id: 42 };
+    for (const response of [noId, badType, numericId, { ...good, type: undefined }]) {
+      const res = await post("/api/v1/owner/step-up/verify", { response }, cookie(token));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: { code: "invalid_request" } });
+    }
+  });
+
+  it("registering a passkey that already exists is refused with 401, and the grant stays unused", async () => {
+    const pk = await FakePasskey.create();
+    expect((await enroll(pk)).res.status).toBe(201);
+    const second = await enroll(pk, "Second");
+    expect(second.res.status).toBe(401);
+    const grant = await db.prepare("SELECT consumed_at FROM operator_enrollment_grants WHERE id = ?").bind(second.grant.id).first<{ consumed_at: string | null }>();
+    expect(grant?.consumed_at).toBeNull();
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM operator_passkeys").first()).toEqual({ n: 1 });
+  });
+
+  it("a grant that expires before commit cannot be consumed", async () => {
+    const pk = await FakePasskey.create();
+    const operatorId = await createOperator(db, "Late");
+    const grant = await createEnrollmentGrant(db, operatorId);
+    const opts = (await (await post("/api/v1/operator-auth/enroll/options", { grant: grant.token })).json()) as {
+      public_key: { challenge: string; rp: { id?: string } };
+    };
+    const response = await pk.register(opts.public_key, ORIGIN);
+    // The grant was live when options were made; it expires before verify.
+    await db.prepare("UPDATE operator_enrollment_grants SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").bind(grant.id).run();
+    expect((await post("/api/v1/operator-auth/enroll/verify", { grant: grant.token, response })).status).toBe(401);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM operator_passkeys").first()).toEqual({ n: 0 });
   });
 });
