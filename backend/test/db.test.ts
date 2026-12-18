@@ -59,7 +59,7 @@ afterEach(async () => {
 describe("2.5 migrations", () => {
   it("applies on a fresh database and is a no-op on rerun", async () => {
     const { db: fresh, mf: m } = await localD1();
-    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql", "0006_dispatch_queue.sql", "0007_agent_jobs.sql", "0008_recovery.sql", "0009_catalog.sql", "0010_catalog_sources.sql", "0011_catalog_bundles.sql", "0012_offer_destination.sql", "0013_owner_bridge.sql", "0014_sku_media.sql"]);
+    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql", "0006_dispatch_queue.sql", "0007_agent_jobs.sql", "0008_recovery.sql", "0009_catalog.sql", "0010_catalog_sources.sql", "0011_catalog_bundles.sql", "0012_offer_destination.sql", "0013_owner_bridge.sql", "0014_sku_media.sql", "0015_source_costing.sql"]);
     expect(await applyMigrations(fresh)).toEqual([]);
     const t = await fresh
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'operation_journal'")

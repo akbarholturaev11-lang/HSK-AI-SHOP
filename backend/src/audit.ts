@@ -49,6 +49,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 5.2. SKU media provenance and review.
   "media.bind": { rights: "enum" },
   "media.review": { status: "enum", rights: "enum", accuracy: "enum" },
+  // Step 5.3. Periodic source monitoring cadence.
+  "source.configure_monitor": { interval_hours: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

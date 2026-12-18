@@ -648,3 +648,83 @@ export const reviewSkuMediaRequestSchema = z
   })
   .strict();
 export type ReviewSkuMediaRequest = z.infer<typeof reviewSkuMediaRequestSchema>;
+
+// Step 5.3. Verified non-discounted source cost selection and 12/24h monitoring (S06.04a, S01.04).
+export const sourcePriceBasisSchema = z.enum([
+  "normal_payable",
+  "listing_minimum",
+  "discounted_only",
+  "reference_unverified",
+]);
+export type SourcePriceBasis = z.infer<typeof sourcePriceBasisSchema>;
+
+export const sourceCostRejectReasonSchema = z.enum([
+  "retired",
+  "unverified",
+  "unsupported_source",
+  "expired_evidence",
+  "availability_unknown",
+  "out_of_stock",
+  "insufficient_qty",
+  "missing_price",
+  "listing_minimum_only",
+  "discounted_only",
+  "unverified_price",
+  "currency_mismatch",
+  "below_moq",
+]);
+export type SourceCostRejectReason = z.infer<typeof sourceCostRejectReasonSchema>;
+
+export const verifiedSourceCostSchema = z
+  .object({
+    source_id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/),
+    provider: z.string(),
+    unit_cost_minor: z.number().int().min(1),
+    total_cost_minor: z.number().int().min(1),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    quantity: z.number().int().min(1),
+    moq: z.number().int().min(1).nullable(),
+    observed_at: z.string(),
+    expires_at: z.string(),
+    evidence_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+    material_revision: z.number().int().min(1),
+    observed_coupon_price_minor: z.number().int().min(1).nullable(),
+  })
+  .strict();
+export type VerifiedSourceCost = z.infer<typeof verifiedSourceCostSchema>;
+
+export const sourceCostSelectionSchema = z
+  .object({
+    status: z.enum(["verified", "pending"]),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    quantity: z.number().int().min(1),
+    selected: verifiedSourceCostSchema.nullable(),
+    reasons: z.array(sourceCostRejectReasonSchema),
+    rejected_sources: z.array(
+      z
+        .object({
+          source_id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/),
+          provider: z.string(),
+          reasons: z.array(sourceCostRejectReasonSchema),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type SourceCostSelection = z.infer<typeof sourceCostSelectionSchema>;
+
+export const configureSourceMonitorRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    monitor_interval_hours: z.union([z.literal(12), z.literal(24), z.null()]),
+  })
+  .strict();
+export type ConfigureSourceMonitorRequest = z.infer<typeof configureSourceMonitorRequestSchema>;
+
+export const scheduleSourceChecksRequestSchema = z
+  .object({
+    only_when_needed: z.boolean().optional(),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).optional(),
+  })
+  .strict();
+export type ScheduleSourceChecksRequest = z.infer<typeof scheduleSourceChecksRequestSchema>;

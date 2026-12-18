@@ -28,6 +28,9 @@ import { normalizeVariant, type CatalogDenial, type VariantAttributes } from "./
 export const AVAILABILITY = ["unknown", "in_stock", "out_of_stock"] as const;
 export type Availability = (typeof AVAILABILITY)[number];
 
+export const PRICE_BASIS = ["normal_payable", "listing_minimum", "discounted_only", "reference_unverified"] as const;
+export type SourcePriceBasis = (typeof PRICE_BASIS)[number];
+
 export const SOURCE_LIMITS = {
   refLength: 128,
   urlLength: 2048,
@@ -41,7 +44,8 @@ export const SOURCE_LIMITS = {
 } as const;
 
 // Columns whose change is a material revision. Everything else on the row is
-// identity (never changes) or freshness (observed_at, expires_at, evidence_ref).
+// identity (never changes), freshness (observed_at, expires_at, evidence_ref),
+// or transient promo state (temporary_coupon_price_minor, S06.04a).
 export const MATERIAL_COLUMNS = [
   "verified_url",
   "origin_country",
@@ -49,6 +53,7 @@ export const MATERIAL_COLUMNS = [
   "verification_state",
   "status",
   "source_price_minor",
+  "price_basis",
   "currency",
   "moq",
   "availability_state",
@@ -108,6 +113,10 @@ export interface SourceTerms {
   originCountry: string;
   originRegion?: string | null;
   priceMinor?: number | null;
+  priceBasis?: SourcePriceBasis;
+  // Transient coupon/promo price seen alongside the normal price. Stored for
+  // visibility only: never used for costing and never bumps material_revision.
+  temporaryCouponPriceMinor?: number | null;
   currency?: string | null;
   moq?: number | null;
   availability?: Availability;
@@ -135,6 +144,7 @@ function httpsUrl(raw: string): string | null {
 function materialTerms(t: SourceTerms): Omit<Material, "verification_state" | "status"> | null {
   const url = httpsUrl(t.verifiedUrl);
   const availability = t.availability ?? "unknown";
+  const priceBasis = t.priceBasis ?? "normal_payable";
   const qty = t.qty ?? null;
   const dims = t.dimensions ?? null;
   if (
@@ -142,6 +152,8 @@ function materialTerms(t: SourceTerms): Omit<Material, "verification_state" | "s
     !COUNTRY.test(t.originCountry) ||
     !shortText(t.originRegion, SOURCE_LIMITS.regionLength) ||
     !positive(t.priceMinor) ||
+    !(PRICE_BASIS as readonly string[]).includes(priceBasis) ||
+    !positive(t.temporaryCouponPriceMinor) ||
     !(t.currency === undefined || t.currency === null || CURRENCY.test(t.currency)) ||
     ((t.priceMinor ?? null) !== null && (t.currency ?? null) === null) ||
     !positive(t.moq) ||
@@ -160,6 +172,7 @@ function materialTerms(t: SourceTerms): Omit<Material, "verification_state" | "s
     origin_country: t.originCountry,
     origin_region: t.originRegion?.trim() ?? null,
     source_price_minor: t.priceMinor ?? null,
+    price_basis: priceBasis,
     currency: t.currency ?? null,
     moq: t.moq ?? null,
     availability_state: availability,
@@ -294,12 +307,14 @@ export async function attachSource(db: D1Database, principal: Principal, input: 
   if (sku === null) return { outcome: "not_found" };
   const actor = actorLabel(principal);
   const evidenceRef = input.observation?.evidenceRef ?? null;
+  const couponMinor = input.terms.temporaryCouponPriceMinor ?? null;
   const hash = await payloadHash("source.attach", sku.id, {
     provider,
     listing_ref: listingRef,
     exact_variant_ref: variantRef,
     variant_key: variant.key,
     terms,
+    temporary_coupon_price_minor: couponMinor,
     evidence_ref: evidenceRef,
     observed_at: times?.observedAt ?? null,
     expires_at: times?.expiresAt ?? null,
@@ -335,6 +350,7 @@ export async function attachSource(db: D1Database, principal: Principal, input: 
         exact_variant_ref: variantRef,
         variant_key: sku.variant_key,
         ...after,
+        temporary_coupon_price_minor: couponMinor,
         evidence_ref: evidenceRef,
         observed_at: times?.observedAt ?? null,
         expires_at: times?.expiresAt ?? null,
@@ -401,10 +417,12 @@ export async function observeSource(db: D1Database, principal: Principal, input:
   if (!(await assertEvidenceUsable(db, principal, input.observation.evidenceRef, EVIDENCE_KINDS))) return { outcome: "invalid_request" };
   const source = await loadSource(db, input.sourceId);
   if (source === null) return { outcome: "not_found" };
+  const couponMinor = input.terms.temporaryCouponPriceMinor ?? null;
   const hash = await payloadHash("source.observe", source.id, {
     expected_revision: input.expectedRevision,
     variant_key: variant.key,
     terms,
+    temporary_coupon_price_minor: couponMinor,
     evidence_ref: input.observation.evidenceRef,
     observed_at: times.observedAt,
     expires_at: times.expiresAt,
@@ -431,6 +449,7 @@ export async function observeSource(db: D1Database, principal: Principal, input:
     conditions: [{ column: "status", op: "=", value: "ACTIVE" }],
     set: {
       ...(changed.length > 0 ? { ...after, material_revision: materialRevision } : {}),
+      temporary_coupon_price_minor: couponMinor,
       evidence_ref: input.observation.evidenceRef,
       observed_at: times.observedAt,
       expires_at: times.expiresAt,

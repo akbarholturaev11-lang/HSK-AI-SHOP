@@ -403,6 +403,13 @@ export const POLICY = {
     fields: ["material_revision", "reason"],
     write: "update",
   },
+  // Step 5.3. Owner-configurable 12/24h source monitoring cadence (S06.04a).
+  "source.configure_monitor": {
+    resource: "source",
+    actors: ["owner"],
+    fields: ["monitor_interval_hours"],
+    write: "update",
+  },
   "credential.revoke": {
     resource: "credential",
     actors: ["owner"],

@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import {
   bindSkuMediaRequestSchema,
+  configureSourceMonitorRequestSchema,
   createOfferRequestSchema,
   editOfferRequestSchema,
   OPERATION_KEY_HEADER,
@@ -13,6 +14,7 @@ import {
   pauseStateSchema,
   resumeIntakeRequestSchema,
   reviewSkuMediaRequestSchema,
+  scheduleSourceChecksRequestSchema,
   setPauseRequestSchema,
   submitIntakeRequestSchema,
   type PauseState,
@@ -37,6 +39,12 @@ import {
   reviewSkuMedia,
   type MediaDenial,
 } from "../media";
+import {
+  configureSourceMonitoring,
+  scheduleDueSourceChecks,
+  selectVerifiedSourceCost,
+  type SourceMonitorDenial,
+} from "../pricing/source";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
@@ -462,4 +470,79 @@ owner.get("/media/:id/webp", async (c) => {
       ETag: `"${webp.sha256}"`,
     },
   });
+});
+
+// Step 5.3. Verified non-discounted source costing and 12/24h monitoring (S06.04a, S01.04).
+function sourceMonitorError(c: AppContext, outcome: SourceMonitorDenial) {
+  if (outcome === "unsupported_source") return fail(c, "state_conflict");
+  return catalogError(c, outcome);
+}
+
+owner.get("/skus/:skuId/cost", async (c) => {
+  const rawQty = c.req.query("quantity") ?? "1";
+  if (!/^[1-9][0-9]{0,6}$/.test(rawQty)) return fail(c, "invalid_request");
+  const quantity = Number.parseInt(rawQty, 10);
+  const currency = c.req.query("currency");
+  const r = await selectVerifiedSourceCost(c.env.SHOP_DB, {
+    skuId: c.req.param("skuId"),
+    quantity,
+    ...(currency === undefined ? {} : { currency }),
+  });
+  if (r.outcome !== "ok") {
+    return fail(c, r.outcome === "not_found" ? "not_found" : "invalid_request");
+  }
+  return c.json({ cost: r.selection }, 200);
+});
+
+owner.post("/sources/:id/monitor", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = configureSourceMonitorRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await configureSourceMonitoring(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    sourceId: c.req.param("id"),
+    expectedRevision: body.data.expected_revision,
+    monitorIntervalHours: body.data.monitor_interval_hours,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") {
+    return c.json(
+      {
+        source_id: r.sourceId,
+        monitor_interval_hours: r.monitorIntervalHours,
+        revision: r.revision,
+      },
+      200,
+    );
+  }
+  return sourceMonitorError(c, r.outcome);
+});
+
+owner.post("/sources/schedule-checks", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const raw = await jsonBody(c);
+  const body = scheduleSourceChecksRequestSchema.safeParse(raw ?? {});
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await scheduleDueSourceChecks(c.env.SHOP_DB, c.get("principal"), {
+    keyPrefix: key.data,
+    ...(body.data.only_when_needed === undefined ? {} : { onlyWhenNeeded: body.data.only_when_needed }),
+    ...(body.data.sku_id === undefined ? {} : { skuId: body.data.sku_id }),
+  });
+  if (r.outcome !== "ok") {
+    if (r.outcome === "unauthorized" || r.outcome === "revoked") return fail(c, "unauthorized");
+    if (r.outcome === "forbidden") return fail(c, "forbidden");
+    if (r.outcome === "paused") return fail(c, "paused");
+    return fail(c, "invalid_request");
+  }
+  return c.json(
+    {
+      scheduled: r.scheduled,
+      deduplicated: r.deduplicated,
+      skipped_fresh: r.skipped_fresh,
+      skipped_covered: r.skipped_covered,
+      skipped_unsupported: r.skipped_unsupported,
+    },
+    200,
+  );
 });
