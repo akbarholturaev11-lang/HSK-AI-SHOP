@@ -82,6 +82,38 @@ Gates that now apply in addition to the LakLak ones. None is closed by this deci
 
 The LakLak release no longer stands alone: 17.5 now needs both the 17.2 and 17.3 walkthroughs. The LakLak target of 15–18 January 2027 stays a planning window (S18.02a).
 
+### Design gate check — task 1.5, scope `laklak,custom`, 2026-12-18
+
+Source: owner Penpot export `HSK AI SHOP 1-3.penpot`, sha256 a71e89c9c548daa9b080e2efe4bd5eeee29b448fe3437de9d6af680700452f35, Penpot 2.18.6, received 2026-12-18 (ACTUAL, design file; not committed). Two pages: `1` (67 phone boards 392×852, flows `HSK AI SHOP · TJ`, `Kirish · TJ`, `Telegram · Bot`, `QR · Mahsulot`, `QR · LakLak`, `QR · Premium`, `HSK AI · Dars`, `HSK AI · Mustaqil mashq`) and `08 · Operator` (27 desktop boards 1360×900, flow `Operator · TJ`). Checked by reading the file's objects and prototype links; the owner's localhost links were not opened.
+
+What matches the plan:
+
+| Check | Result |
+|---|---|
+| Screen IDs | All 79 IDs of the v1.165 inventory are present, plus 12 extra states (C02.1 CN, C02.1 ∅, C03.1 1, C03.1 CN, C03.1 3, C04.1 3, C05.1 ✓, C06.1 ✓, C06.1 3, C14.3 L, C14.3 P, C15.4 R). All 67 screens of `laklak,custom` are drawn. |
+| Prototype links | 631 interactions (566 navigate, 61 back, 4 open-url previews from admin to customer boards). No link points to a missing board. Every scope screen is reachable from C01.1 or A01.1, except H01.1, which opens from the parent HSK AI flow. |
+| Custom flow (v1.167) | C02.3, C02.1 CN and C04.2 open C05.1; C05.1 checks the channel in C14.5 before sending; C05.2 searching; C05.3 found opens C06.1 checkout; C06.1 → C07.1–C07.3 → C08.4 → C09.x. No separate price-check screen. The checkout offer deadline is shown (C05.3, C06.1). |
+| No placeholders (owner 2026-12-18) | No "coming soon" or similar text. "Ғайрифаъол" and "Ҳанӯз дастрас нест" appear only as status values in admin boards A04.1, A04.3, A06.5 and out-of-scope Q02.2/Q02.3, not as inert controls. |
+| Language | Tajik only; no Uzbek text. |
+| Color and type | 14 solid colors, each a parent token: the 13 of row G0-07 plus #FDF9F0 (`--hsk-paper`). Inter, with Noto Sans SC only for Chinese characters. |
+
+What keeps 1.5 open:
+
+| # | Finding | Where | Needed |
+|---|---|---|---|
+| 1 | Dead control: "Харидан дар LakLak" has no link. This is the main LakLak action. | C03.1, C03.1 1 | Link to the LakLak listing (external) in the prototype. |
+| 2 | C05.4 shows only the expired offer. Not found and unsupported are missing (PLAN C05 row). | C05.4 | Two more states, or one board covering all three. |
+| 3 | No RU version of any board. | all 79 | TJ/RU walkthrough (S03.03e, design.md L76). |
+| 4 | Customer boards exist at phone size only; admin at desktop only. | all | Tablet/desktop customer layout or a recorded responsive rule (S03.03e). |
+| 5 | Header shows "HSK AI SHOP" as text; no logo asset in the file. | C01.1 and others | Place the approved HSK AI knot logo (owner decision 2026-12-17). |
+| 6 | No live shared components: the 28 library components are all marked deleted. | library | Task 1.3 shared light components. |
+| 7 | Three operator boards are duplicated; the copies have no links and nothing links to them. | A02.3, A02.4, A03.1 | Delete the stray copies. |
+| 8 | Loading, offline and error/retry states are mostly not drawn. | most boards | Define once per shared component (S03.03e owner simplification) or mark N/A. |
+| 9 | Copy question: C05.1 is titled "Дархости нарх" with button "Нархро фаҳмидан", and C02.3/C02.1 CN/C04.2 say "нарх пурсидан" / "Дархости нарх". The PLAN C05 row says one Order CTA. | C05.1, C02.3, C02.1 CN, C04.2 | Owner picks the wording; TJ and RU. |
+| 10 | Principal journey not yet exercised against real constraints from 1.2 (G0-01, -02, -04, -05, -06 open); no owner acceptance recorded. | G2 | Owner acceptance with design version after items 1–9. |
+
+Result: coverage of screens and links is complete for `laklak,custom`; G2 stays OPEN for this scope until items 1–10 are closed and the owner records acceptance.
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.
