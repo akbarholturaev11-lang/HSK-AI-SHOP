@@ -45,11 +45,14 @@ export interface GuardedWrite {
   stepUpReceiptId?: string;
   set?: Record<string, SqlValue>;
   dependents?: DependentInsert[];
+  // Step 3.4. JSON result stored with the journal row and returned unchanged
+  // to every retry of the same operation.
+  result?: string;
 }
 
 export type GuardedResult =
-  | { outcome: "applied"; revision: number }
-  | { outcome: "replayed"; revision: number }
+  | { outcome: "applied"; revision: number; result?: string }
+  | { outcome: "replayed"; revision: number; result?: string }
   | { outcome: "conflict" }
   | { outcome: "revoked" }
   | { outcome: "paused" }
@@ -62,26 +65,34 @@ interface JournalRow {
   action: string;
   resource_type: string;
   resource_id: string;
+  expected_revision: number;
   result_revision: number;
+  result: string | null;
 }
 
+const JOURNAL_SELECT =
+  "SELECT payload_hash, actor, action, resource_type, resource_id, expected_revision, result_revision, result FROM operation_journal WHERE operation_key = ?";
+
+// Step 3.4. A stored result travels with the replay; an operation without
+// one returns only its revision, as before.
+const withResult = (result: string | null) => (result === null ? {} : { result });
+
 async function priorResult(db: D1Database, w: GuardedWrite): Promise<GuardedResult | null> {
-  const row = await db
-    .prepare(
-      "SELECT payload_hash, actor, action, resource_type, resource_id, result_revision FROM operation_journal WHERE operation_key = ?",
-    )
-    .bind(w.operation.key)
-    .first<JournalRow>();
+  const row = await db.prepare(JOURNAL_SELECT).bind(w.operation.key).first<JournalRow>();
   if (row === null) return null;
+  // Step 3.4: the key is bound to actor, action, payload hash, resource and
+  // expected revision. A repeat returns its prior result. Anything changed
+  // under the same key conflicts and has no effect.
   const same =
     row.payload_hash === w.operation.payloadHash &&
     row.actor === w.operation.actor &&
     row.action === w.operation.action &&
     row.resource_type === w.table &&
-    row.resource_id === w.id;
-  // A repeat returns its prior result. A changed payload under the same key
-  // conflicts and has no effect (design.md, common implementation contract).
-  return same ? { outcome: "replayed", revision: row.result_revision } : { outcome: "key_reused" };
+    row.resource_id === w.id &&
+    row.expected_revision === w.expectedRevision;
+  return same
+    ? { outcome: "replayed", revision: row.result_revision, ...withResult(row.result) }
+    : { outcome: "key_reused" };
 }
 
 // SQLite reports a duplicate operation_journal key as a UNIQUE failure on its
@@ -148,11 +159,12 @@ export interface GuardedCreate {
   pauseScopes?: readonly string[];
   values: Record<string, SqlValue>;
   dependents?: DependentInsert[];
+  result?: string;
 }
 
 export type CreateResult =
-  | { outcome: "applied"; id: string }
-  | { outcome: "replayed"; id: string }
+  | { outcome: "applied"; id: string; result?: string }
+  | { outcome: "replayed"; id: string; result?: string }
   | { outcome: "revoked" }
   | { outcome: "paused" }
   | { outcome: "key_reused" };
@@ -163,20 +175,15 @@ export async function priorCreate(
   operation: GuardedCreate["operation"],
 ): Promise<CreateResult | null> {
   if (!operationKeySchema.safeParse(operation.key).success) throw new Error("invalid operation key");
-  const row = await db
-    .prepare(
-      "SELECT payload_hash, actor, action, resource_type, resource_id, result_revision FROM operation_journal WHERE operation_key = ?",
-    )
-    .bind(operation.key)
-    .first<JournalRow>();
+  const row = await db.prepare(JOURNAL_SELECT).bind(operation.key).first<JournalRow>();
   if (row === null) return null;
   const same =
     row.payload_hash === operation.payloadHash &&
     row.actor === operation.actor &&
     row.action === operation.action &&
     row.resource_type === table &&
-    row.result_revision === 1;
-  return same ? { outcome: "replayed", id: row.resource_id } : { outcome: "key_reused" };
+    row.expected_revision === 0;
+  return same ? { outcome: "replayed", id: row.resource_id, ...withResult(row.result) } : { outcome: "key_reused" };
 }
 
 export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<CreateResult> {
@@ -203,10 +210,10 @@ export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<C
       .bind(w.id, 1, w.operation.key, ...entries.map(([, v]) => v), w.id, ...guard.params),
     db
       .prepare(
-        `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision)
-         SELECT ?, ?, ?, ?, ?, ?, 0, 1 WHERE ${won}`,
+        `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision, result)
+         SELECT ?, ?, ?, ?, ?, ?, 0, 1, ? WHERE ${won}`,
       )
-      .bind(w.operation.key, w.operation.actor, w.operation.action, w.operation.payloadHash, table, w.id, ...wonParams),
+      .bind(w.operation.key, w.operation.actor, w.operation.action, w.operation.payloadHash, table, w.id, w.result ?? null, ...wonParams),
   ];
   for (const dep of w.dependents ?? []) {
     const depCols = Object.keys(dep.values).map(ident);
@@ -226,7 +233,7 @@ export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<C
     if (raced !== null) return raced;
     throw err;
   }
-  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", id: w.id };
+  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", id: w.id, ...withResult(w.result ?? null) };
   const after = await priorCreate(db, table, w.operation);
   if (after !== null) return after;
   if (w.credentialId !== null && !(await credentialLive(db, w.credentialId))) return { outcome: "revoked" };
@@ -282,8 +289,8 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
       ),
     db
       .prepare(
-        `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${won}`,
+        `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision, result)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${won}`,
       )
       .bind(
         w.operation.key,
@@ -294,6 +301,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
         w.id,
         w.expectedRevision,
         next,
+        w.result ?? null,
         ...wonParams,
       ),
   ];
@@ -328,7 +336,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
     if (!isJournalKeyConflict(err)) throw err;
     return (await priorResult(db, w)) ?? { outcome: "conflict" };
   }
-  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next };
+  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next, ...withResult(w.result ?? null) };
   // Lost the guard. If the same key won concurrently, return its result.
   const after = await priorResult(db, w);
   if (after !== null) return after;

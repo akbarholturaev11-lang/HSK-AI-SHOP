@@ -92,3 +92,38 @@ export async function applyMigrations(db: D1Database): Promise<string[]> {
   }
   return ran;
 }
+
+// Holds the first `parties` operation_journal lookups until all of them have
+// read, so every caller sees "no prior result" before any batch commits. This
+// forces the same-key race deterministically instead of relying on timing.
+export function journalLookupBarrier(parties: number) {
+  let arrived = 0;
+  let release: () => void = () => undefined;
+  const open = new Promise<void>((resolve) => (release = resolve));
+  return (real: D1Database): D1Database =>
+    new Proxy(real, {
+      get(target, prop, receiver) {
+        if (prop !== "prepare") return Reflect.get(target, prop, receiver) as unknown;
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!sql.startsWith("SELECT payload_hash")) return stmt;
+          return {
+            bind: (...values: unknown[]) => {
+              const bound = stmt.bind(...values);
+              return {
+                first: async <T>() => {
+                  const row = await bound.first<T>();
+                  if (arrived < parties) {
+                    arrived += 1;
+                    if (arrived === parties) release();
+                    await open;
+                  }
+                  return row;
+                },
+              };
+            },
+          };
+        };
+      },
+    }) as D1Database;
+}

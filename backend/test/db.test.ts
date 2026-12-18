@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { guardedWrite, type GuardedWrite } from "../src/db";
-import { applyMigrations, localD1 } from "./helpers";
+import { applyMigrations, journalLookupBarrier, localD1 } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -59,7 +59,7 @@ afterEach(async () => {
 describe("2.5 migrations", () => {
   it("applies on a fresh database and is a no-op on rerun", async () => {
     const { db: fresh, mf: m } = await localD1();
-    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql"]);
+    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql"]);
     expect(await applyMigrations(fresh)).toEqual([]);
     const t = await fresh
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'operation_journal'")
@@ -73,41 +73,6 @@ describe("2.5 migrations", () => {
     expect(n?.n).toBe(0);
   });
 });
-
-// Holds the first `parties` operation_journal lookups until all of them have
-// read, so every caller sees "no prior result" before any batch commits. This
-// forces the same-key race deterministically instead of relying on timing.
-function journalLookupBarrier(parties: number) {
-  let arrived = 0;
-  let release: () => void = () => undefined;
-  const open = new Promise<void>((resolve) => (release = resolve));
-  return (real: D1Database): D1Database =>
-    new Proxy(real, {
-      get(target, prop, receiver) {
-        if (prop !== "prepare") return Reflect.get(target, prop, receiver) as unknown;
-        return (sql: string) => {
-          const stmt = target.prepare(sql);
-          if (!sql.startsWith("SELECT payload_hash")) return stmt;
-          return {
-            bind: (...values: unknown[]) => {
-              const bound = stmt.bind(...values);
-              return {
-                first: async <T>() => {
-                  const row = await bound.first<T>();
-                  if (arrived < parties) {
-                    arrived += 1;
-                    if (arrived === parties) release();
-                    await open;
-                  }
-                  return row;
-                },
-              };
-            },
-          };
-        };
-      },
-    }) as D1Database;
-}
 
 describe("2.5 guarded write", () => {
   it("same-key race, same payload: one applies, the other replays", async () => {

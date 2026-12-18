@@ -10,11 +10,12 @@
 // - File content is data. Nothing in it is parsed for meaning, logged or
 //   copied into a row; only the server-built facts (kind, type, size,
 //   digest) are stored.
-import type { EvidenceKind, EvidenceRecord } from "@hsk-ai-shop/shared";
+import { evidenceRecordSchema, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
 import { actorLabel, pauseScopesFor, POLICY, type Principal, type PrincipalKind } from "../auth/policy";
 import { digestToken } from "../auth/credentials";
-import { guardedCreate, pauseActive, priorCreate } from "../db";
+import { pauseActive, priorCreate } from "../db";
 import { auditInsert, recordAudit } from "../audit";
+import { runCreate, storedResult } from "../operations";
 import type { EvidenceType } from "./sniff";
 
 export const TICKET_TTL_MS = 60 * 1000;
@@ -119,25 +120,32 @@ export async function uploadEvidence(
     action: "evidence.upload",
     payloadHash: await digestToken(JSON.stringify(["evidence.upload", input.kind, input.type, sha256])),
   };
-  const found = async (id: string, outcome: "applied" | "replayed"): Promise<UploadResult> => {
-    const row = await loadEvidence(db, id);
-    if (row === null) throw new Error("evidence row missing after create");
-    return { outcome, record: toRecord(row) };
+  // A repeat returns the stored first result without storing the bytes again.
+  const replayed = (r: { result?: string }): UploadResult => {
+    const record = storedResult(r, (v) => evidenceRecordSchema.parse(v));
+    if (record === null) throw new Error("evidence upload stored no result");
+    return { outcome: "replayed", record };
   };
-
-  // A repeat returns the first result without storing the bytes again.
   const prior = await priorCreate(db, TABLE, operation);
-  if (prior?.outcome === "replayed") return found(prior.id, "replayed");
+  if (prior?.outcome === "replayed") return replayed(prior);
   if (prior?.outcome === "key_reused") return prior;
   const pauses = pauseScopesFor(POLICY["evidence.upload"], p);
   if (await pauseActive(db, pauses)) return { outcome: "paused" };
 
   const id = `ev_${random(16)}`;
   const objectKey = `evidence/${random(24)}`;
+  const record: EvidenceRecord = {
+    id,
+    kind: input.kind,
+    content_type: input.type,
+    byte_size: input.bytes.length,
+    sha256,
+    created_at: new Date().toISOString(),
+  };
   await media.put(objectKey, input.bytes, { httpMetadata: { contentType: input.type } });
   let kept = false;
   try {
-    const result = await guardedCreate(db, {
+    const result = await runCreate(db, {
       table: TABLE,
       id,
       operation,
@@ -151,23 +159,17 @@ export async function uploadEvidence(
         byte_size: input.bytes.length,
         sha256,
         object_key: objectKey,
+        created_at: record.created_at,
       },
-      dependents: [
-        auditInsert({
-          actor: actorLabel(p),
-          action: "evidence.upload",
-          resourceType: "evidence",
-          resourceId: id,
-          outcome: "applied",
-          detail: { kind: input.kind, content_type: input.type, byte_size: input.bytes.length },
-        }),
-      ],
+      resourceType: "evidence",
+      audit: { kind: input.kind, content_type: input.type, byte_size: input.bytes.length },
+      result: record,
     });
     if (result.outcome === "applied") {
       kept = true;
-      return found(result.id, "applied");
+      return { outcome: "applied", record };
     }
-    if (result.outcome === "replayed") return found(result.id, "replayed");
+    if (result.outcome === "replayed") return replayed(result);
     return result;
   } finally {
     // The object is ours only if this call created the row. Otherwise remove

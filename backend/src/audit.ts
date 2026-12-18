@@ -2,8 +2,8 @@
 // redacted audit history"; S15.03a "audit sensitive access").
 // The detail object is built only from allowlisted fields whose values are
 // short enums, ids or numbers produced by server code. Free text from a
-// request, a file or a supplier never reaches it. Step 3.4 adds the row for
-// every winning guarded write.
+// request, a file or a supplier never reaches it. Every winning business
+// write adds its row through operations/ (step 3.4).
 import type { DependentInsert } from "./db";
 
 export type AuditOutcome = "applied" | "read" | "denied";
@@ -13,6 +13,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "evidence.upload": { kind: "enum", content_type: "enum", byte_size: "int" },
   "evidence.ticket": {},
   "evidence.read": {},
+  // Step 3.4.
+  "shop.set_pause": { scope: "enum", active: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

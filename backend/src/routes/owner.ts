@@ -7,12 +7,13 @@ import {
   OPERATION_KEY_HEADER,
   operationKeySchema,
   pauseScopeSchema,
+  pauseStateSchema,
   setPauseRequestSchema,
   type PauseState,
 } from "@hsk-ai-shop/shared";
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { guardedWrite } from "../db";
+import { runUpdate, storedResult } from "../operations";
 import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
@@ -91,7 +92,14 @@ owner.post("/pauses/:scope", async (c) => {
   if (!body.data.active && receipt === undefined) return fail(c, "step_up_required");
 
   const now = new Date().toISOString();
-  const result = await guardedWrite(c.env.SHOP_DB, {
+  const after: PauseState = {
+    scope: scope.data,
+    active: body.data.active,
+    revision: expected_revision + 1,
+    reason: body.data.reason ?? null,
+    changed_at: now,
+  };
+  const result = await runUpdate(c.env.SHOP_DB, {
     table: "shop_pauses",
     id: scope.data,
     expectedRevision: expected_revision,
@@ -104,10 +112,17 @@ owner.post("/pauses/:scope", async (c) => {
       changed_by: actorLabel(principal),
       changed_at: now,
     },
+    resourceType: "pause",
+    audit: { scope: scope.data, active: body.data.active ? 1 : 0 },
+    events: [{ type: "shop.pause_changed", payload: { scope: scope.data, active: body.data.active ? 1 : 0 } }],
+    result: after,
   });
   switch (result.outcome) {
     case "applied":
     case "replayed": {
+      // A retry gets the result of the first call, not the current row.
+      const first = storedResult(result, (v) => pauseStateSchema.parse(v));
+      if (first !== null) return c.json(first, 200);
       const row = await pauseRow(c.env.SHOP_DB, scope.data);
       return row === null ? fail(c, "not_found") : c.json(toState(row), 200);
     }

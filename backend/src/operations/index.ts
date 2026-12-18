@@ -1,0 +1,108 @@
+// Step 3.4. One path for every business write (PLAN S13.01a, S15.01a).
+//
+// runUpdate and runCreate wrap the guarded write so that, in one batch:
+//   - the business fact changes only if the revision guard, the live
+//     credential, the pause check and any step-up receipt all hold;
+//   - the operation key is bound to actor, action, payload hash, resource
+//     and expected revision, and stores the result returned to retries;
+//   - one audit row and the operation's outbox events commit only for the
+//     winner. A losing, refused or failed operation leaves none of them.
+// Routes use these, never guardedWrite or guardedCreate directly.
+import { auditInsert } from "../audit";
+import {
+  guardedCreate,
+  guardedWrite,
+  type CreateResult,
+  type DependentInsert,
+  type GuardedCreate,
+  type GuardedResult,
+  type GuardedWrite,
+} from "../db";
+
+export type Detail = Record<string, string | number>;
+
+// Allowed event payload keys per event type. Values are server-built enums,
+// ids or integers; free text never enters an event.
+const EVENT_FIELDS: Record<string, Record<string, "enum" | "int">> = {
+  "shop.pause_changed": { scope: "enum", active: "int" },
+};
+const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
+
+export interface OutboxEvent {
+  type: string;
+  payload?: Detail;
+}
+
+export function eventPayload(type: string, payload: Detail = {}): string {
+  const allowed = EVENT_FIELDS[type];
+  if (allowed === undefined) throw new Error(`unknown event type ${type}`);
+  const out: Detail = {};
+  for (const [key, value] of Object.entries(payload)) {
+    const shape = allowed[key];
+    if (shape === "enum" && typeof value === "string" && ENUM_VALUE.test(value)) out[key] = value;
+    else if (shape === "int" && typeof value === "number" && Number.isSafeInteger(value)) out[key] = value;
+    else throw new Error(`event field ${key} not allowed for ${type}`);
+  }
+  return JSON.stringify(out);
+}
+
+interface Effects {
+  // Resource type for the audit row and events, e.g. "pause" or "evidence".
+  resourceType: string;
+  audit?: Detail;
+  events?: readonly OutboxEvent[];
+  // Returned unchanged to every retry of this operation key.
+  result?: unknown;
+}
+
+function effects(key: string, actor: string, action: string, id: string, e: Effects): DependentInsert[] {
+  return [
+    auditInsert({ actor, action, resourceType: e.resourceType, resourceId: id, outcome: "applied", ...(e.audit ? { detail: e.audit } : {}) }),
+    ...(e.events ?? []).map((ev) => ({
+      table: "outbox_events",
+      values: {
+        operation_key: key,
+        event_type: ev.type,
+        resource_type: e.resourceType,
+        resource_id: id,
+        payload: eventPayload(ev.type, ev.payload),
+      },
+    })),
+  ];
+}
+
+const stored = (result: unknown) => (result === undefined ? {} : { result: JSON.stringify(result) });
+
+export type UpdateCommand = Omit<GuardedWrite, "dependents" | "result"> & Effects;
+export type CreateCommand = Omit<GuardedCreate, "dependents" | "result"> & Effects;
+
+export function runUpdate(db: D1Database, cmd: UpdateCommand): Promise<GuardedResult> {
+  const { resourceType, audit, events, result, ...write } = cmd;
+  return guardedWrite(db, {
+    ...write,
+    ...stored(result),
+    dependents: effects(write.operation.key, write.operation.actor, write.operation.action, write.id, {
+      resourceType,
+      ...(audit ? { audit } : {}),
+      ...(events ? { events } : {}),
+    }),
+  });
+}
+
+export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateResult> {
+  const { resourceType, audit, events, result, ...create } = cmd;
+  return guardedCreate(db, {
+    ...create,
+    ...stored(result),
+    dependents: effects(create.operation.key, create.operation.actor, create.operation.action, create.id, {
+      resourceType,
+      ...(audit ? { audit } : {}),
+      ...(events ? { events } : {}),
+    }),
+  });
+}
+
+// Reads a stored result back, or null when the operation stored none.
+export function storedResult<T>(r: { result?: string }, parse: (v: unknown) => T): T | null {
+  return r.result === undefined ? null : parse(JSON.parse(r.result) as unknown);
+}

@@ -173,6 +173,18 @@ Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each l
 | 7 | The audit table is created in 3.3 for evidence access and is append-only at the database level. Its detail holds only allowlisted values built by the server (kind, type, size). Task 3.4 adds the row for every guarded write. | S15.01a redacted, attributable history. |
 | 8 | A stored object whose database row did not commit is deleted at once; if that delete fails, the orphan is cleaned by the 3.8 reconciliation. | Bytes are never visible without a row. |
 
+### Implementation defaults — task 3.4, 2026-12-18
+
+Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| # | Default | Why |
+|---|---|---|
+| 1 | An operation key is bound to actor, action, payload hash, resource and expected revision. Reusing it with any of these changed is refused with no effect. | 3.4 check: a changed payload under the same key fails. |
+| 2 | The result of the first call is stored with the operation and returned unchanged to every retry, even after later changes to the same record. | "Store the result for retries"; a retry must not show a newer state as its own result. |
+| 3 | Every business write goes through one operations layer that adds one audit row and its outbox events to the same batch. A write whose action has no audit allowlist entry cannot run. | One path, so no write can skip audit. |
+| 4 | Outbox events hold one logical event per operation and event type, with allowlisted server-built values only. Recipients, channels, retries and reconciliation belong to 3.5. | Keeps 3.4 and 3.5 apart in plan order. |
+| 5 | Credential revocation, sign-out and ticket issue stay outside the guarded write (register 3.1–3.2 #6, 3.3 #5); they are access records, not business facts. | They only move access toward closed and are safe to repeat. |
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.
