@@ -53,7 +53,34 @@ Owner decision 2026-12-17: the Shop uses the HSK AI knot mark. Master vector: HS
 
 ~~Owner decision 2026-12-17: in the LakLak slice, a true no-match search (C02.3, task 6.3) shows the custom order entry as "coming soon" and it opens nothing until the custom order flow is in scope.~~
 
-Owner decision 2026-12-18 (supersedes the line above): no screen shows a "coming soon" or disabled placeholder; every control that is shown must work. Open: either the first release stays LakLak and C02.3 shows no custom order entry until the custom order phase ships, or the first release widens to include the working custom order flow (C05, found offer to checkout, payment and supplier order). Until the owner picks, task 6.3 and the C02.3 board stay open.
+Owner decision 2026-12-18 (supersedes the line above): no screen shows a "coming soon" or disabled placeholder; every control that is shown must work. Resolved the same day: the owner widened the first release to include the working custom order flow (see "Release scope update" below). C02.3 opens the real custom request entry (tasks 6.5 and 9.2).
+
+### Release scope update — LakLak plus Custom, task 1.1, 2026-12-18
+
+Owner decision 2026-12-18: the first release includes the working custom order flow next to LakLak. Scope keys `laklak,custom`; no optional keys (`buyout`, `agents`, `qr`, `feedback`, `reports`, `p7`). Buyout stays out unless the owner adds it (it would add 12.5).
+
+| Item | LakLak only (2026-12-17) | LakLak plus Custom (2026-12-18) |
+|---|---|---|
+| `shop-task.py 17.5 --path` | 49 steps | 93 steps |
+| Added steps | none | 6.5, 7.1–7.17, 8.1–8.4, 9.1–9.7, 10.3, 10.4, 10.6–10.8, 11.1–11.5, 12.1, 12.3, 12.4, 14.4, 17.2 |
+| Screens | 17 | 67 |
+| In the owner Penpot export | 6 customer boards (C04.1 only for China items) | 27 boards; C05.1 still shows the price request step removed in v1.167 |
+| Missing boards | 10 admin, all RU | 40: A01–A06 (18), B01.1, B01.2, C08.4, C09.1–C09.3, C10.1–C10.4, C11.2, C13.1, C13.2, C14.1–C14.3, C15.1–C15.5, H01.1; plus every RU version |
+| Customer sign-in (G5) | not needed | needed: 7.1–7.17 close PLAN 2.7 jointly with the parent HSK AI login (H01.1 lives in HSK-AI-Bot) |
+| Shop collects money | no | yes: manual bank transfer with owner matching (10.6, 10.7) |
+
+Gates that now apply in addition to the LakLak ones. None is closed by this decision:
+
+| Gate | Why Custom needs it | Blocks |
+|---|---|---|
+| G0-01 | Supplier access and quote evidence for the found offer | 9.3, 11.1 |
+| G0-02 | Carrier release, tariff and authorized agency expense | 10.3, 10.4, 11.2–11.5 |
+| G0-04 | Lawful receiving method and bank evidence for matching | 10.6, 10.7, 12.4 |
+| G0-05 | Qualified review of agency fee, authority and expense scope; none obtained yet | 9.3–9.5, 12.3, 17.2 |
+| G0-06 | Funds and reserve for supplier purchases (600 TJS reported, reserve OPEN) | 10.8, 11.1 |
+| G5 | Shop customer sign-in with the parent HSK AI issuer; touches parent login code and needs its own owner approval before any HSK-AI-Bot change | 7.1–7.17, 8.x, 9.x |
+
+The LakLak release no longer stands alone: 17.5 now needs both the 17.2 and 17.3 walkthroughs. The LakLak target of 15–18 January 2027 stays a planning window (S18.02a).
 
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
