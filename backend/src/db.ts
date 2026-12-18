@@ -32,6 +32,31 @@ export interface DependentInsert {
   values: Record<string, SqlValue>;
 }
 
+// Step 3.6. Extra column checks on the target row, evaluated in the same
+// statement as the revision guard, e.g. a job lease generation and expiry.
+export interface Condition {
+  column: string;
+  op: "=" | "<>" | "<" | "<=" | ">" | ">=" | "is_null" | "not_null";
+  value?: SqlValue;
+}
+
+function conditionSql(conditions: readonly Condition[]): { sql: string; params: SqlValue[] } {
+  let sql = "";
+  const params: SqlValue[] = [];
+  for (const c of conditions) {
+    const column = ident(c.column);
+    if (c.op === "is_null" || c.op === "not_null") {
+      if (c.value !== undefined) throw new Error(`condition ${c.op} takes no value`);
+      sql += ` AND ${column} IS ${c.op === "is_null" ? "" : "NOT "}NULL`;
+      continue;
+    }
+    if (c.value === undefined || c.value === null) throw new Error(`condition on ${c.column} needs a value`);
+    sql += ` AND ${column} ${c.op} ?`;
+    params.push(c.value);
+  }
+  return { sql, params };
+}
+
 export interface GuardedWrite {
   table: string;
   id: string;
@@ -46,6 +71,8 @@ export interface GuardedWrite {
   // session credential, action and payload hash; consumed by the same batch.
   stepUpReceiptId?: string;
   set?: Record<string, SqlValue>;
+  // Step 3.6. Must also hold at commit, or the write loses as a conflict.
+  conditions?: readonly Condition[];
   dependents?: DependentInsert[];
   // Step 3.4. JSON result stored with the journal row and returned unchanged
   // to every retry of the same operation.
@@ -61,7 +88,7 @@ export type GuardedResult =
   | { outcome: "step_up_required" }
   | { outcome: "key_reused" };
 
-interface JournalRow {
+export interface JournalRow {
   payload_hash: string;
   actor: string;
   action: string;
@@ -78,6 +105,13 @@ const JOURNAL_SELECT =
 // Step 3.4. A stored result travels with the replay; an operation without
 // one returns only its revision, as before.
 const withResult = (result: string | null) => (result === null ? {} : { result });
+
+// Step 3.6. The journal row for an operation key, for callers that pick their
+// target at run time (a job claim) and must answer a retry before picking.
+export async function journalEntry(db: D1Database, key: string): Promise<JournalRow | null> {
+  if (!operationKeySchema.safeParse(key).success) throw new Error("invalid operation key");
+  return db.prepare(JOURNAL_SELECT).bind(key).first<JournalRow>();
+}
 
 async function priorResult(db: D1Database, w: GuardedWrite): Promise<GuardedResult | null> {
   const row = await db.prepare(JOURNAL_SELECT).bind(w.operation.key).first<JournalRow>();
@@ -265,6 +299,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   const setSql = setEntries.map(([column]) => `, ${ident(column)} = ?`).join("");
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
+  const extra = conditionSql(w.conditions ?? []);
   if (w.stepUpReceiptId !== undefined && w.credentialId === null) {
     throw new Error("a step-up needs a session credential");
   }
@@ -278,7 +313,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${guard.sql}${receiptCheck}`,
+        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${extra.sql}${guard.sql}${receiptCheck}`,
       )
       .bind(
         next,
@@ -286,6 +321,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
         ...setEntries.map(([, v]) => v),
         w.id,
         w.expectedRevision,
+        ...extra.params,
         ...guard.params,
         ...receiptParams,
       ),

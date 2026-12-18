@@ -54,6 +54,8 @@ interface Effects {
   events?: readonly OutboxEvent[];
   // Returned unchanged to every retry of this operation key.
   result?: unknown;
+  // Step 3.6. Further rows that belong to the same fact, e.g. job outputs.
+  rows?: readonly DependentInsert[];
 }
 
 function effects(key: string, actor: string, action: string, id: string, e: Effects): DependentInsert[] {
@@ -69,6 +71,7 @@ function effects(key: string, actor: string, action: string, id: string, e: Effe
         payload: eventPayload(ev.type, ev.payload),
       },
     })),
+    ...(e.rows ?? []),
   ];
 }
 
@@ -78,7 +81,7 @@ export type UpdateCommand = Omit<GuardedWrite, "dependents" | "result"> & Effect
 export type CreateCommand = Omit<GuardedCreate, "dependents" | "result"> & Effects;
 
 export function runUpdate(db: D1Database, cmd: UpdateCommand): Promise<GuardedResult> {
-  const { resourceType, audit, events, result, ...write } = cmd;
+  const { resourceType, audit, events, result, rows, ...write } = cmd;
   return guardedWrite(db, {
     ...write,
     ...stored(result),
@@ -86,12 +89,13 @@ export function runUpdate(db: D1Database, cmd: UpdateCommand): Promise<GuardedRe
       resourceType,
       ...(audit ? { audit } : {}),
       ...(events ? { events } : {}),
+      ...(rows ? { rows } : {}),
     }),
   });
 }
 
 export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateResult> {
-  const { resourceType, audit, events, result, ...create } = cmd;
+  const { resourceType, audit, events, result, rows, ...create } = cmd;
   return guardedCreate(db, {
     ...create,
     ...stored(result),
@@ -99,6 +103,7 @@ export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateRes
       resourceType,
       ...(audit ? { audit } : {}),
       ...(events ? { events } : {}),
+      ...(rows ? { rows } : {}),
     }),
   });
 }

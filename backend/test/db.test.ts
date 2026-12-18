@@ -59,7 +59,7 @@ afterEach(async () => {
 describe("2.5 migrations", () => {
   it("applies on a fresh database and is a no-op on rerun", async () => {
     const { db: fresh, mf: m } = await localD1();
-    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql", "0006_dispatch_queue.sql"]);
+    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql", "0006_dispatch_queue.sql", "0007_agent_jobs.sql"]);
     expect(await applyMigrations(fresh)).toEqual([]);
     const t = await fresh
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'operation_journal'")

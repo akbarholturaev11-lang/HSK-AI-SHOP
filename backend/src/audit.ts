@@ -15,6 +15,21 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "evidence.read": {},
   // Step 3.4.
   "shop.set_pause": { scope: "enum", active: "int" },
+  // Step 3.6. Durable jobs.
+  "job.create": { kind: "enum", priority: "int" },
+  "job.claim": { generation: "int", attempts: "int" },
+  "job.renew": { generation: "int" },
+  "job.checkpoint": { seq: "int", outputs: "int", effect: "enum" },
+  "job.takeover": { generation: "int", from: "enum" },
+  "job.release": { to: "enum" },
+  "job.handback": { to: "enum" },
+  "job.expire": { generation: "int", to: "enum" },
+  "job.retry": { attempts: "int", to: "enum" },
+  "job.block": { blocker: "enum" },
+  "job.fail": { code: "enum" },
+  "job.complete": {},
+  "job.cancel": { from: "enum" },
+  "job.unblock": {},
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
