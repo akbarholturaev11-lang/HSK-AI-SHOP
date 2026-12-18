@@ -1,6 +1,7 @@
 // Step 3.1. Issue, resolve and revoke opaque credentials (PLAN S15.02b).
 // The token is shown once at issue time; only its SHA-256 digest is stored.
 import type { Principal, PrincipalKind } from "./policy";
+import { quarantinedSql } from "../recovery/gates";
 import { PRINCIPAL_KINDS } from "./policy";
 
 const TOKEN_PREFIX: Record<PrincipalKind, string> = {
@@ -89,7 +90,8 @@ export async function resolveCredential(
   const row = await db
     .prepare(
       `SELECT id, principal_kind, principal_ref, scopes, expires_at FROM auth_credentials
-       WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}`,
+       WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}
+       AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`,
     )
     .bind(await digestToken(token), now.toISOString())
     .first<CredentialRow>();

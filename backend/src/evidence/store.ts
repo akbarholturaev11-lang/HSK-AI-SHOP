@@ -16,6 +16,7 @@ import { digestToken } from "../auth/credentials";
 import { pauseActive, priorCreate } from "../db";
 import { auditInsert, recordAudit } from "../audit";
 import { runCreate, storedResult } from "../operations";
+import { quarantinedSql } from "../recovery/gates";
 import type { EvidenceType } from "./sniff";
 
 export const TICKET_TTL_MS = 60 * 1000;
@@ -75,7 +76,10 @@ export async function loadEvidence(db: D1Database, id: string): Promise<Evidence
   if (!isEvidenceId(id)) return null;
   return db
     .prepare(
-      "SELECT id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at FROM evidence_objects WHERE id = ?",
+      // Step 3.8: evidence whose object a restore found missing or changed
+      // stays out of use until it is recovered.
+      `SELECT id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at FROM evidence_objects
+       WHERE id = ? AND NOT ${quarantinedSql("evidence", "evidence_objects.id")}`,
     )
     .bind(id)
     .first<EvidenceRow>();

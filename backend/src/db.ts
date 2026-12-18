@@ -20,7 +20,7 @@ import { OWNER_ACTIVE } from "./auth/credentials";
 
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
 
-function ident(name: string): string {
+export function ident(name: string): string {
   if (!IDENTIFIER.test(name)) throw new Error(`unsafe identifier: ${name}`);
   return name;
 }

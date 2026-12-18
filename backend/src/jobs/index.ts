@@ -27,6 +27,7 @@ import { actorLabel, type Principal, type PrincipalKind } from "../auth/policy";
 import { journalEntry, type Condition, type DependentInsert, type GuardedResult, type SqlValue } from "../db";
 import { runCreate, runUpdate, type Detail } from "../operations";
 import { backoffMs } from "../outbox/dispatch";
+import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
 
 export const JOB_STATES = ["QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
 export type JobState = (typeof JOB_STATES)[number];
@@ -452,8 +453,10 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
   const tried: string[] = [];
   for (let i = 0; i < JOB_DEFAULTS.claimCandidates; i++) {
     const params: SqlValue[] = [principal.kind, iso(now)];
+    // Step 3.8: nothing is claimed while a restore keeps workers locked, and
+    // a quarantined job is never claimed.
     let sql = `SELECT * FROM agent_jobs WHERE runner = ? AND state IN ('QUEUED', 'RETRY_WAIT')
-      AND (state = 'QUEUED' OR not_before <= ?)`;
+      AND (state = 'QUEUED' OR not_before <= ?) AND NOT ${WORKERS_LOCKED_SQL} AND NOT ${quarantinedSql("job", "agent_jobs.id")}`;
     if (scopes.length > 0) {
       sql += ` AND agent_scope IN (${scopes.map(() => "?").join(", ")})`;
       params.push(...scopes);

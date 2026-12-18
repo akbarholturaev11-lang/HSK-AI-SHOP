@@ -17,6 +17,7 @@
 // publication bring theirs with their own tasks. Until then deliveries wait
 // as PENDING and nothing is sent.
 import { EVENT_TYPES } from "../operations";
+import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
 
 export const CHANNELS = ["telegram", "web", "instagram"] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -171,7 +172,10 @@ export async function dueDeliveries(db: D1Database, channels: readonly Channel[]
   if (channels.length === 0) return [];
   const rows = await db
     .prepare(
-      `${DELIVERY_SELECT} WHERE d.state = 'PENDING' AND d.next_attempt_at <= ? AND d.channel IN (${inList(channels)}) ORDER BY d.next_attempt_at, d.id LIMIT ?`,
+      // Step 3.8: no new send while a restore keeps workers locked, and never
+      // for a quarantined delivery. Reconciling UNKNOWN deliveries goes on.
+      `${DELIVERY_SELECT} WHERE d.state = 'PENDING' AND d.next_attempt_at <= ? AND d.channel IN (${inList(channels)})
+       AND NOT ${WORKERS_LOCKED_SQL} AND NOT ${quarantinedSql("delivery", "d.id")} ORDER BY d.next_attempt_at, d.id LIMIT ?`,
     )
     .bind(iso(now), ...channels, limit)
     .all<Delivery>();

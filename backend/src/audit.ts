@@ -30,6 +30,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "job.complete": {},
   "job.cancel": { from: "enum" },
   "job.unblock": {},
+  // Step 3.8. Restore and reconciliation.
+  "recovery.resolve": { kind: "enum", resolution: "enum" },
+  "recovery.unlock": {},
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

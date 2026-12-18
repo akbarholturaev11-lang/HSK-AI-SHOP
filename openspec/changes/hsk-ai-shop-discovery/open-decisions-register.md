@@ -202,6 +202,22 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 3.8, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| The fixture is a JSON document `hsk-ai-shop/fixture` version 1: rows of the durable tables in foreign-key order, the applied migration list, a manifest (row counts, a SHA-256 digest per table, evidence object references, outstanding jobs and deliveries, revoked credentials) and one SHA-256 over the canonical head. Restore refuses any count, digest or head mismatch. | Versioned and protected without a signing key; tampering with a row or the manifest is caught. |
+| Login challenges, evidence tickets and step-up receipts are left out of the fixture. Credentials keep only token digests. | Single-use, short-lived material must not come back; no token is ever in a fixture. |
+| Balances join the manifest when the money tables arrive; today there is no ledger to balance. | Nothing to count yet; the ledger step adds its totals to the same manifest. |
+| Restore runs only into an isolated copy: same migration list, every fixture table empty, pauses at defaults, no earlier restore. | A restore can never overwrite live state. |
+| A restore creates a LOCKED run first. While locked, no job is claimed and no new send starts; reconciliation of UNKNOWN sends and lease expiry continue. The owner unlocks only after every unknown external effect of the run is reconciled. | Workers do not repeat or skip a write whose outcome is unknown. |
+| Quarantine is per item and lifted only when the real state proves it: media is back with the same size and hash; a job effect is settled; a delivery is no longer SENDING or UNKNOWN; a revoked credential is still revoked. Missing media, revoked-after-backup sessions and their held jobs, and unknown effects all stay out of use until then. | Words alone never release work. |
+| Without current revocation evidence, every live restored credential is quarantined until the owner confirms or revokes it; the owner signs in afresh on the copy. | A restore never revives a session revoked after the backup. |
+| Orphan R2 objects are deleted only when unreferenced, older than 24 hours, uploaded before the last backup point and with no restore locked. A dry run lists them first. | Delete only proven unreferenced objects under retention rules. |
+| Tests live in `backend/test/restore.test.ts`, the existing test folder, instead of a new `tests/restore/` folder. | No new structure where one exists. |
+
 ### Implementation defaults — task 3.7, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
