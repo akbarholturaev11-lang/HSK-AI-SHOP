@@ -293,3 +293,147 @@ export const adminOverviewSchema = z
   })
   .strict();
 export type AdminOverview = z.infer<typeof adminOverviewSchema>;
+
+// Step 4.6. A02.1 product list and A02.2 offer editor (S06.01a, S11.02a).
+export const catalogChannelSchema = z.enum(["laklak", "china"]);
+export type CatalogChannel = z.infer<typeof catalogChannelSchema>;
+
+export const catalogStatusSchema = z.enum(["DRAFT", "PUBLISHED", "UNPUBLISHED"]);
+export type CatalogStatus = z.infer<typeof catalogStatusSchema>;
+
+export const availabilityStateSchema = z.enum(["unknown", "in_stock", "out_of_stock"]);
+export type AvailabilityState = z.infer<typeof availabilityStateSchema>;
+
+export const adminProductSummarySchema = z
+  .object({
+    id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    slug: z.string(),
+    title_tj: z.string(),
+    title_ru: z.string(),
+    scope: z.enum(["educational", "custom"]),
+    status: catalogStatusSchema,
+    categories: z.array(z.string()),
+    revision: z.number().int().min(1),
+    updated_at: z.string(),
+    sku_count: z.number().int().min(0),
+    offer_count: z.number().int().min(0),
+    published_offer_count: z.number().int().min(0),
+    stale_offer_count: z.number().int().min(0),
+    pending_evidence_count: z.number().int().min(0),
+  })
+  .strict();
+export type AdminProductSummary = z.infer<typeof adminProductSummarySchema>;
+
+export const adminOfferSchema = z
+  .object({
+    id: z.string().regex(/^ofr_[A-Za-z0-9_-]{22}$/),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    channel: catalogChannelSchema,
+    status: catalogStatusSchema,
+    price_tjs_minor: z.number().int().min(0).max(100_000_000).nullable(),
+    availability_state: availabilityStateSchema,
+    available_qty: z.number().int().min(0).nullable(),
+    observed_at: z.string().nullable(),
+    expires_at: z.string().nullable(),
+    fresh: z.boolean(),
+    eta_min_days: z.number().int().min(0).max(365).nullable(),
+    eta_max_days: z.number().int().min(0).max(365).nullable(),
+    destination_ref: z.string().nullable(),
+    revision: z.number().int().min(1),
+    updated_at: z.string(),
+  })
+  .strict();
+export type AdminOffer = z.infer<typeof adminOfferSchema>;
+
+export const adminSourceSummarySchema = z
+  .object({
+    id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/),
+    provider: z.string(),
+    listing_ref: z.string(),
+    exact_variant_ref: z.string(),
+    status: z.string(),
+    verification_state: z.string(),
+    price_minor: z.number().int().nullable(),
+    currency: z.string().nullable(),
+    availability: availabilityStateSchema,
+    qty: z.number().int().nullable(),
+    observed_at: z.string().nullable(),
+    expires_at: z.string().nullable(),
+    usable: z.boolean(),
+    revision: z.number().int().min(1),
+  })
+  .strict();
+export type AdminSourceSummary = z.infer<typeof adminSourceSummarySchema>;
+
+export const adminSkuSchema = z
+  .object({
+    id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    variant_key: z.string(),
+    attributes: z.record(z.string(), z.string()),
+    pack_qty: z.number().int().min(1),
+    barcode: z.string().nullable(),
+    weight_g: z.number().int().nullable(),
+    status: z.enum(["ACTIVE", "RETIRED"]),
+    revision: z.number().int().min(1),
+    offers: z.array(adminOfferSchema),
+    sources: z.array(adminSourceSummarySchema),
+  })
+  .strict();
+export type AdminSku = z.infer<typeof adminSkuSchema>;
+
+export const adminPendingJobSchema = z
+  .object({
+    id: jobIdSchema,
+    kind: z.string(),
+    state: jobStateSchema,
+    target_kind: z.string(),
+    target_ref: z.string(),
+    blocker_code: z.string().nullable(),
+  })
+  .strict();
+export type AdminPendingJob = z.infer<typeof adminPendingJobSchema>;
+
+export const adminProductDetailSchema = z
+  .object({
+    id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    slug: z.string(),
+    title_tj: z.string(),
+    title_ru: z.string(),
+    description_tj: z.string().nullable(),
+    description_ru: z.string().nullable(),
+    scope: z.enum(["educational", "custom"]),
+    status: catalogStatusSchema,
+    categories: z.array(z.string()),
+    tags: z.array(z.string()),
+    revision: z.number().int().min(1),
+    updated_at: z.string(),
+    skus: z.array(adminSkuSchema),
+    pending_jobs: z.array(adminPendingJobSchema),
+  })
+  .strict();
+export type AdminProductDetail = z.infer<typeof adminProductDetailSchema>;
+
+export const createOfferRequestSchema = z
+  .object({
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    channel: catalogChannelSchema,
+  })
+  .strict();
+export type CreateOfferRequest = z.infer<typeof createOfferRequestSchema>;
+
+export const editOfferRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    status: catalogStatusSchema.optional(),
+    price_tjs_minor: z.number().int().min(1).max(100_000_000).nullable().optional(),
+    availability_state: availabilityStateSchema.optional(),
+    available_qty: z.number().int().min(0).max(1_000_000).nullable().optional(),
+    observed_at: z.string().min(1).max(64).nullable().optional(),
+    expires_at: z.string().min(1).max(64).nullable().optional(),
+    eta_min_days: z.number().int().min(0).max(365).nullable().optional(),
+    eta_max_days: z.number().int().min(0).max(365).nullable().optional(),
+    destination_ref: z.string().min(1).max(2048).nullable().optional(),
+    reason: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type EditOfferRequest = z.infer<typeof editOfferRequestSchema>;

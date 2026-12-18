@@ -246,6 +246,168 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/bridge:
+    post:
+      operationId: stepUpBridge
+      summary: Exchanges a parent-signed EdDSA step-up assertion for a single-use Shop receipt.
+      security: [{ bearerCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [assertion]
+              properties:
+                assertion: { type: string }
+      responses:
+        "200":
+          description: Receipt bound to the signed action and payload hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [receipt_id, expires_at]
+                properties:
+                  receipt_id: { type: string }
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  # Step 4.6. A02.1 product list and A02.2 offer editor.
+  /api/v1/owner/products:
+    get:
+      operationId: listAdminProducts
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Product summaries with SKU, offer, staleness and pending evidence counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [products]
+                properties:
+                  products: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/products/{id}:
+    get:
+      operationId: getAdminProduct
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Product detail with SKUs, independent channel offers, supplier sources and pending jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [product]
+                properties:
+                  product: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/offers:
+    post:
+      operationId: createAdminOffer
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sku_id, channel]
+              properties:
+                sku_id: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+                channel: { type: string, enum: [laklak, china] }
+      responses:
+        "201":
+          description: Offer created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer_id]
+                properties:
+                  offer_id: { type: string }
+        "200":
+          description: Replayed offer creation.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer_id]
+                properties:
+                  offer_id: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/offers/{id}:
+    post:
+      operationId: editAdminOffer
+      summary: Revision-guarded offer update; preserves pending evidence and never mutates LakLak stock.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^ofr_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                status: { type: string, enum: [DRAFT, PUBLISHED, UNPUBLISHED] }
+                price_tjs_minor: { type: [integer, "null"], minimum: 1, maximum: 100000000 }
+                availability_state: { type: string, enum: [unknown, in_stock, out_of_stock] }
+                available_qty: { type: [integer, "null"], minimum: 0 }
+                observed_at: { type: [string, "null"] }
+                expires_at: { type: [string, "null"] }
+                eta_min_days: { type: [integer, "null"], minimum: 0, maximum: 365 }
+                eta_max_days: { type: [integer, "null"], minimum: 0, maximum: 365 }
+                destination_ref: { type: [string, "null"], maxLength: 2048 }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: Updated offer (or replayed first result).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer]
+                properties:
+                  offer: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   # Step 3.3. Private evidence. The same routes sit under the owner,
   # customer and agent groups; each group's credential is required and the
   # caller sees only its own evidence (the owner sees all).

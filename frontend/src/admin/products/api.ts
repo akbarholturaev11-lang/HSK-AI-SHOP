@@ -1,0 +1,94 @@
+// Step 4.6. Owner catalog API client for A02.1 product list and A02.2 offer
+// editor. Talks to /api/v1/owner/products and /api/v1/owner/offers using the
+// same session cookie + Idempotency-Key contract as access/api.ts.
+import {
+  adminOfferSchema,
+  adminProductDetailSchema,
+  adminProductSummarySchema,
+  errorEnvelopeSchema,
+  OPERATION_KEY_HEADER,
+  type AdminOffer,
+  type AdminProductDetail,
+  type AdminProductSummary,
+  type CatalogChannel,
+  type EditOfferRequest,
+} from "@hsk-ai-shop/shared";
+import { ApiError, newOperationKey, type FailureCode } from "../access/api";
+
+export interface ProductsClient {
+  listProducts(): Promise<AdminProductSummary[]>;
+  getProduct(id: string): Promise<AdminProductDetail>;
+  createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
+  editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
+  newKey(): string;
+}
+
+export interface ProductsClientDeps {
+  fetch?: typeof fetch;
+  newKey?: () => string;
+}
+
+async function readErrorCode(res: Response): Promise<FailureCode> {
+  try {
+    const parsed = errorEnvelopeSchema.safeParse(await res.json());
+    if (parsed.success) return parsed.data.error.code;
+  } catch {
+    // Non-JSON error response.
+  }
+  return res.status === 401 ? "unauthorized" : res.status === 403 ? "forbidden" : "bad_response";
+}
+
+export function createProductsClient(deps: ProductsClientDeps = {}): ProductsClient {
+  const doFetch = deps.fetch ?? fetch;
+  const nextKey = deps.newKey ?? newOperationKey;
+
+  async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+    let res: Response;
+    try {
+      res = await doFetch(path, { credentials: "same-origin", ...init });
+    } catch {
+      throw new ApiError("network", 0);
+    }
+    if (!res.ok) throw new ApiError(await readErrorCode(res), res.status);
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new ApiError("bad_response", res.status);
+    }
+  }
+
+  return {
+    async listProducts() {
+      const data = await req<{ products: unknown[] }>("/api/v1/owner/products");
+      const parsed = data.products.map((p) => adminProductSummarySchema.safeParse(p));
+      if (parsed.some((r) => !r.success)) throw new ApiError("bad_response", 200);
+      return parsed.map((r) => r.data as AdminProductSummary);
+    },
+    async getProduct(id) {
+      const data = await req<{ product: unknown }>(`/api/v1/owner/products/${encodeURIComponent(id)}`);
+      const parsed = adminProductDetailSchema.safeParse(data.product);
+      if (!parsed.success) throw new ApiError("bad_response", 200);
+      return parsed.data;
+    },
+    async createOffer(skuId, channel, key = nextKey()) {
+      const data = await req<{ offer_id: string }>("/api/v1/owner/offers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+        body: JSON.stringify({ sku_id: skuId, channel }),
+      });
+      if (typeof data.offer_id !== "string") throw new ApiError("bad_response", 200);
+      return data.offer_id;
+    },
+    async editOffer(offerId, body, key = nextKey()) {
+      const data = await req<{ offer: unknown }>(`/api/v1/owner/offers/${encodeURIComponent(offerId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+        body: JSON.stringify(body),
+      });
+      const parsed = adminOfferSchema.safeParse(data.offer);
+      if (!parsed.success) throw new ApiError("bad_response", 200);
+      return parsed.data;
+    },
+    newKey: nextKey,
+  };
+}

@@ -4,6 +4,8 @@
 import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import {
+  createOfferRequestSchema,
+  editOfferRequestSchema,
   OPERATION_KEY_HEADER,
   operationKeySchema,
   pauseScopeSchema,
@@ -14,6 +16,8 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
+import { createOffer, type CatalogDenial } from "../catalog";
+import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
@@ -200,4 +204,81 @@ owner.post("/step-up/bridge", async (c) => {
   const receipt = await exchangeStepUpAssertion(c.env.SHOP_DB, bridge, principal, body.assertion, STEP_UP_ACTIONS);
   if (receipt.outcome !== "issued") return fail(c, "step_up_required");
   return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
+});
+
+// Step 4.6. A02.1 product list and A02.2 offer editor on the same domain
+// services (usable by both Shop owner sessions and the parent admin bridge).
+function catalogError(c: AppContext, outcome: CatalogDenial) {
+  switch (outcome) {
+    case "unauthorized":
+    case "revoked":
+      return fail(c, "unauthorized");
+    case "forbidden":
+      return fail(c, "forbidden");
+    case "not_found":
+      return fail(c, "not_found");
+    case "invalid_request":
+      return fail(c, "invalid_request");
+    case "paused":
+      return fail(c, "paused");
+    case "key_reused":
+      return fail(c, "operation_key_reused");
+    case "conflict":
+      return fail(c, "revision_conflict");
+    case "duplicate":
+    case "not_publishable":
+      return fail(c, "state_conflict");
+  }
+}
+
+owner.get("/products", async (c) => {
+  const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));
+  if (r.outcome !== "ok") return catalogError(c, r.outcome);
+  return c.json({ products: r.products }, 200);
+});
+
+owner.get("/products/:id", async (c) => {
+  const r = await getAdminProduct(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
+  if (r.outcome !== "ok") return catalogError(c, r.outcome);
+  return c.json({ product: r.product }, 200);
+});
+
+owner.post("/offers", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = createOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await createOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    skuId: body.data.sku_id,
+    channel: body.data.channel,
+  });
+  if (r.outcome === "applied") return c.json({ offer_id: r.offerId }, 201);
+  if (r.outcome === "replayed") return c.json({ offer_id: r.offerId }, 200);
+  return catalogError(c, r.outcome);
+});
+
+owner.post("/offers/:id", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = editOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await editOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    offerId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    status: d.status,
+    priceTjsMinor: d.price_tjs_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    observedAt: d.observed_at,
+    expiresAt: d.expires_at,
+    etaMinDays: d.eta_min_days,
+    etaMaxDays: d.eta_max_days,
+    destinationRef: d.destination_ref,
+    reason: d.reason,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ offer: r.offer }, 200);
+  return catalogError(c, r.outcome);
 });

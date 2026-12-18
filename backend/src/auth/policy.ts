@@ -256,6 +256,30 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
+  // Step 4.6. Owner catalog list, detail and offer editor (A02.1, A02.2).
+  "product.read": {
+    resource: "product",
+    actors: ["owner"],
+    fields: [],
+    write: false,
+  },
+  "offer.edit": {
+    resource: "offer",
+    actors: ["owner"],
+    fields: [
+      "status",
+      "price_tjs_minor",
+      "availability_state",
+      "available_qty",
+      "observed_at",
+      "expires_at",
+      "eta_min_days",
+      "eta_max_days",
+      "destination_ref",
+      "reason",
+    ],
+    write: "update",
+  },
   "offer.create": {
     resource: "offer",
     actors: ["owner", "agent"],
