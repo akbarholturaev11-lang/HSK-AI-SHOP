@@ -3,15 +3,25 @@
 Prepared 2026-12-18 for task 1.5, open item 3 of the design gate check in `open-decisions-register.md` ("No RU version of any board").
 
 - **Source:** every text layer of the owner's Penpot export `HSK AI SHOP 1-3.penpot` (sha256 a71e89c9c548daa9b080e2efe4bd5eeee29b448fe3437de9d6af680700452f35). It covers 79 boards: the 67 screen IDs of `laklak,custom` plus 12 extra states. Operator copies with no links (A02.3, A02.4, A03.1) are skipped.
-- **TJ:** the owner's text, unchanged.
+- **TJ:** the owner's text, unchanged, except the rows marked ‡.
 - **RU:** a draft translation by the agent (INFERRED). It is not yet reviewed by the owner or a native speaker.
 - **Order:** each string is listed once, on the first board where it appears, in the order A, B, C, H. Later boards reuse it, so a board with nothing new says so.
 - **Not listed:** text without Cyrillic stays as is in RU. That covers prices, numbers, codes, times, Chinese, and Latin names (LakLak, Alif, Telegram, Google, Safari, iPhone). The language switch `TJ` reads `RU`.
 - **Sample data:** names, dates, amounts and order numbers are the owner's sample values. They are translated only where they are words.
 - **Customer actions:** RU is gender-neutral, for example "Оплата отправлена" instead of "Я оплатил".
 - **Split lines:** two Penpot texts are split over two lines, the terms box on C06.1 and the hint on C02.1. RU keeps the split and moves words across the two lines.
-- **† Open wording:** register 1.5 item 9. The C05.1 title "Дархости нарх" and the button "Нархро фаҳмидан" may change, against the PLAN C05 row's single Order CTA. RU follows the current TJ and changes with the owner's choice.
+- **‡ Owner decision 2026-12-18:** the C05.1 main action is «Фармоиш додан» (RU «Заказать»), the single Order CTA of the PLAN C05 row. The seven strings below replace the price-request wording and are marked ‡ in the tables. «Фармоиш додан» is the owner's word; the other new TJ strings are the agent's wording built from it (INFERRED) and still need to be changed in Penpot.
 - **Still to do:** RU boards in Penpot, owner and native review, and a length check at 392 px. Task 6.1 moves the accepted strings into `frontend/src/locales/`, which is not created by this step.
+
+| Boards | Penpot TJ (old) | TJ (new) | RU (new) |
+|---|---|---|---|
+| A01.1, C02.1, C02.1 CN, C04.2, C05.1, C05.1 ✓, C14.5 | Дархости нарх | Фармоиш аз Чин | Заказ из Китая |
+| C05.1, C05.1 ✓, C14.5 | Нархро фаҳмидан | Фармоиш додан | Заказать |
+| B01.1 | Нарх пурсидан | Фармоиш додан | Заказать |
+| C02.3 | Аз Чин нарх пурсидан | Аз Чин фармоиш додан | Заказать из Китая |
+| C02.3 | Барои ин мол аз Чин нарх пурсед. | Ин молро аз Чин фармоиш диҳед. | Закажите этот товар из Китая. |
+| C14.3 L | Дар мағоза лавозимоти омӯзиши забони чиниро интихоб кунед ё аз Чин нарх пурсед. | Дар мағоза лавозимоти омӯзиши забони чиниро интихоб кунед ё аз Чин фармоиш диҳед. | Выберите в магазине товары для изучения китайского языка или закажите из Китая. |
+| B01.1 | Салом! Барои дарс лавозимот ёбед ё аз Чин нархи моли дилхоҳро пурсед. | Салом! Барои дарс лавозимот ёбед ё моли дилхоҳро аз Чин фармоиш диҳед. | Здравствуйте! Найдите принадлежности для уроков или закажите нужный товар из Китая. |
 
 ### A01.1 · Шарҳи умумӣ / Обзор
 
@@ -41,7 +51,7 @@ Prepared 2026-12-18 for task 1.5, open item 3 of the design gate check in `open-
 | 12–18 декабр  ·  TJS | 12–18 декабря  ·  TJS |
 | Санҷиши пардохт | Проверка оплаты |
 | Хариди мол | Закупка товара |
-| Дархости нарх † | Запрос цены † |
+| Фармоиш аз Чин ‡ | Заказ из Китая ‡ |
 | Захираи кам | Мало на складе |
 | 24 номгӯй | 24 позиции |
 | Тафсилот   → | Подробнее   → |
@@ -587,9 +597,9 @@ Prepared 2026-12-18 for task 1.5, open item 3 of the design gate check in `open-
 
 | TJ | RU |
 |---|---|
-| Салом! Барои дарс лавозимот ёбед ё аз Чин нархи моли дилхоҳро пурсед. | Здравствуйте! Найдите принадлежности для уроков или узнайте цену нужного товара из Китая. |
+| Салом! Барои дарс лавозимот ёбед ё моли дилхоҳро аз Чин фармоиш диҳед. ‡ | Здравствуйте! Найдите принадлежности для уроков или закажите нужный товар из Китая. ‡ |
 | Кушодани мағоза | Открыть магазин |
-| Нарх пурсидан † | Узнать цену † |
+| Фармоиш додан ‡ | Заказать ‡ |
 | Кумак | Помощь |
 | Хабарҳои фармоиш | Уведомления о заказах |
 
@@ -681,9 +691,9 @@ All text on this board is listed on an earlier board.
 | TJ | RU |
 |---|---|
 | Мол ёфт нашуд | Товар не найден |
-| Барои ин мол аз Чин нарх пурсед. † | Узнайте цену этого товара из Китая. † |
+| Ин молро аз Чин фармоиш диҳед. ‡ | Закажите этот товар из Китая. ‡ |
 | Мо имкони харидро месанҷем. | Мы проверим возможность покупки. |
-| Аз Чин нарх пурсидан † | Узнать цену из Китая † |
+| Аз Чин фармоиш додан ‡ | Заказать из Китая ‡ |
 
 ### C03.1 · Дафтари машқи хат / Прописи для иероглифов
 
@@ -741,7 +751,7 @@ All text on this board is listed on an earlier board.
 | Моли лозимиро наёфтед? | Не нашли нужный товар? |
 | Ном ё аксашро фиристед. Мо нарх ва имкони харидро аз Чин месанҷем. | Пришлите название или фото. Мы проверим цену и возможность покупки в Китае. |
 
-### C05.1 · Дархости нарх / Запрос цены
+### C05.1 · Фармоиш аз Чин / Заказ из Китая
 
 | TJ | RU |
 |---|---|
@@ -753,7 +763,7 @@ All text on this board is listed on an earlier board.
 | Хусусиятҳо | Характеристики |
 | Ранг, андоза, модел ё талаботи дигар | Цвет, размер, модель или другие требования |
 | Натиҷаро дар «Дархостҳои ман» мебинед. | Результат вы увидите в «Моих запросах». |
-| Нархро фаҳмидан † | Узнать цену † |
+| Фармоиш додан ‡ | Заказать ‡ |
 
 ### C05.1 ✓ · Хабарҳо пайваст шуданд / Уведомления подключены
 
@@ -1119,7 +1129,7 @@ All text on this board is listed on an earlier board.
 
 | TJ | RU |
 |---|---|
-| Дар мағоза лавозимоти омӯзиши забони чиниро интихоб кунед ё аз Чин нарх пурсед. † | Выберите в магазине товары для изучения китайского языка или узнайте цену из Китая. † |
+| Дар мағоза лавозимоти омӯзиши забони чиниро интихоб кунед ё аз Чин фармоиш диҳед. ‡ | Выберите в магазине товары для изучения китайского языка или закажите из Китая. ‡ |
 | Харид аз LakLak дар худи он анҷом меёбад. Барои фармоиш аз Чин нарх ва муҳлатро пеш аз пардохт санҷед. | Покупка в LakLak оформляется в самом LakLak. Для заказа из Китая проверьте цену и срок до оплаты. |
 | Маълумоти тамос барои иҷрои фармоиш истифода мешавад. Розигӣ барои реклама алоҳида интихоб мешавад. | Контактные данные используются для выполнения заказа. Согласие на рекламу выбирается отдельно. |
 | Намуна барои баррасӣ | Образец для просмотра |

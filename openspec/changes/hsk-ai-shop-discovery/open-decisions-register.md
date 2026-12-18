@@ -109,7 +109,7 @@ What keeps 1.5 open:
 | 6 | No live shared components: the 28 library components are all marked deleted. | library | Task 1.3 shared light components. |
 | 7 | Three operator boards are duplicated; the copies have no links and nothing links to them. | A02.3, A02.4, A03.1 | Delete the stray copies. |
 | 8 | Loading, offline and error/retry states are mostly not drawn. | most boards | Define once per shared component (S03.03e owner simplification) or mark N/A. |
-| 9 | Copy question: C05.1 is titled "Дархости нарх" with button "Нархро фаҳмидан", and C02.3/C02.1 CN/C04.2 say "нарх пурсидан" / "Дархости нарх". The PLAN C05 row says one Order CTA. | C05.1, C02.3, C02.1 CN, C04.2 | Owner picks the wording; TJ and RU. |
+| 9 | Copy question: C05.1 is titled "Дархости нарх" with button "Нархро фаҳмидан", and C02.3/C02.1 CN/C04.2 say "нарх пурсидан" / "Дархости нарх". The PLAN C05 row says one Order CTA. | C05.1, C02.3, C02.1 CN, C04.2 | Owner picks the wording; TJ and RU. 2026-12-18 DECIDED by owner: «Фармоиш додан» (RU «Заказать»), matching the PLAN C05 single Order CTA. New TJ/RU for the 7 affected strings in `copy-tj-ru.md` (‡); Penpot boards still show the old text. |
 | 10 | Principal journey not yet exercised against real constraints from 1.2 (G0-01, -02, -04, -05, -06 open); no owner acceptance recorded. | G2 | Owner acceptance with design version after items 1–9. |
 
 Result: coverage of screens and links is complete for `laklak,custom`; G2 stays OPEN for this scope until items 1–10 are closed and the owner records acceptance.
