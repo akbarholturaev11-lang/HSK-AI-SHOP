@@ -410,6 +410,14 @@ export const POLICY = {
     fields: ["monitor_interval_hours"],
     write: "update",
   },
+  // Step 5.4. Scoped autonomous website publication (S06.03a, S06.03b).
+  "offer.publish_website": {
+    resource: "offer",
+    actors: ["owner", "agent"],
+    fields: ["dry_run", "dispatch_social", "enhancer"],
+    write: "update",
+    agentScope: "catalog.prepare",
+  },
   "credential.revoke": {
     resource: "credential",
     actors: ["owner"],

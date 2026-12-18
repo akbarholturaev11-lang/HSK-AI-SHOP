@@ -51,6 +51,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "media.review": { status: "enum", rights: "enum", accuracy: "enum" },
   // Step 5.3. Periodic source monitoring cadence.
   "source.configure_monitor": { interval_hours: "int" },
+  // Step 5.4. Scoped autonomous website publication.
+  "offer.publish_website": { channel: "enum", margin_bps: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

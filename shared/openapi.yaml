@@ -757,6 +757,47 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "423": { $ref: "#/components/responses/Error" }
+  # Step 5.4. Scoped autonomous website publication (S06.03a, S06.03b).
+  /api/v1/owner/offers/{id}/publish:
+    post:
+      operationId: publishWebsiteOffer
+      summary: Validates localized TJ/RU claims, lawful goods, media rights, channel, availability and reviewed price policy (fail-closed until margin policy is wired) before website publication.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^ofr_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                dry_run: { type: boolean }
+                dispatch_social: { type: boolean }
+                enhancer: { type: object }
+      responses:
+        "200":
+          description: Published website receipt (or dry-run evaluation).
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: Eligibility blocker or revision conflict.
+          content:
+            application/json:
+              schema: { type: object }
+        "423": { $ref: "#/components/responses/Error" }
   # Step 3.3. Private evidence. The same routes sit under the owner,
   # customer and agent groups; each group's credential is required and the
   # caller sees only its own evidence (the owner sees all).

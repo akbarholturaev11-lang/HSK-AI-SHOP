@@ -728,3 +728,51 @@ export const scheduleSourceChecksRequestSchema = z
   })
   .strict();
 export type ScheduleSourceChecksRequest = z.infer<typeof scheduleSourceChecksRequestSchema>;
+
+// Step 5.4. Scoped autonomous website publication eligibility (S06.03a, S06.03b).
+export const publicationBlockerSchema = z.enum([
+  "custom_scope",
+  "no_active_category",
+  "prohibited_or_unlawful_goods",
+  "missing_localized_copy",
+  "unsupported_claim",
+  "sku_retired",
+  "invalid_channel",
+  "missing_channel_destination",
+  "missing_verified_source_cost",
+  "not_available",
+  "stale_availability",
+  "missing_price",
+  "missing_or_revoked_media_rights",
+  "enhancer_requires_owner_authority",
+  "enhancer_unverified",
+  "price_policy_unwired",
+  "missing_margin_policy",
+  "below_min_margin",
+  "missing_source_cost",
+  "invalid_price",
+]);
+export type PublicationBlocker = z.infer<typeof publicationBlockerSchema>;
+
+export const offerEnhancerSchema = z
+  .object({
+    kind: z.enum(["none", "digital_guide", "hsk_qr", "verified_bundle"]),
+    title_tj: z.string().trim().min(1).max(160).optional(),
+    title_ru: z.string().trim().min(1).max(160).optional(),
+    requires_paid_entitlement: z.boolean().optional(),
+    requires_new_physical_spend: z.boolean().optional(),
+    verified_rights: z.boolean().optional(),
+    verified_access: z.boolean().optional(),
+  })
+  .strict();
+export type OfferEnhancer = z.infer<typeof offerEnhancerSchema>;
+
+export const publishWebsiteOfferRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    dry_run: z.boolean().optional(),
+    dispatch_social: z.boolean().optional(),
+    enhancer: offerEnhancerSchema.optional(),
+  })
+  .strict();
+export type PublishWebsiteOfferRequest = z.infer<typeof publishWebsiteOfferRequestSchema>;

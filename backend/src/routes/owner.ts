@@ -12,6 +12,7 @@ import {
   operationKeySchema,
   pauseScopeSchema,
   pauseStateSchema,
+  publishWebsiteOfferRequestSchema,
   resumeIntakeRequestSchema,
   reviewSkuMediaRequestSchema,
   scheduleSourceChecksRequestSchema,
@@ -24,6 +25,7 @@ import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { createOffer, type CatalogDenial } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
+import { publishWebsiteOffer } from "../catalog/publication";
 import {
   getIntakeDraft,
   listIntakeDrafts,
@@ -545,4 +547,25 @@ owner.post("/sources/schedule-checks", async (c) => {
     },
     200,
   );
+});
+
+// Step 5.4. Scoped autonomous website publication (fail-closed until step 6.1 wires margin policy).
+owner.post("/offers/:id/publish", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = publishWebsiteOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await publishWebsiteOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    offerId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    ...(d.dry_run === undefined ? {} : { dryRun: d.dry_run }),
+    ...(d.dispatch_social === undefined ? {} : { dispatchSocial: d.dispatch_social }),
+    ...(d.enhancer === undefined ? {} : { enhancer: d.enhancer }),
+  });
+  if (r.outcome === "published" || r.outcome === "replayed") return c.json({ receipt: r.receipt }, 200);
+  if (r.outcome === "dry_run") return c.json({ evaluation: r.evaluation }, 200);
+  if (r.outcome === "blocked") return c.json({ blocked: true, evaluation: r.evaluation }, 409);
+  return catalogError(c, r.outcome);
 });
