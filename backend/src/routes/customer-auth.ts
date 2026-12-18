@@ -1,0 +1,240 @@
+// Step 7.6. Customer authentication HTTP endpoints (PLAN §3A, S03.02c, S14.02a).
+// Every auth response carries Cache-Control: no-store and Referrer-Policy: no-referrer.
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import {
+  REQUIRED_CALLBACK_HEADERS,
+  type PinnedIssuerConfig,
+} from "@hsk-ai-shop/shared";
+import {
+  AUTH_TX_COOKIE,
+  AUTH_TX_TTL_SECONDS,
+  CUSTOMER_SESSION_COOKIE,
+  CUSTOMER_SESSION_TTL_SECONDS,
+  completeCustomerAuthCallback,
+  logoutCustomerSession,
+  lookupCustomerSession,
+  rotateCustomerSession,
+  startCustomerAuth,
+  type CodeExchangeAdapter,
+} from "../auth/exchange";
+import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
+
+const startBodySchema = z
+  .object({
+    method_hint: z.enum(["google", "telegram"]).optional(),
+    return_path: z.string().max(256).optional(),
+    draft_handle: z.string().min(1).max(128).optional(),
+    acknowledgements_accepted: z.boolean().optional(),
+    terms_version: z.string().min(1).max(64).optional(),
+    privacy_version: z.string().min(1).max(64).optional(),
+    prompt_none: z.boolean().optional(),
+  })
+  .strict();
+
+function customerTokenFromRequest(c: AppContext): string | null {
+  const header = c.req.header("Authorization");
+  const match = /^Bearer ([A-Za-z0-9_-]{1,128})$/.exec(header ?? "");
+  if (match?.[1]) return match[1];
+  return getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null;
+}
+
+export interface CustomerAuthRouteOptions {
+  issuerConfig?: PinnedIssuerConfig | null;
+  exchangeCode?: CodeExchangeAdapter;
+  callbackUri?: string;
+}
+
+export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {}): Hono<AppEnv> {
+  const router = new Hono<AppEnv>();
+
+  router.use("*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", REQUIRED_CALLBACK_HEADERS.cacheControl);
+    c.header("Referrer-Policy", REQUIRED_CALLBACK_HEADERS.referrerPolicy);
+  });
+
+  // POST /api/v1/auth/start
+  router.post("/start", async (c) => {
+    if (!sameOriginWrite(c)) return fail(c, "forbidden");
+    const issuerConfig = options.issuerConfig ?? null;
+    if (issuerConfig === null) return fail(c, "forbidden");
+
+    const rawBody = await jsonBody(c);
+    const parsed = startBodySchema.safeParse(rawBody ?? {});
+    if (!parsed.success) return fail(c, "invalid_request");
+
+    const activeToken = customerTokenFromRequest(c);
+    const activeSession = await lookupCustomerSession(c.env.SHOP_DB, activeToken);
+    const callbackUri = options.callbackUri ?? issuerConfig.registeredCallbacks[0];
+    if (!callbackUri) return fail(c, "forbidden");
+
+    const started = await startCustomerAuth(c.env.SHOP_DB, issuerConfig, {
+      callbackUri,
+      methodHint: parsed.data.method_hint ?? null,
+      ...(parsed.data.return_path !== undefined ? { returnPath: parsed.data.return_path } : {}),
+      draftHandle: parsed.data.draft_handle ?? null,
+      expectedCustomerId: activeSession?.customerId ?? null,
+      acknowledgementsAccepted: parsed.data.acknowledgements_accepted ?? false,
+      termsVersion: parsed.data.terms_version ?? null,
+      privacyVersion: parsed.data.privacy_version ?? null,
+      promptNone: parsed.data.prompt_none ?? false,
+    });
+
+    if (!started.ok) return fail(c, "invalid_request");
+
+    setCookie(c, AUTH_TX_COOKIE, started.value.browserToken, {
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+      maxAge: AUTH_TX_TTL_SECONDS,
+    });
+
+    return c.json(
+      {
+        authorization_url: started.value.authorizationUrl,
+        expires_at: started.value.expiresAt,
+      },
+      200,
+    );
+  });
+
+  // GET /api/v1/auth/callback
+  router.get("/callback", async (c) => {
+    const issuerConfig = options.issuerConfig ?? null;
+    const exchangeCode = options.exchangeCode;
+    if (issuerConfig === null || exchangeCode === undefined) return fail(c, "forbidden");
+
+    const state = c.req.query("state");
+    const code = c.req.query("code");
+    const confirmSwitch = c.req.query("confirm_switch") === "1";
+    if (!state || !code || state.length > 256 || code.length > 512) {
+      return fail(c, "invalid_request");
+    }
+
+    const browserToken = getCookie(c, AUTH_TX_COOKIE) ?? null;
+    const activeSessionToken = customerTokenFromRequest(c);
+    const callbackUri = options.callbackUri ?? new URL(c.req.url).origin + "/api/v1/auth/callback";
+
+    const result = await completeCustomerAuthCallback(c.env.SHOP_DB, issuerConfig, {
+      state,
+      code,
+      callbackUri,
+      browserToken,
+      activeSessionToken,
+      explicitSwitchConfirmed: confirmSwitch,
+      exchangeCode,
+    });
+
+    deleteCookie(c, AUTH_TX_COOKIE, { path: "/", secure: true });
+
+    if (!result.accepted) {
+      if (result.outcome === "require_switch_confirmation") {
+        return c.json(
+          {
+            outcome: result.outcome,
+            error_code: result.errorCode,
+          },
+          409,
+        );
+      }
+      if (result.outcome === "require_acknowledgements") {
+        return c.json(
+          {
+            outcome: result.outcome,
+            error_code: result.errorCode,
+          },
+          409,
+        );
+      }
+      return c.json(
+        {
+          outcome: result.outcome,
+          error_code: result.errorCode,
+        },
+        401,
+      );
+    }
+
+    setCookie(c, CUSTOMER_SESSION_COOKIE, result.sessionToken, {
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Strict",
+      maxAge: CUSTOMER_SESSION_TTL_SECONDS,
+    });
+
+    return c.json(
+      {
+        outcome: result.outcome,
+        customer_id: result.customerId,
+        expires_at: result.expiresAt,
+        return_path: result.returnPath,
+        draft_handle: result.draftHandle,
+        rotated: result.rotated,
+      },
+      200,
+    );
+  });
+
+  // GET /api/v1/auth/session
+  router.get("/session", async (c) => {
+    const token = customerTokenFromRequest(c);
+    const session = await lookupCustomerSession(c.env.SHOP_DB, token);
+    if (session === null) {
+      return c.json({ authenticated: false }, 200);
+    }
+    return c.json(
+      {
+        authenticated: true,
+        customer_id: session.customerId,
+        status: session.status,
+        acknowledgements_accepted: session.acknowledgementsAccepted,
+        expires_at: session.expiresAt,
+      },
+      200,
+    );
+  });
+
+  // POST /api/v1/auth/rotate
+  router.post("/rotate", async (c) => {
+    if (!sameOriginWrite(c)) return fail(c, "forbidden");
+    const token = customerTokenFromRequest(c);
+    if (token === null) return fail(c, "unauthorized");
+    const rotated = await rotateCustomerSession(c.env.SHOP_DB, token);
+    if (rotated === null) return fail(c, "unauthorized");
+
+    setCookie(c, CUSTOMER_SESSION_COOKIE, rotated.token, {
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Strict",
+      maxAge: CUSTOMER_SESSION_TTL_SECONDS,
+    });
+
+    return c.json(
+      {
+        customer_id: rotated.customerId,
+        expires_at: rotated.expiresAt,
+        rotated: true,
+      },
+      200,
+    );
+  });
+
+  // POST /api/v1/auth/logout
+  router.post("/logout", async (c) => {
+    if (!sameOriginWrite(c)) return fail(c, "forbidden");
+    const token = customerTokenFromRequest(c);
+    await logoutCustomerSession(c.env.SHOP_DB, token);
+    deleteCookie(c, CUSTOMER_SESSION_COOKIE, { path: "/", secure: true });
+    deleteCookie(c, AUTH_TX_COOKIE, { path: "/", secure: true });
+    return c.json({ signed_out: true }, 200);
+  });
+
+  return router;
+}
+
+export const customerAuth = createCustomerAuthRoutes();

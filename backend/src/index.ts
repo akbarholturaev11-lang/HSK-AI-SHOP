@@ -15,6 +15,8 @@ import { jobs } from "./routes/jobs";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
+import { customerAuth } from "./routes/customer-auth";
+import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
 
 export const app = new Hono<AppEnv>();
 
@@ -52,6 +54,7 @@ app.use("*", async (c, next) => {
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 app.route("/api/v1/catalog", publicCatalog);
+app.route("/api/v1/auth", customerAuth);
 app.route("/api/v1/operator-auth", operatorAuth);
 app.route("/api/v1/owner-bridge", ownerBridge);
 
@@ -93,6 +96,15 @@ function requireKind(kind: PrincipalKind) {
       const found = ownerToken(c);
       if (found === "forbidden") return fail(c, "forbidden");
       ({ token, bridge: viaBridge } = found);
+    } else if (kind === "customer") {
+      const headerToken = bearer(c.req.header("Authorization"));
+      if (headerToken !== null) {
+        token = headerToken;
+      } else {
+        const cookieToken = getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null;
+        if (cookieToken !== null && !sameOriginWrite(c)) return fail(c, "forbidden");
+        token = cookieToken;
+      }
     } else {
       token = bearer(c.req.header("Authorization"));
     }
