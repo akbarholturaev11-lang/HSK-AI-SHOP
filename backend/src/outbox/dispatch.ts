@@ -43,6 +43,8 @@ export type Resolver = (event: OutboxEventRow) => readonly Target[] | Promise<re
 // nobody yet; the owner Telegram notice comes with the Telegram channel.
 export const RESOLVERS: Record<string, Resolver> = {
   "shop.pause_changed": () => [],
+  "customer_identity.reconcile_requested": () => [],
+  "customer_identity.reconciled": () => [],
 };
 
 export interface Delivery {

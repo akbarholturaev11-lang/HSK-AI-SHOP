@@ -26,6 +26,8 @@ export type Detail = Record<string, string | number>;
 // ids or integers; free text never enters an event.
 const EVENT_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "shop.pause_changed": { scope: "enum", active: "int" },
+  "customer_identity.reconcile_requested": { state: "enum", binding_revision: "int" },
+  "customer_identity.reconciled": { state: "enum", binding_revision: "int" },
 };
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
 export const EVENT_TYPES: readonly string[] = Object.keys(EVENT_FIELDS);
