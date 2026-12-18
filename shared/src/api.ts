@@ -20,6 +20,10 @@ export const errorCodeSchema = z.enum([
   // Step 3.3.
   "payload_too_large",
   "unsupported_media_type",
+  // Step 3.7. Job API (REST and MCP share them).
+  "lease_lost",
+  "state_conflict",
+  "recalculation_required",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
 
@@ -129,3 +133,112 @@ export const evidenceTicketSchema = z
   })
   .strict();
 export type EvidenceTicket = z.infer<typeof evidenceTicketSchema>;
+
+// Step 3.7. Agent job API. REST and the Remote MCP adapter validate with the
+// same schemas, so a bad request is refused the same way on both.
+export const jobIdSchema = z.string().regex(/^job_[A-Za-z0-9_-]{22}$/);
+export const jobStateSchema = z.enum(["QUEUED", "RUNNING", "RETRY_WAIT", "BLOCKED", "SUCCEEDED", "FAILED", "CANCELLED"]);
+export const jobEffectSchema = z.enum(["NONE", "PENDING", "UNKNOWN", "DONE"]);
+const leaseSecondsSchema = z.number().int().min(30).max(3600);
+const policyRevisionsSchema = z.record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), z.number().int().min(0));
+const holderFields = {
+  generation: z.number().int().min(1),
+  expected_revision: z.number().int().min(0),
+};
+
+export const jobClaimRequestSchema = z.object({ lease_seconds: leaseSecondsSchema.optional() }).strict();
+export const jobRenewRequestSchema = z.object({ ...holderFields, lease_seconds: leaseSecondsSchema.optional() }).strict();
+export const jobOutputInputSchema = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+    value: z.json(),
+    basis: z.enum(["unverified", "verified", "effect"]),
+    policy: policyRevisionsSchema.optional(),
+    committed: z.boolean().optional(),
+    evidence_id: z.string().regex(/^ev_[A-Za-z0-9_-]{7,61}$/).optional(),
+  })
+  .strict();
+export const jobCheckpointRequestSchema = z
+  .object({
+    ...holderFields,
+    checkpoint: z.record(z.string(), z.json()),
+    next_action: z.string().min(1).max(200).optional(),
+    outputs: z.array(jobOutputInputSchema).max(32).optional(),
+    effect: jobEffectSchema.optional(),
+  })
+  .strict();
+export const jobReleaseRequestSchema = z.object(holderFields).strict();
+export const jobCompleteRequestSchema = z
+  .object({ ...holderFields, result_ref: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional() })
+  .strict();
+export type JobClaimRequest = z.infer<typeof jobClaimRequestSchema>;
+export type JobRenewRequest = z.infer<typeof jobRenewRequestSchema>;
+export type JobCheckpointRequest = z.infer<typeof jobCheckpointRequestSchema>;
+export type JobReleaseRequest = z.infer<typeof jobReleaseRequestSchema>;
+export type JobCompleteRequest = z.infer<typeof jobCompleteRequestSchema>;
+
+export const jobViewSchema = z
+  .object({
+    id: jobIdSchema,
+    state: jobStateSchema,
+    priority: z.number().int().min(0).max(4),
+    revision: z.number().int().min(1),
+    lease_generation: z.number().int().min(0),
+    lease_owner: z.string().nullable(),
+    lease_until: z.string().nullable(),
+    attempts: z.number().int().min(0),
+    checkpoint_seq: z.number().int().min(0),
+    not_before: z.string().nullable(),
+    blocker_code: z.string().nullable(),
+    external_effect_state: jobEffectSchema,
+  })
+  .strict();
+export type JobViewBody = z.infer<typeof jobViewSchema>;
+export const jobReadRequestSchema = z.object({}).strict();
+
+// Step 3.7. Remote MCP tools for the same job commands. Arguments are the
+// REST body plus job_id (the path id on REST) and operation_key (the
+// Idempotency-Key header on REST).
+const jobIdArg = { job_id: jobIdSchema };
+const operationKeyArg = { operation_key: operationKeySchema };
+export const MCP_JOB_TOOLS = {
+  job_read: {
+    command: "job.read",
+    description: "Read one job you may see: state, lease, checkpoint and current outputs.",
+    args: jobReadRequestSchema.extend(jobIdArg),
+  },
+  job_claim: {
+    command: "job.claim",
+    description: "Claim the next eligible job in your scope. Returns job null when none is ready.",
+    args: jobClaimRequestSchema.extend(operationKeyArg),
+  },
+  job_renew: {
+    command: "job.renew",
+    description: "Extend the lease on a job you hold.",
+    args: jobRenewRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_checkpoint: {
+    command: "job.checkpoint",
+    description: "Save progress, partial outputs and the external effect state on a job you hold.",
+    args: jobCheckpointRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_release: {
+    command: "job.release",
+    description: "Give a job you hold back to the queue.",
+    args: jobReleaseRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_complete: {
+    command: "job.complete",
+    description: "Finish a job you hold. Refused while an external effect is unresolved or outputs need recalculation.",
+    args: jobCompleteRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+} as const;
+export type McpJobToolName = keyof typeof MCP_JOB_TOOLS;
+
+export function mcpJobToolList(): { name: McpJobToolName; description: string; inputSchema: Record<string, unknown> }[] {
+  return (Object.keys(MCP_JOB_TOOLS) as McpJobToolName[]).map((name) => {
+    const inputSchema = z.toJSONSchema(MCP_JOB_TOOLS[name].args) as Record<string, unknown>;
+    delete inputSchema.$schema;
+    return { name, description: MCP_JOB_TOOLS[name].description, inputSchema };
+  });
+}

@@ -202,6 +202,23 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 3.7, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| REST at `/api/v1/agent/jobs` (claim, read, renew, checkpoint, release, complete) and Remote MCP at `/api/v1/agent/mcp`, both inside the agent route group and both calling one command function. | One policy, schema and error mapping; the MCP endpoint gets the same credential check as REST. |
+| MCP transport: stateless Streamable HTTP, one JSON-RPC 2.0 request per POST, JSON answer, protocol `2025-06-18`; no session, no event stream, no batches. | PLAN S13.02b leaves the transport open and prefers a simple stateless one. |
+| An agent needs the credential scope `jobs.run` to use the job API, and the job's own scope to see or claim a job. A job outside its scope answers not_found. | Job access is a separate grant from task work; jobs cannot be discovered by id. |
+| Service runners use the job module inside the Worker; owner takeover and handback arrive with the Shop section of the single admin panel. No service or owner job route in 3.7. | Deny by default until each caller has its own step. |
+| New error codes, all 409: `lease_lost` (fenced or expired lease), `state_conflict` (wrong state, unresolved external effect, committed output, duplicate), `recalculation_required` (output from an old policy revision). A refused MCP tool call returns the same code in `structuredContent.error.code` with `isError` true. | Agents can tell "stop, you lost the job" from "fix the state" from "recompute". |
+| Current policy revisions are empty until pricing and eligibility settings are versioned. | Nothing to compare against yet; the settings step fills it in. |
+
+### Owner decision — HSK-AI-Bot draft PR for the Shop admin section, 2026-12-18
+
+Owner answered "Ha, PR ochsin" at 06:29Z. When the plan reaches the Shop section of the single admin panel, a separate draft PR is opened in HSK-AI-Bot for that section's code and the D27 update. It is never merged, and it stays limited to the Shop panel section and D27; anything beyond that is asked first.
+
 ### Implementation defaults — task 3.6, 2026-12-18
 
 | Default | Why |

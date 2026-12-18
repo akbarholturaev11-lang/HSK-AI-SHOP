@@ -20,7 +20,8 @@
 //     policy changes, only uncommitted outputs computed from the old revision
 //     need recalculation; committed outputs and evidence stay as they are.
 // Every write goes through the operations layer with an operation key and an
-// expected revision. Routes and the MCP adapter come with step 3.7.
+// expected revision. Step 3.7 exposes the agent side through REST and MCP
+// (adapters/jobs-commands.ts).
 import { payloadHash } from "../auth/operator";
 import { actorLabel, type Principal, type PrincipalKind } from "../auth/policy";
 import { journalEntry, type Condition, type DependentInsert, type GuardedResult, type SqlValue } from "../db";
@@ -171,6 +172,20 @@ function view(row: JobRow): JobView {
 }
 
 const deny = (outcome: JobDenial, jobId?: string): JobResult => (jobId === undefined ? { outcome } : { outcome, jobId });
+
+// Step 3.7. Who may see a job through the API: the owner sees all; a service
+// sees service jobs; an agent sees agent jobs in one of its scopes, plus any
+// job it holds right now. Everyone else gets not_found, so a job outside the
+// caller's scope cannot be discovered by id.
+export function visibleTo(row: JobRow, principal: Principal): boolean {
+  if (principal.kind === "owner") return true;
+  if (row.lease_owner_kind === principal.kind && row.lease_owner_ref === principal.ref) return true;
+  if (principal.kind === "service") return row.runner === "service";
+  if (principal.kind === "agent") {
+    return row.runner === "agent" && row.agent_scope !== null && principal.scopes.includes(row.agent_scope);
+  }
+  return false;
+}
 
 export async function loadJob(db: D1Database, id: string): Promise<JobRow | null> {
   if (!/^job_[A-Za-z0-9_-]{6,60}$/.test(id)) return null;

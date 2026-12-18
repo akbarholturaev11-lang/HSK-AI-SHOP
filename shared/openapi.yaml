@@ -335,6 +335,171 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  # Step 3.7. Agent job API. The same command code serves these routes and
+  # the MCP tools below; a write retried on either with the same
+  # Idempotency-Key replays the first result. Error codes: lease_lost (the
+  # caller no longer holds the lease), state_conflict (wrong state or an
+  # unresolved external effect), recalculation_required (outputs computed
+  # from an old policy revision), revision_conflict, operation_key_reused,
+  # paused (automation), not_found (missing or outside the agent's scope).
+  /api/v1/agent/jobs/claim:
+    post:
+      operationId: jobClaim
+      summary: Claim the next eligible job in the agent's scope; job is null when none is ready.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobClaimRequest" }
+      responses:
+        "200":
+          description: The claimed job, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [job]
+                properties:
+                  job:
+                    oneOf:
+                      - $ref: "#/components/schemas/JobView"
+                      - type: "null"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}:
+    get:
+      operationId: jobRead
+      summary: One job the agent may see, with its checkpoint and current outputs.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Job detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/renew:
+    post:
+      operationId: jobRenew
+      summary: Extend the lease on a held job.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobRenewRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/checkpoint:
+    post:
+      operationId: jobCheckpoint
+      summary: Save progress, partial outputs and the external effect state.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCheckpointRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/release:
+    post:
+      operationId: jobRelease
+      summary: Give a held job back to the queue.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobHolderRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/complete:
+    post:
+      operationId: jobComplete
+      summary: Finish a held job.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCompleteRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/mcp:
+    post:
+      operationId: agentMcp
+      summary: Remote MCP, stateless JSON-RPC 2.0 (initialize, ping, tools/list, tools/call). Tools job_read, job_claim, job_renew, job_checkpoint, job_release, job_complete take the REST body plus job_id and operation_key.
+      security: [{ bearerCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { const: "2.0" }
+                id: { type: [string, integer] }
+                method: { type: string }
+                params: { type: object }
+      responses:
+        "200":
+          description: JSON-RPC response. A refused tool call is a result with isError true and structuredContent.error.code.
+          content:
+            application/json:
+              schema: { type: object }
+        "202": { description: Notification accepted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.
@@ -358,6 +523,11 @@ components:
       in: path
       required: true
       schema: { type: string, enum: [owner, customer, agent] }
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^job_[A-Za-z0-9_-]{22}$" }
     EvidenceId:
       name: id
       in: path
@@ -375,6 +545,16 @@ components:
             properties:
               response: { type: object }
   responses:
+    Job:
+      description: The job after the write, or the first result again on a retry.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [job]
+            properties:
+              job: { $ref: "#/components/schemas/JobView" }
     Error:
       description: Typed error.
       content:
@@ -430,6 +610,9 @@ components:
                 - step_up_required
                 - payload_too_large
                 - unsupported_media_type
+                - lease_lost
+                - state_conflict
+                - recalculation_required
             request_id:
               type: string
               minLength: 1
@@ -462,3 +645,101 @@ components:
         byte_size: { type: integer, minimum: 1, maximum: 10485760 }
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         created_at: { type: string }
+    JobClaimRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        lease_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    JobHolderRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+    JobRenewRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        lease_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    JobCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision, checkpoint]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        checkpoint: { type: object }
+        next_action: { type: string, minLength: 1, maxLength: 200 }
+        effect: { type: string, enum: [NONE, PENDING, UNKNOWN, DONE] }
+        outputs:
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, value, basis]
+            properties:
+              name: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
+              value: {}
+              basis: { type: string, enum: [unverified, verified, effect] }
+              policy: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+              committed: { type: boolean }
+              evidence_id: { type: string, pattern: "^ev_[A-Za-z0-9_-]{7,61}$" }
+    JobCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        result_ref: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,128}$" }
+    JobView:
+      type: object
+      additionalProperties: false
+      required: [id, state, priority, revision, lease_generation, lease_owner, lease_until, attempts, checkpoint_seq, not_before, blocker_code, external_effect_state]
+      properties:
+        id: { type: string, pattern: "^job_[A-Za-z0-9_-]{22}$" }
+        state: { type: string, enum: [QUEUED, RUNNING, RETRY_WAIT, BLOCKED, SUCCEEDED, FAILED, CANCELLED] }
+        priority: { type: integer, minimum: 0, maximum: 4 }
+        revision: { type: integer, minimum: 1 }
+        lease_generation: { type: integer, minimum: 0 }
+        lease_owner: { type: [string, "null"] }
+        lease_until: { type: [string, "null"] }
+        attempts: { type: integer, minimum: 0 }
+        checkpoint_seq: { type: integer, minimum: 0 }
+        not_before: { type: [string, "null"] }
+        blocker_code: { type: [string, "null"] }
+        external_effect_state: { type: string, enum: [NONE, PENDING, UNKNOWN, DONE] }
+    JobDetail:
+      type: object
+      additionalProperties: false
+      required: [job, outputs, recalculate]
+      properties:
+        job:
+          description: Every JobView field plus the five below.
+          type: object
+          required: [id, state, revision, lease_generation, kind, target_kind, target_ref, checkpoint, next_action]
+          properties:
+            kind: { type: string }
+            target_kind: { type: string }
+            target_ref: { type: string }
+            checkpoint: { type: object }
+            next_action: { type: [string, "null"] }
+        outputs:
+          type: array
+          items:
+            type: object
+            required: [name, seq, value, basis, policy, committed, evidence_id]
+            properties:
+              name: { type: string }
+              seq: { type: integer }
+              value: {}
+              basis: { type: string, enum: [unverified, verified, effect] }
+              policy: { type: object }
+              committed: { type: boolean }
+              evidence_id: { type: [string, "null"] }
+        recalculate: { type: array, items: { type: string } }

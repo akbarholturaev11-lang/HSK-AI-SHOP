@@ -1,0 +1,42 @@
+// Step 3.7. Agent job REST routes, mounted under /api/v1/agent/jobs, so the
+// group guard has already resolved a live agent credential. Each route only
+// reads the request and hands it to the shared command layer, which the MCP
+// adapter uses too.
+//
+//   POST /claim                 next eligible job, or { job: null }
+//   GET  /:id                   job, checkpoint and current outputs
+//   POST /:id/renew             extend the lease
+//   POST /:id/checkpoint        save progress and partial outputs
+//   POST /:id/release           give the job back to the queue
+//   POST /:id/complete          finish the job
+// Writes carry the Idempotency-Key header; holder writes also carry the lease
+// generation and the expected revision in the body.
+import { Hono } from "hono";
+import { OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
+import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
+import { JOB_BODY_BYTES, runJobCommand, type JobCommand } from "../adapters/jobs-commands";
+
+export const jobs = new Hono<AppEnv>();
+
+async function run(c: AppContext, command: JobCommand, jobId?: string) {
+  let body: unknown = {};
+  if (command !== "job.read") {
+    // An empty body means no optional fields; anything else must be JSON.
+    const raw = c.req.header("Content-Length") === "0" ? {} : await jsonBody(c, JOB_BODY_BYTES);
+    if (raw === undefined) return fail(c, "invalid_request");
+    body = raw;
+  }
+  const outcome = await runJobCommand(c.env.SHOP_DB, c.get("principal"), command, {
+    jobId,
+    operationKey: c.req.header(OPERATION_KEY_HEADER),
+    body,
+  });
+  return outcome.ok ? c.json(outcome.body, 200) : fail(c, outcome.code);
+}
+
+jobs.post("/claim", (c) => run(c, "job.claim"));
+jobs.get("/:id", (c) => run(c, "job.read", c.req.param("id")));
+jobs.post("/:id/renew", (c) => run(c, "job.renew", c.req.param("id")));
+jobs.post("/:id/checkpoint", (c) => run(c, "job.checkpoint", c.req.param("id")));
+jobs.post("/:id/release", (c) => run(c, "job.release", c.req.param("id")));
+jobs.post("/:id/complete", (c) => run(c, "job.complete", c.req.param("id")));

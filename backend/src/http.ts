@@ -23,6 +23,9 @@ export const STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 405 | 409 | 413 |
   step_up_required: 403,
   payload_too_large: 413,
   unsupported_media_type: 415,
+  lease_lost: 409,
+  state_conflict: 409,
+  recalculation_required: 409,
   internal_error: 500,
 };
 

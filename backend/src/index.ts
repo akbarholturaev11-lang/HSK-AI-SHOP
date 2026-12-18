@@ -11,6 +11,8 @@ import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } 
 import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
 import { evidence } from "./routes/evidence";
+import { jobs } from "./routes/jobs";
+import { mcp } from "./adapters/mcp";
 
 export const app = new Hono<AppEnv>();
 
@@ -68,6 +70,9 @@ app.route("/api/v1/owner", owner);
 // Step 3.3. Private evidence, one router under each group that may use it.
 // The webhook (service) group has no evidence route.
 for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
+// Step 3.7. Agent job API: REST and Remote MCP over the same command code.
+app.route("/api/v1/agent/jobs", jobs);
+app.route("/api/v1/agent/mcp", mcp);
 
 app.notFound((c) => fail(c, "not_found"));
 

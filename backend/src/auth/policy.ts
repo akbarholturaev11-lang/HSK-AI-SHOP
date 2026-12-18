@@ -29,7 +29,7 @@ export interface Principal {
   scopes: readonly string[]; // agent task scopes; empty for other kinds
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job";
 
 export interface Resource {
   type: ResourceType;
@@ -38,7 +38,9 @@ export interface Resource {
   ownerRef?: string | null;
 }
 
-type WriteMode = false | "create" | "update";
+// "claim" takes the next eligible row: it needs an operation key but no
+// expected revision, because the caller does not know which row it gets.
+type WriteMode = false | "create" | "update" | "claim";
 
 export interface Rule {
   resource: ResourceType;
@@ -168,6 +170,53 @@ export const POLICY = {
     write: false,
     ownership: true,
     agentScope: "catalog.prepare",
+  },
+  // Step 3.7. Agent job API over REST and Remote MCP (jobs/index.ts holds the
+  // lease, fencing and scope rules). An agent needs the jobs.run scope to use
+  // the API at all, and the job's own scope to see or claim a given job.
+  // Lease and revision fields (generation, expected_revision) are control
+  // fields, checked by the job module, not listed here.
+  "job.read": {
+    resource: "job",
+    actors: ["agent"],
+    fields: [],
+    write: false,
+    agentScope: "jobs.run",
+  },
+  "job.claim": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["lease_seconds"],
+    write: "claim",
+    agentScope: "jobs.run",
+  },
+  "job.renew": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["lease_seconds"],
+    write: "update",
+    agentScope: "jobs.run",
+  },
+  "job.checkpoint": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["checkpoint", "next_action", "outputs", "effect"],
+    write: "update",
+    agentScope: "jobs.run",
+  },
+  "job.release": {
+    resource: "job",
+    actors: ["agent"],
+    fields: [],
+    write: "update",
+    agentScope: "jobs.run",
+  },
+  "job.complete": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["result_ref"],
+    write: "update",
+    agentScope: "jobs.run",
   },
   "credential.revoke": {
     resource: "credential",
