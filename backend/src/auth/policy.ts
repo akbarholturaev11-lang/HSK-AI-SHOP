@@ -260,6 +260,14 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
+  // Step 4.3. Kit composition, kept by the owner or a catalog agent.
+  "bundle.set_composition": {
+    resource: "sku",
+    actors: ["owner", "agent"],
+    fields: ["components"],
+    write: "update",
+    agentScope: "catalog.prepare",
+  },
   // Step 4.2. Supplier sources on exact variants. Agents with catalog.prepare
   // attach, observe and retire sources; only the owner restores an older
   // revision.

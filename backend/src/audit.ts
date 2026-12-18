@@ -44,6 +44,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "source.observe": { changed: "int" },
   "source.retire": {},
   "source.restore": { to_revision: "int" },
+  "bundle.set_composition": { components: "int", version: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

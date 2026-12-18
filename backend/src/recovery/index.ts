@@ -67,6 +67,8 @@ export const FIXTURE_TABLES = [
   // Step 4.2.
   "supplier_sources",
   "catalog_revisions",
+  // Step 4.3.
+  "bundle_components",
 ] as const;
 export type FixtureTable = (typeof FIXTURE_TABLES)[number];
 
@@ -91,6 +93,7 @@ const ORDER_BY: Record<FixtureTable, string> = {
   offers: "id",
   supplier_sources: "id",
   catalog_revisions: "entity_type, entity_id, material_revision",
+  bundle_components: "bundle_sku_id, composition_version, component_sku_id",
 };
 
 export const RECOVERY_DEFAULTS = {

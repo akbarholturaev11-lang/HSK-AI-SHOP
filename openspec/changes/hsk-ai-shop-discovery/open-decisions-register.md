@@ -202,6 +202,18 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 4.3, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| A kit is a canonical SKU with `bundle_components` rows per composition version (exact component SKU, whole quantity 1..1000, up to 20 components). `skus.bundle_version` names the current version and moves under the SKU's revision guard. | Versioned composition as S06.01c and the S13.01 row ask, with one guarded write per change. |
+| Kits are one level deep: a component is never a kit, and a SKU that has been a component never becomes a kit. The database repeats the rule. | Rules out self-reference and every cycle without a graph search. Nested kits can be added later if a real product needs them. |
+| Each change is a new version; older versions are append-only. An unchanged list, a repeated SKU, the kit itself, a zero or fractional quantity, an empty list, or one component with quantity 1 is refused. | Accepted orders keep the composition and cost they were accepted with; a single unit is the SKU itself, not a kit. |
+| Possible assembly is min over components of floor(free units / units needed), computed from a free-unit lookup. Unknown free count gives unknown, not zero. It writes nothing. | Planning figure only; stock and packed kits come with the inventory journal (13.1, 13.2). |
+| Owner and agents with `catalog.prepare` keep compositions (S13.02); the automation pause stops agents. No routes yet. | Deny by default until the editor (4.6). |
+
 ### Implementation defaults — task 4.2, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
