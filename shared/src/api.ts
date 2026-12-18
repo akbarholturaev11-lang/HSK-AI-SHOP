@@ -437,3 +437,122 @@ export const editOfferRequestSchema = z
   })
   .strict();
 export type EditOfferRequest = z.infer<typeof editOfferRequestSchema>;
+
+// Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+export const intakePriceBasisSchema = z.enum(["normal_payable", "discounted_floor", "reference_unverified"]);
+export type IntakePriceBasis = z.infer<typeof intakePriceBasisSchema>;
+
+export const intakeMissingFieldSchema = z.enum([
+  "channel",
+  "product",
+  "pack_qty",
+  "evidence",
+  "source_url",
+  "source_identity",
+  "non_discounted_price",
+  "currency",
+  "availability",
+  "cargo_cost",
+]);
+export type IntakeMissingField = z.infer<typeof intakeMissingFieldSchema>;
+
+export const intakeBlockerCodeSchema = z.enum([
+  "missing_channel",
+  "unapproved_domain",
+  "channel_mismatch",
+  "ambiguous_pack",
+  "unsupported_costing",
+  "missing_evidence",
+  "missing_product",
+  "missing_fields",
+]);
+export type IntakeBlockerCode = z.infer<typeof intakeBlockerCodeSchema>;
+
+export const intakeDraftSchema = z
+  .object({
+    job_id: jobIdSchema,
+    state: jobStateSchema,
+    revision: z.number().int().min(1),
+    channel: catalogChannelSchema.nullable(),
+    product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/).nullable(),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).nullable(),
+    offer_id: z.string().regex(/^ofr_[A-Za-z0-9_-]{22}$/).nullable(),
+    source_id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/).nullable(),
+    source_url: z.string().nullable(),
+    provider: z.string().nullable(),
+    listing_ref: z.string().nullable(),
+    exact_variant_ref: z.string().nullable(),
+    pack_qty: z.number().int().min(1).max(10000).nullable(),
+    attributes: z.record(z.string(), z.string()),
+    price_minor: z.number().int().min(1).max(100_000_000).nullable(),
+    currency: z.string().regex(/^[A-Z]{3}$/).nullable(),
+    price_basis: intakePriceBasisSchema.nullable(),
+    cargo_cost_minor: z.number().int().min(0).max(100_000_000).nullable(),
+    availability_state: availabilityStateSchema,
+    available_qty: z.number().int().min(0).max(1_000_000).nullable(),
+    evidence_ids: z.array(z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/)),
+    missing_fields: z.array(intakeMissingFieldSchema),
+    chinese_keywords: z.array(z.string()),
+    blocker_code: z.string().nullable(),
+    mismatch_warning: z.string().nullable(),
+    candidate_product_ids: z.array(z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/)),
+    candidate_sku_ids: z.array(z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/)),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .strict();
+export type IntakeDraft = z.infer<typeof intakeDraftSchema>;
+
+const intakeCommonFields = {
+  channel: catalogChannelSchema.nullable().optional(),
+  product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/).nullable().optional(),
+  query: z.string().trim().min(1).max(160).optional(),
+  source_url: z.string().trim().min(1).max(2048).nullable().optional(),
+  provider: z.string().trim().min(2).max(32).nullable().optional(),
+  listing_ref: z.string().trim().min(1).max(128).nullable().optional(),
+  exact_variant_ref: z.string().trim().min(1).max(128).nullable().optional(),
+  pack_qty: z.number().int().min(1).max(10000).nullable().optional(),
+  attributes: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.string().min(1).max(64)).optional(),
+  barcode: z.string().regex(/^[0-9]{8,14}$/).nullable().optional(),
+  price_minor: z.number().int().min(1).max(100_000_000).nullable().optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).nullable().optional(),
+  price_basis: intakePriceBasisSchema.nullable().optional(),
+  cargo_cost_minor: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  availability_state: availabilityStateSchema.optional(),
+  available_qty: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  evidence_ids: z.array(z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/)).max(16).optional(),
+  observed_at: z.string().min(1).max(64).optional(),
+};
+
+export const submitIntakeRequestSchema = z.object(intakeCommonFields).strict();
+export type SubmitIntakeRequest = z.infer<typeof submitIntakeRequestSchema>;
+
+export const resumeIntakeRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    ...intakeCommonFields,
+  })
+  .strict();
+export type ResumeIntakeRequest = z.infer<typeof resumeIntakeRequestSchema>;
+
+export const intakeSearchProductSchema = z
+  .object({
+    id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    slug: z.string(),
+    title_tj: z.string(),
+    title_ru: z.string(),
+    scope: z.enum(["educational", "custom"]),
+    status: catalogStatusSchema,
+    skus: z.array(
+      z
+        .object({
+          id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+          variant_key: z.string(),
+          pack_qty: z.number().int().min(1),
+          channels: z.array(catalogChannelSchema),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type IntakeSearchProduct = z.infer<typeof intakeSearchProductSchema>;

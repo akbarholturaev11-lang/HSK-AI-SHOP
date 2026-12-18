@@ -10,7 +10,9 @@ import {
   operationKeySchema,
   pauseScopeSchema,
   pauseStateSchema,
+  resumeIntakeRequestSchema,
   setPauseRequestSchema,
+  submitIntakeRequestSchema,
   type PauseState,
 } from "@hsk-ai-shop/shared";
 import { actorLabel, authorize, POLICY } from "../auth/policy";
@@ -18,6 +20,14 @@ import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { createOffer, type CatalogDenial } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
+import {
+  getIntakeDraft,
+  listIntakeDrafts,
+  resumeIntake,
+  searchIntakeProducts,
+  submitIntake,
+  type IntakeDenial,
+} from "../intake";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
@@ -281,4 +291,93 @@ owner.post("/offers/:id", async (c) => {
   });
   if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ offer: r.offer }, 200);
   return catalogError(c, r.outcome);
+});
+
+// Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+function intakeError(c: AppContext, outcome: IntakeDenial) {
+  if (outcome === "invalid_state") return fail(c, "state_conflict");
+  return catalogError(c, outcome);
+}
+
+owner.get("/intake/search", async (c) => {
+  const r = await searchIntakeProducts(c.env.SHOP_DB, c.get("principal"), c.req.query("q"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ products: r.products }, 200);
+});
+
+owner.get("/intake", async (c) => {
+  const r = await listIntakeDrafts(c.env.SHOP_DB, c.get("principal"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ drafts: r.drafts }, 200);
+});
+
+owner.post("/intake", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = submitIntakeRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await submitIntake(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    channel: d.channel,
+    productId: d.product_id,
+    query: d.query,
+    sourceUrl: d.source_url,
+    provider: d.provider,
+    listingRef: d.listing_ref,
+    exactVariantRef: d.exact_variant_ref,
+    packQty: d.pack_qty,
+    attributes: d.attributes,
+    barcode: d.barcode,
+    priceMinor: d.price_minor,
+    currency: d.currency,
+    priceBasis: d.price_basis,
+    cargoCostMinor: d.cargo_cost_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    evidenceIds: d.evidence_ids,
+    observedAt: d.observed_at,
+  });
+  if (r.outcome === "created") return c.json({ draft: r.draft }, 201);
+  if (r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
+  return intakeError(c, r.outcome);
+});
+
+owner.get("/intake/:id", async (c) => {
+  const r = await getIntakeDraft(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ draft: r.draft }, 200);
+});
+
+owner.post("/intake/:id/resume", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = resumeIntakeRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await resumeIntake(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    jobId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    channel: d.channel,
+    productId: d.product_id,
+    query: d.query,
+    sourceUrl: d.source_url,
+    provider: d.provider,
+    listingRef: d.listing_ref,
+    exactVariantRef: d.exact_variant_ref,
+    packQty: d.pack_qty,
+    attributes: d.attributes,
+    barcode: d.barcode,
+    priceMinor: d.price_minor,
+    currency: d.currency,
+    priceBasis: d.price_basis,
+    cargoCostMinor: d.cargo_cost_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    evidenceIds: d.evidence_ids,
+    observedAt: d.observed_at,
+  });
+  if (r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
+  return intakeError(c, r.outcome);
 });

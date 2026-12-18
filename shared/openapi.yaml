@@ -408,6 +408,132 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  # Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+  /api/v1/owner/intake/search:
+    get:
+      operationId: searchIntakeProducts
+      summary: Reuse existing catalog search before creating a draft or SKU.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 160 }
+      responses:
+        "200":
+          description: Matching products with their SKUs and active channels.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [products]
+                properties:
+                  products: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake:
+    get:
+      operationId: listIntakeDrafts
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Intake jobs with missing fields, keywords and blockers.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [drafts]
+                properties:
+                  drafts: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: submitIntakeDraft
+      summary: Start or update one verified intake job from photos or approved links.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Intake job created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "200":
+          description: Existing intake job updated, flagged or replayed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake/{id}:
+    get:
+      operationId: getIntakeDraft
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: One intake job.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake/{id}/resume:
+    post:
+      operationId: resumeIntakeDraft
+      summary: Resume an existing intake job with owner screenshots, explicit channel or missing fields.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated or completed intake job.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   # Step 3.3. Private evidence. The same routes sit under the owner,
   # customer and agent groups; each group's credential is required and the
   # caller sees only its own evidence (the owner sees all).
