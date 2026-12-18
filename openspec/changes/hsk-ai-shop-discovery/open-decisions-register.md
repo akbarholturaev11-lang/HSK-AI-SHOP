@@ -202,6 +202,22 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 4.1, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| A SKU's identity is `variant_key`: `pack=N` plus the variant attributes sorted by name, each value NFKC-normalized, trimmed, spaces collapsed, lower-cased and percent-encoded. Unique per product; a barcode, when given, is unique across the catalog. | Two sources for the same exact pack land on one SKU; a different pack is a different SKU; a value cannot forge a separator. |
+| Matching is the simple check of S06.01e: an exact key or barcode reuses the SKU; a clear conflict on a shared attribute or on the pack creates a genuine new variant; a missing pack, a missing attribute that fits more than one SKU, or a barcode that points elsewhere is ambiguous. | No matching engine; only what is certain is decided automatically. |
+| An ambiguous match writes nothing and returns the candidates. The caller keeps its draft: an agent job saves it as a checkpoint and blocks with code `ambiguous_match` until the owner settles it. No separate review table. | Reuses the 3.6 job states instead of a new review loop (S06.01e "no mandatory review loop"). |
+| Categories are a table seeded with the four approved ones (Хат/Письмо, Ҳифз/Запоминание, Китобҳо/Книги, Маҷмуаҳо/Наборы, labels from copy-tj-ru.md). Products keep `category_ids` under the revision guard; each change appends to `product_category_sets`, whose trigger keeps the `product_categories` join table in step. | Extensible taxonomy, multi-category products, a history of category changes, and one guarded write per change. |
+| A product has scope `educational` (needs at least one active category) or `custom` (a Custom order exception item: no category, never published). Publishing needs an educational product, an active category and an active SKU; a database trigger and check repeat the rule. | Public retail stays limited to Chinese-learning goods (S01.02). |
+| Agents with `catalog.prepare` may create draft products, resolve SKUs and open draft offers; only the owner changes categories, publishes or unpublishes. Agent writes stop under the automation pause. | Matches S06.01e "owner or scoped agent" and keeps publication with the owner. |
+| Offers: one per SKU and channel (`laklak`, `china`), created as drafts with unknown availability and no price. A stored count needs a known availability state. Verified facts and publication come in 4.2, 4.4 and 4.6. | Channels never share facts; unknown is not zero. |
+| Products, SKUs and offers are unpublished or retired, never deleted (triggers refuse a delete). | Accepted order snapshots and history keep their references. |
+| No catalog route yet: the admin editor (4.6) and the agent intake tools add routes in their own steps. Each catalog function checks the policy itself. | Deny by default until each caller has its step. |
+
 ### Implementation defaults — task 3.8, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.

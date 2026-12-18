@@ -7,6 +7,7 @@ import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
 import { claimJob, createJob, saveCheckpoint, type JobResult, type JobView } from "../src/jobs";
 import { loadEvidence } from "../src/evidence/store";
+import { createProduct, setProductCategories } from "../src/catalog";
 import { dueDeliveries, planDeliveries, type Resolver } from "../src/outbox/dispatch";
 import {
   exportFixture,
@@ -366,6 +367,27 @@ describe("restore", () => {
     expect((await dueDeliveries(db, ["telegram", "web"], new Date(Date.now() + 60_000), 10)).map((d) => d.channel).sort()).toEqual(["telegram", "web"]);
     const audit = await db.prepare("SELECT action FROM audit_events WHERE action LIKE 'recovery.%' ORDER BY id").all<{ action: string }>();
     expect(audit.results.map((r) => r.action)).toEqual(["recovery.resolve", "recovery.resolve", "recovery.unlock"]);
+  });
+});
+
+describe("catalog in the fixture", () => {
+  it("restores products with their category history and rebuilds the category links", async () => {
+    const owner = await principal(source.db, tokens.owner);
+    const made = await createProduct(source.db, owner, {
+      key: key(),
+      slug: "hsk1-kit",
+      titleTj: "Маҷмуаи HSK 1",
+      titleRu: "Набор HSK 1",
+      scope: "educational",
+      categories: ["sets", "writing"],
+    });
+    if (made.outcome !== "applied") throw new Error(made.outcome);
+    expect((await setProductCategories(source.db, owner, { key: key(), productId: made.productId, expectedRevision: 1, categories: ["sets", "books"] })).outcome).toBe("applied");
+    await restored(revokeB());
+    const links = await target.db.prepare("SELECT category_id FROM product_categories WHERE product_id = ? ORDER BY category_id").bind(made.productId).all();
+    expect(links.results).toEqual([{ category_id: "cat_books" }, { category_id: "cat_sets" }]);
+    expect(await target.db.prepare("SELECT COUNT(*) AS n FROM product_category_sets").first()).toEqual({ n: 2 });
+    expect(await target.db.prepare("SELECT COUNT(*) AS n FROM categories").first()).toEqual({ n: 4 });
   });
 });
 

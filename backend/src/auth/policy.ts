@@ -29,7 +29,7 @@ export interface Principal {
   scopes: readonly string[]; // agent task scopes; empty for other kinds
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku";
 
 export interface Resource {
   type: ResourceType;
@@ -217,6 +217,48 @@ export const POLICY = {
     fields: ["result_ref"],
     write: "update",
     agentScope: "jobs.run",
+  },
+  // Step 4.1. Canonical catalog. Agents with catalog.prepare draft products,
+  // resolve exact SKUs and open draft offers; only the owner changes
+  // categories or publishes.
+  "product.create": {
+    resource: "product",
+    actors: ["owner", "agent"],
+    fields: ["slug", "title_tj", "title_ru", "description_tj", "description_ru", "scope", "categories", "tags"],
+    write: "create",
+    agentScope: "catalog.prepare",
+  },
+  "product.set_categories": {
+    resource: "product",
+    actors: ["owner"],
+    fields: ["categories"],
+    write: "update",
+  },
+  "product.publish": {
+    resource: "product",
+    actors: ["owner"],
+    fields: [],
+    write: "update",
+  },
+  "product.unpublish": {
+    resource: "product",
+    actors: ["owner"],
+    fields: [],
+    write: "update",
+  },
+  "sku.resolve": {
+    resource: "sku",
+    actors: ["owner", "agent"],
+    fields: ["product_id", "attributes", "pack_qty", "barcode", "weight_g"],
+    write: "create",
+    agentScope: "catalog.prepare",
+  },
+  "offer.create": {
+    resource: "offer",
+    actors: ["owner", "agent"],
+    fields: ["sku_id", "channel"],
+    write: "create",
+    agentScope: "catalog.prepare",
   },
   "credential.revoke": {
     resource: "credential",

@@ -57,6 +57,13 @@ export const FIXTURE_TABLES = [
   "dispatch_deliveries",
   "agent_jobs",
   "job_outputs",
+  // Step 4.1. product_categories is left out: the product_category_sets
+  // trigger rebuilds it as the history rows load in revision order.
+  "categories",
+  "products",
+  "product_category_sets",
+  "skus",
+  "offers",
 ] as const;
 export type FixtureTable = (typeof FIXTURE_TABLES)[number];
 
@@ -74,6 +81,11 @@ const ORDER_BY: Record<FixtureTable, string> = {
   dispatch_deliveries: "id",
   agent_jobs: "id",
   job_outputs: "job_id, name, seq",
+  categories: "id",
+  products: "id",
+  product_category_sets: "product_id, product_revision",
+  skus: "id",
+  offers: "id",
 };
 
 export const RECOVERY_DEFAULTS = {
@@ -240,7 +252,9 @@ async function isolated(db: D1Database): Promise<boolean> {
     const sql =
       table === "shop_pauses"
         ? "SELECT COUNT(*) AS n FROM shop_pauses WHERE active <> 0 OR revision <> 1 OR changed_by IS NOT NULL"
-        : `SELECT COUNT(*) AS n FROM ${ident(table)}`;
+        : table === "categories"
+          ? "SELECT COUNT(*) AS n FROM categories WHERE revision <> 1 OR last_operation_key <> 'seed:0009_catalog'"
+          : `SELECT COUNT(*) AS n FROM ${ident(table)}`;
     if (((await db.prepare(sql).first<{ n: number }>())?.n ?? 1) !== 0) return false;
   }
   const runs = await db.prepare("SELECT COUNT(*) AS n FROM recovery_runs").first<{ n: number }>();
@@ -255,8 +269,8 @@ async function columnsOf(db: D1Database, table: string): Promise<Set<string>> {
 async function loadRows(db: D1Database, table: FixtureTable, rows: readonly Row[]): Promise<void> {
   if (rows.length === 0) return;
   const known = await columnsOf(db, table);
-  // shop_pauses rows are seeded by the migration: the fixture's state replaces them.
-  const verb = table === "shop_pauses" ? "INSERT OR REPLACE" : "INSERT";
+  // shop_pauses and categories rows are seeded by migrations: the fixture's state replaces them.
+  const verb = table === "shop_pauses" || table === "categories" ? "INSERT OR REPLACE" : "INSERT";
   const statements = rows.map((row) => {
     const cols = Object.keys(row);
     for (const c of cols) if (!known.has(c)) throw new Error(`fixture column ${table}.${c} is not in the schema`);

@@ -33,6 +33,13 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 3.8. Restore and reconciliation.
   "recovery.resolve": { kind: "enum", resolution: "enum" },
   "recovery.unlock": {},
+  // Step 4.1. Canonical catalog.
+  "product.create": { scope: "enum" },
+  "product.set_categories": { count: "int" },
+  "product.publish": {},
+  "product.unpublish": {},
+  "sku.resolve": { pack_qty: "int" },
+  "offer.create": { channel: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
