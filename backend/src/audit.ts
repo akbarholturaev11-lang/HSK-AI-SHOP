@@ -40,6 +40,10 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "product.unpublish": {},
   "sku.resolve": { pack_qty: "int" },
   "offer.create": { channel: "enum" },
+  "source.attach": { verified: "int" },
+  "source.observe": { changed: "int" },
+  "source.retire": {},
+  "source.restore": { to_revision: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

@@ -29,7 +29,7 @@ export interface Principal {
   scopes: readonly string[]; // agent task scopes; empty for other kinds
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source";
 
 export interface Resource {
   type: ResourceType;
@@ -259,6 +259,36 @@ export const POLICY = {
     fields: ["sku_id", "channel"],
     write: "create",
     agentScope: "catalog.prepare",
+  },
+  // Step 4.2. Supplier sources on exact variants. Agents with catalog.prepare
+  // attach, observe and retire sources; only the owner restores an older
+  // revision.
+  "source.attach": {
+    resource: "source",
+    actors: ["owner", "agent"],
+    fields: ["sku_id", "provider", "listing_ref", "exact_variant_ref", "attributes", "pack_qty", "terms", "evidence_ref", "observed_at", "expires_at"],
+    write: "create",
+    agentScope: "catalog.prepare",
+  },
+  "source.observe": {
+    resource: "source",
+    actors: ["owner", "agent"],
+    fields: ["attributes", "pack_qty", "terms", "evidence_ref", "observed_at", "expires_at"],
+    write: "update",
+    agentScope: "catalog.prepare",
+  },
+  "source.retire": {
+    resource: "source",
+    actors: ["owner", "agent"],
+    fields: ["reason"],
+    write: "update",
+    agentScope: "catalog.prepare",
+  },
+  "source.restore": {
+    resource: "source",
+    actors: ["owner"],
+    fields: ["material_revision", "reason"],
+    write: "update",
   },
   "credential.revoke": {
     resource: "credential",

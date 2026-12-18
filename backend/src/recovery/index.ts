@@ -64,6 +64,9 @@ export const FIXTURE_TABLES = [
   "product_category_sets",
   "skus",
   "offers",
+  // Step 4.2.
+  "supplier_sources",
+  "catalog_revisions",
 ] as const;
 export type FixtureTable = (typeof FIXTURE_TABLES)[number];
 
@@ -86,6 +89,8 @@ const ORDER_BY: Record<FixtureTable, string> = {
   product_category_sets: "product_id, product_revision",
   skus: "id",
   offers: "id",
+  supplier_sources: "id",
+  catalog_revisions: "entity_type, entity_id, material_revision",
 };
 
 export const RECOVERY_DEFAULTS = {

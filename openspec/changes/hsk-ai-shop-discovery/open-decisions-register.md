@@ -202,6 +202,21 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 4.2, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| `supplier_sources` follows the S13.01 row: identity (`provider`, `listing_ref`, `exact_variant_ref`, unique together), link, origin (ISO country plus optional region), verified terms (price with currency, MOQ, availability, quantity, weight, dimensions, quality notes), evidence reference and evidence time. Identity never changes; a source is retired, never deleted. | One SKU, many independent sources; no cloned Product, SKU or Offer when the seller changes (S06.01b). |
+| A source attaches only when the listing's own pack and attributes normalize to the SKU's `variant_key`. Otherwise it is refused as `variant_mismatch` and nothing is written. | No silent pack substitution and no duplicate SKU. |
+| Two counters: `revision` (concurrency, every guarded write) and `material_revision` (only when a material term changes). | A freshness poll moves observed_at, expires_at and evidence only; it never fabricates a material revision (S06.01d). |
+| Material changes write an immutable `catalog_revisions` row (entity, number, actor, time, kind, reason, changed fields, before and after values, evidence). The table already allows product, SKU and offer rows; their edit operations write there when those edits land (offer facts 4.4/13.3, editor 4.6). | One revision store for the catalog instead of one per table. |
+| Restore is owner-only, copies an older revision's terms into a new revision, and leaves the source unverified until a fresh observation with a matching variant and current evidence confirms it. Older revision rows never change. | Restored old price cannot go live while upstream moved on; accepted history and order snapshots stay intact. |
+| An observation needs listing or supplier evidence that the caller may use, a time not in the future, and must not be older than the stored one. Expiry defaults to 72 hours after the observation, at most 30 days. | Freshness threshold is still OPEN for G1; 72 h is a cautious placeholder. |
+| A source is usable only when active, verified and not expired. Ranking by total attributable cost waits for the tariff and cargo inputs. | Stale is never shown as current; no lowest-price-only choice. |
+| Agents with `catalog.prepare` attach, observe and retire sources; only the owner restores. No routes yet; each function checks the policy itself. | Matches S13.02 catalog operations; deny by default. |
+
 ### Implementation defaults — task 4.1, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
