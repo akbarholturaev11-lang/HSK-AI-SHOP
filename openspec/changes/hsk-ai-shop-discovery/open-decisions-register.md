@@ -185,6 +185,34 @@ Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each l
 | 4 | Outbox events hold one logical event per operation and event type, with allowlisted server-built values only. Recipients, channels, retries and reconciliation belong to 3.5. | Keeps 3.4 and 3.5 apart in plan order. |
 | 5 | Credential revocation, sign-out and ticket issue stay outside the guarded write (register 3.1–3.2 #6, 3.3 #5); they are access records, not business facts. | They only move access toward closed and are safe to repeat. |
 
+### Owner decision — one admin panel for HSK AI and the Shop, 2026-12-18
+
+Owner's words (2026-12-18, timeline): "админ панел бита булади факат переключател оркалие алмашалинади". There is one admin panel; the owner switches between HSK AI and HSK AI SHOP with a switcher. This replaces the "separate canonical Shop admin" reading of S02.03 used earlier the same day, and matches the core of parent D27 / NXT-018 and parent task 5.7 (S41 "safe context switch").
+
+Design chosen by default (reversible; each line says what it changes):
+
+| # | Decision | Effect on the Shop work |
+|---|---|---|
+| 1 | The one panel is the parent Admin PWA at `hskai.app` (the V10 shell that PR #462 extends). The switcher shows HSK AI and HSK AI SHOP. | No second admin app. Shop admin screens are built as the Shop context of that shell, with its components, in the HSK-AI-Bot part of the plan (task group 7.x / S14 and parent task 5.7). |
+| 2 | One sign-in: the owner's existing parent passkey (relying party `hskai.app`) and parent session. | The Shop's own operator passkey sign-in and enrollment (3.2, routes under `/api/v1/operator-auth`, screens in `frontend/src/admin/access`) stop being the owner's entry once the switcher exists. Until then they stay as the working local path and are turned off when the Shop context ships. Shop frontend stays customer-only (website and Mini App). |
+| 3 | The Shop stays an independent system (S02.01a, S14.01a): its data stays in Shop D1, and every Shop admin call is still checked by the Shop Worker (policy, guarded writes, revocation, pauses, audit). | Unchanged: credentials, policy, guarded writes, step-up receipts, audit, jobs (3.1–3.6). |
+| 4 | The parent session reaches the Shop API through a short-lived signed owner assertion from the parent backend, on a key pair used only for this bridge: the parent holds the private key, the Shop holds only the public key. The Shop verifies it and issues its own short-lived, revocable owner credential bound to the operator. | New Shop endpoint and verifier in the bridge task. No parent secret, token, database or Worker is shared. CORS on the Shop API allows exactly `https://hskai.app` with credentials. |
+| 5 | Money actions in the Shop context use the parent's passkey step-up, carried in the signed assertion and bound to the exact Shop action and payload hash; the Shop consumes it once as its step-up receipt. | Shop step-up rule (owner-only, exact request, single use) unchanged; only the proof source moves. |
+| 6 | Shop context sections follow the Shop PLAN, because the Shop owns its orders (S14.01a) and the owner chose a working China custom order on 2026-12-18. | Parent D27's exclusion of order and checkout management in the Shop context needs updating. That is an HSK-AI-Bot change, made only when the plan reaches that part and with the owner's yes. |
+
+Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
+
+### Implementation defaults — task 3.6, 2026-12-18
+
+| Default | Why |
+|---|---|
+| Lease 10 minutes for agents and services (renewable, 30 s to 1 h); the owner's takeover holds until handback. | PLAN leaves exact lease settings open; the owner may work slowly by hand. |
+| Fairness by aging: every class except paid obligations rises one class per 10 minutes since creation, never above class 1. | Paid work always first, other work never starves, still one queue. |
+| Backoff reuses the dispatch queue schedule (30 s doubling, cap 1 h), 5 attempts by default. | One retry policy. |
+| An effect PENDING when a holder leaves becomes UNKNOWN and the job waits as BLOCKED `effect_uncertain` until a holder records the outcome. | No blind replay of an uncertain external effect. |
+| Outputs are append-only versions; a committed output is final; an output computed from an older policy revision is refused and flagged for recalculation. Current policy revisions are passed in by the caller until settings exist (8.x). | Only uncommitted outputs are recalculated. |
+| The lease sweep runs during an automation pause. | It only fences and preserves state. |
+
 ### Alignment with parent Admin PWA work (HSK-AI-Bot PR #462), 2026-12-18
 
 Owner asked on 2026-12-18 that Shop work must not conflict with the admin panel built in parallel (#462). Read-only review of HSK-AI-Bot PR #462 at head `c5635e9` against the Shop code in PR #2. Nothing in HSK-AI-Bot was changed.
@@ -195,7 +223,7 @@ Owner asked on 2026-12-18 that Shop work must not conflict with the admin panel 
 | 2 | Its planning table keeps "J1 Shop context switch" and "J2 Shop recommendations" as missing and gated, and says not to borrow Shop screens or add placeholders. | Shop adds nothing to the parent admin. The parent entry into Shop admin stays in task group 7.x / S14, which needs the owner's yes before any HSK-AI-Bot change. |
 | 3 | Parent admin roles start with `owner` only; Shop-only roles need their own scope change and never imply HSK AI rights. | Shop owner sessions are Shop rows only (`auth_credentials`, `operators`) and grant nothing in HSK AI. |
 | 4 | Parent passkeys use the parent admin origin. | Shop passkey relying party is the exact Shop host from `SHOP_ORIGIN` (`backend/src/env.ts`), so passkeys and sessions of the two admins never cross. Cookie `__Host-hsk_shop_owner` is host-only. |
-| 5 | Open document conflict: parent D27 (owner decision 2026-12-05, already on parent main) puts Shop management inside the parent Admin PWA as four sections with the same session and passkey, and excludes cart, checkout and order management. Shop PLAN S02.03 and S14.01a (owner confirmation 2026-12-11) keep one canonical Shop admin in Shop, reached by a secure entry from the parent Admin PWA, and Shop owns orders and checkout. S02.03 asks to reconcile D27 before integration. | Decided by default: Shop follows its later approved PLAN (S02.03, S14.01a). Updating parent D27 is an HSK-AI-Bot change and waits for the owner's yes. |
+| 5 | Open document conflict: parent D27 (owner decision 2026-12-05, already on parent main) puts Shop management inside the parent Admin PWA as four sections with the same session and passkey, and excludes cart, checkout and order management. Shop PLAN S02.03 and S14.01a (owner confirmation 2026-12-11) keep one canonical Shop admin in Shop, reached by a secure entry from the parent Admin PWA, and Shop owns orders and checkout. S02.03 asks to reconcile D27 before integration. | Superseded the same day by the owner decision "one admin panel, switched by a toggle" (section above). |
 
 ### Implementation defaults — task 3.5, 2026-12-18
 
