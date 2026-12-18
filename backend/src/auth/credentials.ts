@@ -38,6 +38,8 @@ export interface IssueInput {
   ref: string;
   ttlSeconds: number;
   scopes?: readonly string[];
+  // Step 4.5. Owner credentials from the parent admin bridge only.
+  via?: "direct" | "bridge";
   now?: Date;
 }
 
@@ -50,6 +52,8 @@ export async function issueCredential(
   }
   const scopes = input.scopes ?? [];
   if (input.kind !== "agent" && scopes.length > 0) throw new Error("only agents carry scopes");
+  const via = input.via ?? "direct";
+  if (via === "bridge" && input.kind !== "owner") throw new Error("only owner credentials come from the bridge");
   const now = input.now ?? new Date();
   const token = TOKEN_PREFIX[input.kind] + base64url(crypto.getRandomValues(new Uint8Array(32)));
   const id = crypto.randomUUID();
@@ -57,9 +61,9 @@ export async function issueCredential(
   const expiresAt = new Date(now.getTime() + input.ttlSeconds * 1000).toISOString();
   await db
     .prepare(
-      "INSERT INTO auth_credentials (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO auth_credentials (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(id, input.kind, input.ref, await digestToken(token), JSON.stringify(scopes), issuedAt, expiresAt)
+    .bind(id, input.kind, input.ref, await digestToken(token), JSON.stringify(scopes), issuedAt, expiresAt, via)
     .run();
   return { id, token, expiresAt };
 }
@@ -70,6 +74,7 @@ interface CredentialRow {
   principal_ref: string;
   scopes: string;
   expires_at: string;
+  via: "direct" | "bridge";
 }
 
 // An owner credential is live only while its operator is active, so
@@ -89,7 +94,7 @@ export async function resolveCredential(
   if (prefixKind === null) return null;
   const row = await db
     .prepare(
-      `SELECT id, principal_kind, principal_ref, scopes, expires_at FROM auth_credentials
+      `SELECT id, principal_kind, principal_ref, scopes, expires_at, via FROM auth_credentials
        WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}
        AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`,
     )
@@ -103,6 +108,7 @@ export async function resolveCredential(
     credentialId: row.id,
     expiresAt: row.expires_at,
     scopes: Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === "string") : [],
+    ...(row.via === "bridge" ? { via: "bridge" as const } : {}),
   };
 }
 

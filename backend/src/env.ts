@@ -13,6 +13,12 @@ export interface Env {
   // Step 3.2. The one browser origin allowed to change state (admin and
   // passkey ceremonies). https, or http on localhost for local work only.
   SHOP_ORIGIN: string;
+  // Step 4.5. Owner bridge from the single admin panel. Both set or both
+  // absent; absent means the bridge is off. The origin is the parent Admin
+  // PWA origin; the key is its Ed25519 bridge public key, 32 bytes base64url.
+  // A public key is not a secret.
+  PARENT_ADMIN_ORIGIN?: string;
+  PARENT_BRIDGE_PUBLIC_KEY?: string;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -33,6 +39,14 @@ export interface ValidatedEnv {
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
+  // Step 4.5. null while the owner bridge is off.
+  bridge: BridgeSettings | null;
+}
+
+export interface BridgeSettings {
+  parentOrigin: string;
+  // Raw Ed25519 public key, 32 bytes.
+  publicKey: Uint8Array;
 }
 
 export function validateEnv(raw: unknown): ValidatedEnv {
@@ -53,7 +67,29 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
   const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
-  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId };
+  const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
+  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge };
+}
+
+const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
+
+export function parseBridge(origin: unknown, key: unknown, shopOrigin: string): BridgeSettings | null {
+  if (origin === undefined && key === undefined) return null;
+  if (typeof origin !== "string" || typeof key !== "string") {
+    throw new BindingError("PARENT_ADMIN_ORIGIN and PARENT_BRIDGE_PUBLIC_KEY are set together");
+  }
+  let parentOrigin: string;
+  try {
+    parentOrigin = parseOrigin(origin).origin;
+  } catch {
+    throw new BindingError("PARENT_ADMIN_ORIGIN must be https or local http and a bare origin");
+  }
+  if (parentOrigin === shopOrigin) throw new BindingError("PARENT_ADMIN_ORIGIN must differ from SHOP_ORIGIN");
+  if (!BASE64URL_32.test(key)) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
+  const bin = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=");
+  const publicKey = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  if (publicKey.length !== 32) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
+  return { parentOrigin, publicKey };
 }
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];

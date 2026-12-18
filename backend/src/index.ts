@@ -13,6 +13,7 @@ import { owner } from "./routes/owner";
 import { evidence } from "./routes/evidence";
 import { jobs } from "./routes/jobs";
 import { mcp } from "./adapters/mcp";
+import { ownerBridge } from "./routes/owner-bridge";
 
 export const app = new Hono<AppEnv>();
 
@@ -24,15 +25,40 @@ app.use("*", async (c, next) => {
   for (const [name, value] of Object.entries(responseHeaders(c))) c.header(name, value);
 });
 
+// Step 4.5. Cross-origin access for the single admin panel: only the parent
+// admin origin, only the owner routes and the bridge exchange, Bearer only
+// (no cookies are sent or accepted cross-origin).
+const BRIDGE_PATHS = /^\/api\/v1\/(owner(\/.*)?|owner-bridge\/?)$/;
+app.use("*", async (c, next) => {
+  const bridge = c.get("config").bridge;
+  const origin = c.req.header("Origin");
+  if (bridge === null || origin !== bridge.parentOrigin || !BRIDGE_PATHS.test(c.req.path)) return next();
+  const cors = { "Access-Control-Allow-Origin": bridge.parentOrigin, Vary: "Origin" };
+  if (c.req.method === "OPTIONS") {
+    return c.body(null, 204, {
+      ...cors,
+      "Access-Control-Allow-Methods": "GET, POST",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, X-Step-Up-Receipt",
+      "Access-Control-Max-Age": "600",
+    });
+  }
+  await next();
+  for (const [name, value] of Object.entries(cors)) c.header(name, value);
+  c.header("Access-Control-Expose-Headers", "X-Request-Id");
+});
+
 // Public.
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 app.route("/api/v1/operator-auth", operatorAuth);
+app.route("/api/v1/owner-bridge", ownerBridge);
 
 // Private route groups. Each group accepts one credential kind.
-// - owner: the operator session cookie only (set by a passkey sign-in), and
-//   every write must come from SHOP_ORIGIN. A customer, agent or service
-//   credential never opens it.
+// - owner: the operator session cookie (set by a passkey sign-in), with every
+//   write from SHOP_ORIGIN; or, step 4.5, a bridge owner credential as a
+//   Bearer token from the parent admin origin. Each kind of owner credential
+//   works only on its own path. A customer, agent or service credential
+//   never opens it.
 // - customer, agent, webhook (service): a Bearer token of that kind. Customer
 //   browser sessions arrive with group 7.
 // No credential or a malformed one: 401 without a database read. Unknown,
@@ -43,14 +69,37 @@ function bearer(header: string | undefined): string | null {
   return match?.[1] ?? null;
 }
 
+// Which owner token a request carries: the bridge Bearer token from the
+// parent admin origin, otherwise the session cookie with same-origin writes.
+function ownerToken(c: AppContext): { token: string | null; bridge: boolean } | "forbidden" {
+  const header = c.req.header("Authorization");
+  const bridge = c.get("config").bridge;
+  // From the parent admin origin only the Bearer path exists, so a cookie the
+  // browser might attach there never authenticates.
+  if (bridge !== null && c.req.header("Origin") === bridge.parentOrigin) {
+    return { token: bearer(header), bridge: true };
+  }
+  if (!sameOriginWrite(c)) return "forbidden";
+  return { token: getCookie(c, OWNER_COOKIE) ?? null, bridge: false };
+}
+
 function requireKind(kind: PrincipalKind) {
   return async (c: AppContext, next: () => Promise<void>) => {
-    if (kind === "owner" && !sameOriginWrite(c)) return fail(c, "forbidden");
-    const token = kind === "owner" ? (getCookie(c, OWNER_COOKIE) ?? null) : bearer(c.req.header("Authorization"));
+    let token: string | null;
+    let viaBridge = false;
+    if (kind === "owner") {
+      const found = ownerToken(c);
+      if (found === "forbidden") return fail(c, "forbidden");
+      ({ token, bridge: viaBridge } = found);
+    } else {
+      token = bearer(c.req.header("Authorization"));
+    }
     if (token === null || tokenKind(token) === null) return fail(c, "unauthorized");
     const principal = await resolveCredential(c.env.SHOP_DB, token);
     if (principal === null) return fail(c, "unauthorized");
     if (principal.kind !== kind) return fail(c, "forbidden");
+    // A bridge credential never works as a cookie, nor a session as a Bearer.
+    if (kind === "owner" && (principal.via === "bridge") !== viaBridge) return fail(c, "unauthorized");
     c.set("principal", principal);
     await next();
   };

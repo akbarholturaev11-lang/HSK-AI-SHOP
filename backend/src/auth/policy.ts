@@ -27,6 +27,9 @@ export interface Principal {
   credentialId: string;
   expiresAt: string; // UTC ISO instant
   scopes: readonly string[]; // agent task scopes; empty for other kinds
+  // Step 4.5. "bridge" for an owner credential issued from a verified parent
+  // admin assertion; absent for every other credential.
+  via?: "bridge";
 }
 
 export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source";

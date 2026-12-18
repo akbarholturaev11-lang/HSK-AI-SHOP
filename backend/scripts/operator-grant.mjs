@@ -5,6 +5,8 @@
 //
 //   npm run -w backend operator:grant -- --name "Akbarshoh"      first operator
 //   npm run -w backend operator:grant -- --operator <id>          another passkey
+//   ... --parent-subject <id>   step 4.5: also link the operator to its owner
+//                               account in the parent Admin PWA (bridge)
 //
 // The grant token is shown once, in the URL fragment, so it never reaches a
 // server log. Only its SHA-256 digest is stored.
@@ -39,6 +41,12 @@ try {
   } else {
     const row = await db.prepare("SELECT status FROM operators WHERE id = ?").bind(operatorId).first();
     if (!row || row.status !== "active") throw new Error("no active operator with that id");
+  }
+  const parentSubject = arg("--parent-subject");
+  if (parentSubject !== undefined) {
+    if (!/^[A-Za-z0-9:._-]{1,128}$/.test(parentSubject)) throw new Error("--parent-subject: 1–128 of A-Z a-z 0-9 : . _ -");
+    await db.prepare("UPDATE operators SET parent_subject = ? WHERE id = ?").bind(parentSubject, operatorId).run();
+    console.log(`parent subject: ${parentSubject}`);
   }
   const token = "hskg_" + base64url(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(Date.now() + GRANT_TTL_MS).toISOString();
