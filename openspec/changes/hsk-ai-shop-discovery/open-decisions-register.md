@@ -185,6 +185,18 @@ Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each l
 | 4 | Outbox events hold one logical event per operation and event type, with allowlisted server-built values only. Recipients, channels, retries and reconciliation belong to 3.5. | Keeps 3.4 and 3.5 apart in plan order. |
 | 5 | Credential revocation, sign-out and ticket issue stay outside the guarded write (register 3.1–3.2 #6, 3.3 #5); they are access records, not business facts. | They only move access toward closed and are safe to repeat. |
 
+### Implementation defaults — task 3.5, 2026-12-18
+
+Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| # | Default | Why |
+|---|---|---|
+| 1 | Delivery steps (claim, complete, expire, settle) use a compare-and-set on the delivery's revision, and while sending on its claim token, instead of one guarded write with an operation journal row per attempt. The business operation that created the event already went through the guarded write in 3.4. | Delivery bookkeeping is not a business fact; a journal row per attempt would grow without bound. PLAN allows a fencing generation for lease-held work. |
+| 2 | Channels allowed now: telegram, web, instagram. No sender is registered in 3.5; each channel's own task adds its sender and its recipients. Until then deliveries wait as PENDING. | No placeholder sends; nothing fake goes out. |
+| 3 | At most 5 attempts; retry backoff 30 s doubling to a 1-hour cap; provider call timeout 10 s. | Bounded retry with a short first retry for brief provider errors. |
+| 4 | A send stuck for more than 5 minutes, a timeout, or an exception after submission becomes UNKNOWN. UNKNOWN is settled only by asking the provider by the stable delivery key; an unclear answer keeps holding. It is never resent blindly. | 3.5 check: a timeout after submission enters reconciliation; restart cannot send a second success. |
+| 5 | No scheduler (Cron Trigger) is wired yet; it comes with the first real channel. Pauses do not stop notices about facts already committed. | Nothing to send yet; notices are obligations. |
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.
