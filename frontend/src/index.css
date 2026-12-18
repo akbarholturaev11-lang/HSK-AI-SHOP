@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Step 3.2. Only the approved palette: the 13 parent token colors of
+/* Step 3.2 + 6.1. Only the approved palette: the 13 parent token colors of
    open-decisions-register.md row G0-07 plus --hsk-paper. Tailwind's default
    palette is switched off so no other color can slip in. */
 @theme {
@@ -30,4 +30,17 @@
 :focus-visible {
   outline: 2px solid var(--color-blue);
   outline-offset: 2px;
+}
+
+/* Safe-area padding helper for fixed customer chrome on notched phones. */
+.safe-bottom-spacer {
+  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }
