@@ -10,7 +10,8 @@ Do not tick boxes in `openspec/.../tasks.md`; evidence goes in the pull request.
 
 - `shared/` — API contract: zod schemas (`src/api.ts`) and `openapi.yaml`.
 - `backend/` — Hono Worker (`src/index.ts`), binding checks (`src/env.ts`),
-  guarded write helper (`src/db.ts`), `wrangler.jsonc` (local resources only).
+  guarded write helper (`src/db.ts`), access policy and credentials (`src/auth/`),
+  `wrangler.jsonc` (local resources only).
 - `frontend/` — React + Vite + Tailwind shell. No product screens yet.
 - `migrations/` — D1 migrations, applied in file-name order.
 - `scripts/check-secrets.mjs` — credential scan over tracked files.

@@ -31,6 +31,7 @@ function write(key: string, label: string, expectedRevision = 4): GuardedWrite {
     id: "item-1",
     expectedRevision,
     operation: { key, actor: "test-actor", action: "fixture.relabel", payloadHash: `h:${label}` },
+    credentialId: null,
     set: { label },
     dependents: [{ table: "fixture_dependent", values: { operation_key: key, note: label } }],
   };
@@ -58,7 +59,7 @@ afterEach(async () => {
 describe("2.5 migrations", () => {
   it("applies on a fresh database and is a no-op on rerun", async () => {
     const { db: fresh, mf: m } = await localD1();
-    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql"]);
+    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql"]);
     expect(await applyMigrations(fresh)).toEqual([]);
     const t = await fresh
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'operation_journal'")

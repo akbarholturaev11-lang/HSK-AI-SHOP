@@ -1,0 +1,224 @@
+// Step 3.1. One actor, resource, action and field policy (PLAN S15.01a,
+// S15.02b, S01.06; design.md contracts for offer.verify_laklak and
+// order.submit_custom_request).
+//
+// Rules:
+// - Deny by default: an action that is not in POLICY is refused.
+// - The principal comes from a server-side credential lookup, never from the
+//   request. A body that names a role, actor or owner is refused.
+// - A customer reaches only resources it owns. A cross-account request gets
+//   not_found, so it cannot learn that the resource exists.
+// - An agent acts only inside its task scope, and never on money: every
+//   money action is owner-only, checked here and again when POLICY loads.
+// - A write needs an operation key; an update also needs the expected
+//   revision. Revocation is re-checked inside the write batch (db.ts).
+
+export const PRINCIPAL_KINDS = ["owner", "customer", "agent", "service"] as const;
+export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
+
+export interface Principal {
+  kind: PrincipalKind;
+  ref: string;
+  credentialId: string;
+  expiresAt: string; // UTC ISO instant
+  scopes: readonly string[]; // agent task scopes; empty for other kinds
+}
+
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund";
+
+export interface Resource {
+  type: ResourceType;
+  // Owning customer, for customer-owned resources. null when the resource
+  // exists but has no customer owner; undefined for a create.
+  ownerRef?: string | null;
+}
+
+type WriteMode = false | "create" | "update";
+
+export interface Rule {
+  resource: ResourceType;
+  actors: readonly PrincipalKind[];
+  // Body field names the action accepts. Values are validated by the route's
+  // schema; the policy only refuses names it does not know.
+  fields: readonly string[];
+  write: WriteMode;
+  // A customer actor must own the resource (or be creating its own).
+  ownership?: boolean;
+  // Moves, confirms or refunds money: owner only (S01.06, S15.02b).
+  money?: boolean;
+  // Task scope an agent credential must carry for this action.
+  agentScope?: string;
+}
+
+// Field names that would let a caller claim an identity. Refused everywhere.
+export const RESERVED_FIELDS: readonly string[] = [
+  "role",
+  "actor",
+  "actor_kind",
+  "actor_ref",
+  "principal",
+  "principal_kind",
+  "principal_ref",
+  "owner",
+  "owner_ref",
+  "customer_id",
+  "credential_id",
+  "scopes",
+];
+
+// Actions are added together with their route and tests. Field lists follow
+// the proposed contracts in design.md; money actions accept no body field
+// until their own step (8.x, 10.x) defines one.
+export const POLICY = {
+  "offer.verify_laklak": {
+    resource: "offer",
+    actors: ["owner"],
+    fields: [
+      "listing_url",
+      "price_tjs_minor",
+      "availability_state",
+      "available_qty",
+      "observed_at",
+      "evidence_note",
+    ],
+    write: "update",
+  },
+  "offer.prepare_draft": {
+    resource: "offer",
+    actors: ["owner", "agent"],
+    fields: ["title_tj", "title_ru", "description_tj", "description_ru", "source_url"],
+    write: "update",
+    agentScope: "catalog.prepare",
+  },
+  "order.submit_custom_request": {
+    resource: "order",
+    actors: ["customer"],
+    fields: [
+      "request_text",
+      "request_quantity",
+      "request_preferences",
+      "request_source_url",
+      "request_media_refs",
+    ],
+    write: "create",
+    ownership: true,
+  },
+  "order.read": {
+    resource: "order",
+    actors: ["owner", "customer"],
+    fields: [],
+    write: false,
+    ownership: true,
+  },
+  "payment.confirm_receipt": {
+    resource: "payment",
+    actors: ["owner"],
+    fields: [],
+    write: "update",
+    money: true,
+  },
+  "refund.approve": {
+    resource: "refund",
+    actors: ["owner"],
+    fields: [],
+    write: "update",
+    money: true,
+  },
+  "credential.revoke": {
+    resource: "credential",
+    actors: ["owner"],
+    fields: ["reason"],
+    write: "update",
+  },
+} as const satisfies Record<string, Rule>;
+
+export type Action = keyof typeof POLICY;
+
+export interface AccessRequest {
+  action: string;
+  resource: Resource;
+  fields?: readonly string[];
+  // Writes only.
+  operationKey?: string;
+  expectedRevision?: number;
+}
+
+export type DenyCode = "unauthorized" | "forbidden" | "not_found" | "invalid_request";
+
+export type Decision =
+  | { allow: true; rule: Rule }
+  | { allow: false; code: DenyCode; reason: string };
+
+function deny(code: DenyCode, reason: string): Decision {
+  return { allow: false, code, reason };
+}
+
+// Load-time check: a money rule may never list a non-owner actor, and every
+// agent rule names a scope. A wrong table fails at startup, not in a request.
+export function assertPolicyTable(table: Record<string, Rule>): void {
+  for (const [action, rule] of Object.entries(table)) {
+    if (rule.money && rule.actors.some((a) => a !== "owner")) {
+      throw new Error(`money action ${action} must be owner-only`);
+    }
+    if (rule.actors.includes("agent") && !rule.agentScope) {
+      throw new Error(`agent action ${action} needs an agentScope`);
+    }
+    for (const field of rule.fields) {
+      if (RESERVED_FIELDS.includes(field)) throw new Error(`reserved field ${field} in ${action}`);
+    }
+  }
+}
+assertPolicyTable(POLICY);
+
+export function isExpired(principal: Principal, now: Date): boolean {
+  const expires = Date.parse(principal.expiresAt);
+  return !Number.isFinite(expires) || expires <= now.getTime();
+}
+
+export function authorize(
+  principal: Principal | null,
+  request: AccessRequest,
+  now: Date = new Date(),
+  table: Record<string, Rule> = POLICY,
+): Decision {
+  if (principal === null || isExpired(principal, now)) return deny("unauthorized", "no live session");
+  if (!(PRINCIPAL_KINDS as readonly string[]).includes(principal.kind)) {
+    return deny("unauthorized", "unknown principal kind");
+  }
+
+  const rule = Object.hasOwn(table, request.action) ? table[request.action] : undefined;
+  if (rule === undefined) return deny("forbidden", "unknown action");
+  if (rule.resource !== request.resource.type) return deny("forbidden", "resource mismatch");
+  if (!rule.actors.includes(principal.kind)) return deny("forbidden", "actor not allowed");
+  if (rule.money && principal.kind !== "owner") return deny("forbidden", "money is owner-only");
+  if (principal.kind === "agent" && !(rule.agentScope && principal.scopes.includes(rule.agentScope))) {
+    return deny("forbidden", "outside agent scope");
+  }
+
+  if (rule.ownership && principal.kind === "customer") {
+    const owner = request.resource.ownerRef;
+    const creating = rule.write === "create" && owner === undefined;
+    if (!creating && owner !== principal.ref) return deny("not_found", "not the owner");
+  }
+
+  for (const field of request.fields ?? []) {
+    if (RESERVED_FIELDS.includes(field)) return deny("invalid_request", "identity field in body");
+    if (!rule.fields.includes(field)) return deny("invalid_request", "unknown field");
+  }
+
+  if (rule.write) {
+    if (request.operationKey === undefined) return deny("invalid_request", "missing operation key");
+    if (rule.write === "update") {
+      const rev = request.expectedRevision;
+      if (rev === undefined || !Number.isSafeInteger(rev) || rev < 0) {
+        return deny("invalid_request", "missing expected revision");
+      }
+    }
+  }
+  return { allow: true, rule };
+}
+
+// Label stored in operation_journal.actor and audit events.
+export function actorLabel(principal: Principal): string {
+  return `${principal.kind}:${principal.ref}`;
+}

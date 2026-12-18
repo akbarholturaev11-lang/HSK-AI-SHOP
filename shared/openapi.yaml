@@ -28,6 +28,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 components:
+  # Step 3.1. Opaque Bearer credential, one kind per route group
+  # (owner, customer, agent, webhook=service). Used by routes as they arrive.
+  securitySchemes:
+    bearerCredential:
+      type: http
+      scheme: bearer
   schemas:
     HealthResponse:
       type: object

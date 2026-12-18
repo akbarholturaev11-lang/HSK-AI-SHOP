@@ -9,6 +9,10 @@
 //
 // A guarded table must have columns: id TEXT, revision INTEGER and
 // last_operation_key TEXT.
+//
+// Step 3.1: when a credential made the request, step 1 also requires that
+// credential to be unrevoked and unexpired at commit time, so a revocation
+// that lands between authorization and write still stops the write.
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 
@@ -31,6 +35,9 @@ export interface GuardedWrite {
   id: string;
   expectedRevision: number;
   operation: { key: string; actor: string; action: string; payloadHash: string };
+  // Credential that made the request. null only for an internal job with no
+  // caller credential; it must be passed explicitly so it is never forgotten.
+  credentialId: string | null;
   set?: Record<string, SqlValue>;
   dependents?: DependentInsert[];
 }
@@ -39,6 +46,7 @@ export type GuardedResult =
   | { outcome: "applied"; revision: number }
   | { outcome: "replayed"; revision: number }
   | { outcome: "conflict" }
+  | { outcome: "revoked" }
   | { outcome: "key_reused" };
 
 interface JournalRow {
@@ -81,6 +89,16 @@ function isJournalKeyConflict(err: unknown): boolean {
   return false;
 }
 
+async function credentialLive(db: D1Database, id: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      "SELECT 1 AS ok FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+    )
+    .bind(id)
+    .first<{ ok: number }>();
+  return row !== null;
+}
+
 export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<GuardedResult> {
   // Reject a malformed key before any database call.
   if (!operationKeySchema.safeParse(w.operation.key).success) {
@@ -101,15 +119,26 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
     }
   }
   const setSql = setEntries.map(([column]) => `, ${ident(column)} = ?`).join("");
+  const live = w.credentialId === null
+    ? ""
+    : " AND EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+  const liveParams: SqlValue[] = w.credentialId === null ? [] : [w.credentialId];
   const won = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = ? AND last_operation_key = ?)`;
   const wonParams: SqlValue[] = [w.id, next, w.operation.key];
 
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?`,
+        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${live}`,
       )
-      .bind(next, w.operation.key, ...setEntries.map(([, v]) => v), w.id, w.expectedRevision),
+      .bind(
+        next,
+        w.operation.key,
+        ...setEntries.map(([, v]) => v),
+        w.id,
+        w.expectedRevision,
+        ...liveParams,
+      ),
     db
       .prepare(
         `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision)
@@ -153,5 +182,10 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   }
   if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next };
   // Lost the guard. If the same key won concurrently, return its result.
-  return (await priorResult(db, w)) ?? { outcome: "conflict" };
+  const after = await priorResult(db, w);
+  if (after !== null) return after;
+  if (w.credentialId !== null && !(await credentialLive(db, w.credentialId))) {
+    return { outcome: "revoked" };
+  }
+  return { outcome: "conflict" };
 }
