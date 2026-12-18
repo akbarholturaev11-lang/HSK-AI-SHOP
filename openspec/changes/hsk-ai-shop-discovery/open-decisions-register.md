@@ -185,6 +185,18 @@ Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each l
 | 4 | Outbox events hold one logical event per operation and event type, with allowlisted server-built values only. Recipients, channels, retries and reconciliation belong to 3.5. | Keeps 3.4 and 3.5 apart in plan order. |
 | 5 | Credential revocation, sign-out and ticket issue stay outside the guarded write (register 3.1–3.2 #6, 3.3 #5); they are access records, not business facts. | They only move access toward closed and are safe to repeat. |
 
+### Alignment with parent Admin PWA work (HSK-AI-Bot PR #462), 2026-12-18
+
+Owner asked on 2026-12-18 that Shop work must not conflict with the admin panel built in parallel (#462). Read-only review of HSK-AI-Bot PR #462 at head `c5635e9` against the Shop code in PR #2. Nothing in HSK-AI-Bot was changed.
+
+| # | Finding | Shop side |
+|---|---|---|
+| 1 | PR #462 changes the parent Admin PWA (Python admin API, `admin-pwa` static app, styles, tests, planning document). It changes no WebAuthn, session or cookie file and no Shop code. | No code overlap. Nothing to change in PR #2. |
+| 2 | Its planning table keeps "J1 Shop context switch" and "J2 Shop recommendations" as missing and gated, and says not to borrow Shop screens or add placeholders. | Shop adds nothing to the parent admin. The parent entry into Shop admin stays in task group 7.x / S14, which needs the owner's yes before any HSK-AI-Bot change. |
+| 3 | Parent admin roles start with `owner` only; Shop-only roles need their own scope change and never imply HSK AI rights. | Shop owner sessions are Shop rows only (`auth_credentials`, `operators`) and grant nothing in HSK AI. |
+| 4 | Parent passkeys use the parent admin origin. | Shop passkey relying party is the exact Shop host from `SHOP_ORIGIN` (`backend/src/env.ts`), so passkeys and sessions of the two admins never cross. Cookie `__Host-hsk_shop_owner` is host-only. |
+| 5 | Open document conflict: parent D27 (owner decision 2026-12-05, already on parent main) puts Shop management inside the parent Admin PWA as four sections with the same session and passkey, and excludes cart, checkout and order management. Shop PLAN S02.03 and S14.01a (owner confirmation 2026-12-11) keep one canonical Shop admin in Shop, reached by a secure entry from the parent Admin PWA, and Shop owns orders and checkout. S02.03 asks to reconcile D27 before integration. | Decided by default: Shop follows its later approved PLAN (S02.03, S14.01a). Updating parent D27 is an HSK-AI-Bot change and waits for the owner's yes. |
+
 ### Implementation defaults — task 3.5, 2026-12-18
 
 Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each line can be reversed by the owner. Evidence is in PR #2.
