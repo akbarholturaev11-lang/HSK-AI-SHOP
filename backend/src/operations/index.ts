@@ -14,6 +14,7 @@ import {
   guardedWrite,
   type CreateResult,
   type DependentInsert,
+  type DependentUpdate,
   type GuardedCreate,
   type GuardedResult,
   type GuardedWrite,
@@ -77,14 +78,17 @@ function effects(key: string, actor: string, action: string, id: string, e: Effe
 
 const stored = (result: unknown) => (result === undefined ? {} : { result: JSON.stringify(result) });
 
-export type UpdateCommand = Omit<GuardedWrite, "dependents" | "result"> & Effects;
+export type UpdateCommand = Omit<GuardedWrite, "dependents" | "dependentUpdates" | "result"> & Effects & {
+  updates?: readonly DependentUpdate[];
+};
 export type CreateCommand = Omit<GuardedCreate, "dependents" | "result"> & Effects;
 
 export function runUpdate(db: D1Database, cmd: UpdateCommand): Promise<GuardedResult> {
-  const { resourceType, audit, events, result, rows, ...write } = cmd;
+  const { resourceType, audit, events, result, rows, updates, ...write } = cmd;
   return guardedWrite(db, {
     ...write,
     ...stored(result),
+    ...(updates ? { dependentUpdates: updates } : {}),
     dependents: effects(write.operation.key, write.operation.actor, write.operation.action, write.id, {
       resourceType,
       ...(audit ? { audit } : {}),

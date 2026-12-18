@@ -76,10 +76,26 @@ mcp.post("/", async (c) => {
       const args = params.arguments === undefined ? {} : params.arguments;
       if (!isObject(args)) return reply(id, { error: { code: INVALID_PARAMS, message: "arguments must be an object" } });
       const tool = MCP_JOB_TOOLS[params.name as McpJobToolName];
-      const { job_id: jobId, operation_key: operationKey, ...body } = args;
+      const body: Record<string, unknown> = { ...args };
+      let jobId: string | undefined;
+      let operationKey: string | undefined;
+      if (tool.command !== "job.claim" && "job_id" in body) {
+        if (typeof body.job_id !== "string") {
+          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+        }
+        jobId = body.job_id;
+        delete body.job_id;
+      }
+      if (tool.command !== "job.read" && "operation_key" in body) {
+        if (typeof body.operation_key !== "string") {
+          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+        }
+        operationKey = body.operation_key;
+        delete body.operation_key;
+      }
       const outcome = await runJobCommand(c.env.SHOP_DB, c.get("principal"), tool.command, {
-        jobId: typeof jobId === "string" ? jobId : undefined,
-        operationKey: typeof operationKey === "string" ? operationKey : undefined,
+        jobId,
+        operationKey,
         body,
       });
       return reply(id, {

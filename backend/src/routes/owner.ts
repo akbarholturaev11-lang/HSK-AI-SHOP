@@ -12,6 +12,7 @@ import {
   type PauseState,
 } from "@hsk-ai-shop/shared";
 import { actorLabel, authorize, POLICY } from "../auth/policy";
+import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
@@ -182,5 +183,21 @@ owner.post("/step-up/verify", async (c) => {
   }
   const receipt = await finishStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.response as AuthenticationResponseJSON);
   if (receipt === null) return fail(c, "step_up_required");
+  return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
+});
+
+// Step 4.5 (register decision #5). Parent admin passkey step-up carried as a
+// signed EdDSA assertion bound to the exact Shop action and payload hash.
+owner.post("/step-up/bridge", async (c) => {
+  const bridge = c.get("config").bridge;
+  if (bridge === null) return fail(c, "not_found");
+  const principal = c.get("principal");
+  if (principal.via !== "bridge") return fail(c, "forbidden");
+  const body = (await jsonBody(c, 4096)) as { assertion?: unknown } | undefined;
+  if (!body || Object.keys(body).length !== 1 || typeof body.assertion !== "string") {
+    return fail(c, "invalid_request");
+  }
+  const receipt = await exchangeStepUpAssertion(c.env.SHOP_DB, bridge, principal, body.assertion, STEP_UP_ACTIONS);
+  if (receipt.outcome !== "issued") return fail(c, "step_up_required");
   return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
 });

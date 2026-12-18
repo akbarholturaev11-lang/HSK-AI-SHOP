@@ -175,6 +175,18 @@ describe("3.7 one command layer for REST and MCP", () => {
     // A missing operation key, too.
     expect((await rest("agent", "POST", `/${id}/checkpoint`, base)).status).toBe(400);
     expect(toolCode(await tool("agent", "job_checkpoint", { ...base, job_id: id }))).toBe("invalid_request");
+    // Unexpected or non-string control args on MCP are rejected, not silently dropped.
+    expect(toolCode(await tool("agent", "job_claim", { operation_key: key(), job_id: id }))).toBe("invalid_request");
+    expect(toolCode(await tool("agent", "job_read", { job_id: id, operation_key: key() }))).toBe("invalid_request");
+    expect(toolCode(await tool("agent", "job_read", { job_id: 123 }))).toBe("invalid_request");
+    expect(toolCode(await tool("agent", "job_claim", { operation_key: 123 }))).toBe("invalid_request");
+    // Empty body without Content-Length on REST /claim still works.
+    const emptyClaim = await app.request(
+      "/api/v1/agent/jobs/claim",
+      { method: "POST", headers: { Authorization: `Bearer ${tokens.agent}`, "Idempotency-Key": key() } },
+      env(),
+    );
+    expect(emptyClaim.status).toBe(200);
     expect(await count("SELECT checkpoint_seq AS n FROM agent_jobs WHERE id = ?", id)).toBe(0);
   });
 

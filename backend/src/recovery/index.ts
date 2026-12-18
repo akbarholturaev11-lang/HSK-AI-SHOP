@@ -475,15 +475,27 @@ export async function resolveQuarantine(
     audit: { kind: q.kind, resolution: input.resolution },
     conditions: [{ column: "state", op: "=" as const, value: "OPEN" }],
     set: { state: "RESOLVED", resolution: input.resolution, resolved_by: actor, resolved_at: iso(now) },
+    // Revoke in the same atomic batch as lifting the quarantine so a revoked
+    // caller or stale revision never mutates auth_credentials, and the
+    // credential is never usable between the two changes.
+    ...(input.resolution === "revoked"
+      ? {
+          updates: [
+            {
+              table: "auth_credentials",
+              set: { revoked_at: iso(now) },
+              where: [
+                { column: "id", op: "=" as const, value: q.ref_id },
+                { column: "revoked_at", op: "is_null" as const },
+              ],
+            },
+          ],
+        }
+      : {}),
   };
   if (q.state === "OPEN") {
     if (!ALLOWED[q.kind].includes(input.resolution)) return { outcome: "invalid_request" };
     if (await stillUnresolved(db, media, q, input.resolution)) return { outcome: "unresolved" };
-  }
-  // Revoke before lifting the quarantine, so the credential is never usable
-  // in between. A lost guarded write leaves it revoked and still quarantined.
-  if (q.state === "OPEN" && input.resolution === "revoked") {
-    await db.prepare("UPDATE auth_credentials SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(iso(now), q.ref_id).run();
   }
   const result = await runUpdate(db, write);
   return result.outcome === "applied" || result.outcome === "replayed"

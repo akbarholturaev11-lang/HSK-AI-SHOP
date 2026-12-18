@@ -13,7 +13,7 @@
 // generation and the expected revision in the body.
 import { Hono } from "hono";
 import { OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
-import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
+import { fail, type AppContext, type AppEnv } from "../http";
 import { JOB_BODY_BYTES, runJobCommand, type JobCommand } from "../adapters/jobs-commands";
 
 export const jobs = new Hono<AppEnv>();
@@ -22,9 +22,17 @@ async function run(c: AppContext, command: JobCommand, jobId?: string) {
   let body: unknown = {};
   if (command !== "job.read") {
     // An empty body means no optional fields; anything else must be JSON.
-    const raw = c.req.header("Content-Length") === "0" ? {} : await jsonBody(c, JOB_BODY_BYTES);
-    if (raw === undefined) return fail(c, "invalid_request");
-    body = raw;
+    const text = await c.req.text();
+    if (text.length > JOB_BODY_BYTES) return fail(c, "invalid_request");
+    if (text.length > 0) {
+      const type = c.req.header("Content-Type") ?? "";
+      if (!type.toLowerCase().startsWith("application/json")) return fail(c, "invalid_request");
+      try {
+        body = JSON.parse(text) as unknown;
+      } catch {
+        return fail(c, "invalid_request");
+      }
+    }
   }
   const outcome = await runJobCommand(c.env.SHOP_DB, c.get("principal"), command, {
     jobId,

@@ -11,11 +11,14 @@
 // applies to every call made with it.
 import type { BridgeSettings } from "../env";
 import { issueCredential } from "./credentials";
+import { RECEIPT_TTL_MS } from "./operator";
+import type { Principal } from "./policy";
 
 export const BRIDGE = {
   issuer: "hsk-ai-admin",
   audience: "hsk-ai-shop",
   scope: "shop.owner",
+  stepUpScope: "shop.owner.step_up",
   maxLifetimeSeconds: 120,
   skewSeconds: 30,
   credentialTtlSeconds: 15 * 60,
@@ -25,6 +28,7 @@ export const BRIDGE = {
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const JTI = /^[A-Za-z0-9_-]{16,64}$/;
 const SUBJECT = /^[A-Za-z0-9:._-]{1,128}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 function decode(segment: string): Uint8Array | null {
   if (!SEGMENT.test(segment)) return null;
@@ -51,8 +55,17 @@ export interface BridgeClaims {
   exp: number;
 }
 
-// Returns the claims of a valid assertion, or null. Never throws on input.
-export async function verifyAssertion(assertion: string, publicKey: Uint8Array, now: Date): Promise<BridgeClaims | null> {
+export interface BridgeStepUpClaims extends BridgeClaims {
+  action: string;
+  payloadHash: string;
+}
+
+async function verifySignedPayload(
+  assertion: string,
+  publicKey: Uint8Array,
+  expectedScope: string,
+  now: Date,
+): Promise<{ claims: BridgeClaims; raw: Record<string, unknown> } | null> {
   if (assertion.length > BRIDGE.maxAssertionLength) return null;
   const parts = assertion.split(".");
   if (parts.length !== 3) return null;
@@ -78,14 +91,35 @@ export async function verifyAssertion(assertion: string, publicKey: Uint8Array, 
   if (c === null) return null;
   const nowS = Math.floor(now.getTime() / 1000);
   const { iss, aud, sub, scope, iat, exp, jti } = c;
-  if (iss !== BRIDGE.issuer || aud !== BRIDGE.audience || scope !== BRIDGE.scope) return null;
+  if (iss !== BRIDGE.issuer || aud !== BRIDGE.audience || scope !== expectedScope) return null;
   if (typeof sub !== "string" || !SUBJECT.test(sub) || typeof jti !== "string" || !JTI.test(jti)) return null;
   if (!Number.isSafeInteger(iat) || !Number.isSafeInteger(exp)) return null;
   const issued = iat as number;
   const expires = exp as number;
   if (expires <= issued || expires - issued > BRIDGE.maxLifetimeSeconds) return null;
   if (issued > nowS + BRIDGE.skewSeconds || expires <= nowS) return null;
-  return { sub, jti, exp: expires };
+  return { claims: { sub, jti, exp: expires }, raw: c };
+}
+
+// Returns the claims of a valid assertion, or null. Never throws on input.
+export async function verifyAssertion(assertion: string, publicKey: Uint8Array, now: Date): Promise<BridgeClaims | null> {
+  const verified = await verifySignedPayload(assertion, publicKey, BRIDGE.scope, now);
+  return verified === null ? null : verified.claims;
+}
+
+// Step 4.5 (register decision #5). Verifies a parent-signed passkey step-up
+// assertion bound to one exact Shop action and payload hash.
+export async function verifyStepUpAssertion(
+  assertion: string,
+  publicKey: Uint8Array,
+  now: Date,
+): Promise<BridgeStepUpClaims | null> {
+  const verified = await verifySignedPayload(assertion, publicKey, BRIDGE.stepUpScope, now);
+  if (verified === null) return null;
+  const { action, payload_hash } = verified.raw;
+  if (typeof action !== "string" || action.length === 0 || action.length > 64) return null;
+  if (typeof payload_hash !== "string" || !SHA256_HEX.test(payload_hash)) return null;
+  return { ...verified.claims, action, payloadHash: payload_hash };
 }
 
 export type ExchangeResult =
@@ -119,4 +153,45 @@ export async function exchangeAssertion(
     now,
   });
   return { outcome: "issued", token, expiresAt };
+}
+
+export type BridgeStepUpResult =
+  | { outcome: "issued"; receiptId: string; expiresAt: string }
+  | { outcome: "invalid" | "subject_mismatch" | "action_not_allowed" | "replayed" };
+
+// Consumes one parent-signed step-up assertion for an active bridge owner
+// session and issues a single-use Shop step-up receipt bound to the exact
+// action and payload hash (consumed atomically by guardedWrite).
+export async function exchangeStepUpAssertion(
+  db: D1Database,
+  bridge: BridgeSettings,
+  principal: Principal,
+  assertion: string,
+  allowedActions: ReadonlySet<string>,
+  now: Date = new Date(),
+): Promise<BridgeStepUpResult> {
+  if (principal.kind !== "owner" || principal.via !== "bridge") return { outcome: "invalid" };
+  const claims = await verifyStepUpAssertion(assertion, bridge.publicKey, now);
+  if (claims === null) return { outcome: "invalid" };
+  if (!allowedActions.has(claims.action)) return { outcome: "action_not_allowed" };
+  const operator = await db
+    .prepare("SELECT id FROM operators WHERE id = ? AND parent_subject = ? AND status = 'active'")
+    .bind(principal.ref, claims.sub)
+    .first<{ id: string }>();
+  if (operator === null) return { outcome: "subject_mismatch" };
+  const used = await db
+    .prepare("INSERT INTO bridge_assertions (jti, operator_id, expires_at, used_at) VALUES (?, ?, ?, ?) ON CONFLICT (jti) DO NOTHING")
+    .bind(claims.jti, operator.id, new Date(claims.exp * 1000).toISOString(), now.toISOString())
+    .run();
+  if (used.meta.changes !== 1) return { outcome: "replayed" };
+  const receiptId = crypto.randomUUID();
+  const expiresAtMs = Math.min(now.getTime() + RECEIPT_TTL_MS, claims.exp * 1000);
+  const expiresAt = new Date(expiresAtMs).toISOString();
+  await db
+    .prepare(
+      "INSERT INTO step_up_receipts (id, session_credential_id, action, payload_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(receiptId, principal.credentialId, claims.action, claims.payloadHash, expiresAt)
+    .run();
+  return { outcome: "issued", receiptId, expiresAt };
 }

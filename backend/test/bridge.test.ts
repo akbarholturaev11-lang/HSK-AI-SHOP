@@ -6,6 +6,7 @@ import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
 import { BRIDGE, exchangeAssertion, verifyAssertion } from "../src/auth/bridge";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { payloadHash } from "../src/auth/operator";
 import { BindingError, parseBridge, validateEnv } from "../src/env";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
@@ -194,13 +195,61 @@ describe("bridge credential", () => {
     const res = await app.request("/api/v1/owner/pauses/new_orders", { method: "POST", headers, body: JSON.stringify({ active: true, expected_revision: 1 }) }, env());
     expect(res.status).toBe(200);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(PARENT);
-    // Resume needs a Shop step-up receipt; the bridge does not carry one yet.
-    const resume = await app.request(
+    // Resume without a step-up receipt is refused.
+    const resumeBody = { active: false, expected_revision: 2 };
+    const resumeNoStepUp = await app.request(
       "/api/v1/owner/pauses/new_orders",
-      { method: "POST", headers: { ...headers, "Idempotency-Key": "bridge-pause-key-0002" }, body: JSON.stringify({ active: false, expected_revision: 2 }) },
+      { method: "POST", headers: { ...headers, "Idempotency-Key": "bridge-pause-key-0002" }, body: JSON.stringify(resumeBody) },
       env(),
     );
-    expect(resume.status).toBe(403);
+    expect(resumeNoStepUp.status).toBe(403);
+
+    // Parent passkey step-up assertion bound to the exact action + payload hash
+    // issues a single-use Shop step-up receipt that lets the bridge resume.
+    const hash = await payloadHash("shop.set_pause", "new_orders", resumeBody);
+    const stepUpAssertion = await sign({ scope: BRIDGE.stepUpScope, action: "shop.set_pause", payload_hash: hash });
+    const stepUpRes = await app.request(
+      "/api/v1/owner/step-up/bridge",
+      { method: "POST", headers: { Authorization: `Bearer ${t}`, Origin: PARENT, "Content-Type": "application/json" }, body: JSON.stringify({ assertion: stepUpAssertion }) },
+      env(),
+    );
+    expect(stepUpRes.status).toBe(200);
+    const { receipt_id } = (await stepUpRes.json()) as { receipt_id: string };
+
+    // Replaying the same step-up assertion is refused.
+    const replayStepUp = await app.request(
+      "/api/v1/owner/step-up/bridge",
+      { method: "POST", headers: { Authorization: `Bearer ${t}`, Origin: PARENT, "Content-Type": "application/json" }, body: JSON.stringify({ assertion: stepUpAssertion }) },
+      env(),
+    );
+    expect(replayStepUp.status).toBe(403);
+
+    // Wrong subject, wrong scope, or disallowed action is refused.
+    const wrongSub = await sign({ scope: BRIDGE.stepUpScope, sub: "admin:9999", action: "shop.set_pause", payload_hash: hash });
+    expect(
+      (await app.request("/api/v1/owner/step-up/bridge", { method: "POST", headers: { Authorization: `Bearer ${t}`, Origin: PARENT, "Content-Type": "application/json" }, body: JSON.stringify({ assertion: wrongSub }) }, env())).status,
+    ).toBe(403);
+    const badAction = await sign({ scope: BRIDGE.stepUpScope, action: "product.create", payload_hash: hash });
+    expect(
+      (await app.request("/api/v1/owner/step-up/bridge", { method: "POST", headers: { Authorization: `Bearer ${t}`, Origin: PARENT, "Content-Type": "application/json" }, body: JSON.stringify({ assertion: badAction }) }, env())).status,
+    ).toBe(403);
+
+    // Non-bridge cookie session cannot call /step-up/bridge.
+    const { token: cookieSession } = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 600 });
+    const freshAssertion = await sign({ scope: BRIDGE.stepUpScope, action: "shop.set_pause", payload_hash: hash });
+    expect(
+      (await app.request("/api/v1/owner/step-up/bridge", { method: "POST", headers: { Cookie: `__Host-hsk_shop_owner=${cookieSession}`, Origin: SHOP, "Content-Type": "application/json" }, body: JSON.stringify({ assertion: freshAssertion }) }, env())).status,
+    ).toBe(403);
+
+    // Using the receipt resumes the pause cleanly.
+    const resumed = await app.request(
+      "/api/v1/owner/pauses/new_orders",
+      { method: "POST", headers: { ...headers, "Idempotency-Key": "bridge-pause-key-0003", "X-Step-Up-Receipt": receipt_id }, body: JSON.stringify(resumeBody) },
+      env(),
+    );
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toMatchObject({ scope: "new_orders", active: false, revision: 3 });
+
     await db.prepare("UPDATE operators SET status = 'disabled' WHERE id = 'akbarshoh'").run();
     expect((await overview({ Authorization: `Bearer ${t}`, Origin: PARENT })).status).toBe(401);
   });

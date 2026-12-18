@@ -32,6 +32,12 @@ export interface DependentInsert {
   values: Record<string, SqlValue>;
 }
 
+export interface DependentUpdate {
+  table: string;
+  set: Record<string, SqlValue>;
+  where: readonly Condition[];
+}
+
 // Step 3.6. Extra column checks on the target row, evaluated in the same
 // statement as the revision guard, e.g. a job lease generation and expiry.
 export interface Condition {
@@ -74,6 +80,7 @@ export interface GuardedWrite {
   // Step 3.6. Must also hold at commit, or the write loses as a conflict.
   conditions?: readonly Condition[];
   dependents?: DependentInsert[];
+  dependentUpdates?: readonly DependentUpdate[];
   // Step 3.4. JSON result stored with the journal row and returned unchanged
   // to every retry of the same operation.
   result?: string;
@@ -359,6 +366,18 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
           `INSERT INTO ${ident(dep.table)} (${cols.join(", ")}) SELECT ${cols.map(() => "?").join(", ")} WHERE ${won}`,
         )
         .bind(...Object.values(dep.values), ...wonParams),
+    );
+  }
+  for (const dep of w.dependentUpdates ?? []) {
+    const depSet = Object.entries(dep.set);
+    if (depSet.length === 0) throw new Error("dependent update needs at least one column");
+    const depWhere = conditionSql(dep.where);
+    if (depWhere.sql === "") throw new Error("dependent update needs at least one condition");
+    const depSetSql = depSet.map(([c]) => `${ident(c)} = ?`).join(", ");
+    statements.push(
+      db
+        .prepare(`UPDATE ${ident(dep.table)} SET ${depSetSql} WHERE ${depWhere.sql.slice(5)} AND ${won}`)
+        .bind(...depSet.map(([, v]) => v), ...depWhere.params, ...wonParams),
     );
   }
 

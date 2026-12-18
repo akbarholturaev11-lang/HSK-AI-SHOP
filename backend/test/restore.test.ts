@@ -310,6 +310,28 @@ describe("restore", () => {
       outcome: "applied",
     });
     expect(await resolveCredential(target.db, tokens.agentA)).not.toBeNull();
+    // A stale revision or revoked owner must not mutate auth_credentials.
+    expect(
+      await resolveQuarantine(target.db, target.media, owner, { key: key(), id: b.id, expectedRevision: b.revision + 5, resolution: "revoked" }),
+    ).toEqual({ outcome: "conflict" });
+    const afterConflict = await target.db
+      .prepare("SELECT revoked_at FROM auth_credentials WHERE id = ?")
+      .bind(b.ref_id)
+      .first<{ revoked_at: string | null }>();
+    expect(afterConflict?.revoked_at).toBeNull();
+
+    const dead = await issueCredential(target.db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
+    const deadOwner = await principal(target.db, dead.token);
+    await target.db.prepare("UPDATE auth_credentials SET revoked_at = ? WHERE id = ?").bind(new Date().toISOString(), dead.id).run();
+    expect(
+      await resolveQuarantine(target.db, target.media, deadOwner, { key: key(), id: b.id, expectedRevision: b.revision, resolution: "revoked" }),
+    ).toEqual({ outcome: "revoked" });
+    const afterRevokedCaller = await target.db
+      .prepare("SELECT revoked_at FROM auth_credentials WHERE id = ?")
+      .bind(b.ref_id)
+      .first<{ revoked_at: string | null }>();
+    expect(afterRevokedCaller?.revoked_at).toBeNull();
+
     expect(await resolveQuarantine(target.db, target.media, owner, { key: key(), id: b.id, expectedRevision: b.revision, resolution: "revoked" })).toMatchObject({
       outcome: "applied",
     });
