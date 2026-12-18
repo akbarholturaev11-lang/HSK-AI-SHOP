@@ -114,6 +114,34 @@ What keeps 1.5 open:
 
 Result: coverage of screens and links is complete for `laklak,custom`; G2 stays OPEN for this scope until items 1–10 are closed and the owner records acceptance.
 
+### Implementation decision — task 1.8, scope `laklak,custom`, 2026-12-18
+
+| Field | Record |
+|---|---|
+| Authority | Owner, in the project chat, 2026-12-18 05:09Z: «Кодга рухсат !» (explicit permission to start code). Recorded as owner authority, not inferred from CLI or CI status. |
+| Design fixes | Owner, 2026-12-18 05:10Z: «кайта макетларни ясаш шартмас тузатишлар кода хисобланип кета веради бошка мажбурият булмасин канпанетларни ясашда». The 1.5 fixes are made in code, not redrawn in Penpot, and Penpot shared components are no longer required. |
+| Scope | `laklak,custom` (67 customer and operator screens, see the 1.5 check above). |
+| Exact SHA | Planning state at ca48429f (branch `p1/shop-skeleton`, PR #2). Code commits follow on the same branch. |
+| Design reference | Owner Penpot export `HSK AI SHOP 1-3.penpot`, sha256 a71e89c9…452f35, plus `copy-tj-ru.md` and `responsive-and-states.md`. Where these differ from the boards, the documents win. |
+| Planning checks | `verify-openspec-trace.py`: 18 capabilities, 239 requirements. `shop-task.py --check`: 116 steps, 239 linked requirements, 312 scenarios, 79 screen IDs. CI planning-gate and app-checks green on ca48429f. |
+| Order | Plan path order from `shop-task.py --path --scope laklak,custom`: groups 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, then 17. |
+
+How each open 1.5 item is handled now:
+
+| # | Handled in code |
+|---|---|
+| 1 | The LakLak buy button opens the listing URL stored on the product by the operator; the button is hidden, not shown dead, when no URL is stored. |
+| 2 | C05.4 is one screen with three states: expired, not found, unsupported. |
+| 3 | RU strings come from `copy-tj-ru.md`; no RU Penpot boards. RU review and 392 px fit are checked in the built screens. |
+| 4, 8 | Built as written in `responsive-and-states.md`. |
+| 5 | The header uses the approved HSK AI knot logo as an SVG asset. |
+| 6 | Shared components live in the frontend code, using the 13 parent token colors of row G0-07 plus `--hsk-paper`. |
+| 7 | Each operator screen is built once; the stray Penpot copies are ignored. |
+| 9 | «Фармоиш додан» / «Заказать» and the other ‡ strings from `copy-tj-ru.md`. |
+| 10 | Owner design acceptance (G2) is still OPEN. Code started before it on the owner's explicit permission; any screen can still change after acceptance. |
+
+Still unchanged by this decision: all release flags stay `false`; no live credentials, provisioning, paid service, real order, deploy or merge; no change to the HSK-AI-Bot repository without asking; G0 evidence gates keep blocking activation of the flows they affect.
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.

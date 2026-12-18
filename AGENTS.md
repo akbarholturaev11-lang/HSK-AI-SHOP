@@ -1,7 +1,9 @@
 # AGENTS.md — HSK AI Shop
 
 Read `PLAN.md` and `openspec/changes/hsk-ai-shop-discovery/` before changing anything.
-PLAN.md still says implementation is not authorized beyond the P1 skeleton.
+PLAN.md still says implementation is not authorized beyond the P1 skeleton. The owner authorized code for
+scope `laklak,custom` on 2026-12-18 (task 1.8 in `open-decisions-register.md`); design fixes go into code,
+not Penpot. Release flags stay `false`, and there is no deploy, merge or live credential.
 Do not tick boxes in `openspec/.../tasks.md`; evidence goes in the pull request.
 
 ## Layout
