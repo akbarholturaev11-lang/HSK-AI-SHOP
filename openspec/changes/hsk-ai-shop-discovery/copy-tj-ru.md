@@ -10,7 +10,7 @@ Prepared 2026-12-18 for task 1.5, open item 3 of the design gate check in `open-
 - **Sample data:** names, dates, amounts and order numbers are the owner's sample values. They are translated only where they are words.
 - **Customer actions:** RU is gender-neutral, for example "Оплата отправлена" instead of "Я оплатил".
 - **Split lines:** two Penpot texts are split over two lines, the terms box on C06.1 and the hint on C02.1. RU keeps the split and moves words across the two lines.
-- **‡ Owner decision 2026-12-18:** the C05.1 main action is «Фармоиш додан» (RU «Заказать»), the single Order CTA of the PLAN C05 row. The seven strings below replace the price-request wording and are marked ‡ in the tables. «Фармоиш додан» is the owner's word; the other new TJ strings are the agent's wording built from it (INFERRED) and still need to be changed in Penpot.
+- **‡ Owner decision 2026-12-18:** the C05.1 main action is «Фармоиш додан» (RU «Заказать»), the single Order CTA of the PLAN C05 row. The seven strings below replace the price-request wording and are marked ‡ in the tables. «Фармоиш додан» is the owner's word; the other new TJ strings are the agent's wording built from it, decided by default and reversible by the owner. Penpot still shows the old text.
 - **Still to do:** RU boards in Penpot, owner and native review, and a length check at 392 px. Task 6.1 moves the accepted strings into `frontend/src/locales/`, which is not created by this step.
 
 | Boards | Penpot TJ (old) | TJ (new) | RU (new) |

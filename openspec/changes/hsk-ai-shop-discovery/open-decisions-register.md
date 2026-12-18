@@ -104,11 +104,11 @@ What keeps 1.5 open:
 | 1 | Dead control: "Харидан дар LakLak" has no link. This is the main LakLak action. | C03.1, C03.1 1 | Link to the LakLak listing (external) in the prototype. |
 | 2 | C05.4 shows only the expired offer. Not found and unsupported are missing (PLAN C05 row). | C05.4 | Two more states, or one board covering all three. |
 | 3 | No RU version of any board. | all 79 | TJ/RU walkthrough (S03.03e, design.md L76). 2026-12-18: RU draft of all 829 TJ strings in `copy-tj-ru.md` (INFERRED, not reviewed); RU boards in Penpot, review and 392 px fit still open. |
-| 4 | Customer boards exist at phone size only; admin at desktop only. | all | Tablet/desktop customer layout or a recorded responsive rule (S03.03e). |
+| 4 | Customer boards exist at phone size only; admin at desktop only. | all | Tablet/desktop customer layout or a recorded responsive rule (S03.03e). 2026-12-18: rule recorded in `responsive-and-states.md` §1–4 (PROPOSED, agent under S03.03e simplification); owner accepts it with item 10. |
 | 5 | Header shows "HSK AI SHOP" as text; no logo asset in the file. | C01.1 and others | Place the approved HSK AI knot logo (owner decision 2026-12-17). |
 | 6 | No live shared components: the 28 library components are all marked deleted. | library | Task 1.3 shared light components. |
 | 7 | Three operator boards are duplicated; the copies have no links and nothing links to them. | A02.3, A02.4, A03.1 | Delete the stray copies. |
-| 8 | Loading, offline and error/retry states are mostly not drawn. | most boards | Define once per shared component (S03.03e owner simplification) or mark N/A. |
+| 8 | Loading, offline and error/retry states are mostly not drawn. | most boards | Define once per shared component (S03.03e owner simplification) or mark N/A. 2026-12-18: defined once per shared component in `responsive-and-states.md` §5–6, with TJ/RU text (PROPOSED); owner accepts it with item 10. |
 | 9 | Copy question: C05.1 is titled "Дархости нарх" with button "Нархро фаҳмидан", and C02.3/C02.1 CN/C04.2 say "нарх пурсидан" / "Дархости нарх". The PLAN C05 row says one Order CTA. | C05.1, C02.3, C02.1 CN, C04.2 | Owner picks the wording; TJ and RU. 2026-12-18 DECIDED by owner: «Фармоиш додан» (RU «Заказать»), matching the PLAN C05 single Order CTA. New TJ/RU for the 7 affected strings in `copy-tj-ru.md` (‡); Penpot boards still show the old text. |
 | 10 | Principal journey not yet exercised against real constraints from 1.2 (G0-01, -02, -04, -05, -06 open); no owner acceptance recorded. | G2 | Owner acceptance with design version after items 1–9. |
 
