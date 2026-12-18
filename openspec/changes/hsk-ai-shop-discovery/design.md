@@ -137,6 +137,51 @@ Recovery: LakLak stays the authority. After a restore, every LakLak offer observ
 
 Open for G1: freshness threshold, exact LakLak host list, the physical `audit_events` schema, the `skus` table from tasks 3.x, and D1 batch atomicity on a real Cloudflare database (only local Miniflare is tested).
 
+### Custom request submission contract (tasks 1.6–1.7, scope custom)
+
+Proposed 2026-12-18 for G1 review, after the owner widened the first release to `laklak,custom`. Sources: PLAN S04.01e (C05.1 form, C05.2 searching), the commercial order table in S13.01 (DRAFT → REQUESTED), the `orders` row of the S13.01 data dictionary, S07.02a/b, S15.03a and tasks 9.1–9.2. Names, paths and types are proposals, not approved contracts.
+
+Operation `order.submit_custom_request`. Proposed route `POST /api/v1/orders/custom-requests`; the browser and the Mini App call the same domain service. No MCP tool for customers. This is not a sale: no price, payment, address or locality is taken here (S04.01e).
+
+| Part | Contract |
+|---|---|
+| Actor | Authenticated owning customer (C) with one currently verified reachable channel (task 9.2). A guest may draft locally, but submission needs real sign-in (ID-02). No owner, agent or system actor submits for a customer. |
+| Request | `intent_key` (client UUID, kept across browser and Mini App and across sign-in), `request_text` (nonblank after trim, product name or description; length cap OPEN), `request_quantity` (integer ≥ 1, default 1), `request_preferences` (optional short text), `request_source_url` (optional https link), `request_media_refs` (optional list of upload IDs from the authorized upload step; count cap OPEN). |
+| Allowed response | 201 with `public_ref`, order state `REQUESTED`, `revision` 1 and the request fields as stored. My Orders and Inbox show it as "searching" (C05.2). An exact replay returns 200 with the same body. |
+| Side effects | One D1 batch: insert one `orders` row (`kind` = `custom`), one `operation_journal` row, one audit event and one outbox event that starts the sourcing check. No `quote_revisions` or `order_items` row, no ledger row, no payment instruction. |
+| Denials, all without side effects | 401 no session. 403 `channel_unverified` when no currently verified channel exists; this blocks only new requests, never reading existing ones (task 9.1). 403 `account_deletion_pending` (S15.03a blocks new commitments). 422 blank `request_text`, quantity < 1 or not an integer, non-https link, or a media ref that is missing, not finished, or owned by another account. 409 `intent_reused` when the same `intent_key` arrives with a different payload. |
+| Retry and unknown result | The client keeps `intent_key` and retries after a timeout or a lost response. UNIQUE (`customer_id`, `intent_key`) makes the first commit win; a later identical submit returns the stored order. Two hosts submitting the same intent at once leave one order (S07.02a scenario). The operation itself calls nothing external; the sourcing check runs later from the outbox and has its own unknown-result handling (task 9.3). |
+| Projection rules | Once the sourcing check issues a supported quote, the found notice opens C06 checkout directly (PLAN v1.167, no separate price-check screen). Not found, unsupported or expired shows C05.4 with a support path. No placeholder controls (owner, 2026-12-18). |
+
+Allowed: signed-in customer with a verified Telegram channel, new `intent_key` K1, text "Тетради для иероглифов, клетка 1 см", quantity 3 → 201, order `REQUESTED`, revision 1. Denied: the same customer sends K1 again with quantity 5 → 409 `intent_reused`; still one order with quantity 3, one journal row, one outbox event.
+
+Proposed store for the same operation (no migration in this step). Only the columns this operation writes are listed; the rest of the `orders` row stays as the data dictionary drafts it.
+
+| Column of `orders` | Type and rule |
+|---|---|
+| `id` | TEXT primary key |
+| `customer_id` | TEXT NOT NULL, foreign key to the shared customer principal from task 7.2, ON DELETE RESTRICT |
+| `public_ref` | TEXT NOT NULL UNIQUE, short customer-facing reference |
+| `intent_key` | TEXT NOT NULL; UNIQUE (`customer_id`, `intent_key`) |
+| `kind` | TEXT NOT NULL, CHECK in (`catalog`, `custom`); never changes after insert |
+| `commercial_state` | TEXT NOT NULL, CHECK in the proposed set DRAFT, REQUESTED, QUOTED, ACTIVE, EXPIRED, CANCELLATION_PENDING, CANCELLED, COMPLETED |
+| `request_text` | TEXT NULL, CHECK nonblank when `kind` = `custom` |
+| `request_quantity` | INTEGER NULL, CHECK ≥ 1 |
+| `request_preferences`, `request_source_url` | TEXT NULL |
+| `request_media_refs` | TEXT NULL, JSON list of upload IDs owned by `customer_id` (ownership checked in the service, not by SQL) |
+| `created_at`, `updated_at` | TEXT NOT NULL, UTC ISO instants |
+| `revision`, `last_operation_key` | INTEGER ≥ 1 and TEXT, as `guardedWrite` expects |
+
+Orders are never hard-deleted (S13.01 order notes). Account deletion keeps the order under S15.03a retention.
+
+Guard gap: `guardedWrite` in `backend/src/db.ts` only advances an existing row. Submission creates the row, so it needs a guarded create: one batch that inserts the order with `INSERT ... ON CONFLICT (customer_id, intent_key) DO NOTHING`, then writes the journal, audit and outbox rows with `INSERT ... SELECT ... WHERE EXISTS` on the new row's id and `last_operation_key`. A losing insert must leave no journal, audit or outbox row. This is a proposal for task 9.1; it is not written yet.
+
+Concurrency probe, local Miniflare D1 only: one verified customer. Send the same `intent_key` and payload twice at once → one order, one journal row, one outbox event; the second gets the stored order. Send the same key with a changed quantity → 409, no new rows. Send two different keys → two orders (two real requests are allowed). Runs with task 9.1.
+
+Recovery: a request committed after the backup point is lost by a restore. The customer's retry with the same `intent_key` creates it again; an outbox event that already started a sourcing check before the restore is reconciled by its operation key before any new check runs, so no duplicate quote is issued (S13.04a).
+
+Open for G1: length and count caps, the media upload contract (task 9.2), the customer principal table (task 7.2), the `public_ref` format, the physical `audit_events` and outbox schema, and D1 batch atomicity on a real Cloudflare database.
+
 ### Evidence
 
 Use the existing PR or test report. Keep a single row for a shared proof and reference it from consuming steps. A task ID, test name and scope together identify the case. A case is open until it has an actual result. Do not put secrets, raw customer data or protected evidence in repository files.
