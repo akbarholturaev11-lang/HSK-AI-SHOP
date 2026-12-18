@@ -1,4 +1,4 @@
-// Step 7.6. Customer authentication HTTP endpoints (PLAN §3A, S03.02c, S14.02a).
+// Step 7.6 & 7.8. Customer authentication HTTP endpoints (PLAN §3A, S03.02c, S14.02a, ID-02).
 // Every auth response carries Cache-Control: no-store and Referrer-Policy: no-referrer.
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -19,6 +19,11 @@ import {
   startCustomerAuth,
   type CodeExchangeAdapter,
 } from "../auth/exchange";
+import {
+  CURRENT_LEGAL_DOCS,
+  recordCustomerAcknowledgements,
+  type CurrentLegalDocs,
+} from "../auth/terms";
 import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
 const startBodySchema = z
@@ -33,6 +38,15 @@ const startBodySchema = z
   })
   .strict();
 
+const acknowledgementsBodySchema = z
+  .object({
+    terms_accepted: z.boolean(),
+    privacy_accepted: z.boolean(),
+    terms_version: z.string().min(1).max(64),
+    privacy_version: z.string().min(1).max(64),
+  })
+  .strict();
+
 function customerTokenFromRequest(c: AppContext): string | null {
   const header = c.req.header("Authorization");
   const match = /^Bearer ([A-Za-z0-9_-]{1,128})$/.exec(header ?? "");
@@ -44,6 +58,7 @@ export interface CustomerAuthRouteOptions {
   issuerConfig?: PinnedIssuerConfig | null;
   exchangeCode?: CodeExchangeAdapter;
   callbackUri?: string;
+  currentLegalDocs?: CurrentLegalDocs;
 }
 
 export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {}): Hono<AppEnv> {
@@ -219,6 +234,44 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         customer_id: rotated.customerId,
         expires_at: rotated.expiresAt,
         rotated: true,
+      },
+      200,
+    );
+  });
+
+  // POST /api/v1/auth/acknowledgements
+  router.post("/acknowledgements", async (c) => {
+    if (!sameOriginWrite(c)) return fail(c, "forbidden");
+    const token = customerTokenFromRequest(c);
+    if (token === null) return fail(c, "unauthorized");
+    const rawBody = await jsonBody(c);
+    const parsed = acknowledgementsBodySchema.safeParse(rawBody);
+    if (!parsed.success) return fail(c, "invalid_request");
+
+    const result = await recordCustomerAcknowledgements(
+      c.env.SHOP_DB,
+      {
+        sessionToken: token,
+        termsAccepted: parsed.data.terms_accepted,
+        privacyAccepted: parsed.data.privacy_accepted,
+        termsVersion: parsed.data.terms_version,
+        privacyVersion: parsed.data.privacy_version,
+      },
+      options.currentLegalDocs ?? CURRENT_LEGAL_DOCS,
+    );
+
+    if (!result.accepted) {
+      if (result.errorCode === "unauthorized") return fail(c, "unauthorized");
+      return c.json({ accepted: false, error_code: result.errorCode }, 409);
+    }
+
+    return c.json(
+      {
+        accepted: true,
+        customer_id: result.customerId,
+        terms_version: result.termsVersion,
+        privacy_version: result.privacyVersion,
+        acknowledged_at: result.acknowledgedAt,
       },
       200,
     );
