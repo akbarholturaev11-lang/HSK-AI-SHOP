@@ -202,6 +202,20 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+### Implementation defaults — task 4.4, 2026-12-18
+
+Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| Default | Why |
+|---|---|
+| The public card lists, per active SKU, its offers with price, availability (`in_stock`, `out_of_stock`, `unknown`), quantity only with fresh verified stock, observed time, stale-after time, who sells it (`laklak` or `hsk_ai_shop`), China ETA and the action (`link_out` to LakLak or `preorder`). Nothing else: no cost, supplier source, evidence, actor, revision or internal status. | S13.02 public catalog row: no private cost or source evidence. |
+| Facts are fresh only between `observed_at` and `expires_at`. A stale LakLak offer shows `unknown` with its action off and triggers no routing. | Unknown and stale are not zero (S11.02a); stale stock disables its action only (6.2). |
+| Fresh LakLak stock with a price and a link is primary. Verified LakLak zero (out of stock, or in stock with quantity 0) turns its action off and makes the same SKU's China offer primary with reason `local_stockout`; a fresh restock makes LakLak primary again. Another SKU is never used. | S01.03 and S11.02a stockout fallback; same SKU only. |
+| A China offer shows only when published, its channel is on, new orders are not paused, its supplier availability is fresh and verified in stock, and it has a price and an ETA. Otherwise it is left out entirely. | No disabled China offer and no fabricated offer. |
+| Channel switches are release flags `catalog.laklak` and `catalog.china`; the parent HSK AI app also needs `parent.china` for China. All are off, so nothing is purchasable until an authorized release. | Release flags stay false; parent China gated independently (S01.03). |
+| Migration 0012 adds `offers.destination_ref`: an https link, LakLak offers only. The exact LakLak host list stays OPEN for G1. | The Shop links out to LakLak and never recreates its checkout. |
+| Offer facts are seeded directly in tests; the operations that write them come with the editor (4.6) and LakLak intake (13.3). No public route yet. | Keeps 4.4 to the projection the plan names. |
+
 ### Implementation defaults — task 4.3, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
