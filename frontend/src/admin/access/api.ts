@@ -1,0 +1,157 @@
+// Step 3.2. Browser client for operator sign-in, enrollment, pause and
+// step-up. Same-origin only: the session is an HttpOnly cookie the page never
+// reads, and the server rejects writes from any other origin.
+import {
+  errorEnvelopeSchema,
+  OPERATION_KEY_HEADER,
+  ownerMeSchema,
+  pauseStateSchema,
+  type ErrorCode,
+  type OwnerMe,
+  type PauseScope,
+  type PauseState,
+} from "@hsk-ai-shop/shared";
+import { z } from "zod";
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+  RegistrationResponseJSON,
+} from "@simplewebauthn/browser";
+
+export const STEP_UP_HEADER = "X-Step-Up-Receipt";
+
+export type FailureCode = ErrorCode | "network" | "bad_response" | "ceremony_cancelled";
+
+export class ApiError extends Error {
+  constructor(
+    readonly code: FailureCode,
+    readonly status: number,
+  ) {
+    super(code);
+    this.name = "ApiError";
+  }
+}
+
+// The passkey prompts, injected so tests can run without a browser.
+export interface Ceremonies {
+  authenticate(options: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON>;
+  register(options: PublicKeyCredentialCreationOptionsJSON): Promise<RegistrationResponseJSON>;
+}
+
+export interface ClientDeps {
+  fetch: typeof fetch;
+  ceremonies: Ceremonies;
+  newKey: () => string;
+}
+
+const optionsEnvelope = z.object({ public_key: z.record(z.string(), z.unknown()) }).strict();
+const pausesEnvelope = z.object({ pauses: z.array(pauseStateSchema) }).strict();
+const receiptSchema = z.object({ receipt_id: z.string(), expires_at: z.string() }).strict();
+
+// Operation keys: 32 random bytes, base64url, fits operationKeySchema.
+export function newOperationKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function createClient(deps: ClientDeps) {
+  async function call<T>(
+    path: string,
+    init: { method: "GET" | "POST"; body?: unknown; headers?: Record<string, string> },
+    schema: z.ZodType<T>,
+  ): Promise<T> {
+    let res: Response;
+    try {
+      res = await deps.fetch(`/api/v1${path}`, {
+        method: init.method,
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...init.headers,
+        },
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      });
+    } catch {
+      throw new ApiError("network", 0);
+    }
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      throw new ApiError("bad_response", res.status);
+    }
+    if (!res.ok) {
+      const err = errorEnvelopeSchema.safeParse(json);
+      throw new ApiError(err.success ? err.data.error.code : "bad_response", res.status);
+    }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw new ApiError("bad_response", res.status);
+    return parsed.data;
+  }
+
+  async function ceremony<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch {
+      throw new ApiError("ceremony_cancelled", 0);
+    }
+  }
+
+  return {
+    newKey: deps.newKey,
+
+    me(): Promise<OwnerMe> {
+      return call("/owner/me", { method: "GET" }, ownerMeSchema);
+    },
+
+    async pauses(): Promise<PauseState[]> {
+      return (await call("/owner/pauses", { method: "GET" }, pausesEnvelope)).pauses;
+    },
+
+    async signIn(): Promise<void> {
+      const { public_key } = await call("/operator-auth/login/options", { method: "POST", body: {} }, optionsEnvelope);
+      const response = await ceremony(() =>
+        deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON),
+      );
+      await call("/operator-auth/login/verify", { method: "POST", body: { response } }, z.object({ expires_at: z.string() }));
+    },
+
+    async enroll(grant: string): Promise<void> {
+      const { public_key } = await call("/operator-auth/enroll/options", { method: "POST", body: { grant } }, optionsEnvelope);
+      const response = await ceremony(() =>
+        deps.ceremonies.register(public_key as unknown as PublicKeyCredentialCreationOptionsJSON),
+      );
+      await call("/operator-auth/enroll/verify", { method: "POST", body: { grant, response } }, z.object({ enrolled: z.literal(true) }));
+    },
+
+    async signOut(): Promise<void> {
+      await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
+    },
+
+    // Pausing is immediate. Resuming first proves presence with the passkey;
+    // the receipt is bound to this exact body and used once by the server.
+    async setPause(scope: PauseScope, active: boolean, expectedRevision: number, key = deps.newKey()): Promise<PauseState> {
+      const body = { active, expected_revision: expectedRevision };
+      const headers: Record<string, string> = { [OPERATION_KEY_HEADER]: key };
+      if (!active) {
+        const { public_key } = await call(
+          "/owner/step-up/options",
+          { method: "POST", body: { action: "shop.set_pause", resource_id: scope, body } },
+          optionsEnvelope,
+        );
+        const response = await ceremony(() =>
+          deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON),
+        );
+        const receipt = await call("/owner/step-up/verify", { method: "POST", body: { response } }, receiptSchema);
+        headers[STEP_UP_HEADER] = receipt.receipt_id;
+      }
+      return call(`/owner/pauses/${scope}`, { method: "POST", body, headers }, pauseStateSchema);
+    },
+  };
+}
+
+export type AccessClient = ReturnType<typeof createClient>;

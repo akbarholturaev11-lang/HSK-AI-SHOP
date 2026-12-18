@@ -9,6 +9,7 @@ import { authorize, type Principal } from "../src/auth/policy";
 import { guardedWrite } from "../src/db";
 import { applyMigrations, localD1, testEnvBindings } from "./helpers";
 import { FakePasskey } from "./fake-authenticator";
+import { ownerMeSchema } from "@hsk-ai-shop/shared";
 
 const ORIGIN = "http://localhost:5173";
 const COOKIE = "__Host-hsk_shop_owner";
@@ -100,7 +101,8 @@ describe("3.2 sign-in", () => {
     expect(set).toMatch(/Path=\//);
     const me = await get("/api/v1/owner/me", cookie(token as string));
     expect(me.status).toBe(200);
-    expect(await me.json()).toMatchObject({ display_name: "Akbarshoh" });
+    const body = ownerMeSchema.parse(await me.json());
+    expect(body.display_name).toBe("Akbarshoh");
   });
 
   it("an assertion without user verification is refused", async () => {

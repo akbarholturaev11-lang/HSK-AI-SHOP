@@ -83,13 +83,12 @@ export const setPauseRequestSchema = z
   .strict();
 export type SetPauseRequest = z.infer<typeof setPauseRequestSchema>;
 
-// Owner sessions list (A01.2 access): never the token or its digest.
-export const ownerSessionSchema = z
+// GET /api/v1/owner/me (A01.2 access): the signed-in operator. Never the
+// session token or its digest.
+export const ownerMeSchema = z
   .object({
-    id: z.string(),
-    issued_at: z.string(),
-    expires_at: z.string(),
-    current: z.boolean(),
+    display_name: z.string().nullable(),
+    session_expires_at: z.string(),
   })
   .strict();
-export type OwnerSession = z.infer<typeof ownerSessionSchema>;
+export type OwnerMe = z.infer<typeof ownerMeSchema>;

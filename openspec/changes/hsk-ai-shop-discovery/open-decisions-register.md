@@ -142,6 +142,22 @@ How each open 1.5 item is handled now:
 
 Still unchanged by this decision: all release flags stay `false`; no live credentials, provisioning, paid service, real order, deploy or merge; no change to the HSK-AI-Bot repository without asking; G0 evidence gates keep blocking activation of the flows they affect.
 
+### Implementation defaults — tasks 3.1 and 3.2, 2026-12-18
+
+Decided by default by the agent under the owner's instruction of 2026-12-18 04:54Z to pick logical defaults instead of asking. Each line can be reversed by the owner. Evidence (tests, SHA, environment, result) is in PR #2.
+
+| # | Default | Why |
+|---|---|---|
+| 1 | Operator sign-in uses discoverable passkeys with user verification, mirroring the HSK AI admin at HSK-AI-Bot d9ad361: 2 min single-use challenge, 8 h session in an HttpOnly `__Host-` cookie, SameSite=Strict, same-origin writes only. | G0-07 asks for owner auth without an assumed provider; this reuses the pattern the owner already runs. |
+| 2 | A passkey is added only from a single-use link (3 min) made by the local command `npm run operator:grant`, which refuses anything but local D1. | No password, no public sign-up, no live credential in the repo. |
+| 3 | Pausing is immediate; resuming needs a fresh passkey confirmation bound to that exact request, valid 60 s and used once inside the same write. Finance actions (payment receipt, refund) are marked for the same confirmation. | S11.06a "authenticated resume/revalidation"; stopping must never be slowed down. |
+| 4 | Two pause scopes: new orders, and agent or service work. Paid orders, support, refunds and important notices continue in both. | S11.06a "no blanket stop". |
+| 5 | A customer asking for another customer's record gets "not found", not "forbidden". | Does not confirm that the record exists. |
+| 6 | Sign-out and passkey revocation write the credential rows directly, not through the revision-guarded write. | They only ever move a credential to revoked and are safe to repeat; every business state change still uses the guarded write. |
+| 7 | No sign-in rate limit yet; the audit trail of these actions arrives with task 3.4. | Kept to the plan order. |
+| 8 | A01.2 shows only what works today: access control, the pause controls, sign-in and sign-out, and the shop status. History, services and notifications appear with the tasks that build them; no empty tabs or "coming soon". | Owner rule of 2026-12-18: nothing that does not work. |
+| 9 | New A01.2, sign-in and enrollment strings are agent wording in TJ and RU, marked ‡ in `frontend/src/admin/access/copy.ts`, not yet reviewed by the owner. | No board draws these states. |
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.

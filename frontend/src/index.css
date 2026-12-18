@@ -1,1 +1,33 @@
 @import "tailwindcss";
+
+/* Step 3.2. Only the approved palette: the 13 parent token colors of
+   open-decisions-register.md row G0-07 plus --hsk-paper. Tailwind's default
+   palette is switched off so no other color can slip in. */
+@theme {
+  --color-*: initial;
+  --color-ink: #211d17;
+  --color-ink-secondary: #665d50;
+  --color-paper-raised: #ffffff;
+  --color-cinnabar-dark: #b23530;
+  --color-card-surface: #fbf6ed;
+  --color-jade-ink: #175b3a;
+  --color-gold-ink: #725000;
+  --color-divider: #eae0cc;
+  --color-cinnabar-soft: #fdebe7;
+  --color-jade-soft: #e3f4ea;
+  --color-gold-soft: #faf0d3;
+  --color-blue: #2e86c1;
+  --color-blue-soft: #e8f2fa;
+  --color-paper: #fdf9f0;
+
+  --font-sans: Inter, "Noto Sans SC", system-ui, sans-serif;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+}

@@ -27,6 +27,225 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  # Step 3.2. Operator passkey ceremonies. POST only; Origin must equal
+  # SHOP_ORIGIN or the request gets 403.
+  /api/v1/operator-auth/login/options:
+    post:
+      operationId: operatorLoginOptions
+      summary: WebAuthn request options for a discoverable passkey (UV required).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/login/verify:
+    post:
+      operationId: operatorLoginVerify
+      summary: Verifies the assertion and sets the owner session cookie (8 h).
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/CeremonyResponse" }
+      responses:
+        "200":
+          description: Signed in. Sets __Host-hsk_shop_owner (HttpOnly, Secure, SameSite=Strict).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/enroll/options:
+    post:
+      operationId: operatorEnrollOptions
+      summary: WebAuthn creation options for a single-use enrollment grant.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant]
+              properties:
+                grant: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/enroll/verify:
+    post:
+      operationId: operatorEnrollVerify
+      summary: Stores the new passkey and consumes the grant.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant, response]
+              properties:
+                grant: { type: string }
+                response: { type: object }
+      responses:
+        "201":
+          description: Passkey stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enrolled]
+                properties:
+                  enrolled: { const: true }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/logout:
+    post:
+      operationId: operatorLogout
+      summary: Revokes the current owner session and clears the cookie. Safe to repeat.
+      security: []
+      responses:
+        "200":
+          description: Signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [signed_out]
+                properties:
+                  signed_out: { const: true }
+        "403": { $ref: "#/components/responses/Error" }
+  # Step 3.2. Owner group: session cookie of kind owner; writes need the
+  # Shop origin.
+  /api/v1/owner/me:
+    get:
+      operationId: getOwnerMe
+      security: [{ ownerSession: [] }]
+      responses:
+        "200":
+          description: The signed-in operator.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerMe"
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/pauses:
+    get:
+      operationId: listPauses
+      security: [{ ownerSession: [] }]
+      responses:
+        "200":
+          description: Both pause scopes.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [pauses]
+                properties:
+                  pauses:
+                    type: array
+                    items: { $ref: "#/components/schemas/PauseState" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/pauses/{scope}:
+    post:
+      operationId: setPause
+      summary: Pause is immediate; resume needs X-Step-Up-Receipt for this exact body.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: scope
+          in: path
+          required: true
+          schema: { type: string, enum: [new_orders, automation] }
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: X-Step-Up-Receipt
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [active, expected_revision]
+              properties:
+                active: { type: boolean }
+                expected_revision: { type: integer, minimum: 1 }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: The pause state after the write (or its replay).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PauseState"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/options:
+    post:
+      operationId: stepUpOptions
+      summary: WebAuthn request options bound to session, action and payload hash.
+      security: [{ ownerSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, resource_id, body]
+              properties:
+                action: { type: string }
+                resource_id: { type: string, minLength: 1, maxLength: 128 }
+                body: { type: object }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/verify:
+    post:
+      operationId: stepUpVerify
+      summary: Returns a single-use receipt valid for 60 seconds.
+      security: [{ ownerSession: [] }]
+      requestBody: { $ref: "#/components/requestBodies/CeremonyResponse" }
+      responses:
+        "200":
+          description: Receipt for the bound request.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [receipt_id, expires_at]
+                properties:
+                  receipt_id: { type: string }
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.
@@ -34,6 +253,45 @@ components:
     bearerCredential:
       type: http
       scheme: bearer
+    # Step 3.2. Owner session set by operatorLoginVerify.
+    ownerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-hsk_shop_owner
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+  requestBodies:
+    CeremonyResponse:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [response]
+            properties:
+              response: { type: object }
+  responses:
+    Error:
+      description: Typed error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    PublicKeyOptions:
+      description: WebAuthn options for the browser.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [public_key]
+            properties:
+              public_key: { type: object }
   schemas:
     HealthResponse:
       type: object
@@ -69,3 +327,20 @@ components:
               type: string
               minLength: 1
               maxLength: 64
+    PauseState:
+      type: object
+      additionalProperties: false
+      required: [scope, active, revision, reason, changed_at]
+      properties:
+        scope: { type: string, enum: [new_orders, automation] }
+        active: { type: boolean }
+        revision: { type: integer, minimum: 1 }
+        reason: { type: [string, "null"], maxLength: 200 }
+        changed_at: { type: [string, "null"] }
+    OwnerMe:
+      type: object
+      additionalProperties: false
+      required: [display_name, session_expires_at]
+      properties:
+        display_name: { type: [string, "null"] }
+        session_expires_at: { type: string }
