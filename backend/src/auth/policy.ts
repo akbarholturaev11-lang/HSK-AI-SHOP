@@ -12,6 +12,11 @@
 //   money action is owner-only, checked here and again when POLICY loads.
 // - A write needs an operation key; an update also needs the expected
 //   revision. Revocation is re-checked inside the write batch (db.ts).
+// - Step 3.2: an owner pause blocks new commitments (new_orders) or agent
+//   and service writes (automation). Actions marked obligation continue,
+//   so paid orders, support, refunds and notices are never stranded.
+
+import type { PauseScope } from "@hsk-ai-shop/shared";
 
 export const PRINCIPAL_KINDS = ["owner", "customer", "agent", "service"] as const;
 export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
@@ -24,7 +29,7 @@ export interface Principal {
   scopes: readonly string[]; // agent task scopes; empty for other kinds
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause";
 
 export interface Resource {
   type: ResourceType;
@@ -48,6 +53,12 @@ export interface Rule {
   money?: boolean;
   // Task scope an agent credential must carry for this action.
   agentScope?: string;
+  // New commitment stopped by this owner pause scope.
+  pauseScope?: PauseScope;
+  // Serves an existing obligation; never stopped by a pause.
+  obligation?: boolean;
+  // Owner must confirm with a fresh passkey for this exact request (3.2).
+  stepUp?: boolean;
 }
 
 // Field names that would let a caller claim an identity. Refused everywhere.
@@ -102,6 +113,7 @@ export const POLICY = {
     ],
     write: "create",
     ownership: true,
+    pauseScope: "new_orders",
   },
   "order.read": {
     resource: "order",
@@ -116,6 +128,8 @@ export const POLICY = {
     fields: [],
     write: "update",
     money: true,
+    obligation: true,
+    stepUp: true,
   },
   "refund.approve": {
     resource: "refund",
@@ -123,6 +137,17 @@ export const POLICY = {
     fields: [],
     write: "update",
     money: true,
+    obligation: true,
+    stepUp: true,
+  },
+  // Pausing is immediate; resuming needs a step-up (checked by the route,
+  // because it depends on the requested value).
+  "shop.set_pause": {
+    resource: "pause",
+    actors: ["owner"],
+    fields: ["active", "reason"],
+    write: "update",
+    obligation: true,
   },
   "credential.revoke": {
     resource: "credential",
@@ -143,7 +168,7 @@ export interface AccessRequest {
   expectedRevision?: number;
 }
 
-export type DenyCode = "unauthorized" | "forbidden" | "not_found" | "invalid_request";
+export type DenyCode = "unauthorized" | "forbidden" | "not_found" | "invalid_request" | "paused";
 
 export type Decision =
   | { allow: true; rule: Rule }
@@ -160,6 +185,7 @@ export function assertPolicyTable(table: Record<string, Rule>): void {
     if (rule.money && rule.actors.some((a) => a !== "owner")) {
       throw new Error(`money action ${action} must be owner-only`);
     }
+    if (rule.money && !rule.stepUp) throw new Error(`money action ${action} needs a step-up`);
     if (rule.actors.includes("agent") && !rule.agentScope) {
       throw new Error(`agent action ${action} needs an agentScope`);
     }
@@ -180,6 +206,7 @@ export function authorize(
   request: AccessRequest,
   now: Date = new Date(),
   table: Record<string, Rule> = POLICY,
+  paused: ReadonlySet<PauseScope> = new Set(),
 ): Decision {
   if (principal === null || isExpired(principal, now)) return deny("unauthorized", "no live session");
   if (!(PRINCIPAL_KINDS as readonly string[]).includes(principal.kind)) {
@@ -215,7 +242,22 @@ export function authorize(
       }
     }
   }
+  for (const scope of pauseScopesFor(rule, principal)) {
+    if (paused.has(scope)) return deny("paused", `paused: ${scope}`);
+  }
   return { allow: true, rule };
+}
+
+// Pause scopes that stop this action for this principal. The same list is
+// re-checked inside the write batch, so a pause that lands after
+// authorization still stops the write.
+export function pauseScopesFor(rule: Rule, principal: Principal): PauseScope[] {
+  if (!rule.write || rule.obligation) return [];
+  const scopes: PauseScope[] = rule.pauseScope ? [rule.pauseScope] : [];
+  if ((principal.kind === "agent" || principal.kind === "service") && !scopes.includes("automation")) {
+    scopes.push("automation");
+  }
+  return scopes;
 }
 
 // Label stored in operation_journal.actor and audit events.

@@ -1,0 +1,167 @@
+// Step 3.2. Owner routes: who is signed in, pause controls and step-up.
+// Reached only through the owner group guard in index.ts (session cookie of
+// kind owner, same-origin writes).
+import { Hono } from "hono";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
+import {
+  OPERATION_KEY_HEADER,
+  operationKeySchema,
+  pauseScopeSchema,
+  setPauseRequestSchema,
+  type PauseState,
+} from "@hsk-ai-shop/shared";
+import { actorLabel, authorize, POLICY } from "../auth/policy";
+import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
+import { guardedWrite } from "../db";
+import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
+
+export const STEP_UP_HEADER = "X-Step-Up-Receipt";
+
+export const owner = new Hono<AppEnv>();
+
+function rp(c: AppContext) {
+  const { origin, rpId } = c.get("config");
+  return { origin, rpId };
+}
+
+owner.get("/me", async (c) => {
+  const p = c.get("principal");
+  const row = await c.env.SHOP_DB
+    .prepare("SELECT display_name FROM operators WHERE id = ?")
+    .bind(p.ref)
+    .first<{ display_name: string }>();
+  return c.json({ display_name: row?.display_name ?? null, session_expires_at: p.expiresAt }, 200);
+});
+
+interface PauseRow {
+  id: string;
+  active: number;
+  revision: number;
+  reason: string | null;
+  changed_at: string | null;
+}
+
+function toState(r: PauseRow): PauseState {
+  return {
+    scope: pauseScopeSchema.parse(r.id),
+    active: r.active === 1,
+    revision: r.revision,
+    reason: r.reason,
+    changed_at: r.changed_at,
+  };
+}
+
+async function pauseRow(db: D1Database, scope: string): Promise<PauseRow | null> {
+  return db
+    .prepare("SELECT id, active, revision, reason, changed_at FROM shop_pauses WHERE id = ?")
+    .bind(scope)
+    .first<PauseRow>();
+}
+
+owner.get("/pauses", async (c) => {
+  const rows = await c.env.SHOP_DB
+    .prepare("SELECT id, active, revision, reason, changed_at FROM shop_pauses ORDER BY id")
+    .all<PauseRow>();
+  return c.json({ pauses: rows.results.map(toState) }, 200);
+});
+
+// Pause is immediate. Resume (active false) needs a step-up receipt for this
+// exact request, because it reopens new commitments (S11.06a revalidation).
+owner.post("/pauses/:scope", async (c) => {
+  const scope = pauseScopeSchema.safeParse(c.req.param("scope"));
+  if (!scope.success) return fail(c, "not_found");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const raw = await jsonBody(c);
+  const body = setPauseRequestSchema.safeParse(raw);
+  if (!body.success) return fail(c, "invalid_request");
+  const principal = c.get("principal");
+  const { expected_revision, ...fields } = body.data;
+  const decision = authorize(principal, {
+    action: "shop.set_pause",
+    resource: { type: "pause" },
+    fields: Object.keys(fields),
+    operationKey: key.data,
+    expectedRevision: expected_revision,
+  });
+  if (!decision.allow) return fail(c, decision.code);
+
+  const hash = await payloadHash("shop.set_pause", scope.data, body.data);
+  const receipt = c.req.header(STEP_UP_HEADER);
+  if (!body.data.active && receipt === undefined) return fail(c, "step_up_required");
+
+  const now = new Date().toISOString();
+  const result = await guardedWrite(c.env.SHOP_DB, {
+    table: "shop_pauses",
+    id: scope.data,
+    expectedRevision: expected_revision,
+    operation: { key: key.data, actor: actorLabel(principal), action: "shop.set_pause", payloadHash: hash },
+    credentialId: principal.credentialId,
+    ...(body.data.active ? {} : { stepUpReceiptId: receipt as string }),
+    set: {
+      active: body.data.active ? 1 : 0,
+      reason: body.data.reason ?? null,
+      changed_by: actorLabel(principal),
+      changed_at: now,
+    },
+  });
+  switch (result.outcome) {
+    case "applied":
+    case "replayed": {
+      const row = await pauseRow(c.env.SHOP_DB, scope.data);
+      return row === null ? fail(c, "not_found") : c.json(toState(row), 200);
+    }
+    case "conflict":
+      return (await pauseRow(c.env.SHOP_DB, scope.data)) === null
+        ? fail(c, "not_found")
+        : fail(c, "revision_conflict");
+    case "key_reused":
+      return fail(c, "operation_key_reused");
+    case "revoked":
+      return fail(c, "unauthorized");
+    case "step_up_required":
+      return fail(c, "step_up_required");
+    case "paused":
+      return fail(c, "paused");
+  }
+});
+
+// Actions that can carry a step-up receipt: every rule marked stepUp, plus
+// resuming a pause.
+const STEP_UP_ACTIONS = new Set<string>([
+  ...Object.entries(POLICY)
+    .filter(([, rule]) => "stepUp" in rule && rule.stepUp)
+    .map(([action]) => action),
+  "shop.set_pause",
+]);
+
+owner.post("/step-up/options", async (c) => {
+  const body = (await jsonBody(c)) as { action?: unknown; resource_id?: unknown; body?: unknown } | undefined;
+  if (
+    !body ||
+    Object.keys(body).length !== 3 ||
+    typeof body.action !== "string" ||
+    !STEP_UP_ACTIONS.has(body.action) ||
+    typeof body.resource_id !== "string" ||
+    body.resource_id.length === 0 ||
+    body.resource_id.length > 128 ||
+    typeof body.body !== "object" ||
+    body.body === null
+  ) {
+    return fail(c, "invalid_request");
+  }
+  const hash = await payloadHash(body.action, body.resource_id, body.body);
+  const options = await beginStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.action, hash);
+  if (options === null) return fail(c, "forbidden");
+  return c.json({ public_key: options }, 200);
+});
+
+owner.post("/step-up/verify", async (c) => {
+  const body = (await jsonBody(c)) as { response?: { id?: unknown; response?: { clientDataJSON?: unknown } } } | undefined;
+  if (!body || Object.keys(body).length !== 1 || typeof body.response?.response?.clientDataJSON !== "string") {
+    return fail(c, "invalid_request");
+  }
+  const receipt = await finishStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.response as AuthenticationResponseJSON);
+  if (receipt === null) return fail(c, "step_up_required");
+  return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
+});

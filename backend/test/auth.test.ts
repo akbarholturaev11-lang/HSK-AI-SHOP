@@ -25,8 +25,16 @@ afterEach(async () => {
   await mf?.dispose();
 });
 
+const ORIGIN = "http://localhost:5173";
+
+// Owner routes read the session cookie and need the Shop origin on writes;
+// the other groups read a Bearer token.
 function call(path: string, token?: string, method = "GET") {
-  const headers: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` };
+  const headers: Record<string, string> = { Origin: ORIGIN };
+  if (token !== undefined) {
+    if (path.startsWith("/api/v1/owner")) headers["Cookie"] = `__Host-hsk_shop_owner=${token}`;
+    else headers["Authorization"] = `Bearer ${token}`;
+  }
   return app.request(path, { method, headers }, testEnvBindings({ SHOP_DB: db }));
 }
 
@@ -99,6 +107,22 @@ describe("3.1 route groups", () => {
         expect(res.status).toBe(other === group ? 404 : 403);
         expect(res.headers.get("cache-control")).toBe("no-store");
       }
+    }
+  });
+
+  it("the owner group ignores a Bearer header, even with an owner token", async () => {
+    const { token } = await issueCredential(db, { kind: "owner", ref: "o", ttlSeconds: 3600 });
+    const res = await app.request("/api/v1/owner/me", { headers: { Authorization: `Bearer ${token}` } }, testEnvBindings({ SHOP_DB: db }));
+    expect(res.status).toBe(401);
+  });
+
+  it("an owner write from another origin is refused before any lookup", async () => {
+    const { token } = await issueCredential(db, { kind: "owner", ref: "o", ttlSeconds: 3600 });
+    for (const origin of [undefined, "https://evil.example", "http://localhost:5174"]) {
+      const headers: Record<string, string> = { Cookie: `__Host-hsk_shop_owner=${token}` };
+      if (origin) headers["Origin"] = origin;
+      const res = await app.request("/api/v1/owner/pauses/new_orders", { method: "POST", headers }, testEnvBindings({ SHOP_DB: db }));
+      expect(res.status).toBe(403);
     }
   });
 

@@ -10,7 +10,7 @@ describe("2.2 runtime bindings", () => {
     expect(v.releaseFlags).toEqual({});
   });
 
-  it.each(["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS"])(
+  it.each(["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"])(
     "rejects a missing %s before I/O",
     (name) => {
       const env = Object.fromEntries(
@@ -35,6 +35,20 @@ describe("2.2 runtime bindings", () => {
       validateEnv(testEnvBindings({ RELEASE_FLAGS: JSON.stringify({ china_checkout: true }) })),
     ).toThrow(BindingError);
   });
+});
+
+describe("3.2 SHOP_ORIGIN", () => {
+  it("derives the relying party id from the origin", () => {
+    expect(validateEnv(testEnvBindings())).toMatchObject({ origin: "http://localhost:5173", rpId: "localhost" });
+    expect(validateEnv(testEnvBindings({ SHOP_ORIGIN: "https://shop.example" }))).toMatchObject({ rpId: "shop.example" });
+  });
+
+  it.each(["http://shop.example", "https://shop.example/admin", "https://shop.example/", "*", "", "javascript:alert(1)"])(
+    "rejects %s",
+    (origin) => {
+      expect(() => validateEnv(testEnvBindings({ SHOP_ORIGIN: origin }))).toThrow(BindingError);
+    },
+  );
 });
 
 describe("2.2 wrangler configuration", () => {

@@ -23,6 +23,7 @@ export function testEnvBindings(overrides: Record<string, unknown> = {}) {
     SHOP_MEDIA: {},
     SHOP_ENV: "test",
     RELEASE_FLAGS: "{}",
+    SHOP_ORIGIN: "http://localhost:5173",
     ...overrides,
   } as Record<string, unknown>;
 }

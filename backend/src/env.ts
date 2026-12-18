@@ -10,13 +10,16 @@ export interface Env {
   // JSON object of release flags. Every flag stays false until an authorized
   // release step; an empty object means "all off".
   RELEASE_FLAGS: string;
+  // Step 3.2. The one browser origin allowed to change state (admin and
+  // passkey ceremonies). https, or http on localhost for local work only.
+  SHOP_ORIGIN: string;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
 export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-statistics"];
 
 const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test"];
-const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS"] as const;
+const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
 
 export class BindingError extends Error {
@@ -27,6 +30,9 @@ export interface ValidatedEnv {
   env: Env;
   envName: ShopEnvName;
   releaseFlags: Readonly<Record<string, false>>;
+  origin: string;
+  // WebAuthn relying party id: the host of SHOP_ORIGIN.
+  rpId: string;
 }
 
 export function validateEnv(raw: unknown): ValidatedEnv {
@@ -46,7 +52,25 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     throw new BindingError("unsupported SHOP_ENV");
   }
   const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
-  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags };
+  const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
+  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId };
+}
+
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
+
+export function parseOrigin(value: unknown): { origin: string; rpId: string } {
+  if (typeof value !== "string") throw new BindingError("SHOP_ORIGIN must be a string");
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new BindingError("SHOP_ORIGIN is not a URL");
+  }
+  const secure = url.protocol === "https:";
+  const local = url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname);
+  if (!secure && !local) throw new BindingError("SHOP_ORIGIN must be https or local http");
+  if (url.origin !== value) throw new BindingError("SHOP_ORIGIN must be a bare origin");
+  return { origin: url.origin, rpId: url.hostname };
 }
 
 function parseReleaseFlags(value: unknown): Record<string, false> {

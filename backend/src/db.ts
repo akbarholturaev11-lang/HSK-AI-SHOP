@@ -38,6 +38,11 @@ export interface GuardedWrite {
   // Credential that made the request. null only for an internal job with no
   // caller credential; it must be passed explicitly so it is never forgotten.
   credentialId: string | null;
+  // Step 3.2. Owner pause scopes that stop this write. Checked inside step 1.
+  pauseScopes?: readonly string[];
+  // Step 3.2. Passkey step-up receipt for this exact request. Must match the
+  // session credential, action and payload hash; consumed by the same batch.
+  stepUpReceiptId?: string;
   set?: Record<string, SqlValue>;
   dependents?: DependentInsert[];
 }
@@ -47,6 +52,8 @@ export type GuardedResult =
   | { outcome: "replayed"; revision: number }
   | { outcome: "conflict" }
   | { outcome: "revoked" }
+  | { outcome: "paused" }
+  | { outcome: "step_up_required" }
   | { outcome: "key_reused" };
 
 interface JournalRow {
@@ -89,6 +96,10 @@ function isJournalKeyConflict(err: unknown): boolean {
   return false;
 }
 
+const RECEIPT_WHERE =
+  "id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ? AND consumed_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const RECEIPT_SQL = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE}`;
+
 async function credentialLive(db: D1Database, id: string): Promise<boolean> {
   const row = await db
     .prepare(
@@ -123,13 +134,24 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
     ? ""
     : " AND EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
   const liveParams: SqlValue[] = w.credentialId === null ? [] : [w.credentialId];
+  const pauses = w.pauseScopes ?? [];
+  const notPaused = pauses.length === 0
+    ? ""
+    : ` AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE active = 1 AND id IN (${pauses.map(() => "?").join(", ")}))`;
+  if (w.stepUpReceiptId !== undefined && w.credentialId === null) {
+    throw new Error("a step-up needs a session credential");
+  }
+  const receiptCheck = w.stepUpReceiptId === undefined ? "" : ` AND EXISTS (${RECEIPT_SQL})`;
+  const receiptParams: SqlValue[] = w.stepUpReceiptId === undefined
+    ? []
+    : [w.stepUpReceiptId, w.credentialId, w.operation.action, w.operation.payloadHash];
   const won = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = ? AND last_operation_key = ?)`;
   const wonParams: SqlValue[] = [w.id, next, w.operation.key];
 
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${live}`,
+        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${live}${notPaused}${receiptCheck}`,
       )
       .bind(
         next,
@@ -138,6 +160,8 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
         w.id,
         w.expectedRevision,
         ...liveParams,
+        ...pauses,
+        ...receiptParams,
       ),
     db
       .prepare(
@@ -156,6 +180,13 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
         ...wonParams,
       ),
   ];
+  if (w.stepUpReceiptId !== undefined) {
+    statements.push(
+      db
+        .prepare(`UPDATE step_up_receipts SET consumed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND consumed_at IS NULL AND ${won}`)
+        .bind(w.stepUpReceiptId, ...wonParams),
+    );
+  }
   for (const dep of w.dependents ?? []) {
     const cols = Object.keys(dep.values).map(ident);
     if (cols.length === 0) throw new Error("dependent insert needs at least one column");
@@ -186,6 +217,19 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   if (after !== null) return after;
   if (w.credentialId !== null && !(await credentialLive(db, w.credentialId))) {
     return { outcome: "revoked" };
+  }
+  if (pauses.length > 0) {
+    const row = await db
+      .prepare(`SELECT 1 AS p FROM shop_pauses WHERE active = 1 AND id IN (${pauses.map(() => "?").join(", ")})`)
+      .bind(...pauses)
+      .first();
+    if (row !== null) return { outcome: "paused" };
+  }
+  if (w.stepUpReceiptId !== undefined) {
+    const row = await db.prepare(`SELECT 1 AS ok FROM step_up_receipts WHERE ${RECEIPT_WHERE}`)
+      .bind(...receiptParams)
+      .first();
+    if (row === null) return { outcome: "step_up_required" };
   }
   return { outcome: "conflict" };
 }

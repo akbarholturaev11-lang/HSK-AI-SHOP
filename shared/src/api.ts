@@ -13,6 +13,10 @@ export const errorCodeSchema = z.enum([
   "invalid_request",
   "revision_conflict",
   "internal_error",
+  // Step 3.2.
+  "operation_key_reused",
+  "paused",
+  "step_up_required",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
 
@@ -52,3 +56,40 @@ export function errorBody(code: ErrorCode, requestId?: string): ErrorEnvelope {
     ? { error: { code } }
     : { error: { code, request_id: requestId } };
 }
+
+// Step 3.2. Owner pause controls (PLAN S11.06a, A01.2). new_orders stops new
+// customer commitments; automation stops agent and service writes. Paid
+// orders, support, refunds and important notices continue in both.
+export const pauseScopeSchema = z.enum(["new_orders", "automation"]);
+export type PauseScope = z.infer<typeof pauseScopeSchema>;
+
+export const pauseStateSchema = z
+  .object({
+    scope: pauseScopeSchema,
+    active: z.boolean(),
+    revision: z.number().int().min(1),
+    reason: z.string().max(200).nullable(),
+    changed_at: z.string().nullable(),
+  })
+  .strict();
+export type PauseState = z.infer<typeof pauseStateSchema>;
+
+export const setPauseRequestSchema = z
+  .object({
+    active: z.boolean(),
+    expected_revision: z.number().int().min(1),
+    reason: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type SetPauseRequest = z.infer<typeof setPauseRequestSchema>;
+
+// Owner sessions list (A01.2 access): never the token or its digest.
+export const ownerSessionSchema = z
+  .object({
+    id: z.string(),
+    issued_at: z.string(),
+    expires_at: z.string(),
+    current: z.boolean(),
+  })
+  .strict();
+export type OwnerSession = z.infer<typeof ownerSessionSchema>;

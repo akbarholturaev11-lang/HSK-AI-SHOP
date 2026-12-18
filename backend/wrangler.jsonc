@@ -25,6 +25,7 @@
   ],
   "vars": {
     "SHOP_ENV": "local",
-    "RELEASE_FLAGS": "{}"
+    "RELEASE_FLAGS": "{}",
+    "SHOP_ORIGIN": "http://localhost:5173"
   }
 }
