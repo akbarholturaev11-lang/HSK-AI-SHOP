@@ -15,6 +15,7 @@ import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
+import { readOverview } from "../overview";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
@@ -33,6 +34,9 @@ owner.get("/me", async (c) => {
     .first<{ display_name: string }>();
   return c.json({ display_name: row?.display_name ?? null, session_expires_at: p.expiresAt }, 200);
 });
+
+// Step 4.5. A01.1 overview: four sections and the one owner queue.
+owner.get("/overview", async (c) => c.json(await readOverview(c.env.SHOP_DB), 200));
 
 interface PauseRow {
   id: string;

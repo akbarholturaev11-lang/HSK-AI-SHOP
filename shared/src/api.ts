@@ -242,3 +242,54 @@ export function mcpJobToolList(): { name: McpJobToolName; description: string; i
     return { name, description: MCP_JOB_TOOLS[name].description, inputSchema };
   });
 }
+
+// Step 4.5. A01.1 overview of the Shop section of the single admin panel:
+// exactly four sections and one owner attention queue (S11.01a, S11.03a).
+// A count is a whole number when it was read from a canonical record and
+// null when it is unknown (its module is not built yet or the read failed);
+// unknown is never shown as zero.
+export const ADMIN_SECTIONS = ["products", "orders", "finance", "demand"] as const;
+export const adminSectionSchema = z.enum(ADMIN_SECTIONS);
+export type AdminSection = z.infer<typeof adminSectionSchema>;
+
+export const adminCountSchema = z.number().int().min(0).nullable();
+
+export const adminSectionOverviewSchema = z
+  .object({
+    section: adminSectionSchema,
+    // false while the section's canonical records do not exist yet.
+    available: z.boolean(),
+    counts: z.record(z.string(), adminCountSchema),
+    as_of: z.string().nullable(),
+  })
+  .strict();
+export type AdminSectionOverview = z.infer<typeof adminSectionOverviewSchema>;
+
+export const QUEUE_REASONS = ["effect_unknown", "blocked", "owner_holding"] as const;
+export const adminQueueItemSchema = z
+  .object({
+    // Distinct action id; one per canonical job (S11.03a).
+    action_id: z.string(),
+    job_id: z.string(),
+    section: adminSectionSchema,
+    kind: z.string(),
+    target_kind: z.string(),
+    target_ref: z.string(),
+    reason: z.enum(QUEUE_REASONS),
+    blocker_code: z.string().nullable(),
+    priority: z.number().int().min(0).max(4),
+    created_at: z.string(),
+    age_seconds: z.number().int().min(0),
+  })
+  .strict();
+export type AdminQueueItem = z.infer<typeof adminQueueItemSchema>;
+
+export const adminOverviewSchema = z
+  .object({
+    generated_at: z.string(),
+    sections: z.array(adminSectionOverviewSchema).length(4),
+    queue: z.object({ total: z.number().int().min(0), items: z.array(adminQueueItemSchema).max(50) }).strict(),
+    pauses: z.array(pauseStateSchema),
+  })
+  .strict();
+export type AdminOverview = z.infer<typeof adminOverviewSchema>;

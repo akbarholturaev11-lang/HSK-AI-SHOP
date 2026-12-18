@@ -1,0 +1,207 @@
+// Step 4.5: A01.1 overview read model and owner route (S11.01a, S11.03a).
+// Real local D1 with all migrations. Jobs are seeded directly so each queue
+// reason can be set up without running a lease cycle.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { adminOverviewSchema, ADMIN_SECTIONS } from "@hsk-ai-shop/shared";
+import { app } from "../src/index";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import { createOffer, createProduct, publishProduct, resolveSku } from "../src/catalog";
+import { attachSource } from "../src/catalog/sources";
+import { readOverview, sectionOfTarget } from "../src/overview";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
+
+let mf: Miniflare;
+let db: D1Database;
+let n = 0;
+const key = () => `ovw-test-key-${String(++n).padStart(6, "0")}`;
+let owner: Principal;
+let agent: Principal;
+let ownerToken: string;
+
+const NOW = new Date("2026-12-18T08:00:00.000Z");
+const at = (hours: number) => new Date(NOW.getTime() + hours * 3600 * 1000).toISOString();
+
+async function issue(kind: Principal["kind"], ref: string, scopes: string[] = []): Promise<{ p: Principal; token: string }> {
+  const { token } = await issueCredential(db, { kind, ref, ttlSeconds: 3600, scopes });
+  const p = await resolveCredential(db, token);
+  if (p === null) throw new Error("no principal");
+  return { p, token };
+}
+
+interface JobSeed {
+  id: string;
+  state: "QUEUED" | "RUNNING" | "RETRY_WAIT" | "BLOCKED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+  priority: number;
+  targetKind?: string;
+  effect?: "NONE" | "PENDING" | "UNKNOWN" | "DONE";
+  holder?: "owner" | "agent";
+  createdHoursAgo: number;
+}
+
+async function job(s: JobSeed) {
+  const running = s.state === "RUNNING";
+  const holder = running ? (s.holder ?? "agent") : null;
+  await db
+    .prepare(
+      `INSERT INTO agent_jobs (id, kind, target_kind, target_ref, business_key, runner, agent_scope, priority, state,
+         not_before, lease_owner_kind, lease_owner_ref, lease_until, blocker_code, external_effect_state,
+         created_by, created_at, updated_at, last_operation_key)
+       VALUES (?, 'check_price', ?, ?, ?, 'agent', 'catalog.prepare', ?, ?, ?, ?, ?, ?, ?, ?, 'owner:akbarshoh', ?, ?, ?)`,
+    )
+    .bind(
+      s.id,
+      s.targetKind ?? "offer",
+      `ref_${s.id}`,
+      `bk-${s.id}-0000`,
+      s.priority,
+      s.state,
+      s.state === "RETRY_WAIT" ? at(1) : null,
+      holder,
+      holder === null ? null : holder === "owner" ? "akbarshoh" : "codex-a",
+      holder === "agent" ? at(0.2) : null,
+      s.state === "BLOCKED" ? "needs_owner_evidence" : null,
+      s.effect ?? "NONE",
+      at(-s.createdHoursAgo),
+      at(-s.createdHoursAgo),
+      `jobkey-${s.id}-000`,
+    )
+    .run();
+}
+
+beforeEach(async () => {
+  ({ mf, db } = await localD1());
+  await applyMigrations(db);
+  await seedOperators(db, ["akbarshoh"]);
+  ({ p: owner, token: ownerToken } = await issue("owner", "akbarshoh"));
+  ({ p: agent } = await issue("agent", "codex-a", ["jobs.run", "catalog.prepare"]));
+});
+afterEach(async () => {
+  await mf?.dispose();
+});
+
+describe("sections", () => {
+  it("has exactly the four approved sections; unbuilt sections report unknown, never zero", async () => {
+    const o = adminOverviewSchema.parse(await readOverview(db, NOW));
+    expect(o.sections.map((s) => s.section)).toEqual([...ADMIN_SECTIONS]);
+    for (const s of o.sections.slice(1)) {
+      expect(s.available).toBe(false);
+      expect(s.as_of).toBeNull();
+      expect(Object.values(s.counts).length).toBeGreaterThan(0);
+      expect(Object.values(s.counts).every((v) => v === null)).toBe(true);
+    }
+    expect(JSON.stringify(o)).not.toMatch(/carrier|qr/i);
+  });
+
+  it("an empty catalog reads true zeros with a read time", async () => {
+    const products = (await readOverview(db, NOW)).sections[0];
+    expect(products).toMatchObject({ section: "products", available: true, as_of: NOW.toISOString() });
+    expect(Object.values(products?.counts ?? {}).every((v) => v === 0)).toBe(true);
+  });
+
+  it("counts products by status, stale published offers and sources that need a check", async () => {
+    const p = await createProduct(db, agent, { key: key(), slug: "gel-pens", titleTj: "Ручкаҳои гелӣ", titleRu: "Гелевые ручки", scope: "educational", categories: ["writing"] });
+    const d = await createProduct(db, agent, { key: key(), slug: "notebook", titleTj: "Дафтар", titleRu: "Тетрадь", scope: "educational", categories: ["writing"] });
+    if (p.outcome !== "applied" || d.outcome !== "applied") throw new Error("product");
+    const sku = await resolveSku(db, agent, { key: key(), productId: p.productId, attributes: { color: "black" }, packQty: 4 });
+    if (sku.outcome !== "created") throw new Error("sku");
+    expect((await publishProduct(db, owner, { key: key(), productId: p.productId, expectedRevision: 1 })).outcome).toBe("applied");
+    const laklak = await createOffer(db, agent, { key: key(), skuId: sku.skuId, channel: "laklak" });
+    const china = await createOffer(db, agent, { key: key(), skuId: sku.skuId, channel: "china" });
+    if (laklak.outcome !== "applied" || china.outcome !== "applied") throw new Error("offer");
+    // Fresh LakLak fact; China published but its fact is unknown.
+    await db
+      .prepare("UPDATE offers SET status = 'PUBLISHED', availability_state = 'in_stock', available_qty = 3, observed_at = ?, expires_at = ? WHERE id = ?")
+      .bind(at(-1), at(24), laklak.offerId)
+      .run();
+    await db.prepare("UPDATE offers SET status = 'PUBLISHED' WHERE id = ?").bind(china.offerId).run();
+    const src = await attachSource(db, agent, {
+      key: key(),
+      skuId: sku.skuId,
+      provider: "taobao",
+      listingRef: "549038916673",
+      exactVariantRef: "black-4",
+      attributes: { color: "black" },
+      packQty: 4,
+      terms: { verifiedUrl: "https://item.taobao.com/item.htm?id=549038916673", originCountry: "CN" },
+      now: NOW,
+    });
+    expect(src.outcome).toBe("applied");
+
+    const counts = (await readOverview(db, NOW)).sections[0]?.counts;
+    expect(counts).toEqual({
+      products_draft: 1,
+      products_published: 1,
+      products_unpublished: 0,
+      offers_published: 2,
+      offers_stale: 1,
+      sources_need_check: 1,
+    });
+    // Once the LakLak fact expires, both published offers are stale.
+    expect((await readOverview(db, new Date(at(25)))).sections[0]?.counts.offers_stale).toBe(2);
+  });
+});
+
+describe("owner queue", () => {
+  it("lists only work that waits on the owner, urgent first, then oldest, one action per job", async () => {
+    await job({ id: "job_routine_blocked", state: "BLOCKED", priority: 3, targetKind: "intake", createdHoursAgo: 30 });
+    await job({ id: "job_refund_unknown", state: "RETRY_WAIT", priority: 0, targetKind: "refund", effect: "UNKNOWN", createdHoursAgo: 1 });
+    await job({ id: "job_owner_holding", state: "RUNNING", priority: 1, targetKind: "order", holder: "owner", createdHoursAgo: 2 });
+    await job({ id: "job_old_blocked_p1", state: "BLOCKED", priority: 1, targetKind: "quote", createdHoursAgo: 5 });
+    // Excluded: automated, waiting or finished.
+    await job({ id: "job_queued", state: "QUEUED", priority: 0, createdHoursAgo: 9 });
+    await job({ id: "job_agent_running", state: "RUNNING", priority: 0, holder: "agent", targetKind: "sku", createdHoursAgo: 9 });
+    await job({ id: "job_retrying", state: "RETRY_WAIT", priority: 0, targetKind: "product", createdHoursAgo: 9 });
+    await job({ id: "job_succeeded", state: "SUCCEEDED", priority: 0, targetKind: "source", createdHoursAgo: 9 });
+    await job({ id: "job_failed", state: "FAILED", priority: 0, targetKind: "bundle", effect: "UNKNOWN", createdHoursAgo: 9 });
+
+    const q = (await readOverview(db, NOW)).queue;
+    expect(q.total).toBe(4);
+    expect(q.items.map((i) => [i.job_id, i.reason, i.section])).toEqual([
+      ["job_refund_unknown", "effect_unknown", "finance"],
+      ["job_old_blocked_p1", "blocked", "orders"],
+      ["job_owner_holding", "owner_holding", "orders"],
+      ["job_routine_blocked", "blocked", "products"],
+    ]);
+    expect(new Set(q.items.map((i) => i.action_id)).size).toBe(4);
+    expect(q.items[0]).toMatchObject({ action_id: "job:job_refund_unknown", age_seconds: 3600, blocker_code: null });
+    expect(q.items[3]?.blocker_code).toBe("needs_owner_evidence");
+  });
+
+  it("maps targets to sections by default", () => {
+    expect(sectionOfTarget("offer", 2)).toBe("products");
+    expect(sectionOfTarget("payout", 0)).toBe("finance");
+    expect(sectionOfTarget("campaign", 4)).toBe("demand");
+    expect(sectionOfTarget("anything", 4)).toBe("demand");
+    expect(sectionOfTarget("batch", 1)).toBe("orders");
+    expect(sectionOfTarget("carrier", 1)).toBe("orders");
+  });
+});
+
+describe("route", () => {
+  const env = () => testEnvBindings({ SHOP_DB: db });
+
+  it("the owner session reads the overview; it matches the shared schema", async () => {
+    const res = await app.request("/api/v1/owner/overview", { headers: { Cookie: `__Host-hsk_shop_owner=${ownerToken}` } }, env());
+    expect(res.status).toBe(200);
+    const body = adminOverviewSchema.parse(await res.json());
+    expect(body.pauses.map((p) => p.scope).sort()).toEqual(["automation", "new_orders"]);
+  });
+
+  it("agents, customers and anonymous callers are refused", async () => {
+    const { token: agentToken } = await issue("agent", "codex-b", ["catalog.prepare"]);
+    expect((await app.request("/api/v1/owner/overview", {}, env())).status).toBe(401);
+    expect((await app.request("/api/v1/owner/overview", { headers: { Cookie: `__Host-hsk_shop_owner=${agentToken}` } }, env())).status).toBe(403);
+    expect((await app.request("/api/v1/owner/overview", { headers: { Authorization: `Bearer ${agentToken}` } }, env())).status).toBe(401);
+  });
+
+  it("overview is read-only", async () => {
+    const res = await app.request(
+      "/api/v1/owner/overview",
+      { method: "POST", headers: { Cookie: `__Host-hsk_shop_owner=${ownerToken}`, Origin: "http://localhost:5173" } },
+      env(),
+    );
+    expect(res.status).toBe(404);
+  });
+});
