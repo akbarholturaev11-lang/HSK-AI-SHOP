@@ -103,7 +103,7 @@ What keeps 1.5 open:
 |---|---|---|---|
 | 1 | Dead control: "Харидан дар LakLak" has no link. This is the main LakLak action. | C03.1, C03.1 1 | Link to the LakLak listing (external) in the prototype. |
 | 2 | C05.4 shows only the expired offer. Not found and unsupported are missing (PLAN C05 row). | C05.4 | Two more states, or one board covering all three. |
-| 3 | No RU version of any board. | all 79 | TJ/RU walkthrough (S03.03e, design.md L76). |
+| 3 | No RU version of any board. | all 79 | TJ/RU walkthrough (S03.03e, design.md L76). 2026-12-18: RU draft of all 829 TJ strings in `copy-tj-ru.md` (INFERRED, not reviewed); RU boards in Penpot, review and 392 px fit still open. |
 | 4 | Customer boards exist at phone size only; admin at desktop only. | all | Tablet/desktop customer layout or a recorded responsive rule (S03.03e). |
 | 5 | Header shows "HSK AI SHOP" as text; no logo asset in the file. | C01.1 and others | Place the approved HSK AI knot logo (owner decision 2026-12-17). |
 | 6 | No live shared components: the 28 library components are all marked deleted. | library | Task 1.3 shared light components. |
