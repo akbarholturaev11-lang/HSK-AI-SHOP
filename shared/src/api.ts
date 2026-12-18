@@ -17,6 +17,9 @@ export const errorCodeSchema = z.enum([
   "operation_key_reused",
   "paused",
   "step_up_required",
+  // Step 3.3.
+  "payload_too_large",
+  "unsupported_media_type",
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
 
@@ -92,3 +95,37 @@ export const ownerMeSchema = z
   })
   .strict();
 export type OwnerMe = z.infer<typeof ownerMeSchema>;
+
+// Step 3.3. Private evidence (receipts, listing captures, delivery proof,
+// supplier documents). Bytes are never in a JSON response: a client asks for
+// a short-lived, single-use ticket and fetches the content with it.
+export const evidenceKindSchema = z.enum([
+  "payment_receipt",
+  "listing_capture",
+  "delivery_proof",
+  "supplier_document",
+]);
+export type EvidenceKind = z.infer<typeof evidenceKindSchema>;
+
+export const evidenceContentTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+export type EvidenceContentType = z.infer<typeof evidenceContentTypeSchema>;
+
+export const evidenceRecordSchema = z
+  .object({
+    id: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+    kind: evidenceKindSchema,
+    content_type: evidenceContentTypeSchema,
+    byte_size: z.number().int().min(1).max(10 * 1024 * 1024),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    created_at: z.string(),
+  })
+  .strict();
+export type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
+
+export const evidenceTicketSchema = z
+  .object({
+    token: z.string().regex(/^evt_[A-Za-z0-9_-]{43}$/),
+    expires_at: z.string(),
+  })
+  .strict();
+export type EvidenceTicket = z.infer<typeof evidenceTicketSchema>;

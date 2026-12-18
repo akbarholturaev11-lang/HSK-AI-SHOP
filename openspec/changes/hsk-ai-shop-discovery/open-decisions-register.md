@@ -158,6 +158,21 @@ Decided by default by the agent under the owner's instruction of 2026-12-18 04:5
 | 8 | A01.2 shows only what works today: access control, the pause controls, sign-in and sign-out, and the shop status. History, services and notifications appear with the tasks that build them; no empty tabs or "coming soon". | Owner rule of 2026-12-18: nothing that does not work. |
 | 9 | New A01.2, sign-in and enrollment strings are agent wording in TJ and RU, marked ‡ in `frontend/src/admin/access/copy.ts`, not yet reviewed by the owner. | No board draws these states. |
 
+### Implementation defaults — task 3.3, 2026-12-18
+
+Decided by default under the same owner instruction of 2026-12-18 04:54Z. Each line can be reversed by the owner. Evidence is in PR #2.
+
+| # | Default | Why |
+|---|---|---|
+| 1 | Evidence belongs to whoever uploaded it. The owner sees all evidence; a customer or an agent sees only its own. A foreign or unknown id answers "not found" and is written to the audit trail as denied. | S15.02a private evidence; does not reveal that a record exists. |
+| 2 | Upload kinds by actor: customer — payment receipt; agent with the catalog scope — listing capture and supplier document; owner — all four kinds, including delivery proof. Service credentials have no evidence route. | Each role files only what its flow needs. |
+| 3 | Accepted files: JPEG, PNG, WebP and PDF up to 10 MB. The declared type must match the bytes. Image metadata (EXIF, GPS, XMP, comments, text chunks) and bytes after the image end are removed before storage. A PDF with active content (JavaScript, launch actions, embedded files, forms) is refused; other PDFs are stored as sent. | S15.02a type/size validation; metadata can hold location or injected instructions. The PDF check is a marker check, not a full parser. |
+| 4 | No original file name is stored or returned; the storage key is random and never leaves the server. | Names can hold personal data or instructions. |
+| 5 | Content is fetched with a ticket valid 60 seconds, used once, bound to the credential that asked. It is served with a sandbox CSP, `nosniff` and `no-store`; images inline, PDFs as a download. | S15.02a short-lived authorized retrieval. |
+| 6 | A receipt upload is not stopped by the new-orders pause (it serves an existing order); agent uploads stop under the automation pause. | S11.06a: obligations continue, automation stops. |
+| 7 | The audit table is created in 3.3 for evidence access and is append-only at the database level. Its detail holds only allowlisted values built by the server (kind, type, size). Task 3.4 adds the row for every guarded write. | S15.01a redacted, attributable history. |
+| 8 | A stored object whose database row did not commit is deleted at once; if that delete fails, the orphan is cleaned by the 3.8 reconciliation. | Bytes are never visible without a row. |
+
 ### G0-01 supplier comparison — Taobao, 2026-12-13
 
 Owner-approved assisted sourcing (S06.02a/S06.04a/S06.07a): agent attempts permitted search first; if blocked, sends Chinese search keywords, owner returns only missing product link/screenshots, agent validates and finishes remaining authorized work in the same task. No full owner takeover required for this narrow evidence contribution. Test this simple fallback with actual evidence; independent unattended access and runner proof remain OPEN for capabilities that need them. No duplicate workflow or paid service.

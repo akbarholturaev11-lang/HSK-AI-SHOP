@@ -35,10 +35,35 @@ export async function localD1(): Promise<{ mf: Miniflare; db: D1Database }> {
       compatibilityDate: "2026-12-01",
       script: "export default { fetch() { return new Response(null, { status: 404 }); } }",
       d1Databases: ["SHOP_DB"],
+      r2Buckets: ["SHOP_MEDIA"],
     }),
   );
   const db = (await mf.getD1Database("SHOP_DB")) as unknown as D1Database;
   return { mf, db };
+}
+
+// Step 3.3: local D1 plus the private R2 bucket, both in Miniflare.
+export async function localStack(): Promise<{ mf: Miniflare; db: D1Database; media: R2Bucket }> {
+  const { mf, db } = await localD1();
+  const media = (await mf.getR2Bucket("SHOP_MEDIA")) as unknown as R2Bucket;
+  return { mf, db, media };
+}
+
+// Splits a migration on ";" but keeps a CREATE TRIGGER ... BEGIN ... END
+// body together, as wrangler does.
+export function splitStatements(sql: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  for (const piece of sql.split(";")) {
+    current = current === "" ? piece : `${current};${piece}`;
+    const inTrigger = /^\s*CREATE\s+TRIGGER\b/i.test(current) && !/\bEND\s*$/i.test(current.trim());
+    if (!inTrigger) {
+      if (current.trim() !== "") out.push(current.trim());
+      current = "";
+    }
+  }
+  if (current.trim() !== "") out.push(current.trim());
+  return out;
 }
 
 // Fixture runner compatible with wrangler's d1_migrations bookkeeping.
@@ -60,11 +85,7 @@ export async function applyMigrations(db: D1Database): Promise<string[]> {
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("--"))
       .join("\n");
-    const statements = sql
-      .split(";")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => db.prepare(s));
+    const statements = splitStatements(sql).map((s) => db.prepare(s));
     statements.push(db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").bind(file));
     await db.batch(statements);
     ran.push(file);

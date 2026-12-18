@@ -246,6 +246,95 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  # Step 3.3. Private evidence. The same routes sit under the owner,
+  # customer and agent groups; each group's credential is required and the
+  # caller sees only its own evidence (the owner sees all).
+  /api/v1/{group}/evidence:
+    post:
+      operationId: uploadEvidence
+      summary: Raw file body. The declared type must match the bytes; image metadata is removed.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          image/png: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          image/webp: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          application/pdf: { schema: { type: string, format: binary, maxLength: 10485760 } }
+      responses:
+        "201": { $ref: "#/components/responses/Evidence" }
+        "200": { $ref: "#/components/responses/Evidence" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/{id}:
+    get:
+      operationId: getEvidence
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - $ref: "#/components/parameters/EvidenceId"
+      responses:
+        "200": { $ref: "#/components/responses/Evidence" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/{id}/ticket:
+    post:
+      operationId: evidenceTicket
+      summary: Single-use ticket for the content, valid 60 seconds, bound to this credential.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - $ref: "#/components/parameters/EvidenceId"
+      responses:
+        "201":
+          description: Ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [token, expires_at]
+                properties:
+                  token: { type: string, pattern: "^evt_[A-Za-z0-9_-]{43}$" }
+                  expires_at: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/content/{token}:
+    get:
+      operationId: getEvidenceContent
+      summary: The bytes, served with a sandbox CSP; images inline, PDFs as an attachment.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Evidence content.
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+            application/pdf: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.
@@ -264,6 +353,16 @@ components:
       in: header
       required: true
       schema: { type: string, minLength: 16, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+    EvidenceGroup:
+      name: group
+      in: path
+      required: true
+      schema: { type: string, enum: [owner, customer, agent] }
+    EvidenceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^ev_[A-Za-z0-9_-]{22}$" }
   requestBodies:
     CeremonyResponse:
       required: true
@@ -282,6 +381,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    Evidence:
+      description: Evidence metadata. Never the bytes, owner or storage key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EvidenceRecord"
     PublicKeyOptions:
       description: WebAuthn options for the browser.
       content:
@@ -323,6 +428,8 @@ components:
                 - operation_key_reused
                 - paused
                 - step_up_required
+                - payload_too_large
+                - unsupported_media_type
             request_id:
               type: string
               minLength: 1
@@ -344,3 +451,14 @@ components:
       properties:
         display_name: { type: [string, "null"] }
         session_expires_at: { type: string }
+    EvidenceRecord:
+      type: object
+      additionalProperties: false
+      required: [id, kind, content_type, byte_size, sha256, created_at]
+      properties:
+        id: { type: string, pattern: "^ev_[A-Za-z0-9_-]{22}$" }
+        kind: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+        content_type: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf] }
+        byte_size: { type: integer, minimum: 1, maximum: 10485760 }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        created_at: { type: string }

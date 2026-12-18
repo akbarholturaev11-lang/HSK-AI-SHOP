@@ -11,7 +11,7 @@ export type AppEnv = {
 };
 export type AppContext = Context<AppEnv>;
 
-export const STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 405 | 409 | 423 | 500> = {
+export const STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 405 | 409 | 413 | 415 | 423 | 500> = {
   invalid_request: 400,
   unauthorized: 401,
   forbidden: 403,
@@ -21,6 +21,8 @@ export const STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 405 | 409 | 423 |
   operation_key_reused: 409,
   paused: 423,
   step_up_required: 403,
+  payload_too_large: 413,
+  unsupported_media_type: 415,
   internal_error: 500,
 };
 

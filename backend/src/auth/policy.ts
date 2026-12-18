@@ -29,7 +29,7 @@ export interface Principal {
   scopes: readonly string[]; // agent task scopes; empty for other kinds
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence";
 
 export interface Resource {
   type: ResourceType;
@@ -148,6 +148,26 @@ export const POLICY = {
     fields: ["active", "reason"],
     write: "update",
     obligation: true,
+  },
+  // Step 3.3. Private evidence. Each actor uploads only the kinds its role
+  // needs (evidence/store.ts) and reads only its own; the owner reads all.
+  // A receipt for an existing order is not a new commitment, so the
+  // new_orders pause does not stop it; agent uploads stop under automation.
+  "evidence.upload": {
+    resource: "evidence",
+    actors: ["owner", "customer", "agent"],
+    fields: [],
+    write: "create",
+    ownership: true,
+    agentScope: "catalog.prepare",
+  },
+  "evidence.read": {
+    resource: "evidence",
+    actors: ["owner", "customer", "agent"],
+    fields: [],
+    write: false,
+    ownership: true,
+    agentScope: "catalog.prepare",
   },
   "credential.revoke": {
     resource: "credential",

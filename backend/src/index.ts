@@ -10,6 +10,7 @@ import type { PrincipalKind } from "./auth/policy";
 import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
 import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
+import { evidence } from "./routes/evidence";
 
 export const app = new Hono<AppEnv>();
 
@@ -64,6 +65,9 @@ for (const [group, kind] of Object.entries(GROUP_KIND)) {
   app.use(`/api/v1/${group}/*`, requireKind(kind));
 }
 app.route("/api/v1/owner", owner);
+// Step 3.3. Private evidence, one router under each group that may use it.
+// The webhook (service) group has no evidence route.
+for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
 
 app.notFound((c) => fail(c, "not_found"));
 

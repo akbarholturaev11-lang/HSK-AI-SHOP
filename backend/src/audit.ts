@@ -1,0 +1,71 @@
+// Step 3.3. Redacted, append-only audit trail (PLAN S15.01a "attributable,
+// redacted audit history"; S15.03a "audit sensitive access").
+// The detail object is built only from allowlisted fields whose values are
+// short enums, ids or numbers produced by server code. Free text from a
+// request, a file or a supplier never reaches it. Step 3.4 adds the row for
+// every winning guarded write.
+import type { DependentInsert } from "./db";
+
+export type AuditOutcome = "applied" | "read" | "denied";
+
+// Allowed detail keys per action, with the value shape each may hold.
+const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
+  "evidence.upload": { kind: "enum", content_type: "enum", byte_size: "int" },
+  "evidence.ticket": {},
+  "evidence.read": {},
+};
+
+const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
+const RESOURCE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export interface AuditEvent {
+  actor: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  outcome: AuditOutcome;
+  detail?: Record<string, string | number>;
+}
+
+export function auditDetail(action: string, detail: Record<string, string | number> = {}): string {
+  const allowed = DETAIL_FIELDS[action];
+  if (allowed === undefined) throw new Error(`no audit allowlist for ${action}`);
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(detail)) {
+    const shape = allowed[key];
+    if (shape === "enum" && typeof value === "string" && ENUM_VALUE.test(value)) out[key] = value;
+    else if (shape === "int" && typeof value === "number" && Number.isSafeInteger(value)) out[key] = value;
+    else throw new Error(`audit field ${key} not allowed for ${action}`);
+  }
+  return JSON.stringify(out);
+}
+
+// A resource id that is not well formed (for example a probe with injected
+// text) is recorded as "invalid", never verbatim.
+export function safeResourceId(id: string): string {
+  return RESOURCE_ID.test(id) ? id : "invalid";
+}
+
+function values(e: AuditEvent): Record<string, string> {
+  return {
+    actor: e.actor,
+    action: e.action,
+    resource_type: e.resourceType,
+    resource_id: safeResourceId(e.resourceId),
+    outcome: e.outcome,
+    detail: auditDetail(e.action, e.detail),
+  };
+}
+
+// For a guarded write: commits only if the guard won.
+export function auditInsert(e: AuditEvent): DependentInsert {
+  return { table: "audit_events", values: values(e) };
+}
+
+export async function recordAudit(db: D1Database, e: AuditEvent): Promise<void> {
+  const v = values(e);
+  await db
+    .prepare("INSERT INTO audit_events (actor, action, resource_type, resource_id, outcome, detail) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(v.actor, v.action, v.resource_type, v.resource_id, v.outcome, v.detail)
+    .run();
+}
