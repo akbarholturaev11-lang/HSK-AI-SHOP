@@ -27,6 +27,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  # Step 6.2. Public customer catalog home (C01.1, S01.01, S04.01a).
+  # Worldwide public read; no sign-in required; delivery eligibility depends on
+  # supported Tajik destination, never visitor IP.
+  /api/v1/catalog/home:
+    get:
+      operationId: getPublicCatalogHome
+      summary: Public C01.1 Home projection with approved categories, verified LakLak first, and deduplicated eligible recommendations in TJS.
+      security: []
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,47}$" }
+        - name: surface
+          in: query
+          required: false
+          schema: { type: string, enum: [shop, parent], default: shop }
+      responses:
+        "200":
+          description: Public home catalog in TJS.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   # Step 3.2. Operator passkey ceremonies. POST only; Origin must equal
   # SHOP_ORIGIN or the request gets 403.
   /api/v1/operator-auth/login/options:

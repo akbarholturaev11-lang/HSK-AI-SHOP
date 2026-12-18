@@ -776,3 +776,66 @@ export const publishWebsiteOfferRequestSchema = z
   })
   .strict();
 export type PublishWebsiteOfferRequest = z.infer<typeof publishWebsiteOfferRequestSchema>;
+
+// Step 6.2. Public customer catalog home projection (C01.1, S01.01, S04.01a).
+export const publicCategorySchema = z
+  .object({
+    slug: z.string(),
+    label_tj: z.string(),
+    label_ru: z.string(),
+    sort_order: z.number().int().min(0),
+  })
+  .strict();
+export type PublicCategory = z.infer<typeof publicCategorySchema>;
+
+export const publicOfferActionSchema = z.union([
+  z.object({ kind: z.literal("link_out"), url: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("preorder") }).strict(),
+]);
+export type PublicOfferAction = z.infer<typeof publicOfferActionSchema>;
+
+export const publicCatalogCardSchema = z
+  .object({
+    product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    slug: z.string(),
+    title_tj: z.string(),
+    title_ru: z.string(),
+    categories: z.array(z.string()),
+    image_url: z.string().nullable(),
+    image_alt_tj: z.string().nullable(),
+    image_alt_ru: z.string().nullable(),
+    channel: catalogChannelSchema,
+    sold_by: z.enum(["laklak", "hsk_ai_shop"]),
+    price_tjs_minor: z.number().int().min(0).nullable(),
+    price_preliminary: z.boolean(),
+    availability: availabilityStateSchema,
+    available_qty: z.number().int().min(0).nullable(),
+    fresh: z.boolean(),
+    observed_at: z.string().nullable(),
+    stale_after: z.string().nullable(),
+    eta_min_days: z.number().int().min(0).max(365).nullable(),
+    eta_max_days: z.number().int().min(0).max(365).nullable(),
+    action: publicOfferActionSchema.nullable(),
+  })
+  .strict();
+export type PublicCatalogCard = z.infer<typeof publicCatalogCardSchema>;
+
+export const publicHomeResponseSchema = z
+  .object({
+    generated_at: z.string(),
+    market: z
+      .object({
+        currency: z.literal("TJS"),
+        delivery_country: z.literal("TJ"),
+        public_browse: z.literal(true),
+      })
+      .strict(),
+    active_category: z.string().nullable(),
+    categories: z.array(publicCategorySchema),
+    has_verified_laklak_stock: z.boolean(),
+    laklak_items: z.array(publicCatalogCardSchema),
+    recommendations: z.array(publicCatalogCardSchema),
+  })
+  .strict();
+export type PublicHomeResponse = z.infer<typeof publicHomeResponseSchema>;

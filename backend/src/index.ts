@@ -14,6 +14,7 @@ import { evidence } from "./routes/evidence";
 import { jobs } from "./routes/jobs";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
+import { publicCatalog } from "./routes/public-catalog";
 
 export const app = new Hono<AppEnv>();
 
@@ -50,6 +51,7 @@ app.use("*", async (c, next) => {
 // Public.
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+app.route("/api/v1/catalog", publicCatalog);
 app.route("/api/v1/operator-auth", operatorAuth);
 app.route("/api/v1/owner-bridge", ownerBridge);
 
