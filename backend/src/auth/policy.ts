@@ -32,7 +32,7 @@ export interface Principal {
   via?: "bridge";
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media";
 
 export interface Resource {
   type: ResourceType;
@@ -342,6 +342,27 @@ export const POLICY = {
       "evidence_ids",
       "observed_at",
     ],
+    write: "update",
+  },
+  // Step 5.2. SKU media provenance, rights and approved square WebP (S06.05a).
+  "media.read": {
+    resource: "media",
+    actors: ["owner", "agent"],
+    fields: [],
+    write: false,
+    agentScope: "catalog.prepare",
+  },
+  "media.bind": {
+    resource: "media",
+    actors: ["owner", "agent"],
+    fields: ["sku_id", "evidence_id", "source_id", "rights_state", "rights_note", "exact_color", "alt_tj", "alt_ru", "sort_order"],
+    write: "create",
+    agentScope: "catalog.prepare",
+  },
+  "media.review": {
+    resource: "media",
+    actors: ["owner"],
+    fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order"],
     write: "update",
   },
   // Step 4.3. Kit composition, kept by the owner or a catalog agent.

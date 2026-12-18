@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import {
+  bindSkuMediaRequestSchema,
   createOfferRequestSchema,
   editOfferRequestSchema,
   OPERATION_KEY_HEADER,
@@ -11,6 +12,7 @@ import {
   pauseScopeSchema,
   pauseStateSchema,
   resumeIntakeRequestSchema,
+  reviewSkuMediaRequestSchema,
   setPauseRequestSchema,
   submitIntakeRequestSchema,
   type PauseState,
@@ -28,6 +30,13 @@ import {
   submitIntake,
   type IntakeDenial,
 } from "../intake";
+import {
+  bindSkuMedia,
+  listSkuMedia,
+  readApprovedMediaWebp,
+  reviewSkuMedia,
+  type MediaDenial,
+} from "../media";
 import { runUpdate, storedResult } from "../operations";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
@@ -380,4 +389,77 @@ owner.post("/intake/:id/resume", async (c) => {
   });
   if (r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
   return intakeError(c, r.outcome);
+});
+
+// Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
+function mediaError(c: AppContext, outcome: MediaDenial) {
+  return catalogError(c, outcome);
+}
+
+owner.get("/skus/:skuId/media", async (c) => {
+  const r = await listSkuMedia(c.env.SHOP_DB, c.get("principal"), c.req.param("skuId"));
+  if (r.outcome !== "ok") return mediaError(c, r.outcome);
+  return c.json({ media: r.media }, 200);
+});
+
+owner.post("/media", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = bindSkuMediaRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await bindSkuMedia(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    skuId: d.sku_id,
+    evidenceId: d.evidence_id,
+    sourceId: d.source_id,
+    rightsState: d.rights_state,
+    rightsNote: d.rights_note,
+    exactColor: d.exact_color,
+    altTj: d.alt_tj,
+    altRu: d.alt_ru,
+    sortOrder: d.sort_order,
+  });
+  if (r.outcome === "applied") return c.json({ media: r.media }, 201);
+  if (r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
+});
+
+owner.post("/media/:id/review", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = reviewSkuMediaRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await reviewSkuMedia(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.get("principal"), {
+    key: key.data,
+    mediaId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    rightsState: d.rights_state,
+    rightsNote: d.rights_note,
+    accuracyState: d.accuracy_state,
+    accuracyBlocker: d.accuracy_blocker,
+    exactColor: d.exact_color,
+    altTj: d.alt_tj,
+    altRu: d.alt_ru,
+    sortOrder: d.sort_order,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
+});
+
+owner.get("/media/:id/webp", async (c) => {
+  const webp = await readApprovedMediaWebp(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.req.param("id"));
+  if (webp === null) return fail(c, "not_found");
+  const bytes = await webp.object.arrayBuffer();
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/webp",
+      "Content-Security-Policy": "sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      ETag: `"${webp.sha256}"`,
+    },
+  });
 });

@@ -556,3 +556,95 @@ export const intakeSearchProductSchema = z
   })
   .strict();
 export type IntakeSearchProduct = z.infer<typeof intakeSearchProductSchema>;
+
+// Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
+export const mediaRightsStateSchema = z.enum(["UNKNOWN", "VERIFIED_OWNED", "VERIFIED_SUPPLIER_LICENSE", "DENIED"]);
+export type MediaRightsState = z.infer<typeof mediaRightsStateSchema>;
+
+export const mediaAccuracyStateSchema = z.enum(["PENDING", "APPROVED", "MISMATCHED"]);
+export type MediaAccuracyState = z.infer<typeof mediaAccuracyStateSchema>;
+
+export const mediaAccuracyBlockerSchema = z.enum([
+  "color_mismatch",
+  "accessory_added",
+  "qty_mismatch",
+  "spec_mismatch",
+  "ai_altered_content",
+]);
+export type MediaAccuracyBlocker = z.infer<typeof mediaAccuracyBlockerSchema>;
+
+export const mediaStatusSchema = z.enum(["PENDING", "APPROVED", "BLOCKED", "RETIRED"]);
+export type MediaStatus = z.infer<typeof mediaStatusSchema>;
+
+export const skuMediaSchema = z
+  .object({
+    id: z.string().regex(/^med_[A-Za-z0-9_-]{22}$/),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    evidence_id: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+    source_id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/).nullable(),
+    source_material_revision: z.number().int().min(1).nullable(),
+    rights_state: mediaRightsStateSchema,
+    rights_note: z.string().max(300).nullable(),
+    accuracy_state: mediaAccuracyStateSchema,
+    accuracy_blocker: mediaAccuracyBlockerSchema.nullable(),
+    status: mediaStatusSchema,
+    exact_color: z.string().max(32).nullable(),
+    alt_tj: z.string().max(240).nullable(),
+    alt_ru: z.string().max(240).nullable(),
+    webp_width: z.number().int().min(1).nullable(),
+    webp_height: z.number().int().min(1).nullable(),
+    webp_byte_size: z.number().int().min(1).nullable(),
+    webp_sha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    preserved_rgb: z.string().regex(/^#[0-9a-f]{6}$/).nullable(),
+    public_renderable: z.boolean(),
+    sort_order: z.number().int().min(0).max(100),
+    revision: z.number().int().min(1),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .strict();
+export type SkuMedia = z.infer<typeof skuMediaSchema>;
+
+export const publicSkuMediaSchema = z
+  .object({
+    id: z.string().regex(/^med_[A-Za-z0-9_-]{22}$/),
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    alt_tj: z.string().min(1).max(240),
+    alt_ru: z.string().min(1).max(240),
+    width: z.number().int().min(1),
+    height: z.number().int().min(1),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    sort_order: z.number().int().min(0).max(100),
+  })
+  .strict();
+export type PublicSkuMedia = z.infer<typeof publicSkuMediaSchema>;
+
+export const bindSkuMediaRequestSchema = z
+  .object({
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    evidence_id: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+    source_id: z.string().regex(/^src_[A-Za-z0-9_-]{22}$/).optional(),
+    rights_state: mediaRightsStateSchema.optional(),
+    rights_note: z.string().trim().min(1).max(300).optional(),
+    exact_color: z.string().trim().min(1).max(32).optional(),
+    alt_tj: z.string().trim().min(1).max(240).optional(),
+    alt_ru: z.string().trim().min(1).max(240).optional(),
+    sort_order: z.number().int().min(0).max(100).optional(),
+  })
+  .strict();
+export type BindSkuMediaRequest = z.infer<typeof bindSkuMediaRequestSchema>;
+
+export const reviewSkuMediaRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    rights_state: mediaRightsStateSchema,
+    rights_note: z.string().trim().min(1).max(300).nullable().optional(),
+    accuracy_state: mediaAccuracyStateSchema,
+    accuracy_blocker: mediaAccuracyBlockerSchema.nullable().optional(),
+    exact_color: z.string().trim().min(1).max(32).nullable().optional(),
+    alt_tj: z.string().trim().min(1).max(240).nullable().optional(),
+    alt_ru: z.string().trim().min(1).max(240).nullable().optional(),
+    sort_order: z.number().int().min(0).max(100).optional(),
+  })
+  .strict();
+export type ReviewSkuMediaRequest = z.infer<typeof reviewSkuMediaRequestSchema>;

@@ -534,6 +534,119 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  # Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
+  /api/v1/owner/skus/{skuId}/media:
+    get:
+      operationId: listSkuMedia
+      summary: List original evidence bindings, rights, accuracy status and approved square WebP metadata for one SKU.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: skuId
+          in: path
+          required: true
+          schema: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: SKU media records.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media:
+    post:
+      operationId: bindSkuMedia
+      summary: Bind an original image evidence object and optional versioned supplier source to a SKU as PENDING.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Media binding created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "200":
+          description: Replayed media binding.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media/{id}/review:
+    post:
+      operationId: reviewSkuMedia
+      summary: Review rights and accuracy; generates square 1:1 WebP only when approved, blocks unlicensed or mismatched images without losing original evidence.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^med_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated SKU media record.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media/{id}/webp:
+    get:
+      operationId: getApprovedMediaWebp
+      summary: Returns the optimized square 1:1 WebP only for APPROVED media; returns 404 for PENDING or BLOCKED assets.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^med_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Approved square 1:1 WebP image.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   # Step 3.3. Private evidence. The same routes sit under the owner,
   # customer and agent groups; each group's credential is required and the
   # caller sees only its own evidence (the owner sees all).

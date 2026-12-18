@@ -71,6 +71,8 @@ export const FIXTURE_TABLES = [
   "bundle_components",
   // Step 4.5. Used assertion ids, so a restore cannot reopen a replay.
   "bridge_assertions",
+  // Step 5.2. SKU media provenance, rights and approved square WebP derivatives.
+  "sku_media",
 ] as const;
 export type FixtureTable = (typeof FIXTURE_TABLES)[number];
 
@@ -97,6 +99,7 @@ const ORDER_BY: Record<FixtureTable, string> = {
   catalog_revisions: "entity_type, entity_id, material_revision",
   bundle_components: "bundle_sku_id, composition_version, component_sku_id",
   bridge_assertions: "jti",
+  sku_media: "id",
 };
 
 export const RECOVERY_DEFAULTS = {
@@ -564,7 +567,12 @@ export async function reconcileOrphans(
   do {
     const page = await media.list({ ...(opts.prefix === undefined ? {} : { prefix: opts.prefix }), ...(cursor === undefined ? {} : { cursor }) });
     for (const object of page.objects) {
-      const referenced = await db.prepare("SELECT 1 AS x FROM evidence_objects WHERE object_key = ?").bind(object.key).first();
+      const referenced = await db
+        .prepare(
+          "SELECT 1 AS x FROM evidence_objects WHERE object_key = ? UNION ALL SELECT 1 AS x FROM sku_media WHERE webp_object_key = ? LIMIT 1",
+        )
+        .bind(object.key, object.key)
+        .first();
       if (referenced !== null) continue;
       if (locked) report.kept.push({ key: object.key, reason: "restore_locked" });
       else if (now.getTime() - object.uploaded.getTime() < grace) report.kept.push({ key: object.key, reason: "too_new" });
