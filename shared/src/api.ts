@@ -869,3 +869,72 @@ export const publicSearchResponseSchema = z
   })
   .strict();
 export type PublicSearchResponse = z.infer<typeof publicSearchResponseSchema>;
+
+// Step 6.4. Canonical public product detail with exact SKU media and independent offers (C03.1-C04.1, S04.01c).
+export const publicProductMediaItemSchema = z
+  .object({
+    id: z.string().regex(/^med_[A-Za-z0-9_-]{22}$/),
+    url: z.string().min(1),
+    alt_tj: z.string().min(1).max(240),
+    alt_ru: z.string().min(1).max(240),
+    width: z.number().int().min(1),
+    height: z.number().int().min(1),
+    sort_order: z.number().int().min(0).max(100),
+  })
+  .strict();
+export type PublicProductMediaItem = z.infer<typeof publicProductMediaItemSchema>;
+
+export const publicProductOfferSchema = z
+  .object({
+    offer_id: z.string().regex(/^ofr_[A-Za-z0-9_-]{22}$/),
+    channel: catalogChannelSchema,
+    sold_by: z.enum(["laklak", "hsk_ai_shop"]),
+    price_tjs_minor: z.number().int().min(0).nullable(),
+    price_preliminary: z.boolean(),
+    availability: availabilityStateSchema,
+    available_qty: z.number().int().min(0).nullable(),
+    fresh: z.boolean(),
+    observed_at: z.string().nullable(),
+    stale_after: z.string().nullable(),
+    eta_min_days: z.number().int().min(0).max(365).nullable(),
+    eta_max_days: z.number().int().min(0).max(365).nullable(),
+    action: publicOfferActionSchema.nullable(),
+  })
+  .strict();
+export type PublicProductOffer = z.infer<typeof publicProductOfferSchema>;
+
+export const publicProductSkuSchema = z
+  .object({
+    sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+    pack_qty: z.number().int().min(1),
+    attributes: z.record(z.string(), z.string()),
+    media: z.array(publicProductMediaItemSchema),
+    offers: z.array(publicProductOfferSchema),
+    primary: catalogChannelSchema.nullable(),
+    route_reason: z.literal("local_stockout").nullable(),
+  })
+  .strict();
+export type PublicProductSku = z.infer<typeof publicProductSkuSchema>;
+
+export const publicProductDetailResponseSchema = z
+  .object({
+    generated_at: z.string(),
+    market: z
+      .object({
+        currency: z.literal("TJS"),
+        delivery_country: z.literal("TJ"),
+        public_browse: z.literal(true),
+      })
+      .strict(),
+    product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    slug: z.string(),
+    title_tj: z.string(),
+    title_ru: z.string(),
+    description_tj: z.string().nullable(),
+    description_ru: z.string().nullable(),
+    categories: z.array(z.string()),
+    skus: z.array(publicProductSkuSchema),
+    similar_items: z.array(publicCatalogCardSchema),
+  })
+  .strict();
+export type PublicProductDetailResponse = z.infer<typeof publicProductDetailResponseSchema>;

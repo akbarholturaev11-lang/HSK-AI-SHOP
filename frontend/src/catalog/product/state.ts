@@ -1,0 +1,265 @@
+// Step 6.4: Shared exact-variant, single-SKU product state across C03.1,
+// C03.2 (gallery), and C04.1 (variant & quantity sheet).
+// Enforces S04.01c & S04.02a:
+// - Exact SKU matching only; invalid attribute/pack combinations cannot continue
+//   and never silently substitute another SKU.
+// - Closing and reopening C04.1 preserves selected SKU, channel, and quantity.
+// - Single SKU only (no cart or multi-distinct-SKU basket).
+// - Verified external LakLak URL only (never local Shop checkout for LakLak).
+import type {
+  CatalogChannel,
+  PublicProductDetailResponse,
+  PublicProductOffer,
+  PublicProductSku,
+} from "@hsk-ai-shop/shared";
+
+export interface ProductSelectionState {
+  productId: string;
+  selectedSkuId: string | null;
+  selectedAttributes: Readonly<Record<string, string>>;
+  selectedPackQty: number | null;
+  selectedChannel: CatalogChannel | null;
+  quantity: number;
+  sheetOpen: boolean;
+  galleryOpen: boolean;
+  galleryIndex: number;
+}
+
+export interface SingleSkuOrderIntent {
+  productId: string;
+  skuId: string;
+  channel: "china";
+  quantity: number;
+  unitPriceTjsMinor: number;
+  estimatedSubtotalTjsMinor: number;
+  pricePreliminary: true;
+}
+
+export const MAX_SINGLE_SKU_QTY = 99;
+
+export function createInitialProductState(
+  product: PublicProductDetailResponse,
+  restored?: { skuId?: string | null; quantity?: number },
+): ProductSelectionState {
+  const restoredSku = restored?.skuId ? product.skus.find((s) => s.sku_id === restored.skuId) : undefined;
+  const defaultSku = restoredSku ?? product.skus.find((s) => s.primary !== null) ?? product.skus[0] ?? null;
+
+  const initialChannel: CatalogChannel | null = defaultSku
+    ? defaultSku.primary ?? defaultSku.offers[0]?.channel ?? null
+    : null;
+
+  const qty = clampQuantity(restored?.quantity ?? 1);
+
+  return {
+    productId: product.product_id,
+    selectedSkuId: defaultSku?.sku_id ?? null,
+    selectedAttributes: defaultSku ? { ...defaultSku.attributes } : {},
+    selectedPackQty: defaultSku?.pack_qty ?? null,
+    selectedChannel: initialChannel,
+    quantity: qty,
+    sheetOpen: false,
+    galleryOpen: false,
+    galleryIndex: 0,
+  };
+}
+
+export function clampQuantity(value: number, max = MAX_SINGLE_SKU_QTY): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.min(Math.round(value), Math.max(1, max)));
+}
+
+export function findExactSku(
+  skus: readonly PublicProductSku[],
+  attributes: Readonly<Record<string, string>>,
+  packQty: number | null,
+): PublicProductSku | null {
+  if (packQty === null) return null;
+  const targetKeys = Object.keys(attributes).sort();
+  for (const sku of skus) {
+    if (sku.pack_qty !== packQty) continue;
+    const skuKeys = Object.keys(sku.attributes).sort();
+    if (skuKeys.length !== targetKeys.length) continue;
+    if (skuKeys.every((k, idx) => k === targetKeys[idx] && sku.attributes[k] === attributes[k])) {
+      return sku;
+    }
+  }
+  return null;
+}
+
+export function getSelectedSku(
+  product: PublicProductDetailResponse,
+  state: ProductSelectionState,
+): PublicProductSku | null {
+  if (state.selectedSkuId === null) return null;
+  return product.skus.find((s) => s.sku_id === state.selectedSkuId) ?? null;
+}
+
+export function getSelectedOffer(
+  sku: PublicProductSku | null,
+  channel: CatalogChannel | null,
+): PublicProductOffer | null {
+  if (sku === null) return null;
+  if (channel !== null) {
+    const exact = sku.offers.find((o) => o.channel === channel);
+    if (exact) return exact;
+  }
+  if (sku.primary !== null) {
+    const primary = sku.offers.find((o) => o.channel === sku.primary);
+    if (primary) return primary;
+  }
+  return sku.offers[0] ?? null;
+}
+
+export function collectAttributeOptions(skus: readonly PublicProductSku[]): Array<{ key: string; values: string[] }> {
+  const byKey = new Map<string, Set<string>>();
+  for (const sku of skus) {
+    for (const [k, v] of Object.entries(sku.attributes)) {
+      let set = byKey.get(k);
+      if (!set) {
+        set = new Set<string>();
+        byKey.set(k, set);
+      }
+      set.add(v);
+    }
+  }
+  return Array.from(byKey.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, set]) => ({ key, values: Array.from(set) }));
+}
+
+export function collectPackOptions(skus: readonly PublicProductSku[]): number[] {
+  return Array.from(new Set(skus.map((s) => s.pack_qty))).sort((a, b) => a - b);
+}
+
+// Checks whether choosing (key=value) with the remaining current selections
+// yields an actual active SKU. Used to disable invalid combinations without
+// silent substitution (S04.01c).
+export function isAttributeOptionValid(
+  skus: readonly PublicProductSku[],
+  state: ProductSelectionState,
+  key: string,
+  value: string,
+): boolean {
+  const nextAttrs = { ...state.selectedAttributes, [key]: value };
+  return findExactSku(skus, nextAttrs, state.selectedPackQty) !== null;
+}
+
+export function isPackOptionValid(
+  skus: readonly PublicProductSku[],
+  state: ProductSelectionState,
+  packQty: number,
+): boolean {
+  return findExactSku(skus, state.selectedAttributes, packQty) !== null;
+}
+
+export function selectAttribute(
+  state: ProductSelectionState,
+  product: PublicProductDetailResponse,
+  key: string,
+  value: string,
+): ProductSelectionState {
+  const nextAttrs = { ...state.selectedAttributes, [key]: value };
+  const matched = findExactSku(product.skus, nextAttrs, state.selectedPackQty);
+  return applyMatchedSku(state, nextAttrs, state.selectedPackQty, matched);
+}
+
+export function selectPackQty(
+  state: ProductSelectionState,
+  product: PublicProductDetailResponse,
+  packQty: number,
+): ProductSelectionState {
+  const matched = findExactSku(product.skus, state.selectedAttributes, packQty);
+  return applyMatchedSku(state, state.selectedAttributes, packQty, matched);
+}
+
+function applyMatchedSku(
+  state: ProductSelectionState,
+  attributes: Readonly<Record<string, string>>,
+  packQty: number | null,
+  matched: PublicProductSku | null,
+): ProductSelectionState {
+  if (matched === null) {
+    // Invalid combination: clear selectedSkuId so Continue is disabled; never silently substitute!
+    return {
+      ...state,
+      selectedSkuId: null,
+      selectedAttributes: attributes,
+      selectedPackQty: packQty,
+      galleryIndex: 0,
+    };
+  }
+  const keepChannel =
+    state.selectedChannel !== null && matched.offers.some((o) => o.channel === state.selectedChannel)
+      ? state.selectedChannel
+      : matched.primary ?? matched.offers[0]?.channel ?? null;
+
+  return {
+    ...state,
+    selectedSkuId: matched.sku_id,
+    selectedAttributes: { ...matched.attributes },
+    selectedPackQty: matched.pack_qty,
+    selectedChannel: keepChannel,
+    galleryIndex: 0,
+  };
+}
+
+export function selectChannel(state: ProductSelectionState, channel: CatalogChannel): ProductSelectionState {
+  return { ...state, selectedChannel: channel };
+}
+
+export function setQuantity(state: ProductSelectionState, quantity: number, max = MAX_SINGLE_SKU_QTY): ProductSelectionState {
+  return { ...state, quantity: clampQuantity(quantity, max) };
+}
+
+export function openVariantSheet(state: ProductSelectionState): ProductSelectionState {
+  return { ...state, sheetOpen: true };
+}
+
+export function closeVariantSheet(state: ProductSelectionState): ProductSelectionState {
+  // Closing preserves exact SKU, channel, and quantity (S04.01c, S04.02b).
+  return { ...state, sheetOpen: false };
+}
+
+export function openGallery(state: ProductSelectionState, index = 0): ProductSelectionState {
+  return { ...state, galleryOpen: true, galleryIndex: Math.max(0, index) };
+}
+
+export function closeGallery(state: ProductSelectionState): ProductSelectionState {
+  return { ...state, galleryOpen: false };
+}
+
+export function verifiedLaklakUrl(offer: PublicProductOffer | null): string | null {
+  if (!offer || offer.channel !== "laklak" || offer.action?.kind !== "link_out") return null;
+  if (!offer.fresh || offer.availability !== "in_stock") return null;
+  const url = offer.action.url;
+  return /^https:\/\/[^/\s]+/i.test(url) ? url : null;
+}
+
+export function canContinueChinaOrder(
+  product: PublicProductDetailResponse,
+  state: ProductSelectionState,
+): boolean {
+  return buildSingleSkuOrderIntent(product, state) !== null;
+}
+
+export function buildSingleSkuOrderIntent(
+  product: PublicProductDetailResponse,
+  state: ProductSelectionState,
+): SingleSkuOrderIntent | null {
+  const sku = getSelectedSku(product, state);
+  if (sku === null) return null;
+  const china = sku.offers.find((o) => o.channel === "china");
+  if (!china || china.action?.kind !== "preorder" || china.price_tjs_minor === null || china.price_tjs_minor <= 0) {
+    return null;
+  }
+  const qty = clampQuantity(state.quantity);
+  return {
+    productId: product.product_id,
+    skuId: sku.sku_id,
+    channel: "china",
+    quantity: qty,
+    unitPriceTjsMinor: china.price_tjs_minor,
+    estimatedSubtotalTjsMinor: china.price_tjs_minor * qty,
+    pricePreliminary: true,
+  };
+}

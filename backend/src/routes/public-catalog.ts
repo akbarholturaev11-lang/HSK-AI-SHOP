@@ -2,10 +2,11 @@
 // Worldwide public browsing without sign-in or IP blocking (S01.01, S04.01a, S04.01b).
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
-import { listHomeCatalog, searchPublicCatalog } from "../catalog/list";
+import { listHomeCatalog, getPublicProductDetail, searchPublicCatalog } from "../catalog/list";
 import { fail, type AppEnv } from "../http";
 
 const CATEGORY_SLUG = /^[a-z][a-z0-9-]{1,47}$/;
+const PRODUCT_SLUG = /^[a-z0-9][a-z0-9-]{1,79}$/;
 const SORTS: readonly PublicSearchSort[] = ["relevance", "price_asc", "price_desc"];
 
 function parseNonNegInt(raw: string | undefined): number | null | "invalid" {
@@ -78,3 +79,23 @@ publicCatalog.get("/search", async (c) => {
 });
 
 publicCatalog.all("/search", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+publicCatalog.get("/products/:slug", async (c) => {
+  const slug = c.req.param("slug");
+  if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
+
+  const surfaceParam = c.req.query("surface");
+  if (surfaceParam !== undefined && surfaceParam !== "shop" && surfaceParam !== "parent") {
+    return fail(c, "invalid_request");
+  }
+
+  const data = await getPublicProductDetail(c.env.SHOP_DB, slug, {
+    flags: c.get("config").releaseFlags,
+    surface: surfaceParam === "parent" ? "parent" : "shop",
+  });
+  if (data === null) return fail(c, "not_found");
+
+  return c.json(data, 200);
+});
+
+publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));

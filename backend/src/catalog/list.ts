@@ -9,13 +9,16 @@ import type {
   PublicCatalogCard,
   PublicCategory,
   PublicHomeResponse,
+  PublicProductDetailResponse,
+  PublicProductOffer,
+  PublicProductSku,
   PublicSearchOutcome,
   PublicSearchResponse,
   PublicSearchSort,
 } from "@hsk-ai-shop/shared";
 import { listPublicSkuMedia } from "../media";
 import type { Channel } from "./index";
-import { enabledChannels, projectSku, type PublicOffer, type Surface } from "./offers";
+import { enabledChannels, projectSku, publicProduct, type PublicOffer, type Surface } from "./offers";
 
 export interface HomeCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
@@ -546,6 +549,154 @@ export async function searchPublicCatalog(
     total_count: filtered.length,
     outcome,
     items,
+    similar_items: similarItems,
+  };
+}
+
+export interface ProductDetailOptions {
+  flags: Readonly<Record<string, boolean>>;
+  surface?: Surface;
+  now?: Date;
+}
+
+function toProductOffer(offer: PublicOffer): PublicProductOffer {
+  return {
+    offer_id: offer.offer_id,
+    channel: offer.channel,
+    sold_by: offer.sold_by,
+    price_tjs_minor: offer.action !== null ? offer.price_tjs_minor : null,
+    price_preliminary: offer.channel === "china",
+    availability: offer.availability,
+    available_qty: offer.available_qty ?? null,
+    fresh: offer.fresh,
+    observed_at: offer.observed_at,
+    stale_after: offer.stale_after,
+    eta_min_days: offer.eta_min_days ?? null,
+    eta_max_days: offer.eta_max_days ?? null,
+    action: offer.action,
+  };
+}
+
+export async function getPublicProductDetail(
+  db: D1Database,
+  slug: string,
+  options: ProductDetailOptions,
+): Promise<PublicProductDetailResponse | null> {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const surface: Surface = options.surface ?? "shop";
+  const channels = enabledChannels(options.flags, surface);
+
+  const projected = await publicProduct(db, slug, { channels, now });
+  if (projected === null) return null;
+
+  const skus: PublicProductSku[] = await Promise.all(
+    projected.skus.map(async (sku) => {
+      const mediaRows = await listPublicSkuMedia(db, sku.sku_id);
+      return {
+        sku_id: sku.sku_id,
+        pack_qty: sku.pack_qty,
+        attributes: sku.attributes,
+        media: mediaRows.map((m) => ({
+          id: m.id,
+          url: `/api/v1/catalog/media/${m.id}.webp`,
+          alt_tj: m.alt_tj,
+          alt_ru: m.alt_ru,
+          width: m.width,
+          height: m.height,
+          sort_order: m.sort_order,
+        })),
+        offers: sku.offers.map(toProductOffer),
+        primary: sku.primary,
+        route_reason: sku.route_reason ?? null,
+      };
+    }),
+  );
+
+  // Similar items: other published educational products with actionable offers, preferring shared categories.
+  const pausedRow = await db
+    .prepare("SELECT active FROM shop_pauses WHERE id = 'new_orders'")
+    .first<{ active: number }>();
+  const newOrdersPaused = pausedRow?.active === 1;
+
+  const otherProducts = (
+    await db
+      .prepare(
+        `SELECT id, slug, title_tj, title_ru, updated_at
+         FROM products
+         WHERE status = 'PUBLISHED' AND scope = 'educational' AND id != ?
+         ORDER BY updated_at DESC, slug ASC
+         LIMIT 30`,
+      )
+      .bind(projected.product_id)
+      .all<ProductRow>()
+  ).results;
+
+  const currentCats = new Set(projected.categories);
+  const sameCategoryPool: CandidateCard[] = [];
+  const otherPool: CandidateCard[] = [];
+
+  for (const prod of otherProducts) {
+    if (sameCategoryPool.length >= MAX_SIMILAR) break;
+    const prodCats = (
+      await db
+        .prepare(
+          `SELECT c.slug FROM product_categories pc
+           JOIN categories c ON c.id = pc.category_id
+           WHERE pc.product_id = ? AND c.status = 'ACTIVE'
+           ORDER BY c.sort_order, c.slug`,
+        )
+        .bind(prod.id)
+        .all<{ slug: string }>()
+    ).results.map((r) => r.slug);
+
+    const prodSkus = (
+      await db
+        .prepare("SELECT id, product_id, pack_qty, variant_key FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key")
+        .bind(prod.id)
+        .all<SkuRow>()
+    ).results;
+    if (prodSkus.length === 0) continue;
+
+    const offersBySku = new Map<string, OfferRow[]>();
+    for (const s of prodSkus) {
+      const rows = (
+        await db
+          .prepare(
+            `SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty,
+                    observed_at, expires_at, eta_min_days, eta_max_days, destination_ref
+             FROM offers WHERE sku_id = ?`,
+          )
+          .bind(s.id)
+          .all<OfferRow>()
+      ).results;
+      offersBySku.set(s.id, rows);
+    }
+
+    const best = pickBestCandidate(prod, prodCats, prodSkus, offersBySku, channels, newOrdersPaused, nowIso);
+    if (best === null || best.offer.action === null) continue;
+
+    if (prodCats.some((c) => currentCats.has(c))) {
+      sameCategoryPool.push(best);
+    } else if (otherPool.length < MAX_SIMILAR) {
+      otherPool.push(best);
+    }
+  }
+
+  const similarCandidates = [...sameCategoryPool, ...otherPool].slice(0, MAX_SIMILAR);
+  const similarItems = await Promise.all(similarCandidates.map((c) => toPublicCard(db, c)));
+
+  return {
+    generated_at: nowIso,
+    market: { currency: "TJS", delivery_country: "TJ", public_browse: true },
+    product_id: projected.product_id,
+    slug: projected.slug,
+    title_tj: projected.title_tj,
+    title_ru: projected.title_ru,
+    description_tj: projected.description_tj,
+    description_ru: projected.description_ru,
+    categories: projected.categories,
+    skus,
     similar_items: similarItems,
   };
 }
