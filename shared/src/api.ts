@@ -839,3 +839,33 @@ export const publicHomeResponseSchema = z
   })
   .strict();
 export type PublicHomeResponse = z.infer<typeof publicHomeResponseSchema>;
+
+// Step 6.3. Public customer catalog search, filters, sort and verified no-match (C02.1-C02.3, S04.01b).
+export const publicSearchSortSchema = z.enum(["relevance", "price_asc", "price_desc"]);
+export type PublicSearchSort = z.infer<typeof publicSearchSortSchema>;
+
+export const publicSearchOutcomeSchema = z.enum(["results", "filter_empty", "no_match"]);
+export type PublicSearchOutcome = z.infer<typeof publicSearchOutcomeSchema>;
+
+export const publicSearchResponseSchema = z
+  .object({
+    generated_at: z.string(),
+    mode: catalogChannelSchema,
+    query: z.string(),
+    applied_filters: z
+      .object({
+        category: z.string().nullable(),
+        min_price_tjs: z.number().int().min(0).nullable(),
+        max_price_tjs: z.number().int().min(0).nullable(),
+        in_stock_only: z.boolean(),
+        sort: publicSearchSortSchema,
+      })
+      .strict(),
+    has_active_filters: z.boolean(),
+    total_count: z.number().int().min(0),
+    outcome: publicSearchOutcomeSchema,
+    items: z.array(publicCatalogCardSchema),
+    similar_items: z.array(publicCatalogCardSchema),
+  })
+  .strict();
+export type PublicSearchResponse = z.infer<typeof publicSearchResponseSchema>;
