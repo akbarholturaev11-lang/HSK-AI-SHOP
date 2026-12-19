@@ -3,9 +3,7 @@ import process from "node:process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 
-const WORKER = "hsk-ai-shop-api";
-const ACCOUNT = "52007440b2ee923deee1ec11be0d1ab8";
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+import { WORKER, UUID, hasNoPreviews, workerRead, closedDomain, uploadMode } from "./shop-bootstrap.mjs";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 function migrationManifest() {
@@ -35,19 +33,16 @@ switch (mode) {
     break;
   }
   case "require-private-previews": {
-    const apiToken = process.env.CLOUDFLARE_API_TOKEN;
-    if (!apiToken) throw Error("Missing Shop Worker deployment credential");
-    const response = await globalThis.fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${WORKER}/subdomain`, {
-      headers: { Authorization: `Bearer ${apiToken}` },
-      redirect: "error",
-      signal: globalThis.AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw Error(`Could not verify Shop Worker preview settings (HTTP ${response.status})`);
-    const { result, success } = await response.json();
-    if (success !== true || result?.enabled !== false || result.previews_enabled !== false) {
+    const settings = await workerRead("/scripts/" + WORKER + "/subdomain", process.env.CLOUDFLARE_API_TOKEN, "preview settings");
+    if (!hasNoPreviews(settings)) {
       throw Error("Shop workers.dev and preview URLs must both be off before release");
     }
     log("Shop workers.dev and preview URLs are off.");
+    break;
+  }
+  case "upload-mode": {
+    log(await uploadMode((path, label) => workerRead(path, process.env.CLOUDFLARE_API_TOKEN, label),
+      closedDomain, output === "after-upload"));
     break;
   }
   case "uploaded-version": {

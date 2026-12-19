@@ -41,6 +41,8 @@ jobs:
         run: npm run check:secrets
       - name: Dependency audit
         run: npm run check:deps
+      - name: Test production release guards offline
+        run: node --test .github/scripts/shop-bootstrap.test.mjs
       - name: Verify production bundle without uploading
         run: ./node_modules/.bin/wrangler versions upload --config backend/wrangler.production.jsonc --dry-run
 
@@ -114,8 +116,21 @@ jobs:
           wrangler=./node_modules/.bin/wrangler
           config=backend/wrangler.production.jsonc
           output="$(mktemp "$RUNNER_TEMP/shop-worker-version.XXXXXXXX")"
-          WRANGLER_OUTPUT_FILE_PATH="$output" "$wrangler" versions upload --config "$config" --strict --message "GitHub main $GITHUB_SHA"
+          upload_mode="$(node .github/scripts/shop-release.mjs upload-mode)"
+          case "$upload_mode" in
+            strict) upload_options=(--strict) ;;
+            bootstrap)
+              echo "Using the one-time verified closed-Shop bootstrap handoff."
+              upload_options=()
+              ;;
+            *) echo "::error::Unknown production upload mode"; exit 1 ;;
+          esac
+          check_head
+          WRANGLER_OUTPUT_FILE_PATH="$output" "$wrangler" versions upload --config "$config" "${upload_options[@]}" --message "GitHub main $GITHUB_SHA"
           version="$(node .github/scripts/shop-release.mjs uploaded-version "$output")"
+          if [[ "$upload_mode" == bootstrap ]]; then
+            test "$(node .github/scripts/shop-release.mjs upload-mode after-upload)" = bootstrap
+          fi
           check_head
           "$wrangler" versions deploy --config "$config" --yes --message "GitHub main $GITHUB_SHA" "$version@100%"
           "$wrangler" deployments status --config "$config" --json > "$output"

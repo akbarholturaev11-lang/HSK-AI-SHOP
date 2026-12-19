@@ -54,3 +54,17 @@ authorization to open the storefront or turn on a feature.
 References: [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
 [Cloudflare Worker Editor scope](https://developers.cloudflare.com/workers/authorization/workers/),
 [Cloudflare Worker versions and deployments](https://developers.cloudflare.com/workers/versions-and-deployments/).
+
+### First release from the closed API-provisioned Worker
+
+Wrangler's strict upload refuses to take over a Worker last updated through
+the Script API. The release helper pins the non-secret IDs of this Shop's
+single original API-deployed maintenance deployment and version. There is
+no configuration override for the pin. Keep the route, previews, credentials
+and settings unchanged during the handoff. On the current reviewed
+main, the workflow verifies the original Worker, its only Custom Domain,
+closed HTTPS response, previews off, the sole API deployment at 100% on
+version 1, exact Shop bindings and absence of secrets/Cron. It checks the
+active deployment and closed domain again before moving traffic. A
+different deployment always uses strict mode, including a rollback;
+a mismatch in the pinned bootstrap state blocks the first release.

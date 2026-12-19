@@ -6,6 +6,9 @@ on:
       - .github/workflows/openspec-planning.yml
       - .github/scripts/verify-openspec-trace.py
       - .github/scripts/shop-task.py
+      - .github/workflows/shop-ci.yml
+      - .github/scripts/shop-release.mjs
+      - .github/scripts/shop-bootstrap*.mjs
       - openspec/**
   push:
     branches: [main]
@@ -14,6 +17,9 @@ on:
       - .github/workflows/openspec-planning.yml
       - .github/scripts/verify-openspec-trace.py
       - .github/scripts/shop-task.py
+      - .github/workflows/shop-ci.yml
+      - .github/scripts/shop-release.mjs
+      - .github/scripts/shop-bootstrap*.mjs
       - openspec/**
   workflow_dispatch:
   workflow_call:
