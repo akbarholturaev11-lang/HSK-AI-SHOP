@@ -1,15 +1,13 @@
 // Reuses the standalone owner's session. Fetch only while the selected section
 // is mounted; do not cache a prior owner response across section visits.
-import { ownerCustomRequestQueueSchema, ownerLakLakSnapshotSchema } from "@hsk-ai-shop/shared";
+import { ownerCustomRequestQueueSchema } from "@hsk-ai-shop/shared";
 import { useEffect, useState } from "react";
 import type { ZodType } from "zod";
 import type { Lang } from "./access/copy";
 import { newOperationKey } from "./access/api";
-import { LakLakFinanceEvidence } from "./finance/LakLakFinanceEvidence";
 
 import { A031ActionQueue } from "./queue/A031ActionQueue";
 
-const LAKLAK_SUMMARY_PATH = "/api/v1/owner/marketplace/laklak/summary";
 
 type ReadState<T> = { status: "loading" } | { status: "failed"; offline: boolean; timeout?: true } | { status: "ready"; data: T };
 
@@ -95,9 +93,4 @@ export function LiveCustomRequestQueue({ lang, query = "" }: { lang: Lang; query
           prepared.has(request.public_ref) ? { ...request, sourcing: "prepared" } : request) }} />
     </>
     : <OwnerReadMessage lang={lang} state={state} rows={4} />;
-}
-
-export function LiveFinanceEvidence({ lang }: { lang: Lang }) {
-  const state = useOwnerRead(LAKLAK_SUMMARY_PATH, ownerLakLakSnapshotSchema);
-  return <LakLakFinanceEvidence lang={lang} state={state.status} snapshot={state.status === "ready" ? state.data : null} />;
 }

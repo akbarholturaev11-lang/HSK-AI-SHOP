@@ -12,7 +12,13 @@ export const ownerRead = new Hono<AppEnv>();
 ownerRead.get("/marketplace/laklak/summary", async (c) => {
   // Defense in depth: no owner token means no ledger access, even if remounted.
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
-  const source = await getLakLakReconciliationSummary(c.env.SHOP_DB, undefined, { to: new Date() });
+  const period = c.req.query("period");
+  if (period !== undefined && period !== "today" && period !== "week" && period !== "month") return fail(c, "invalid_request");
+  const to = new Date();
+  const from = period === undefined ? undefined : new Date(Date.UTC(
+    to.getUTCFullYear(), to.getUTCMonth(), period === "month" ? 1 : to.getUTCDate() - (period === "week" ? 6 : 0),
+  ));
+  const source = await getLakLakReconciliationSummary(c.env.SHOP_DB, undefined, { to, ...(from ? { from } : {}) });
   const latest = source.latestStockProjection;
   const hasFinancialEvidence = source.latestFinancialFactAt !== null;
   // A partial total, no stock evidence and unsupplied fees must not read as
@@ -27,7 +33,7 @@ ownerRead.get("/marketplace/laklak/summary", async (c) => {
     returns_minor: completeAmounts ? source.totalReturnsMinor : null,
     known_fees_minor: hasFinancialEvidence ? source.totalKnownFeesMinor : null,
     settlements_minor: completeAmounts ? source.totalSettlementsMinor : null,
-    receivable_minor: completeAmounts ? source.receivableOutstandingMinor : null,
+    receivable_minor: period === undefined && completeAmounts ? source.receivableOutstandingMinor : null,
     has_unknown_fee: source.hasUnknownFee,
     latest_financial_fact_at: source.latestFinancialFactAt,
     latest_stock: latest.sku !== null && latest.eventAt !== null

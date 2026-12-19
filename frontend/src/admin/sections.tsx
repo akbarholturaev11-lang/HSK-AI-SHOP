@@ -13,7 +13,7 @@ import {
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
-import { LiveFinanceEvidence } from "./OwnerReadSections";
+import { FinanceOverview } from "./finance/FinanceOverview";
 import { createMediaClient } from "./media/api";
 import { MediaView } from "./media/MediaView";
 import { createProductsClient } from "./products/api";
@@ -355,7 +355,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "marketplace" || sectionId === "products" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "marketplace" || sectionId === "products" || sectionId === "finance" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
@@ -367,7 +367,7 @@ export function AdminSectionWorkspace({
         <UnavailableAdminOperations lang={lang} label={ADMIN_SECTIONS.find((item) => item.id === sectionId)?.label[lang] ?? sectionId} />
       )}
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
-      {sectionId === "finance" && <LiveFinanceEvidence lang={lang} />}
+      {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (
         <A065FinanceSettings lang={lang} snapshot={EMPTY_FINANCE_SETTINGS} onSave={NOOP_ASYNC} />
       )}

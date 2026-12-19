@@ -179,3 +179,29 @@ it("exposes only authenticated, verified LakLak D1 evidence, not fake zero stock
   });
   expect((await app.request(path, { method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}`, Origin: "http://localhost:5173" } }, env)).status).toBe(404);
 });
+
+it("limits owner finance period to recorded TJS evidence without presenting in-period payouts as a balance", async () => {
+  const now = new Date();
+  const latest = new Date(now.getTime() - 1000).toISOString();
+  const outside = new Date(now.getTime() - 9 * 86_400_000).toISOString();
+  for (const [key, eventAt, grossAmountMinor] of [
+    ["finance_period_recent", latest, 1500],
+    ["finance_period_outside", outside, 9700],
+  ] as const) {
+    expect((await ingestLakLakFact(db, owner, {
+      key, externalKey: key, factKind: "sale", sku: "FIN-BOUNDARY", grossAmountMinor, feeAmountMinor: 0,
+      eventAt, evidenceRef: "synthetic-statement",
+    })).outcome).toBe("applied");
+  }
+  const path = "/api/v1/owner/marketplace/laklak/summary";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const read = (query = "", cookie = `${OWNER_COOKIE}=${ownerToken}`) => app.request(`${path}${query}`, { headers: { Cookie: cookie } }, env);
+  expect((await read("?period=year")).status).toBe(400);
+  expect((await read("?period=week", "")).status).toBe(401);
+  expect(ownerLakLakSnapshotSchema.parse(await (await read("?period=week")).json())).toMatchObject({
+    gross_sales_minor: 1500, sale_count: 1, known_fees_minor: 0, receivable_minor: null, latest_financial_fact_at: latest,
+  });
+  expect(ownerLakLakSnapshotSchema.parse(await (await read()).json())).toMatchObject({
+    gross_sales_minor: 11200, sale_count: 2, known_fees_minor: 0, receivable_minor: 11200,
+  });
+});
