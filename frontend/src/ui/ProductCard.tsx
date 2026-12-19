@@ -1,0 +1,274 @@
+// Step 6.1: Shared minimal product card and responsive grid (S03.03a).
+// Two-column mobile grid, 3 tablet, 4 desktop, 12px gap, square 1:1 image,
+// prominent non-truncated TJS price, product name, truthful offer status,
+// independent favorite heart (never triggers card navigation; requires real
+// ownership), no visible hashtag clutter or duplicate cards.
+import { formatTemplate, formatTjs, getMessages, type Lang } from "../locales";
+
+export type OfferChannel = "laklak" | "china";
+export type OfferAvailability = "in_stock" | "preorder" | "out_of_stock" | "stale" | "unverified";
+
+export interface ProductCardItem {
+  id: string;
+  slug?: string;
+  titleTj: string;
+  titleRu: string;
+  imageUrl: string | null;
+  imageAlt?: string;
+  priceTjsMinor: number | null;
+  priceFrom?: boolean;
+  offerChannel: OfferChannel;
+  offerState: OfferAvailability;
+  observedAt?: string | null;
+  favorite: boolean;
+}
+
+export interface ResolvedOfferStatus {
+  label: string;
+  secondaryLabel: string | null;
+  tone: "available" | "preorder" | "muted";
+  actionable: boolean;
+}
+
+// Truthful offer status resolution: unverified/stale offers or missing prices
+// never claim availability (S03.03a, responsive-and-states.md §5).
+export function resolveOfferStatus(item: ProductCardItem, lang: Lang): ResolvedOfferStatus {
+  const t = getMessages(lang);
+  const lastCheck =
+    item.observedAt && item.observedAt.trim() !== ""
+      ? formatTemplate(t.offer.lastCheck, { time: item.observedAt.trim() })
+      : null;
+
+  if (item.priceTjsMinor === null || item.offerState === "unverified" || item.offerState === "stale") {
+    return {
+      label: t.offer.unverified,
+      secondaryLabel: lastCheck,
+      tone: "muted",
+      actionable: false,
+    };
+  }
+  if (item.offerState === "out_of_stock") {
+    return {
+      label: t.offer.outOfStock,
+      secondaryLabel: lastCheck,
+      tone: "muted",
+      actionable: false,
+    };
+  }
+  if (item.offerChannel === "laklak" && item.offerState === "in_stock") {
+    return {
+      label: t.offer.laklakInStock,
+      secondaryLabel: null,
+      tone: "available",
+      actionable: true,
+    };
+  }
+  if (item.offerChannel === "china" && item.offerState === "preorder") {
+    return {
+      label: t.offer.chinaPreorder,
+      secondaryLabel: null,
+      tone: "preorder",
+      actionable: true,
+    };
+  }
+  return {
+    label: t.offer.unavailable,
+    secondaryLabel: lastCheck,
+    tone: "muted",
+    actionable: false,
+  };
+}
+
+export function productTitle(item: Pick<ProductCardItem, "titleTj" | "titleRu">, lang: Lang): string {
+  return lang === "ru" ? item.titleRu : item.titleTj;
+}
+
+export interface ProductCardProps {
+  item: ProductCardItem;
+  lang: Lang;
+  authenticated: boolean;
+  favoritePending?: boolean;
+  onOpen: (id: string) => void;
+  onToggleFavorite: (id: string, nextFavorite: boolean) => void;
+  onRequireAuth?: (id: string) => void;
+}
+
+const STATUS_TONE: Record<ResolvedOfferStatus["tone"], string> = {
+  available: "text-jade-ink",
+  preorder: "text-gold-ink",
+  muted: "text-ink-secondary",
+};
+
+export function ProductCard({
+  item,
+  lang,
+  authenticated,
+  favoritePending = false,
+  onOpen,
+  onToggleFavorite,
+  onRequireAuth,
+}: ProductCardProps) {
+  const t = getMessages(lang);
+  const title = productTitle(item, lang);
+  const status = resolveOfferStatus(item, lang);
+  const formattedPrice =
+    item.priceTjsMinor !== null && status.actionable
+      ? item.priceFrom
+        ? formatTemplate(t.offer.priceFrom, { price: formatTjs(item.priceTjsMinor) })
+        : formatTjs(item.priceTjsMinor)
+      : null;
+
+  const isSaved = authenticated && item.favorite;
+  const heartLabel = !authenticated
+    ? t.card.signInToSave
+    : isSaved
+      ? t.card.removeFavorite
+      : t.card.addFavorite;
+
+  function handleHeartClick(e: React.MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    if (!authenticated) {
+      onRequireAuth?.(item.id);
+      return;
+    }
+    if (favoritePending) return;
+    onToggleFavorite(item.id, !isSaved);
+  }
+
+  return (
+    <article
+      data-testid={`product-card-${item.id}`}
+      data-actionable={status.actionable ? "true" : "false"}
+      className="relative flex flex-col gap-2 rounded-md bg-paper-raised"
+    >
+      {/* Independent favorite heart control (44x44 minimum target, never triggers navigation) */}
+      <button
+        type="button"
+        data-testid={`product-favorite-${item.id}`}
+        aria-label={heartLabel}
+        aria-pressed={isSaved}
+        aria-busy={favoritePending || undefined}
+        disabled={favoritePending}
+        onClick={handleHeartClick}
+        className={`absolute right-1 top-1 z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-paper-raised/90 active:bg-card-surface disabled:opacity-60 ${
+          isSaved ? "text-cinnabar-dark" : "text-ink-secondary"
+        }`}
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="size-5"
+          fill={isSaved ? "currentColor" : "none"}
+          stroke="currentColor"
+          strokeWidth={1.8}
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M12 20.5s-7-4.35-9-8.5C1.5 8.85 3.6 5.5 6.9 5.5c1.9 0 3.4 1.05 5.1 2.75 1.7-1.7 3.2-2.75 5.1-2.75 3.3 0 5.4 3.35 3.9 6.5-2 4.15-9 8.5-9 8.5Z"
+          />
+        </svg>
+      </button>
+
+      {/* Primary card open trigger: semantic link sibling of the heart button */}
+      <a
+        href={
+          lang === "ru"
+            ? `/ru/p/${encodeURIComponent(item.slug ?? item.id)}`
+            : `/p/${encodeURIComponent(item.slug ?? item.id)}`
+        }
+        data-testid={`product-open-${item.id}`}
+        aria-label={formatTemplate(t.card.openProduct, { title })}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          onOpen(item.id);
+        }}
+        className="flex w-full flex-col gap-2 rounded-md text-left no-underline active:opacity-90"
+      >
+        <div className="aspect-square w-full overflow-hidden rounded-md bg-card-surface">
+          {item.imageUrl ? (
+            <img
+              src={item.imageUrl}
+              alt={item.imageAlt ?? title}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-ink-secondary">
+              {t.card.noImage}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1 px-0.5">
+          {formattedPrice !== null && (
+            <p className="text-base font-semibold leading-tight text-ink tabular-nums whitespace-nowrap">
+              {formattedPrice}
+            </p>
+          )}
+          <h3 className="break-words text-sm font-medium leading-snug text-ink">{title}</h3>
+          <p className={`break-words text-xs font-medium leading-snug ${STATUS_TONE[status.tone]}`}>
+            {status.label}
+          </p>
+          {status.secondaryLabel && (
+            <p className="break-words text-xs leading-snug text-ink-secondary">{status.secondaryLabel}</p>
+          )}
+        </div>
+      </a>
+    </article>
+  );
+}
+
+export interface ProductGridProps {
+  items: readonly ProductCardItem[];
+  lang: Lang;
+  authenticated: boolean;
+  pendingFavoriteIds?: ReadonlySet<string>;
+  onOpen: (id: string) => void;
+  onToggleFavorite: (id: string, nextFavorite: boolean) => void;
+  onRequireAuth?: (id: string) => void;
+}
+
+// Deduplicates by canonical product id so no duplicate cards ever render (S03.03a).
+export function deduplicateProducts(items: readonly ProductCardItem[]): ProductCardItem[] {
+  const seen = new Set<string>();
+  const unique: ProductCardItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    unique.push(item);
+  }
+  return unique;
+}
+
+export function ProductGrid({
+  items,
+  lang,
+  authenticated,
+  pendingFavoriteIds,
+  onOpen,
+  onToggleFavorite,
+  onRequireAuth,
+}: ProductGridProps) {
+  const unique = deduplicateProducts(items);
+  return (
+    <div
+      data-testid="product-grid"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+    >
+      {unique.map((item) => (
+        <ProductCard
+          key={item.id}
+          item={item}
+          lang={lang}
+          authenticated={authenticated}
+          favoritePending={pendingFavoriteIds?.has(item.id) ?? false}
+          onOpen={onOpen}
+          onToggleFavorite={onToggleFavorite}
+          {...(onRequireAuth ? { onRequireAuth } : {})}
+        />
+      ))}
+    </div>
+  );
+}

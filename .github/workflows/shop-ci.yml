@@ -1,0 +1,133 @@
+name: Shop app CI
+# Step 2.6: product checks. Kept separate from the OpenSpec planning gate.
+# PRs and manual checks never receive production credentials.
+on:
+  pull_request:
+    paths-ignore:
+      - PLAN.md
+      - openspec/**
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install exact lockfile
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Types
+        run: npm run typecheck
+      - name: Unit, contract and migration tests
+        run: npm test
+      - name: Build (frontend bundle + Worker dry run)
+        run: npm run build
+      - name: Secret scan
+        run: npm run check:secrets
+      - name: Dependency audit
+        run: npm run check:deps
+      - name: Verify production bundle without uploading
+        run: ./node_modules/.bin/wrangler versions upload --config backend/wrangler.production.jsonc --dry-run
+
+  production-planning:
+    needs: app-checks
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'akbarholturaev11-lang/HSK-AI-SHOP' &&
+      vars.SHOP_PRODUCTION_RELEASE_ENABLED == 'true'
+    uses: ./.github/workflows/openspec-planning.yml
+
+  production-deploy:
+    needs: [app-checks, production-planning]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'akbarholturaev11-lang/HSK-AI-SHOP' &&
+      vars.SHOP_PRODUCTION_RELEASE_ENABLED == 'true' &&
+      needs.app-checks.result == 'success' && needs.production-planning.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://shop.hskai.app
+    concurrency:
+      group: hsk-ai-shop-production
+      cancel-in-progress: false
+    env:
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Require the verified production migration manifest
+        env:
+          SHOP_D1_VERIFIED_MIGRATIONS_SHA256: ${{ vars.SHOP_D1_VERIFIED_MIGRATIONS_SHA256 }}
+        run: node .github/scripts/shop-release.mjs require-verified-migrations
+      - name: Build this exact reviewed commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci
+          npm run build -w shared
+          npm run build -w frontend
+          ./node_modules/.bin/wrangler versions upload --config backend/wrangler.production.jsonc --dry-run
+      - name: Upload and deploy just the verified Worker version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SHOP_CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::Missing production environment secret SHOP_CLOUDFLARE_API_TOKEN"
+            exit 1
+          fi
+          check_head() {
+            local remote
+            remote="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$remote" != "$GITHUB_SHA" ]]; then
+              echo "::error::main advanced; only its newest verified run may deploy"
+              exit 1
+            fi
+          }
+          check_head
+          node .github/scripts/shop-release.mjs require-private-previews
+          wrangler=./node_modules/.bin/wrangler
+          config=backend/wrangler.production.jsonc
+          output="$(mktemp "$RUNNER_TEMP/shop-worker-version.XXXXXXXX")"
+          WRANGLER_OUTPUT_FILE_PATH="$output" "$wrangler" versions upload --config "$config" --strict --message "GitHub main $GITHUB_SHA"
+          version="$(node .github/scripts/shop-release.mjs uploaded-version "$output")"
+          check_head
+          "$wrangler" versions deploy --config "$config" --yes --message "GitHub main $GITHUB_SHA" "$version@100%"
+          "$wrangler" deployments status --config "$config" --json > "$output"
+          node .github/scripts/shop-release.mjs confirm-deployment "$output" "$version"
+          node .github/scripts/shop-release.mjs require-private-previews
+      - name: Smoke-check the existing HTTPS domain
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 4 --retry-delay 2 --max-time 15 \
+            https://shop.hskai.app/api/v1/health | node --input-type=module -e \
+            "let s=''; for await (const x of process.stdin) s+=x; if(JSON.parse(s).status!=='ok') process.exit(1)"
+          curl --fail --silent --show-error --retry 4 --retry-delay 2 --max-time 15 \
+            https://shop.hskai.app/ -o "$RUNNER_TEMP/shop-home.html"
+          grep -Eiq '<script[^>]+src="[^"]+\.js"' "$RUNNER_TEMP/shop-home.html"

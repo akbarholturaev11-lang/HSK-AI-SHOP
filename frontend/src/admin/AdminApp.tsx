@@ -1,0 +1,274 @@
+// Step 3.2. Operator area. /admin/enroll#grant=… adds a passkey from a
+// single-use link made by `npm run operator:grant`; every other /admin path
+// needs a signed-in owner session and shows A01.2 (shop settings) until the
+// other operator screens arrive in their own tasks.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
+import { Button } from "../ui/Button";
+import { BlockMessage } from "../ui/Card";
+import { ApiError, type AccessClient } from "./access/api";
+import { COPY, initialLang, saveLang, type Lang } from "./access/copy";
+import {
+  AccessView,
+  AdminHeader,
+  EnrollView,
+  SignInView,
+  type AccessMessage,
+  type EnrollState,
+  type SignInNotice,
+} from "./access/views";
+import {
+  AdminSectionNav,
+  AdminSectionWorkspace,
+  isKnownAdminSectionPath,
+  resolveAdminSection,
+} from "./sections";
+
+export { ADMIN_SECTIONS, isKnownAdminSectionPath, resolveAdminSection } from "./sections";
+
+export const SETTINGS_PATH = "/admin/settings";
+export const ENROLL_PATH = "/admin/enroll";
+
+export type Screen =
+  | { kind: "loading" }
+  | { kind: "load_error" }
+  | { kind: "signin"; notice: SignInNotice; pending: boolean }
+  | { kind: "enroll"; state: EnrollState }
+  | { kind: "access"; me: OwnerMe };
+
+export interface AdminAppProps {
+  client: AccessClient;
+  path: string;
+  grant: string | null;
+  supported: boolean;
+  storage?: Storage | undefined;
+  navigate: (path: string) => void;
+}
+
+function codeOf(e: unknown): string {
+  return e instanceof ApiError ? e.code : "network";
+}
+
+// After a passkey is added, the enroll page moves to /admin/settings and
+// shows "key created, now sign in". The move changes the path, which would
+// normally load the session; that load would fail with 401 (there is no
+// session yet), flash the loading state and erase the notice. The flag set
+// here makes the next path change skip that one load.
+export async function runEnroll(
+  client: Pick<AccessClient, "enroll">,
+  grant: string,
+  deps: { navigate: (path: string) => void; setScreen: (s: Screen) => void; skipNextLoad: { current: boolean } },
+): Promise<void> {
+  deps.setScreen({ kind: "enroll", state: "pending" });
+  try {
+    await client.enroll(grant);
+    deps.skipNextLoad.current = true;
+    deps.navigate(SETTINGS_PATH);
+    deps.setScreen({ kind: "signin", notice: "enrolled", pending: false });
+  } catch (e) {
+    deps.setScreen({ kind: "enroll", state: codeOf(e) === "unauthorized" ? "invalid" : "failed" });
+  }
+}
+
+// Whether a path change should load the session. Consumes the flag that
+// runEnroll sets, so only the one move right after enrollment is skipped.
+export function takeSessionLoad(enrolling: boolean, skipNextLoad: { current: boolean }): boolean {
+  if (enrolling) return false;
+  if (skipNextLoad.current) {
+    skipNextLoad.current = false;
+    return false;
+  }
+  return true;
+}
+
+export function AdminApp({ client, path, grant, supported, storage, navigate }: AdminAppProps) {
+  const [lang, setLang] = useState<Lang>(() => initialLang(storage));
+  const copy = COPY[lang];
+  const enrolling = path === ENROLL_PATH;
+  const [screen, setScreen] = useState<Screen>(
+    enrolling ? { kind: "enroll", state: grant === null ? "invalid" : "ready" } : { kind: "loading" },
+  );
+  const [pauses, setPauses] = useState<PauseState[] | null>(null);
+  const [busy, setBusy] = useState<PauseScope | null>(null);
+  const [message, setMessage] = useState<AccessMessage>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  // The last failed pause change, retried with the same operation key.
+  const pending = useRef<{ scope: PauseScope; active: boolean; revision: number; key: string } | null>(null);
+  const skipNextLoad = useRef(false);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") document.documentElement.lang = copy.htmlLang;
+  }, [copy.htmlLang]);
+
+  const changeLang = (l: Lang) => {
+    setLang(l);
+    saveLang(storage, l);
+  };
+
+  const sessionEnded = useCallback(() => {
+    setPauses(null);
+    setScreen({ kind: "signin", notice: "session_ended", pending: false });
+  }, []);
+
+  const loadPauses = useCallback(async () => {
+    try {
+      setPauses(await client.pauses());
+      setMessage(null);
+    } catch (e) {
+      const code = codeOf(e);
+      if (code === "unauthorized") sessionEnded();
+      else setMessage(code === "forbidden" ? "no_permission" : code === "network" ? "offline" : "error");
+    }
+  }, [client, sessionEnded]);
+
+  const loadSession = useCallback(async () => {
+    setScreen({ kind: "loading" });
+    try {
+      const me = await client.me();
+      setScreen({ kind: "access", me });
+      await loadPauses();
+    } catch (e) {
+      const code = codeOf(e);
+      if (code === "unauthorized" || code === "forbidden") setScreen({ kind: "signin", notice: null, pending: false });
+      else setScreen({ kind: "load_error" });
+    }
+  }, [client, loadPauses]);
+
+  const activeSection = resolveAdminSection(path);
+  const sessionLoaded = useRef(false);
+
+  useEffect(() => {
+    if (!enrolling && !isKnownAdminSectionPath(path)) {
+      navigate(SETTINGS_PATH);
+    }
+  }, [enrolling, path, navigate]);
+
+  useEffect(() => {
+    if (enrolling) {
+      sessionLoaded.current = false;
+      return;
+    }
+    if (sessionLoaded.current) return;
+    if (!takeSessionLoad(enrolling, skipNextLoad)) return;
+    sessionLoaded.current = true;
+    void loadSession();
+  }, [enrolling, loadSession]);
+
+  const signIn = async () => {
+    setScreen({ kind: "signin", notice: null, pending: true });
+    try {
+      await client.signIn();
+      await loadSession();
+    } catch {
+      setScreen({ kind: "signin", notice: "failed", pending: false });
+    }
+  };
+
+  const enroll = async () => {
+    if (grant === null) return;
+    await runEnroll(client, grant, { navigate, setScreen, skipNextLoad });
+  };
+
+  const change = async (attempt: { scope: PauseScope; active: boolean; revision: number; key: string }) => {
+    pending.current = attempt;
+    setBusy(attempt.scope);
+    setMessage(null);
+    try {
+      const next = await client.setPause(attempt.scope, attempt.active, attempt.revision, attempt.key);
+      setPauses((prev) => (prev ?? []).map((p) => (p.scope === next.scope ? next : p)));
+      pending.current = null;
+    } catch (e) {
+      const code = codeOf(e);
+      if (code === "unauthorized") {
+        pending.current = null;
+        sessionEnded();
+      } else if (code === "revision_conflict" || code === "operation_key_reused") {
+        pending.current = null;
+        await loadPauses();
+        setMessage("revision_conflict");
+      } else if (code === "step_up_required" || code === "ceremony_cancelled") {
+        pending.current = null;
+        setMessage("step_up_failed");
+      } else if (code === "forbidden") {
+        pending.current = null;
+        setMessage("no_permission");
+      } else {
+        setMessage(code === "network" ? "offline" : "error");
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startChange = (scope: PauseScope, active: boolean) => {
+    const current = pauses?.find((p) => p.scope === scope);
+    if (current === undefined) return;
+    void change({ scope, active, revision: current.revision, key: client.newKey() });
+  };
+
+  const retry = () => {
+    if (pending.current !== null) void change(pending.current);
+    else void loadPauses();
+  };
+
+  const signOut = async () => {
+    setSigningOut(true);
+    try {
+      await client.signOut();
+    } catch {
+      // The cookie may already be gone; the session is ended either way.
+    }
+    setSigningOut(false);
+    setPauses(null);
+    setScreen({ kind: "signin", notice: null, pending: false });
+  };
+
+  return (
+    <div className="min-h-dvh bg-paper font-sans text-ink" data-testid="admin">
+      <AdminHeader lang={lang} onLang={changeLang} />
+      {screen.kind === "loading" && (
+        <main aria-busy="true" aria-label={copy.loading} className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8">
+          <div className="h-8 w-64 rounded-md bg-card-surface" />
+        </main>
+      )}
+      {screen.kind === "load_error" && (
+        <main className="mx-auto max-w-[560px] px-4 py-12">
+          <BlockMessage text={copy.blockError} action={<Button onClick={() => void loadSession()}>{copy.retry}</Button>} />
+        </main>
+      )}
+      {screen.kind === "signin" && (
+        <SignInView
+          copy={copy}
+          notice={screen.notice}
+          pending={screen.pending}
+          supported={supported}
+          onSignIn={() => void signIn()}
+        />
+      )}
+      {screen.kind === "enroll" && (
+        <EnrollView copy={copy} state={screen.state} supported={supported} onEnroll={() => void enroll()} />
+      )}
+      {screen.kind === "access" && (
+        <>
+          <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} />
+          {activeSection.id === "settings" ? (
+            <AccessView
+              copy={copy}
+              me={screen.me}
+              pauses={pauses}
+              busy={busy}
+              message={message}
+              signingOut={signingOut}
+              onPause={(s) => startChange(s, true)}
+              onResume={(s) => startChange(s, false)}
+              onRetry={retry}
+              onSignOut={() => void signOut()}
+            />
+          ) : (
+            <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

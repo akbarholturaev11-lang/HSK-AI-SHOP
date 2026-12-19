@@ -1,0 +1,428 @@
+// Step 5.4. Scoped autonomous website publication eligibility & fail-closed
+// price policy gate (PLAN S06.03a, S06.03b, S01.03, S01.04).
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import { createOffer, createProduct, resolveSku } from "../src/catalog";
+import { editOffer } from "../src/catalog/admin";
+import {
+  createD1PricePolicy,
+  evaluateWebsitePublication,
+  FAIL_CLOSED_PRICE_POLICY,
+  publishWebsiteOffer,
+  type PricePolicyChecker,
+} from "../src/catalog/publication";
+import { updateFinanceSettings } from "../src/finance/capacity";
+import { recordVerifiedFxRate } from "../src/pricing/quote";
+import { attachSource } from "../src/catalog/sources";
+import { applyMigrations, localD1, seedOperators } from "./helpers";
+
+const NOW = new Date("2026-12-18T08:00:00.000Z");
+const later = (hours: number) => new Date(NOW.getTime() + hours * 3600_000);
+
+let mf: Miniflare;
+let db: D1Database;
+let owner: Principal;
+let agent: Principal;
+let seq = 0;
+const key = (tag: string) => `pub_${tag}_${String(++seq).padStart(14, "0")}`;
+
+async function issue(kind: Principal["kind"], ref: string, scopes: string[] = []): Promise<Principal> {
+  const { token } = await issueCredential(db, { kind, ref, ttlSeconds: 3600 * 24 * 30, scopes });
+  const p = await resolveCredential(db, token);
+  if (p === null) throw new Error("no principal");
+  return p;
+}
+
+async function seedEvidence(tag: string, ownerKind = "owner", ownerRef = "akbarshoh"): Promise<string> {
+  const id = `ev_${tag.padEnd(22, "0").slice(0, 22)}`;
+  await db
+    .prepare(
+      "INSERT INTO evidence_objects (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, last_operation_key) VALUES (?, 'listing_capture', ?, ?, 'image/png', 10, ?, ?, 'seed')",
+    )
+    .bind(id, ownerKind, ownerRef, "a".repeat(64), `evidence/${id}`)
+    .run();
+  return id;
+}
+
+async function seedApprovedMedia(skuId: string, evidenceId: string, rightsState = "VERIFIED_OWNED", status = "APPROVED"): Promise<string> {
+  const id = `med_${String(++seq).padStart(22, "0")}`;
+  await db
+    .prepare(
+      `INSERT INTO sku_media (
+         id, sku_id, evidence_id, rights_state, accuracy_state, status,
+         alt_tj, alt_ru, webp_object_key, webp_width, webp_height, webp_byte_size, webp_sha256,
+         sort_order, created_by, created_at, updated_at, last_operation_key
+       ) VALUES (?, ?, ?, ?, 'APPROVED', ?, 'Кортҳои HSK', 'Карточки HSK', 'media/ok.webp', 800, 800, 1234, ?, 0, 'owner:akbarshoh', ?, ?, 'seed')`,
+    )
+    .bind(id, skuId, evidenceId, rightsState, status, "b".repeat(64), NOW.toISOString(), NOW.toISOString())
+    .run();
+  return id;
+}
+
+interface SeedEligibleOptions {
+  slug?: string;
+  channel?: "china" | "laklak";
+  titleTj?: string;
+  titleRu?: string;
+  descriptionTj?: string;
+  descriptionRu?: string;
+  withApprovedMedia?: boolean;
+  withVerifiedSource?: boolean;
+  destinationRef?: string;
+}
+
+async function seedOffer(opts: SeedEligibleOptions = {}) {
+  const channel = opts.channel ?? "china";
+  const p = await createProduct(db, owner, {
+    key: key("prd"),
+    slug: opts.slug ?? `hsk-cards-${++seq}`,
+    titleTj: opts.titleTj ?? "Кортҳои HSK 1",
+    titleRu: opts.titleRu ?? "Карточки HSK 1",
+    descriptionTj: opts.descriptionTj ?? "Кортҳои омӯзишии забони чинӣ барои сатҳи HSK 1.",
+    descriptionRu: opts.descriptionRu ?? "Учебные карточки китайского языка для уровня HSK 1.",
+    scope: "educational",
+    categories: ["memorization"],
+    now: NOW,
+  });
+  if (p.outcome !== "applied") throw new Error(`product failed: ${p.outcome}`);
+
+  const s = await resolveSku(db, owner, {
+    key: key("sku"),
+    productId: p.productId,
+    packQty: 1,
+    attributes: { level: "hsk1" },
+    now: NOW,
+  });
+  if (s.outcome !== "created") throw new Error(`sku failed: ${s.outcome}`);
+
+  const ev = await seedEvidence(`ev${++seq}`);
+  if (opts.withVerifiedSource ?? true) {
+    const src = await attachSource(db, owner, {
+      key: key("src"),
+      skuId: s.skuId,
+      provider: "1688",
+      listingRef: `list-${seq}`,
+      exactVariantRef: "hsk1-v1",
+      packQty: 1,
+      attributes: { level: "hsk1" },
+      terms: {
+        verifiedUrl: `https://supplier.example/offer/${seq}`,
+        originCountry: "CN",
+        priceMinor: 1200,
+        priceBasis: "normal_payable",
+        currency: "CNY",
+        moq: 1,
+        availability: "in_stock",
+        qty: 50,
+      },
+      observation: { evidenceRef: ev, observedAt: NOW, expiresAt: later(48) },
+      now: NOW,
+    });
+    if (src.outcome !== "applied") throw new Error(`source failed: ${src.outcome}`);
+  }
+
+  let mediaId: string | null = null;
+  if (opts.withApprovedMedia ?? true) {
+    mediaId = await seedApprovedMedia(s.skuId, ev);
+  }
+
+  const o = await createOffer(db, owner, {
+    key: key("ofr"),
+    skuId: s.skuId,
+    channel,
+    now: NOW,
+  });
+  if (o.outcome !== "applied") throw new Error(`offer failed: ${o.outcome}`);
+
+  const edited = await editOffer(db, owner, {
+    key: key("edit"),
+    offerId: o.offerId,
+    expectedRevision: 1,
+    priceTjsMinor: 4500,
+    availabilityState: "in_stock",
+    availableQty: 25,
+    observedAt: NOW.toISOString(),
+    expiresAt: later(48).toISOString(),
+    ...(channel === "laklak" ? { destinationRef: opts.destinationRef ?? "https://laklak.example/item/1" } : {}),
+    now: NOW,
+  });
+  if (edited.outcome !== "applied") throw new Error(`editOffer failed: ${edited.outcome}`);
+
+  return { productId: p.productId, skuId: s.skuId, offerId: o.offerId, mediaId, offerRevision: edited.offer.revision };
+}
+
+const APPROVED_MARGIN_POLICY: PricePolicyChecker = (input) => {
+  if (input.channel === "china" && input.verifiedSourceCost === null) {
+    return { ok: false, reason: "missing_source_cost" };
+  }
+  return { ok: true, policyRevision: 1, contributionMarginBps: 3000 };
+};
+
+describe("step 5.4 — scoped autonomous website publication", () => {
+  beforeEach(async () => {
+    ({ mf, db } = await localD1());
+    await applyMigrations(db);
+    await seedOperators(db, ["akbarshoh"]);
+    owner = await issue("owner", "akbarshoh");
+    agent = await issue("agent", "codex-pub", ["catalog.prepare"]);
+    seq = 0;
+  });
+
+  afterEach(async () => {
+    await mf?.dispose();
+  });
+
+  it("fails closed by default when real margin policy is not wired, then publishes synthetic eligible draft once in isolation when policy passes", async () => {
+    const seeded = await seedOffer({ slug: "hsk1-deck" });
+
+    // 1. Default fail-closed price policy blocks publication and preserves DRAFT.
+    const blocked = await publishWebsiteOffer(db, agent, {
+      key: key("pub-default"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      now: NOW,
+    });
+    expect(blocked.outcome).toBe("blocked");
+    if (blocked.outcome !== "blocked") return;
+    expect(blocked.evaluation.blockers).toContain("price_policy_unwired");
+
+    const stillDraft = await db.prepare("SELECT status FROM offers WHERE id = ?").bind(seeded.offerId).first<{ status: string }>();
+    expect(stillDraft?.status).toBe("DRAFT");
+
+    // 2. Dry-run with injected reviewed price policy reports eligible without writing.
+    const dry = await publishWebsiteOffer(db, agent, {
+      key: key("pub-dry"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      dryRun: true,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(dry.outcome).toBe("dry_run");
+    if (dry.outcome !== "dry_run") return;
+    expect(dry.evaluation.eligible).toBe(true);
+    expect(dry.evaluation.canonicalUrl).toBe("/p/hsk1-deck");
+
+    // 3. Real publish succeeds once in isolation (scoped agent needs no owner approval loop).
+    const pubKey = key("pub-live");
+    const published = await publishWebsiteOffer(db, agent, {
+      key: pubKey,
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(published.outcome).toBe("published");
+    if (published.outcome !== "published") return;
+    expect(published.receipt).toMatchObject({
+      offer_id: seeded.offerId,
+      product_id: seeded.productId,
+      canonical_url: "/p/hsk1-deck",
+      website_published: true,
+      policy_revision: 1,
+      contribution_margin_bps: 3000,
+      social_status: "not_dispatched",
+      social_job_id: null,
+    });
+
+    // 4. Retrying with the same operation key replays cleanly without duplicating anything.
+    const replayed = await publishWebsiteOffer(db, agent, {
+      key: pubKey,
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(replayed.outcome).toBe("replayed");
+    if (replayed.outcome !== "replayed") return;
+    expect(replayed.receipt.canonical_url).toBe("/p/hsk1-deck");
+  });
+
+  it("blocks publication when media rights are revoked, margin is missing/below minimum, goods are prohibited, or claims are unsupported", async () => {
+    // A. Revoked media rights blocks publication.
+    const revoked = await seedOffer({ slug: "revoked-media" });
+    await db
+      .prepare("UPDATE sku_media SET rights_state = 'DENIED', status = 'BLOCKED', webp_object_key = NULL WHERE id = ?")
+      .bind(revoked.mediaId)
+      .run();
+    const resRevoked = await publishWebsiteOffer(db, owner, {
+      key: key("pub-revoked"),
+      offerId: revoked.offerId,
+      expectedRevision: revoked.offerRevision,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(resRevoked.outcome).toBe("blocked");
+    if (resRevoked.outcome === "blocked") {
+      expect(resRevoked.evaluation.blockers).toContain("missing_or_revoked_media_rights");
+    }
+
+    // B. Below minimum margin blocks publication.
+    const lowMargin = await seedOffer({ slug: "low-margin" });
+    const resLow = await publishWebsiteOffer(db, owner, {
+      key: key("pub-low"),
+      offerId: lowMargin.offerId,
+      expectedRevision: lowMargin.offerRevision,
+      pricePolicy: () => ({ ok: false, reason: "below_min_margin" }),
+      now: NOW,
+    });
+    expect(resLow.outcome).toBe("blocked");
+    if (resLow.outcome === "blocked") {
+      expect(resLow.evaluation.blockers).toContain("below_min_margin");
+    }
+
+    // C. Prohibited/non-halal goods & unsupported claim both block publication.
+    const badClaims = await seedOffer({
+      slug: "bad-claims",
+      titleRu: "Карточки HSK — гарантия 100% сдачи, free PRO и вино в подарок",
+    });
+    const evalBad = await evaluateWebsitePublication(db, {
+      offerId: badClaims.offerId,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(evalBad.outcome).toBe("ok");
+    if (evalBad.outcome === "ok") {
+      expect(evalBad.evaluation.eligible).toBe(false);
+      expect(evalBad.evaluation.blockers).toEqual(
+        expect.arrayContaining(["prohibited_or_unlawful_goods", "unsupported_claim"]),
+      );
+    }
+
+    // D. Enhancer requiring paid entitlement blocks; base item with kind "none" succeeds (S06.03b).
+    const baseItem = await seedOffer({ slug: "enhancer-check" });
+    const blockedEnhancer = await publishWebsiteOffer(db, owner, {
+      key: key("pub-enh-bad"),
+      offerId: baseItem.offerId,
+      expectedRevision: baseItem.offerRevision,
+      enhancer: {
+        kind: "digital_guide",
+        requires_paid_entitlement: true,
+        verified_rights: true,
+        verified_access: true,
+      },
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(blockedEnhancer.outcome).toBe("blocked");
+    if (blockedEnhancer.outcome === "blocked") {
+      expect(blockedEnhancer.evaluation.blockers).toContain("enhancer_requires_owner_authority");
+    }
+
+    const basePublished = await publishWebsiteOffer(db, owner, {
+      key: key("pub-enh-none"),
+      offerId: baseItem.offerId,
+      expectedRevision: baseItem.offerRevision,
+      enhancer: { kind: "none" },
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(basePublished.outcome).toBe("published");
+  });
+
+  it("S06.03a: persists website publication with stable URL even when isolated social dispatch fails, and respects automation kill switch", async () => {
+    const seeded = await seedOffer({ slug: "social-isolated" });
+
+    // Website publish succeeds while social dispatch fails in isolation.
+    const res = await publishWebsiteOffer(db, agent, {
+      key: key("pub-soc-fail"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      dispatchSocial: true,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      socialDispatcher: async () => ({ ok: false, reason: "channel_down" }),
+      now: NOW,
+    });
+    expect(res.outcome).toBe("published");
+    if (res.outcome !== "published") return;
+    expect(res.receipt.website_published).toBe(true);
+    expect(res.receipt.canonical_url).toBe("/p/social-isolated");
+    expect(res.receipt.social_status).toBe("failed_isolated");
+    expect(res.receipt.social_job_id).toBeNull();
+
+    // Automation pause stops agent publication without touching anything.
+    const pausedTarget = await seedOffer({ slug: "paused-agent" });
+    await db.prepare("UPDATE shop_pauses SET active = 1 WHERE id = 'automation'").run();
+    const pausedRes = await publishWebsiteOffer(db, agent, {
+      key: key("pub-paused"),
+      offerId: pausedTarget.offerId,
+      expectedRevision: pausedTarget.offerRevision,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(pausedRes.outcome).toBe("paused");
+    expect(FAIL_CLOSED_PRICE_POLICY({
+      offerId: pausedTarget.offerId,
+      skuId: pausedTarget.skuId,
+      channel: "china",
+      priceTjsMinor: 4500,
+      verifiedSourceCost: null,
+      now: NOW,
+    })).toEqual({ ok: false, reason: "price_policy_unwired" });
+  });
+
+  it("do not publish China on supplier-only margin or report a target as actual LakLak margin", async () => {
+    const seeded = await seedOffer({ slug: "d1-policy-check" });
+    const d1Policy = createD1PricePolicy(db);
+
+    // 1. No reviewed finance_settings_versions row -> fail closed with missing_margin_policy
+    const noPolicy = await publishWebsiteOffer(db, owner, {
+      key: key("d1-no-policy"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: d1Policy,
+      now: NOW,
+    });
+    expect(noPolicy.outcome).toBe("blocked");
+    if (noPolicy.outcome === "blocked") {
+      expect(noPolicy.evaluation.blockers).toContain("missing_margin_policy");
+    }
+
+    // 2. Seed reviewed finance settings (min 20%, target 35%) + verified CNY->TJS FX (1.50 TJS/CNY)
+    const settingsRes = await updateFinanceSettings(db, owner, {
+      key: key("fin-set"),
+      expectedVersion: 0,
+      budgetTjsMinor: 500_000,
+      protectedReserveTjsMinor: 100_000,
+      minMarginBps: 2000,
+      targetMarginBps: 3500,
+      note: "audit policy",
+      effectiveAt: NOW.toISOString(),
+    });
+    expect(settingsRes.outcome).toBe("applied");
+
+    const fxRes = await recordVerifiedFxRate(db, owner, {
+      requestId: key("fx-cny"),
+      baseCurrency: "CNY",
+      rateMicros: 1_500_000,
+      sourceName: "nbt",
+      evidenceRef: "ev_fx_000000000000000001",
+      observedAt: NOW.toISOString(),
+      expiresAt: later(48).toISOString(),
+    });
+    expect(fxRes.outcome).toBe("ok");
+
+    // A known supplier price and FX cannot verify landed margin.
+    const blocked = await publishWebsiteOffer(db, owner, {
+      key: key("d1-incomplete-cost"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: d1Policy,
+      now: NOW,
+    });
+    expect(blocked.outcome).toBe("blocked");
+    if (blocked.outcome === "blocked") {
+      expect(blocked.evaluation.blockers).toContain("missing_landed_cost_basis");
+    }
+    expect(await d1Policy({
+      offerId: seeded.offerId,
+      skuId: seeded.skuId,
+      channel: "laklak",
+      priceTjsMinor: 4500,
+      verifiedSourceCost: null,
+      now: NOW,
+    })).toEqual({ ok: true, policyRevision: 1, contributionMarginBps: null });
+  });
+});

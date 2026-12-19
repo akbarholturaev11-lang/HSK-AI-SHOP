@@ -1,0 +1,924 @@
+{
+  "contractVersion": "hsk-ai-shop-auth-contract/v1",
+  "fixtureSetVersion": "2026-12-18.v1",
+  "frozenAt": "2026-12-18T12:00:00Z",
+  "repositories": [
+    "HSK-AI-SHOP",
+    "HSK-AI-Bot"
+  ],
+  "issuerConfig": {
+    "issuer": "https://auth.hskai.example",
+    "clientId": "hsk-ai-shop-worker-client",
+    "audience": "hsk-ai-shop-customer",
+    "tokenEndpoint": "https://auth.hskai.example/oauth/token",
+    "jwksUri": "https://auth.hskai.example/.well-known/jwks.json",
+    "registeredCallbacks": [
+      "https://shop.hskai.example/api/v1/auth/callback",
+      "https://staging-shop.hskai.example/api/v1/auth/callback"
+    ],
+    "allowedAlgorithms": [
+      "ES256",
+      "EdDSA"
+    ],
+    "activeKeys": [
+      {
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "kty": "EC",
+        "crv": "P-256",
+        "use": "sig",
+        "status": "active"
+      },
+      {
+        "kid": "kid_hsk_2026_ed_02",
+        "alg": "EdDSA",
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "use": "sig",
+        "status": "active"
+      },
+      {
+        "kid": "kid_hsk_2025_ec_retired",
+        "alg": "ES256",
+        "kty": "EC",
+        "crv": "P-256",
+        "use": "sig",
+        "status": "retired"
+      }
+    ],
+    "maxClockSkewSeconds": 60,
+    "maxCodeAgeSeconds": 300
+  },
+  "cases": [
+    {
+      "id": "returning_learner",
+      "category": "required_core_8",
+      "title": "Returning HSK AI learner signing into Shop",
+      "description": "An existing verified HSK AI learner switches into Shop with current acknowledgements; reuses the bound Shop customer without exposing learner history or creating a duplicate enrollment.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_ret_learner_001",
+        "iat": 1797599985,
+        "exp": 1797600285,
+        "authTime": 1797599970,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "existing_session",
+        "verifiedTelegramSub": "tg_verified_learner_001",
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_safari_pwa_001",
+        "callbackBrowserId": "brw_safari_pwa_001",
+        "expectedNonce": "nonce_ret_learner_001",
+        "pkceCodeChallenge": "pkce_s256_returning_learner_001",
+        "pkceVerifierDigest": "pkce_s256_returning_learner_001",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": "cust_shop_001",
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_001",
+            "issuerSub": "sub_shop_opaque_learner_001",
+            "verifiedTelegramSub": "tg_verified_learner_001",
+            "status": "active",
+            "minRevocationEpoch": 3
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": true,
+        "outcome": "allow_reuse",
+        "errorCode": null,
+        "resolvedShopCustomerId": "cust_shop_001",
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": true,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "google_only",
+      "category": "required_core_8",
+      "title": "Google-only HSK AI account without Telegram",
+      "description": "An existing Google-only HSK AI user signs into Shop; Telegram is not required and verified issuer subject resolves the existing Shop customer cleanly.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_google_002",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_google_only_002",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 1,
+        "accountStatus": "active",
+        "hasLearnerProfile": false,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ed_02",
+        "alg": "EdDSA",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_chrome_mobile_002",
+        "callbackBrowserId": "brw_chrome_mobile_002",
+        "expectedNonce": "nonce_google_only_002",
+        "pkceCodeChallenge": "pkce_s256_google_only_002",
+        "pkceVerifierDigest": "pkce_s256_google_only_002",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_002",
+            "issuerSub": "sub_shop_opaque_google_002",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 1
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": true,
+        "outcome": "allow_reuse",
+        "errorCode": null,
+        "resolvedShopCustomerId": "cust_shop_002",
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": true,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "telegram_only",
+      "category": "required_core_8",
+      "title": "Telegram-only customer without Google or learner profile",
+      "description": "An independently verified Telegram customer with an existing local Telegram binding associates cleanly through the pinned issuer exchange without enrolling a learner.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_tg_003",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_tg_only_003",
+        "iat": 1797599980,
+        "exp": 1797600280,
+        "authTime": 1797599980,
+        "revocationEpoch": 2,
+        "accountStatus": "active",
+        "hasLearnerProfile": false,
+        "verifiedMethod": "telegram",
+        "verifiedTelegramSub": "tg_verified_only_003",
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_tg_webview_003",
+        "callbackBrowserId": "brw_tg_webview_003",
+        "expectedNonce": "nonce_tg_only_003",
+        "pkceCodeChallenge": "pkce_s256_tg_only_003",
+        "pkceVerifierDigest": "pkce_s256_tg_only_003",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_003",
+            "issuerSub": null,
+            "verifiedTelegramSub": "tg_verified_only_003",
+            "status": "active",
+            "minRevocationEpoch": 2
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": true,
+        "outcome": "allow_reuse",
+        "errorCode": null,
+        "resolvedShopCustomerId": "cust_shop_003",
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": true,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "first_buyer",
+      "category": "required_core_8",
+      "title": "First-time buyer starting in Shop without learner enrollment",
+      "description": "A brand-new buyer signs in from Shop with accepted terms and privacy; even when unverified email/phone/numeric-ID signals coincide with another customer, Shop creates a fresh membership and never enrolls a learner.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_first_004",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_first_buyer_004",
+        "iat": 1797599995,
+        "exp": 1797600295,
+        "authTime": 1797599995,
+        "revocationEpoch": 1,
+        "accountStatus": "active",
+        "hasLearnerProfile": false,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_first_buyer_004",
+        "callbackBrowserId": "brw_first_buyer_004",
+        "expectedNonce": "nonce_first_buyer_004",
+        "pkceCodeChallenge": "pkce_s256_first_buyer_004",
+        "pkceVerifierDigest": "pkce_s256_first_buyer_004",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_unrelated_099",
+            "issuerSub": "sub_shop_opaque_unrelated_099",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 1
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": "cust_shop_unrelated_099",
+          "sharedPhoneWithCustomerId": "cust_shop_unrelated_099",
+          "sharedNumericIdWithCustomerId": "cust_shop_unrelated_099"
+        }
+      },
+      "expected": {
+        "accepted": true,
+        "outcome": "allow_create_shop_membership",
+        "errorCode": null,
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": true,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "deleted_owner",
+      "category": "required_core_8",
+      "title": "Deleted Shop owner cannot silently revive from active parent session",
+      "description": "A customer whose Shop binding is in deleted state is denied and requires fresh explicit registration without inheriting deleted private data.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_deleted_005",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_deleted_005",
+        "iat": 1797599988,
+        "exp": 1797600288,
+        "authTime": 1797599988,
+        "revocationEpoch": 4,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "existing_session",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_deleted_005",
+        "callbackBrowserId": "brw_deleted_005",
+        "expectedNonce": "nonce_deleted_005",
+        "pkceCodeChallenge": "pkce_s256_deleted_005",
+        "pkceVerifierDigest": "pkce_s256_deleted_005",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_deleted_005",
+            "issuerSub": "sub_shop_opaque_deleted_005",
+            "verifiedTelegramSub": null,
+            "status": "deleted",
+            "minRevocationEpoch": 4
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "account_deleted",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": true
+      }
+    },
+    {
+      "id": "collision",
+      "category": "required_core_8",
+      "title": "Ambiguous owner collision across verified issuer and Telegram bindings",
+      "description": "Verified issuer subject points to Customer A while verified Telegram subject points to Customer B; both repositories must fail closed with owner_collision and never auto-merge or expose either history.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_col_006",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_collision_006",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 1,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "telegram",
+        "verifiedTelegramSub": "tg_verified_col_006",
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_collision_006",
+        "callbackBrowserId": "brw_collision_006",
+        "expectedNonce": "nonce_collision_006",
+        "pkceCodeChallenge": "pkce_s256_collision_006",
+        "pkceVerifierDigest": "pkce_s256_collision_006",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_col_a",
+            "issuerSub": "sub_shop_opaque_col_006",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 1
+          },
+          {
+            "customerId": "cust_shop_col_b",
+            "issuerSub": null,
+            "verifiedTelegramSub": "tg_verified_col_006",
+            "status": "active",
+            "minRevocationEpoch": 1
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "owner_collision",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": true
+      }
+    },
+    {
+      "id": "two_browsers",
+      "category": "required_core_8",
+      "title": "Forwarded login callback opened in a second browser",
+      "description": "A sign-in transaction initiated in Browser A is redeemed in Browser B (forwarded link or cross-device capture); must be rejected with browser_binding_mismatch and authorize neither browser.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_two_browsers_007",
+        "iat": 1797599992,
+        "exp": 1797600292,
+        "authTime": 1797599992,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "telegram",
+        "verifiedTelegramSub": "tg_verified_learner_001",
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_victim_origin_007",
+        "callbackBrowserId": "brw_attacker_second_007",
+        "expectedNonce": "nonce_two_browsers_007",
+        "pkceCodeChallenge": "pkce_s256_two_browsers_007",
+        "pkceVerifierDigest": "pkce_s256_two_browsers_007",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_001",
+            "issuerSub": "sub_shop_opaque_learner_001",
+            "verifiedTelegramSub": "tg_verified_learner_001",
+            "status": "active",
+            "minRevocationEpoch": 3
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "browser_binding_mismatch",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": true
+      }
+    },
+    {
+      "id": "revoked_epoch",
+      "category": "required_core_8",
+      "title": "Assertion from an older revocation epoch after sign-out everywhere",
+      "description": "An assertion carrying revocationEpoch 2 arrives after the local revocation fence advanced to epoch 5; must be denied with revoked_epoch.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_revoked_008",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_revoked_008",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 2,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_revoked_008",
+        "callbackBrowserId": "brw_revoked_008",
+        "expectedNonce": "nonce_revoked_008",
+        "pkceCodeChallenge": "pkce_s256_revoked_008",
+        "pkceVerifierDigest": "pkce_s256_revoked_008",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_revoked_008",
+            "issuerSub": "sub_shop_opaque_revoked_008",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 5
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "revoked_epoch",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": true
+      }
+    },
+    {
+      "id": "unsupported_issuer",
+      "category": "compatibility_fail_closed",
+      "title": "Unpinned or spoofed issuer is rejected",
+      "description": "An assertion whose iss does not match the pinned HSK AI issuer must never be accepted.",
+      "assertion": {
+        "iss": "https://evil-idp.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_bad_iss_009",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_bad_iss_009",
+        "callbackBrowserId": "brw_bad_iss_009",
+        "expectedNonce": "nonce_bad_iss_009",
+        "pkceCodeChallenge": "pkce_s256_bad_iss_009",
+        "pkceVerifierDigest": "pkce_s256_bad_iss_009",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "unsupported_issuer",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "wrong_purpose_learner_login",
+      "category": "compatibility_fail_closed",
+      "title": "Learner login purpose cannot be substituted for Shop sign-in",
+      "description": "Signing-in, linking, deletion, and learner purposes are strictly disjoint; a learner_login assertion must be rejected by Shop.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "learner_login",
+        "scope": "openid",
+        "nonce": "nonce_bad_purpose_010",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_bad_purpose_010",
+        "callbackBrowserId": "brw_bad_purpose_010",
+        "expectedNonce": "nonce_bad_purpose_010",
+        "pkceCodeChallenge": "pkce_s256_bad_purpose_010",
+        "pkceVerifierDigest": "pkce_s256_bad_purpose_010",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "invalid_purpose",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "unregistered_callback_uri",
+      "category": "compatibility_fail_closed",
+      "title": "Unregistered callback URI is rejected before session rotation",
+      "description": "Only exact pre-registered HTTPS callback URIs are accepted; arbitrary return URLs or query-injected callbacks fail closed.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_bad_cb_011",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://evil-shop.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_bad_cb_011",
+        "callbackBrowserId": "brw_bad_cb_011",
+        "expectedNonce": "nonce_bad_cb_011",
+        "pkceCodeChallenge": "pkce_s256_bad_cb_011",
+        "pkceVerifierDigest": "pkce_s256_bad_cb_011",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "invalid_callback",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "retired_signing_key",
+      "category": "compatibility_fail_closed",
+      "title": "Assertion signed with a retired kid is rejected",
+      "description": "Key handling enforces pinned asymmetric algorithms and active kid status; retired keys are rejected.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_learner_001",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_retired_kid_012",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 3,
+        "accountStatus": "active",
+        "hasLearnerProfile": true,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2025_ec_retired",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_retired_kid_012",
+        "callbackBrowserId": "brw_retired_kid_012",
+        "expectedNonce": "nonce_retired_kid_012",
+        "pkceCodeChallenge": "pkce_s256_retired_kid_012",
+        "pkceVerifierDigest": "pkce_s256_retired_kid_012",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "unknown_signing_key",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "ambiguous_owner_switch",
+      "category": "compatibility_fail_closed",
+      "title": "Different active Shop session owner requires explicit switch confirmation",
+      "description": "When the active Shop session belongs to Customer A and the verified issuer callback resolves Customer B, Shop refuses silent switching and exposes zero details of the other account.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_google_002",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_customer_signin",
+        "scope": "openid",
+        "nonce": "nonce_switch_013",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 1,
+        "accountStatus": "active",
+        "hasLearnerProfile": false,
+        "verifiedMethod": "google",
+        "verifiedTelegramSub": null,
+        "kid": "kid_hsk_2026_ed_02",
+        "alg": "EdDSA",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_switch_013",
+        "callbackBrowserId": "brw_switch_013",
+        "expectedNonce": "nonce_switch_013",
+        "pkceCodeChallenge": "pkce_s256_switch_013",
+        "pkceVerifierDigest": "pkce_s256_switch_013",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": "cust_shop_001",
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [
+          {
+            "customerId": "cust_shop_001",
+            "issuerSub": "sub_shop_opaque_learner_001",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 3
+          },
+          {
+            "customerId": "cust_shop_002",
+            "issuerSub": "sub_shop_opaque_google_002",
+            "verifiedTelegramSub": null,
+            "status": "active",
+            "minRevocationEpoch": 1
+          }
+        ],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "require_switch_confirmation",
+        "errorCode": "owner_mismatch",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": false
+      }
+    },
+    {
+      "id": "shop_bot_updates_not_login",
+      "category": "compatibility_fail_closed",
+      "title": "Shop bot order-updates pairing cannot authenticate a customer",
+      "description": "A Shop bot chat paired solely for order status updates is strictly a notification destination and must never authenticate or mint a Shop session.",
+      "assertion": {
+        "iss": "https://auth.hskai.example",
+        "sub": "sub_shop_opaque_tg_003",
+        "aud": "hsk-ai-shop-customer",
+        "azp": "hsk-ai-shop-worker-client",
+        "purpose": "shop_bot_updates_pairing",
+        "scope": "openid",
+        "nonce": "nonce_updates_014",
+        "iat": 1797599990,
+        "exp": 1797600290,
+        "authTime": 1797599990,
+        "revocationEpoch": 2,
+        "accountStatus": "active",
+        "hasLearnerProfile": false,
+        "verifiedMethod": "telegram",
+        "verifiedTelegramSub": "tg_verified_only_003",
+        "kid": "kid_hsk_2026_ec_01",
+        "alg": "ES256",
+        "extraClaims": []
+      },
+      "context": {
+        "callbackUri": "https://shop.hskai.example/api/v1/auth/callback",
+        "initiatingBrowserId": "brw_updates_014",
+        "callbackBrowserId": "brw_updates_014",
+        "expectedNonce": "nonce_updates_014",
+        "pkceCodeChallenge": "pkce_s256_updates_014",
+        "pkceVerifierDigest": "pkce_s256_updates_014",
+        "stateExpired": false,
+        "stateReplayed": false,
+        "nowEpochSeconds": 1797600000,
+        "activeShopCustomerId": null,
+        "explicitSwitchConfirmed": false,
+        "acknowledgementsAccepted": true,
+        "shopLocalBindings": [],
+        "unverifiedSignals": {
+          "sharedEmailWithCustomerId": null,
+          "sharedPhoneWithCustomerId": null,
+          "sharedNumericIdWithCustomerId": null
+        }
+      },
+      "expected": {
+        "accepted": false,
+        "outcome": "deny",
+        "errorCode": "updates_channel_not_auth",
+        "resolvedShopCustomerId": null,
+        "createsLearnerEnrollment": false,
+        "exposesOtherOwnerData": false,
+        "rotatesShopSession": false,
+        "requiresFreshProof": true
+      }
+    }
+  ]
+}

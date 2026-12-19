@@ -15,7 +15,7 @@ Before affected release, acceptance MUST verify representative business walkthro
 - **THEN** the affected activation remains blocked, not marked successful
 
 ### Requirement: S18.02a phased execution order
-Shop MUST follow [S18.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/8af356123620b8a12ddcd6702da993cdddde15d3/PLAN.md#L326) and the existing P0–P8 dependencies. LakLak readiness target 15–18 January 2027 is not a mandatory first release. Each scope requires its own applicable design, planning, implementation and release approvals. Verify P3 sign-in on both systems before rollout, independently of P7. No scope may use an unready capability.
+Shop MUST follow [S18.02a](https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/blob/bd5a8363f304d9b4590f019d0c84d3c6fd322977/PLAN.md#L326) and the existing P0–P8 dependencies. LakLak readiness target 15–18 January 2027 is not a mandatory first release. Each scope requires its own applicable design, planning, implementation and release approvals. Verify P3 sign-in on both systems before rollout, independently of P7. No scope may use an unready capability.
 
 #### Scenario: P3 joint acceptance
 - **WHEN** either repository is missing compatible code, a mandatory CI/S1 result or required ID-01 through ID-07 evidence

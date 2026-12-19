@@ -1,0 +1,546 @@
+// Step 3.2. Owner routes: who is signed in, pause controls and step-up.
+// Reached only through the owner group guard in index.ts (session cookie of
+// kind owner, same-origin writes).
+import { Hono } from "hono";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
+import {
+  bindSkuMediaRequestSchema,
+  configureSourceMonitorRequestSchema,
+  createOfferRequestSchema,
+  editOfferRequestSchema,
+  OPERATION_KEY_HEADER,
+  operationKeySchema,
+  pauseScopeSchema,
+  pauseStateSchema,
+  publishWebsiteOfferRequestSchema,
+  resumeIntakeRequestSchema,
+  reviewSkuMediaRequestSchema,
+  scheduleSourceChecksRequestSchema,
+  setPauseRequestSchema,
+  submitIntakeRequestSchema,
+  type PauseState,
+} from "@hsk-ai-shop/shared";
+import { actorLabel, authorize, POLICY } from "../auth/policy";
+import { exchangeStepUpAssertion } from "../auth/bridge";
+import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
+import { createOffer } from "../catalog";
+import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
+import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
+import {
+  getIntakeDraft,
+  listIntakeDrafts,
+  resumeIntake,
+  searchIntakeProducts,
+  submitIntake,
+} from "../intake";
+import {
+  bindSkuMedia,
+  listSkuMedia,
+  readApprovedMediaWebp,
+  reviewSkuMedia,
+} from "../media";
+import { catalogError, intakeError, mediaError } from "./errors";
+import { ownerRead } from "./owner-read";
+import { ownerCommerce } from "./owner-commerce";
+import {
+  configureSourceMonitoring,
+  scheduleDueSourceChecks,
+  selectVerifiedSourceCost,
+  type SourceMonitorDenial,
+} from "../pricing/source";
+import { runUpdate, storedResult } from "../operations";
+import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
+import { readOverview } from "../overview";
+
+export const STEP_UP_HEADER = "X-Step-Up-Receipt";
+
+export const owner = new Hono<AppEnv>();
+owner.route("/", ownerRead);
+owner.route("/", ownerCommerce);
+
+function rp(c: AppContext) {
+  const { origin, rpId } = c.get("config");
+  return { origin, rpId };
+}
+
+owner.get("/me", async (c) => {
+  const p = c.get("principal");
+  const row = await c.env.SHOP_DB
+    .prepare("SELECT display_name FROM operators WHERE id = ?")
+    .bind(p.ref)
+    .first<{ display_name: string }>();
+  return c.json({ display_name: row?.display_name ?? null, session_expires_at: p.expiresAt }, 200);
+});
+
+// Step 4.5. A01.1 overview: four sections and the one owner queue.
+owner.get("/overview", async (c) => c.json(await readOverview(c.env.SHOP_DB), 200));
+
+interface PauseRow {
+  id: string;
+  active: number;
+  revision: number;
+  reason: string | null;
+  changed_at: string | null;
+}
+
+function toState(r: PauseRow): PauseState {
+  return {
+    scope: pauseScopeSchema.parse(r.id),
+    active: r.active === 1,
+    revision: r.revision,
+    reason: r.reason,
+    changed_at: r.changed_at,
+  };
+}
+
+async function pauseRow(db: D1Database, scope: string): Promise<PauseRow | null> {
+  return db
+    .prepare("SELECT id, active, revision, reason, changed_at FROM shop_pauses WHERE id = ?")
+    .bind(scope)
+    .first<PauseRow>();
+}
+
+owner.get("/pauses", async (c) => {
+  const rows = await c.env.SHOP_DB
+    .prepare("SELECT id, active, revision, reason, changed_at FROM shop_pauses ORDER BY id")
+    .all<PauseRow>();
+  return c.json({ pauses: rows.results.map(toState) }, 200);
+});
+
+// Pause is immediate. Resume (active false) needs a step-up receipt for this
+// exact request, because it reopens new commitments (S11.06a revalidation).
+owner.post("/pauses/:scope", async (c) => {
+  const scope = pauseScopeSchema.safeParse(c.req.param("scope"));
+  if (!scope.success) return fail(c, "not_found");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const raw = await jsonBody(c);
+  const body = setPauseRequestSchema.safeParse(raw);
+  if (!body.success) return fail(c, "invalid_request");
+  const principal = c.get("principal");
+  const { expected_revision, ...fields } = body.data;
+  const decision = authorize(principal, {
+    action: "shop.set_pause",
+    resource: { type: "pause" },
+    fields: Object.keys(fields),
+    operationKey: key.data,
+    expectedRevision: expected_revision,
+  });
+  if (!decision.allow) return fail(c, decision.code);
+
+  const hash = await payloadHash("shop.set_pause", scope.data, body.data);
+  const receipt = c.req.header(STEP_UP_HEADER);
+  if (!body.data.active && receipt === undefined) return fail(c, "step_up_required");
+
+  const now = new Date().toISOString();
+  const after: PauseState = {
+    scope: scope.data,
+    active: body.data.active,
+    revision: expected_revision + 1,
+    reason: body.data.reason ?? null,
+    changed_at: now,
+  };
+  const result = await runUpdate(c.env.SHOP_DB, {
+    table: "shop_pauses",
+    id: scope.data,
+    expectedRevision: expected_revision,
+    operation: { key: key.data, actor: actorLabel(principal), action: "shop.set_pause", payloadHash: hash },
+    credentialId: principal.credentialId,
+    ...(body.data.active ? {} : { stepUpReceiptId: receipt as string }),
+    set: {
+      active: body.data.active ? 1 : 0,
+      reason: body.data.reason ?? null,
+      changed_by: actorLabel(principal),
+      changed_at: now,
+    },
+    resourceType: "pause",
+    audit: { scope: scope.data, active: body.data.active ? 1 : 0 },
+    events: [{ type: "shop.pause_changed", payload: { scope: scope.data, active: body.data.active ? 1 : 0 } }],
+    result: after,
+  });
+  switch (result.outcome) {
+    case "applied":
+    case "replayed": {
+      // A retry gets the result of the first call, not the current row.
+      const first = storedResult(result, (v) => pauseStateSchema.parse(v));
+      if (first !== null) return c.json(first, 200);
+      const row = await pauseRow(c.env.SHOP_DB, scope.data);
+      return row === null ? fail(c, "not_found") : c.json(toState(row), 200);
+    }
+    case "conflict":
+      return (await pauseRow(c.env.SHOP_DB, scope.data)) === null
+        ? fail(c, "not_found")
+        : fail(c, "revision_conflict");
+    case "key_reused":
+      return fail(c, "operation_key_reused");
+    case "revoked":
+      return fail(c, "unauthorized");
+    case "step_up_required":
+      return fail(c, "step_up_required");
+    case "paused":
+      return fail(c, "paused");
+  }
+});
+
+// Actions that can carry a step-up receipt: every rule marked stepUp, plus
+// resuming a pause.
+const STEP_UP_ACTIONS = new Set<string>([
+  ...Object.entries(POLICY)
+    .filter(([, rule]) => "stepUp" in rule && rule.stepUp)
+    .map(([action]) => action),
+  "shop.set_pause",
+]);
+
+owner.post("/step-up/options", async (c) => {
+  const body = (await jsonBody(c)) as { action?: unknown; resource_id?: unknown; body?: unknown } | undefined;
+  if (
+    !body ||
+    Object.keys(body).length !== 3 ||
+    typeof body.action !== "string" ||
+    !STEP_UP_ACTIONS.has(body.action) ||
+    typeof body.resource_id !== "string" ||
+    body.resource_id.length === 0 ||
+    body.resource_id.length > 128 ||
+    typeof body.body !== "object" ||
+    body.body === null
+  ) {
+    return fail(c, "invalid_request");
+  }
+  const hash = await payloadHash(body.action, body.resource_id, body.body);
+  const options = await beginStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.action, hash);
+  if (options === null) return fail(c, "forbidden");
+  return c.json({ public_key: options }, 200);
+});
+
+owner.post("/step-up/verify", async (c) => {
+  const body = (await jsonBody(c)) as { response?: unknown } | undefined;
+  if (!body || Object.keys(body).length !== 1 || !isCeremonyResponse(body.response)) {
+    return fail(c, "invalid_request");
+  }
+  const receipt = await finishStepUp(c.env.SHOP_DB, rp(c), c.get("principal"), body.response as AuthenticationResponseJSON);
+  if (receipt === null) return fail(c, "step_up_required");
+  return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
+});
+
+// Step 4.5 (register decision #5). Parent admin passkey step-up carried as a
+// signed EdDSA assertion bound to the exact Shop action and payload hash.
+owner.post("/step-up/bridge", async (c) => {
+  const bridge = c.get("config").bridge;
+  if (bridge === null) return fail(c, "not_found");
+  const principal = c.get("principal");
+  if (principal.via !== "bridge") return fail(c, "forbidden");
+  const body = (await jsonBody(c, 4096)) as { assertion?: unknown } | undefined;
+  if (!body || Object.keys(body).length !== 1 || typeof body.assertion !== "string") {
+    return fail(c, "invalid_request");
+  }
+  const receipt = await exchangeStepUpAssertion(c.env.SHOP_DB, bridge, principal, body.assertion, STEP_UP_ACTIONS);
+  if (receipt.outcome !== "issued") return fail(c, "step_up_required");
+  return c.json({ receipt_id: receipt.receiptId, expires_at: receipt.expiresAt }, 200);
+});
+
+// Step 4.6. A02.1 product list and A02.2 offer editor on the same domain
+// services (usable by both Shop owner sessions and the parent admin bridge).
+
+owner.get("/products", async (c) => {
+  const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));
+  if (r.outcome !== "ok") return catalogError(c, r.outcome);
+  return c.json({ products: r.products }, 200);
+});
+
+owner.get("/products/:id", async (c) => {
+  const r = await getAdminProduct(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
+  if (r.outcome !== "ok") return catalogError(c, r.outcome);
+  return c.json({ product: r.product }, 200);
+});
+
+owner.post("/offers", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = createOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await createOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    skuId: body.data.sku_id,
+    channel: body.data.channel,
+  });
+  if (r.outcome === "applied") return c.json({ offer_id: r.offerId }, 201);
+  if (r.outcome === "replayed") return c.json({ offer_id: r.offerId }, 200);
+  return catalogError(c, r.outcome);
+});
+
+owner.post("/offers/:id", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = editOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await editOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    offerId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    status: d.status,
+    priceTjsMinor: d.price_tjs_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    observedAt: d.observed_at,
+    expiresAt: d.expires_at,
+    etaMinDays: d.eta_min_days,
+    etaMaxDays: d.eta_max_days,
+    destinationRef: d.destination_ref,
+    reason: d.reason,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ offer: r.offer }, 200);
+  return catalogError(c, r.outcome);
+});
+
+// Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+
+owner.get("/intake/search", async (c) => {
+  const r = await searchIntakeProducts(c.env.SHOP_DB, c.get("principal"), c.req.query("q"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ products: r.products }, 200);
+});
+
+owner.get("/intake", async (c) => {
+  const r = await listIntakeDrafts(c.env.SHOP_DB, c.get("principal"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ drafts: r.drafts }, 200);
+});
+
+owner.post("/intake", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = submitIntakeRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await submitIntake(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    channel: d.channel,
+    productId: d.product_id,
+    query: d.query,
+    sourceUrl: d.source_url,
+    provider: d.provider,
+    listingRef: d.listing_ref,
+    exactVariantRef: d.exact_variant_ref,
+    packQty: d.pack_qty,
+    attributes: d.attributes,
+    barcode: d.barcode,
+    priceMinor: d.price_minor,
+    currency: d.currency,
+    priceBasis: d.price_basis,
+    cargoCostMinor: d.cargo_cost_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    evidenceIds: d.evidence_ids,
+    observedAt: d.observed_at,
+  });
+  if (r.outcome === "created") return c.json({ draft: r.draft }, 201);
+  if (r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
+  return intakeError(c, r.outcome);
+});
+
+owner.get("/intake/:id", async (c) => {
+  const r = await getIntakeDraft(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
+  if (r.outcome !== "ok") return intakeError(c, r.outcome);
+  return c.json({ draft: r.draft }, 200);
+});
+
+owner.post("/intake/:id/resume", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = resumeIntakeRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await resumeIntake(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    jobId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    channel: d.channel,
+    productId: d.product_id,
+    query: d.query,
+    sourceUrl: d.source_url,
+    provider: d.provider,
+    listingRef: d.listing_ref,
+    exactVariantRef: d.exact_variant_ref,
+    packQty: d.pack_qty,
+    attributes: d.attributes,
+    barcode: d.barcode,
+    priceMinor: d.price_minor,
+    currency: d.currency,
+    priceBasis: d.price_basis,
+    cargoCostMinor: d.cargo_cost_minor,
+    availabilityState: d.availability_state,
+    availableQty: d.available_qty,
+    evidenceIds: d.evidence_ids,
+    observedAt: d.observed_at,
+  });
+  if (r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
+  return intakeError(c, r.outcome);
+});
+
+// Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
+
+owner.get("/skus/:skuId/media", async (c) => {
+  const r = await listSkuMedia(c.env.SHOP_DB, c.get("principal"), c.req.param("skuId"));
+  if (r.outcome !== "ok") return mediaError(c, r.outcome);
+  return c.json({ media: r.media }, 200);
+});
+
+owner.post("/media", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = bindSkuMediaRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await bindSkuMedia(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    skuId: d.sku_id,
+    evidenceId: d.evidence_id,
+    sourceId: d.source_id,
+    rightsState: d.rights_state,
+    rightsNote: d.rights_note,
+    exactColor: d.exact_color,
+    altTj: d.alt_tj,
+    altRu: d.alt_ru,
+    sortOrder: d.sort_order,
+  });
+  if (r.outcome === "applied") return c.json({ media: r.media }, 201);
+  if (r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
+});
+
+owner.post("/media/:id/review", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = reviewSkuMediaRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await reviewSkuMedia(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.get("principal"), {
+    key: key.data,
+    mediaId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    rightsState: d.rights_state,
+    rightsNote: d.rights_note,
+    accuracyState: d.accuracy_state,
+    accuracyBlocker: d.accuracy_blocker,
+    exactColor: d.exact_color,
+    altTj: d.alt_tj,
+    altRu: d.alt_ru,
+    sortOrder: d.sort_order,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
+});
+
+owner.get("/media/:id/webp", async (c) => {
+  const webp = await readApprovedMediaWebp(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.req.param("id"));
+  if (webp === null) return fail(c, "not_found");
+  const bytes = await webp.object.arrayBuffer();
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/webp",
+      "Content-Security-Policy": "sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      ETag: `"${webp.sha256}"`,
+    },
+  });
+});
+
+// Step 5.3. Verified non-discounted source costing and 12/24h monitoring (S06.04a, S01.04).
+function sourceMonitorError(c: AppContext, outcome: SourceMonitorDenial) {
+  if (outcome === "unsupported_source") return fail(c, "state_conflict");
+  return catalogError(c, outcome);
+}
+
+owner.get("/skus/:skuId/cost", async (c) => {
+  const rawQty = c.req.query("quantity") ?? "1";
+  if (!/^[1-9][0-9]{0,6}$/.test(rawQty)) return fail(c, "invalid_request");
+  const quantity = Number.parseInt(rawQty, 10);
+  const currency = c.req.query("currency");
+  const r = await selectVerifiedSourceCost(c.env.SHOP_DB, {
+    skuId: c.req.param("skuId"),
+    quantity,
+    ...(currency === undefined ? {} : { currency }),
+  });
+  if (r.outcome !== "ok") {
+    return fail(c, r.outcome === "not_found" ? "not_found" : "invalid_request");
+  }
+  return c.json({ cost: r.selection }, 200);
+});
+
+owner.post("/sources/:id/monitor", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = configureSourceMonitorRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await configureSourceMonitoring(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    sourceId: c.req.param("id"),
+    expectedRevision: body.data.expected_revision,
+    monitorIntervalHours: body.data.monitor_interval_hours,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") {
+    return c.json(
+      {
+        source_id: r.sourceId,
+        monitor_interval_hours: r.monitorIntervalHours,
+        revision: r.revision,
+      },
+      200,
+    );
+  }
+  return sourceMonitorError(c, r.outcome);
+});
+
+owner.post("/sources/schedule-checks", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const raw = await jsonBody(c);
+  const body = scheduleSourceChecksRequestSchema.safeParse(raw ?? {});
+  if (!body.success) return fail(c, "invalid_request");
+  const r = await scheduleDueSourceChecks(c.env.SHOP_DB, c.get("principal"), {
+    keyPrefix: key.data,
+    ...(body.data.only_when_needed === undefined ? {} : { onlyWhenNeeded: body.data.only_when_needed }),
+    ...(body.data.sku_id === undefined ? {} : { skuId: body.data.sku_id }),
+  });
+  if (r.outcome !== "ok") {
+    if (r.outcome === "unauthorized" || r.outcome === "revoked") return fail(c, "unauthorized");
+    if (r.outcome === "forbidden") return fail(c, "forbidden");
+    if (r.outcome === "paused") return fail(c, "paused");
+    return fail(c, "invalid_request");
+  }
+  return c.json(
+    {
+      scheduled: r.scheduled,
+      deduplicated: r.deduplicated,
+      skipped_fresh: r.skipped_fresh,
+      skipped_covered: r.skipped_covered,
+      skipped_unsupported: r.skipped_unsupported,
+    },
+    200,
+  );
+});
+
+// Step 5.4 + 10.4. Scoped autonomous website publication wired to D1 margin policy.
+owner.post("/offers/:id/publish", async (c) => {
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const body = publishWebsiteOfferRequestSchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await publishWebsiteOffer(c.env.SHOP_DB, c.get("principal"), {
+    key: key.data,
+    offerId: c.req.param("id"),
+    expectedRevision: d.expected_revision,
+    pricePolicy: createD1PricePolicy(c.env.SHOP_DB),
+    ...(d.dry_run === undefined ? {} : { dryRun: d.dry_run }),
+    ...(d.dispatch_social === undefined ? {} : { dispatchSocial: d.dispatch_social }),
+    ...(d.enhancer === undefined ? {} : { enhancer: d.enhancer }),
+  });
+  if (r.outcome === "published" || r.outcome === "replayed") return c.json({ receipt: r.receipt }, 200);
+  if (r.outcome === "dry_run") return c.json({ evaluation: r.evaluation }, 200);
+  if (r.outcome === "blocked") return c.json({ blocked: true, evaluation: r.evaluation }, 409);
+  return catalogError(c, r.outcome);
+});

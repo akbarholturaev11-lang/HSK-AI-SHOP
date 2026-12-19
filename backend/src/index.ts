@@ -1,0 +1,174 @@
+// Step 2.4. Isolated Shop Worker with deny-by-default route groups.
+// Step 3.1 adds one credential kind per group; step 3.2 adds operator
+// sign-in, owner session cookies, same-origin writes, pause and step-up.
+import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
+import { BindingError, validateEnv } from "./env";
+import { health } from "./health";
+import { resolveCredential, tokenKind } from "./auth/credentials";
+import type { PrincipalKind } from "./auth/policy";
+import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
+import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
+import { owner } from "./routes/owner";
+import { agentCatalog } from "./routes/agent-catalog";
+import { evidence } from "./routes/evidence";
+import { jobs } from "./routes/jobs";
+import { ownerLinks, publicLinks } from "./links";
+import { ownerAnalytics } from "./analytics";
+import { ownerFeedback } from "./feedback";
+import { ownerRecommendations } from "./recommendations";
+import { ownerReports } from "./reports";
+import { ownerMarketing } from "./marketing";
+import { mcp } from "./adapters/mcp";
+import { ownerBridge } from "./routes/owner-bridge";
+import { publicCatalog } from "./routes/public-catalog";
+import { customerAuth } from "./routes/customer-auth";
+import { customerRequests } from "./routes/customer-requests";
+import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
+import { seoRoutes } from "./seo";
+
+export const app = new Hono<AppEnv>();
+
+app.use("*", async (c, next) => {
+  c.set("requestId", crypto.randomUUID());
+  // Fail closed before any route touches a binding.
+  c.set("config", validateEnv(c.env));
+  await next();
+  for (const [name, value] of Object.entries(responseHeaders(c))) c.header(name, value);
+});
+
+// Step 4.5. Cross-origin access for the single admin panel: only the parent
+// admin origin, only the owner routes and the bridge exchange, Bearer only
+// (no cookies are sent or accepted cross-origin).
+const BRIDGE_PATHS = /^\/api\/v1\/(owner(\/.*)?|owner-bridge\/?)$/;
+app.use("*", async (c, next) => {
+  const bridge = c.get("config").bridge;
+  const origin = c.req.header("Origin");
+  if (bridge === null || origin !== bridge.parentOrigin || !BRIDGE_PATHS.test(c.req.path)) return next();
+  const cors = { "Access-Control-Allow-Origin": bridge.parentOrigin, Vary: "Origin" };
+  if (c.req.method === "OPTIONS") {
+    return c.body(null, 204, {
+      ...cors,
+      "Access-Control-Allow-Methods": "GET, POST",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, X-Step-Up-Receipt",
+      "Access-Control-Max-Age": "600",
+    });
+  }
+  await next();
+  for (const [name, value] of Object.entries(cors)) c.header(name, value);
+  c.header("Access-Control-Expose-Headers", "X-Request-Id");
+});
+
+// Public.
+app.get("/api/v1/health", (c) => c.json(health(), 200));
+app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+app.route("/api/v1/catalog", publicCatalog);
+app.route("/", seoRoutes);
+app.route("/api/v1/auth", customerAuth);
+app.route("/api/v1/operator-auth", operatorAuth);
+app.route("/api/v1/owner-bridge", ownerBridge);
+
+// Private route groups. Each group accepts one credential kind.
+// - owner: the operator session cookie (set by a passkey sign-in), with every
+//   write from SHOP_ORIGIN; or, step 4.5, a bridge owner credential as a
+//   Bearer token from the parent admin origin. Each kind of owner credential
+//   works only on its own path. A customer, agent or service credential
+//   never opens it.
+// - customer, agent, webhook (service): a Bearer token of that kind. Customer
+//   browser sessions arrive with group 7.
+// No credential or a malformed one: 401 without a database read. Unknown,
+// revoked or expired: 401. A live credential of another kind: 403. The right
+// kind on a path with no route: 404.
+function bearer(header: string | undefined): string | null {
+  const match = /^Bearer ([A-Za-z0-9_-]{1,128})$/.exec(header ?? "");
+  return match?.[1] ?? null;
+}
+
+// Which owner token a request carries: the bridge Bearer token from the
+// parent admin origin, otherwise the session cookie with same-origin writes.
+function ownerToken(c: AppContext): { token: string | null; bridge: boolean } | "forbidden" {
+  const header = c.req.header("Authorization");
+  const bridge = c.get("config").bridge;
+  // From the parent admin origin only the Bearer path exists, so a cookie the
+  // browser might attach there never authenticates.
+  if (bridge !== null && c.req.header("Origin") === bridge.parentOrigin) {
+    return { token: bearer(header), bridge: true };
+  }
+  if (!sameOriginWrite(c)) return "forbidden";
+  return { token: getCookie(c, OWNER_COOKIE) ?? null, bridge: false };
+}
+
+function requireKind(kind: PrincipalKind) {
+  return async (c: AppContext, next: () => Promise<void>) => {
+    let token: string | null;
+    let viaBridge = false;
+    if (kind === "owner") {
+      const found = ownerToken(c);
+      if (found === "forbidden") return fail(c, "forbidden");
+      ({ token, bridge: viaBridge } = found);
+    } else if (kind === "customer") {
+      const headerToken = bearer(c.req.header("Authorization"));
+      if (headerToken !== null) {
+        token = headerToken;
+      } else {
+        const cookieToken = getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null;
+        if (cookieToken !== null && !sameOriginWrite(c)) return fail(c, "forbidden");
+        token = cookieToken;
+      }
+    } else {
+      token = bearer(c.req.header("Authorization"));
+    }
+    if (token === null || tokenKind(token) === null) return fail(c, "unauthorized");
+    const principal = await resolveCredential(c.env.SHOP_DB, token);
+    if (principal === null) return fail(c, "unauthorized");
+    if (principal.kind !== kind) return fail(c, "forbidden");
+    // A bridge credential never works as a cookie, nor a session as a Bearer.
+    if (kind === "owner" && (principal.via === "bridge") !== viaBridge) return fail(c, "unauthorized");
+    c.set("principal", principal);
+    await next();
+  };
+}
+
+const GROUP_KIND: Record<string, PrincipalKind> = {
+  owner: "owner",
+  customer: "customer",
+  agent: "agent",
+  webhook: "service",
+};
+for (const [group, kind] of Object.entries(GROUP_KIND)) {
+  app.use(`/api/v1/${group}`, requireKind(kind));
+  app.use(`/api/v1/${group}/*`, requireKind(kind));
+}
+app.route("/", publicLinks);
+app.route("/api/v1/owner", owner);
+app.route("/api/v1/customer/orders", customerRequests);
+app.route("/api/v1/owner/links", ownerLinks);
+app.route("/api/v1/owner/marketing", ownerMarketing);
+app.route("/api/v1/owner/analytics", ownerAnalytics);
+app.route("/api/v1/owner/feedback", ownerFeedback);
+app.route("/api/v1/owner/recommendations", ownerRecommendations);
+app.route("/api/v1/owner/reports", ownerReports);
+// Step 3.3. Private evidence, one router under each group that may use it.
+// The webhook (service) group has no evidence route.
+for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
+// Step 3.7 + P1. Agent job API (REST + Remote MCP) and scoped catalog/intake/media/marketing API.
+app.route("/api/v1/agent/jobs", jobs);
+app.route("/api/v1/agent/mcp", mcp);
+app.route("/api/v1/agent/marketing", ownerMarketing);
+app.route("/api/v1/agent", agentCatalog);
+
+app.notFound((c) => fail(c, "not_found"));
+
+app.onError((err, c) => {
+  if (!c.get("requestId")) c.set("requestId", crypto.randomUUID());
+  const requestId = c.get("requestId");
+  // Log only a fixed label and the request id: never binding names,
+  // messages, secrets or stack traces.
+  console.error(err instanceof BindingError ? "binding validation failed" : "unhandled error", {
+    requestId,
+  });
+  // The middleware may have thrown before adding these, so set them here.
+  return fail(c, "internal_error", responseHeaders(c));
+});
+
+export default app;

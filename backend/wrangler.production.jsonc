@@ -1,0 +1,38 @@
+// Existing Cloudflare Shop Production Worker only. CI uploads and deploys a
+// version, never runs "wrangler deploy" or "triggers deploy"; the already
+// provisioned custom domain stays managed in Cloudflare. No secrets here.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "account_id": "52007440b2ee923deee1ec11be0d1ab8",
+  "name": "hsk-ai-shop-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../frontend/dist",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": ["/", "/index.html", "/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "SHOP_DB",
+      "database_name": "hsk-ai-shop",
+      "database_id": "6740e001-430a-4734-b965-943fd21ce190",
+      "migrations_dir": "../migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "SHOP_MEDIA",
+      "bucket_name": "hsk-ai-shop-media"
+    }
+  ],
+  "vars": {
+    "SHOP_ENV": "production",
+    "RELEASE_FLAGS": "{}",
+    "SHOP_ORIGIN": "https://shop.hskai.app"
+  }
+}

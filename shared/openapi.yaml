@@ -1,0 +1,1616 @@
+# Step 2.3. Executable OpenAPI for the routes that exist. Grows with each step.
+openapi: 3.1.0
+info:
+  title: HSK AI Shop API
+  version: v1
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Local process check. Not provider readiness.
+      security: []
+      responses:
+        "200":
+          description: Process is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "405":
+          description: Any method other than GET.
+          headers:
+            Allow:
+              schema:
+                type: string
+                const: GET
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  # Step 6.2. Public customer catalog home (C01.1, S01.01, S04.01a).
+  # Worldwide public read; no sign-in required; delivery eligibility depends on
+  # supported Tajik destination, never visitor IP.
+  /api/v1/catalog/home:
+    get:
+      operationId: getPublicCatalogHome
+      summary: Public C01.1 Home projection with approved categories, verified LakLak first, and deduplicated eligible recommendations in TJS.
+      security: []
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,47}$" }
+        - name: surface
+          in: query
+          required: false
+          schema: { type: string, enum: [shop, parent], default: shop }
+      responses:
+        "200":
+          description: Public home catalog in TJS.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  # Step 6.3. Public customer catalog search (C02.1-C02.3, S04.01b).
+  /api/v1/catalog/search:
+    get:
+      operationId: searchPublicCatalog
+      summary: Search verified LakLak (default) or China catalog with price/category/availability filters, sort, and verified no-match distinction.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 160 }
+        - name: mode
+          in: query
+          required: false
+          schema: { type: string, enum: [laklak, china], default: laklak }
+        - name: category
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,47}$" }
+        - name: min_price_tjs
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+        - name: max_price_tjs
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+        - name: in_stock_only
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: sort
+          in: query
+          required: false
+          schema: { type: string, enum: [relevance, price_asc, price_desc], default: relevance }
+      responses:
+        "200":
+          description: Search results, filter-empty, or verified no-match with similar items.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  # Step 6.4. Canonical public product detail (C03.1-C04.1, S04.01c).
+  /api/v1/catalog/products/{slug}:
+    get:
+      operationId: getPublicProductDetail
+      summary: Canonical public product detail with exact SKUs, approved square WebP media, independent LakLak and China offers, and similar items.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{1,79}$" }
+        - name: surface
+          in: query
+          required: false
+          schema: { type: string, enum: [shop, parent], default: shop }
+      responses:
+        "200":
+          description: Canonical public product detail in TJS.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  # Step 3.2. Operator passkey ceremonies. POST only; Origin must equal
+  # SHOP_ORIGIN or the request gets 403.
+  /api/v1/operator-auth/login/options:
+    post:
+      operationId: operatorLoginOptions
+      summary: WebAuthn request options for a discoverable passkey (UV required).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/login/verify:
+    post:
+      operationId: operatorLoginVerify
+      summary: Verifies the assertion and sets the owner session cookie (8 h).
+      security: []
+      requestBody: { $ref: "#/components/requestBodies/CeremonyResponse" }
+      responses:
+        "200":
+          description: Signed in. Sets __Host-hsk_shop_owner (HttpOnly, Secure, SameSite=Strict).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/enroll/options:
+    post:
+      operationId: operatorEnrollOptions
+      summary: WebAuthn creation options for a single-use enrollment grant.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant]
+              properties:
+                grant: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/enroll/verify:
+    post:
+      operationId: operatorEnrollVerify
+      summary: Stores the new passkey and consumes the grant.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant, response]
+              properties:
+                grant: { type: string }
+                response: { type: object }
+      responses:
+        "201":
+          description: Passkey stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enrolled]
+                properties:
+                  enrolled: { const: true }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/operator-auth/logout:
+    post:
+      operationId: operatorLogout
+      summary: Revokes the current owner session and clears the cookie. Safe to repeat.
+      security: []
+      responses:
+        "200":
+          description: Signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [signed_out]
+                properties:
+                  signed_out: { const: true }
+        "403": { $ref: "#/components/responses/Error" }
+  # Step 3.2. Owner group: session cookie of kind owner; writes need the
+  # Shop origin.
+  /api/v1/owner/me:
+    get:
+      operationId: getOwnerMe
+      security: [{ ownerSession: [] }]
+      responses:
+        "200":
+          description: The signed-in operator.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerMe"
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/pauses:
+    get:
+      operationId: listPauses
+      security: [{ ownerSession: [] }]
+      responses:
+        "200":
+          description: Both pause scopes.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [pauses]
+                properties:
+                  pauses:
+                    type: array
+                    items: { $ref: "#/components/schemas/PauseState" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/pauses/{scope}:
+    post:
+      operationId: setPause
+      summary: Pause is immediate; resume needs X-Step-Up-Receipt for this exact body.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: scope
+          in: path
+          required: true
+          schema: { type: string, enum: [new_orders, automation] }
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: X-Step-Up-Receipt
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [active, expected_revision]
+              properties:
+                active: { type: boolean }
+                expected_revision: { type: integer, minimum: 1 }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: The pause state after the write (or its replay).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PauseState"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/options:
+    post:
+      operationId: stepUpOptions
+      summary: WebAuthn request options bound to session, action and payload hash.
+      security: [{ ownerSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, resource_id, body]
+              properties:
+                action: { type: string }
+                resource_id: { type: string, minLength: 1, maxLength: 128 }
+                body: { type: object }
+      responses:
+        "200": { $ref: "#/components/responses/PublicKeyOptions" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/verify:
+    post:
+      operationId: stepUpVerify
+      summary: Returns a single-use receipt valid for 60 seconds.
+      security: [{ ownerSession: [] }]
+      requestBody: { $ref: "#/components/requestBodies/CeremonyResponse" }
+      responses:
+        "200":
+          description: Receipt for the bound request.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [receipt_id, expires_at]
+                properties:
+                  receipt_id: { type: string }
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/step-up/bridge:
+    post:
+      operationId: stepUpBridge
+      summary: Exchanges a parent-signed EdDSA step-up assertion for a single-use Shop receipt.
+      security: [{ bearerCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [assertion]
+              properties:
+                assertion: { type: string }
+      responses:
+        "200":
+          description: Receipt bound to the signed action and payload hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [receipt_id, expires_at]
+                properties:
+                  receipt_id: { type: string }
+                  expires_at: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  # Step 4.6. A02.1 product list and A02.2 offer editor.
+  /api/v1/owner/products:
+    get:
+      operationId: listAdminProducts
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Product summaries with SKU, offer, staleness and pending evidence counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [products]
+                properties:
+                  products: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/products/{id}:
+    get:
+      operationId: getAdminProduct
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Product detail with SKUs, independent channel offers, supplier sources and pending jobs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [product]
+                properties:
+                  product: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/offers:
+    post:
+      operationId: createAdminOffer
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sku_id, channel]
+              properties:
+                sku_id: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+                channel: { type: string, enum: [laklak, china] }
+      responses:
+        "201":
+          description: Offer created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer_id]
+                properties:
+                  offer_id: { type: string }
+        "200":
+          description: Replayed offer creation.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer_id]
+                properties:
+                  offer_id: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/offers/{id}:
+    post:
+      operationId: editAdminOffer
+      summary: Revision-guarded offer update; preserves pending evidence and never mutates LakLak stock.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^ofr_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                status: { type: string, enum: [DRAFT, PUBLISHED, UNPUBLISHED] }
+                price_tjs_minor: { type: [integer, "null"], minimum: 1, maximum: 100000000 }
+                availability_state: { type: string, enum: [unknown, in_stock, out_of_stock] }
+                available_qty: { type: [integer, "null"], minimum: 0 }
+                observed_at: { type: [string, "null"] }
+                expires_at: { type: [string, "null"] }
+                eta_min_days: { type: [integer, "null"], minimum: 0, maximum: 365 }
+                eta_max_days: { type: [integer, "null"], minimum: 0, maximum: 365 }
+                destination_ref: { type: [string, "null"], maxLength: 2048 }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: Updated offer (or replayed first result).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [offer]
+                properties:
+                  offer: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  # Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+  /api/v1/owner/intake/search:
+    get:
+      operationId: searchIntakeProducts
+      summary: Reuse existing catalog search before creating a draft or SKU.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 160 }
+      responses:
+        "200":
+          description: Matching products with their SKUs and active channels.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [products]
+                properties:
+                  products: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake:
+    get:
+      operationId: listIntakeDrafts
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Intake jobs with missing fields, keywords and blockers.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [drafts]
+                properties:
+                  drafts: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: submitIntakeDraft
+      summary: Start or update one verified intake job from photos or approved links.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Intake job created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "200":
+          description: Existing intake job updated, flagged or replayed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake/{id}:
+    get:
+      operationId: getIntakeDraft
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: One intake job.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/intake/{id}/resume:
+    post:
+      operationId: resumeIntakeDraft
+      summary: Resume an existing intake job with owner screenshots, explicit channel or missing fields.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated or completed intake job.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [draft]
+                properties:
+                  draft: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  # Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
+  /api/v1/owner/skus/{skuId}/media:
+    get:
+      operationId: listSkuMedia
+      summary: List original evidence bindings, rights, accuracy status and approved square WebP metadata for one SKU.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: skuId
+          in: path
+          required: true
+          schema: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: SKU media records.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media:
+    post:
+      operationId: bindSkuMedia
+      summary: Bind an original image evidence object and optional versioned supplier source to a SKU as PENDING.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Media binding created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "200":
+          description: Replayed media binding.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media/{id}/review:
+    post:
+      operationId: reviewSkuMedia
+      summary: Review rights and accuracy; generates square 1:1 WebP only when approved, blocks unlicensed or mismatched images without losing original evidence.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^med_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated SKU media record.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [media]
+                properties:
+                  media: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/media/{id}/webp:
+    get:
+      operationId: getApprovedMediaWebp
+      summary: Returns the optimized square 1:1 WebP only for APPROVED media; returns 404 for PENDING or BLOCKED assets.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^med_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Approved square 1:1 WebP image.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  # Step 5.3. Verified non-discounted source costing and 12/24h monitoring (S06.04a, S01.04).
+  /api/v1/owner/skus/{skuId}/cost:
+    get:
+      operationId: getVerifiedSourceCost
+      summary: Selects verified normally payable non-discounted source cost for exact quantity (respecting MOQ, currency, freshness) or returns pending with reasons.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: skuId
+          in: path
+          required: true
+          schema: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+        - name: quantity
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: currency
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[A-Z]{3}$" }
+      responses:
+        "200":
+          description: Verified source cost selection or pending status with rejection reasons.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cost]
+                properties:
+                  cost: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/sources/{id}/monitor:
+    post:
+      operationId: configureSourceMonitor
+      summary: Configure 12h or 24h periodic verification monitoring on a verified supported supplier source, or null to disable.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^src_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, monitor_interval_hours]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                monitor_interval_hours: { type: [integer, "null"], enum: [12, 24, null] }
+      responses:
+        "200":
+          description: Updated monitoring interval.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [source_id, monitor_interval_hours, revision]
+                properties:
+                  source_id: { type: string }
+                  monitor_interval_hours: { type: [integer, "null"] }
+                  revision: { type: integer, minimum: 1 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/sources/schedule-checks:
+    post:
+      operationId: scheduleSourceChecks
+      summary: Schedules due 12h/24h catalog.source_check jobs via the job engine, deduplicating per window and skipping redundant revalidation when fresh sibling evidence exists.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                only_when_needed: { type: boolean }
+                sku_id: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Scheduling summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [scheduled, deduplicated, skipped_fresh, skipped_covered, skipped_unsupported]
+                properties:
+                  scheduled: { type: array, items: { type: object } }
+                  deduplicated: { type: array, items: { type: object } }
+                  skipped_fresh: { type: array, items: { type: string } }
+                  skipped_covered: { type: array, items: { type: string } }
+                  skipped_unsupported: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  # Step 5.4. Scoped autonomous website publication (S06.03a, S06.03b).
+  /api/v1/owner/offers/{id}/publish:
+    post:
+      operationId: publishWebsiteOffer
+      summary: Validates localized TJ/RU claims, lawful goods, media rights, channel, availability and reviewed price policy (fail-closed until margin policy is wired) before website publication.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^ofr_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                dry_run: { type: boolean }
+                dispatch_social: { type: boolean }
+                enhancer: { type: object }
+      responses:
+        "200":
+          description: Published website receipt (or dry-run evaluation).
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: Eligibility blocker or revision conflict.
+          content:
+            application/json:
+              schema: { type: object }
+        "423": { $ref: "#/components/responses/Error" }
+  # Step 3.3. Private evidence. The same routes sit under the owner,
+  # customer and agent groups; each group's credential is required and the
+  # caller sees only its own evidence (the owner sees all).
+  /api/v1/{group}/evidence:
+    post:
+      operationId: uploadEvidence
+      summary: Raw file body. The declared type must match the bytes; image metadata is removed.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          image/png: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          image/webp: { schema: { type: string, format: binary, maxLength: 10485760 } }
+          application/pdf: { schema: { type: string, format: binary, maxLength: 10485760 } }
+      responses:
+        "201": { $ref: "#/components/responses/Evidence" }
+        "200": { $ref: "#/components/responses/Evidence" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/{id}:
+    get:
+      operationId: getEvidence
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - $ref: "#/components/parameters/EvidenceId"
+      responses:
+        "200": { $ref: "#/components/responses/Evidence" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/{id}/ticket:
+    post:
+      operationId: evidenceTicket
+      summary: Single-use ticket for the content, valid 60 seconds, bound to this credential.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - $ref: "#/components/parameters/EvidenceId"
+      responses:
+        "201":
+          description: Ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [token, expires_at]
+                properties:
+                  token: { type: string, pattern: "^evt_[A-Za-z0-9_-]{43}$" }
+                  expires_at: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/{group}/evidence/content/{token}:
+    get:
+      operationId: getEvidenceContent
+      summary: The bytes, served with a sandbox CSP; images inline, PDFs as an attachment.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EvidenceGroup"
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Evidence content.
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+            application/pdf: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  # Step 3.7. Agent job API. The same command code serves these routes and
+  # the MCP tools below; a write retried on either with the same
+  # Idempotency-Key replays the first result. Error codes: lease_lost (the
+  # caller no longer holds the lease), state_conflict (wrong state or an
+  # unresolved external effect), recalculation_required (outputs computed
+  # from an old policy revision), revision_conflict, operation_key_reused,
+  # paused (automation), not_found (missing or outside the agent's scope).
+  /api/v1/agent/jobs/claim:
+    post:
+      operationId: jobClaim
+      summary: Claim the next eligible job in the agent's scope; job is null when none is ready.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobClaimRequest" }
+      responses:
+        "200":
+          description: The claimed job, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [job]
+                properties:
+                  job:
+                    oneOf:
+                      - $ref: "#/components/schemas/JobView"
+                      - type: "null"
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}:
+    get:
+      operationId: jobRead
+      summary: One job the agent may see, with its checkpoint and current outputs.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Job detail.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/renew:
+    post:
+      operationId: jobRenew
+      summary: Extend the lease on a held job.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobRenewRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/checkpoint:
+    post:
+      operationId: jobCheckpoint
+      summary: Save progress, partial outputs and the external effect state.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCheckpointRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/release:
+    post:
+      operationId: jobRelease
+      summary: Give a held job back to the queue.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobHolderRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/complete:
+    post:
+      operationId: jobComplete
+      summary: Finish a held job.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCompleteRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/mcp:
+    post:
+      operationId: agentMcp
+      summary: Remote MCP, stateless JSON-RPC 2.0 (initialize, ping, tools/list, tools/call). Tools job_read, job_claim, job_renew, job_checkpoint, job_release, job_complete take the REST body plus job_id and operation_key.
+      security: [{ bearerCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { const: "2.0" }
+                id: { type: [string, integer] }
+                method: { type: string }
+                params: { type: object }
+      responses:
+        "200":
+          description: JSON-RPC response. A refused tool call is a result with isError true and structuredContent.error.code.
+          content:
+            application/json:
+              schema: { type: object }
+        "202": { description: Notification accepted. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/orders/custom-requests:
+    get:
+      operationId: listCustomerCustomRequests
+      summary: List up to 50 recent requests owned by the authenticated customer.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Private request summaries. No finance or payment fields.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests, has_more]
+                properties:
+                  requests:
+                    type: array
+                    maxItems: 50
+                    items:
+                      $ref: "#/components/schemas/CustomerCustomRequest"
+                  has_more: {type: boolean}
+        "401": {description: No customer session.}
+        "403": {description: Credential is not a customer.}
+        "404": {description: Existing requests are no longer accessible.}
+    post:
+      operationId: submitCustomerCustomRequest
+      summary: Submit an owning customer's inquiry without creating a quote, charge, purchase or delivery address.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [intent_key, request_text]
+              properties:
+                intent_key:
+                  type: string
+                  minLength: 16
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9_-]+$'
+                  description: Must match Idempotency-Key.
+                request_text: {type: string, minLength: 1, maxLength: 2000}
+                request_quantity: {type: integer, minimum: 1, maximum: 99, default: 1}
+                request_preferences: {type: string, maxLength: 1000}
+                request_source_url: {type: string, format: uri, pattern: '^[hH][tT][tT][pP][sS]://', maxLength: 1000}
+                request_media_refs:
+                  type: array
+                  maxItems: 8
+                  items: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "200":
+          description: Same creation receipt returned for an exact retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerCustomRequest"
+        "201":
+          description: Inquiry saved and visible in private Requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerCustomRequest"
+        "400": {description: Invalid input or an unavailable attachment.}
+        "401": {description: No customer session.}
+        "403": {description: Credential, account or reachability does not permit a new request.}
+        "409": {description: Intent key reused with different work or session changed.}
+        "423": {description: New orders are paused.}
+  /api/v1/owner/marketplace/laklak/summary:
+    get:
+      summary: Verified LakLak records saved in Shop, not a direct marketplace request or a profit calculation.
+      operationId: ownerReadLakLakSummary
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Evidence snapshot. Unknown amounts are null; the stock snapshot is for a single SKU.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerLakLakSnapshot"
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/queue/custom-requests:
+    get:
+      summary: Read up to 50 recorded, open custom requests; no quote, jobs, or notifications are created.
+      operationId: ownerReadOpenCustomRequestQueue
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Bounded oldest-first open requests, no personal IDs or payment data.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerCustomRequestQueue"
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/customer/orders/custom-requests/{ref}/checkout:
+    get:
+      operationId: customerReadCustomCheckout
+      summary: Read the customer's current Custom quote or truthful pending/expired state; no payment commitment.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: ref, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Current TJS quote only when issued and unexpired. No bank, supplier or internal identifiers.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [public_ref, item_label, quantity, status]
+                properties:
+                  public_ref: {type: string}
+                  item_label: {type: string}
+                  quantity: {type: integer, minimum: 1}
+                  status: {enum: [pending, expired, review]}
+                  quote_revision: {type: integer, minimum: 1}
+                  exact_total_minor: {type: integer, minimum: 1}
+                  currency: {const: TJS}
+                  deadline: {type: string, format: date-time}
+        "401": {description: No customer session.}
+        "404": {description: Request does not exist or is not owned by the customer.}
+        "409": {description: The order is not in the quote review workflow.}
+  /api/v1/owner/queue/custom-requests/{ref}/prepare:
+    post:
+      operationId: ownerPrepareCustomSourcing
+      summary: Materialize one internal job from the saved outbox; no provider contact or outgoing notification.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - {name: ref, in: path, required: true, schema: {type: string}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {description: The order-bound sourcing job exists.}
+        "400": {description: Invalid reference or idempotency key.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized same-origin owner.}
+        "404": {description: No eligible recorded request and outbox pair.}
+        "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/custom-commerce/quotes:
+    get:
+      operationId: ownerReadCustomQuoteEvidence
+      summary: Read up to 50 recent Custom quote projections without issuing a quote.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Stored quote or partial draft states; private evidence is not returned.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/payments:
+    get:
+      operationId: ownerReadCustomPaymentEvidence
+      summary: Read up to 50 Custom instructions and amounts verified from bank records, not screenshots.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Redacted instruction and bank match amounts; no receiving credentials or original receipts.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/refunds:
+    get:
+      operationId: ownerReadCustomRefundEvidence
+      summary: Read up to 50 Custom refund statuses; authorization is not a verified payout.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Redacted authorized amount and transfer state; no recipient, destination, or bank evidence.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+components:
+  # Step 3.1. Opaque Bearer credential, one kind per route group
+  # (owner, customer, agent, webhook=service). Used by routes as they arrive.
+  securitySchemes:
+    customerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-hsk_shop_customer
+    bearerCredential:
+      type: http
+      scheme: bearer
+    # Step 3.2. Owner session set by operatorLoginVerify.
+    ownerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-hsk_shop_owner
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+    EvidenceGroup:
+      name: group
+      in: path
+      required: true
+      schema: { type: string, enum: [owner, customer, agent] }
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^job_[A-Za-z0-9_-]{22}$" }
+    EvidenceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^ev_[A-Za-z0-9_-]{22}$" }
+  requestBodies:
+    CeremonyResponse:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [response]
+            properties:
+              response: { type: object }
+  responses:
+    Job:
+      description: The job after the write, or the first result again on a retry.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [job]
+            properties:
+              job: { $ref: "#/components/schemas/JobView" }
+    Error:
+      description: Typed error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Evidence:
+      description: Evidence metadata. Never the bytes, owner or storage key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EvidenceRecord"
+    PublicKeyOptions:
+      description: WebAuthn options for the browser.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [public_key]
+            properties:
+              public_key: { type: object }
+  schemas:
+    OwnerLakLakSnapshot:
+      type: object
+      additionalProperties: false
+      required: [currency, sale_count, return_count, settlement_count, gross_sales_minor, returns_minor, known_fees_minor, settlements_minor, receivable_minor, has_unknown_fee, latest_financial_fact_at, latest_stock]
+      properties:
+        currency: {const: TJS}
+        sale_count: {type: integer, minimum: 0}
+        return_count: {type: integer, minimum: 0}
+        settlement_count: {type: integer, minimum: 0}
+        gross_sales_minor: {type: [integer, "null"], minimum: 0}
+        returns_minor: {type: [integer, "null"], minimum: 0}
+        known_fees_minor: {type: [integer, "null"], minimum: 0}
+        settlements_minor: {type: [integer, "null"]}
+        receivable_minor: {type: [integer, "null"], minimum: 0}
+        has_unknown_fee: {type: boolean}
+        latest_financial_fact_at: {type: [string, "null"]}
+        latest_stock:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [sku, quantity, observed_at]
+          properties:
+            sku: {type: string}
+            quantity: {type: [integer, "null"], minimum: 0}
+            observed_at: {type: string}
+    OwnerCustomRequestQueue:
+      type: object
+      additionalProperties: false
+      required: [requests, has_more]
+      properties:
+        requests:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [public_ref, text, quantity, created_at, status, sourcing]
+            properties:
+              public_ref: {type: string}
+              text: {type: string}
+              quantity: {type: integer, minimum: 1}
+              created_at: {type: string}
+              status: {type: string, enum: [inquiry_submitted, quote_pending]}
+              sourcing: {type: string, enum: [pending, prepared, not_available]}
+        has_more: {type: boolean}
+    CustomerCustomRequest:
+      type: object
+      additionalProperties: false
+      required: [public_ref, order_status, revision, request_text, request_quantity]
+      properties:
+        public_ref: {type: string}
+        order_status: {type: string}
+        revision: {type: integer, minimum: 1}
+        request_text: {type: string}
+        request_quantity: {type: integer, minimum: 1}
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          const: ok
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code]
+          properties:
+            code:
+              type: string
+              enum:
+                - method_not_allowed
+                - not_found
+                - unauthorized
+                - forbidden
+                - invalid_request
+                - revision_conflict
+                - internal_error
+                - operation_key_reused
+                - paused
+                - step_up_required
+                - payload_too_large
+                - unsupported_media_type
+                - lease_lost
+                - state_conflict
+                - recalculation_required
+            request_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+    PauseState:
+      type: object
+      additionalProperties: false
+      required: [scope, active, revision, reason, changed_at]
+      properties:
+        scope: { type: string, enum: [new_orders, automation] }
+        active: { type: boolean }
+        revision: { type: integer, minimum: 1 }
+        reason: { type: [string, "null"], maxLength: 200 }
+        changed_at: { type: [string, "null"] }
+    OwnerMe:
+      type: object
+      additionalProperties: false
+      required: [display_name, session_expires_at]
+      properties:
+        display_name: { type: [string, "null"] }
+        session_expires_at: { type: string }
+    EvidenceRecord:
+      type: object
+      additionalProperties: false
+      required: [id, kind, content_type, byte_size, sha256, created_at]
+      properties:
+        id: { type: string, pattern: "^ev_[A-Za-z0-9_-]{22}$" }
+        kind: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+        content_type: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf] }
+        byte_size: { type: integer, minimum: 1, maximum: 10485760 }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        created_at: { type: string }
+    JobClaimRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        lease_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    JobHolderRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+    JobRenewRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        lease_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    JobCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision, checkpoint]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        checkpoint: { type: object }
+        next_action: { type: string, minLength: 1, maxLength: 200 }
+        effect: { type: string, enum: [NONE, PENDING, UNKNOWN, DONE] }
+        outputs:
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, value, basis]
+            properties:
+              name: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
+              value: {}
+              basis: { type: string, enum: [unverified, verified, effect] }
+              policy: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+              committed: { type: boolean }
+              evidence_id: { type: string, pattern: "^ev_[A-Za-z0-9_-]{7,61}$" }
+    JobCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        result_ref: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,128}$" }
+    JobView:
+      type: object
+      additionalProperties: false
+      required: [id, state, priority, revision, lease_generation, lease_owner, lease_until, attempts, checkpoint_seq, not_before, blocker_code, external_effect_state]
+      properties:
+        id: { type: string, pattern: "^job_[A-Za-z0-9_-]{22}$" }
+        state: { type: string, enum: [QUEUED, RUNNING, RETRY_WAIT, BLOCKED, SUCCEEDED, FAILED, CANCELLED] }
+        priority: { type: integer, minimum: 0, maximum: 4 }
+        revision: { type: integer, minimum: 1 }
+        lease_generation: { type: integer, minimum: 0 }
+        lease_owner: { type: [string, "null"] }
+        lease_until: { type: [string, "null"] }
+        attempts: { type: integer, minimum: 0 }
+        checkpoint_seq: { type: integer, minimum: 0 }
+        not_before: { type: [string, "null"] }
+        blocker_code: { type: [string, "null"] }
+        external_effect_state: { type: string, enum: [NONE, PENDING, UNKNOWN, DONE] }
+    JobDetail:
+      type: object
+      additionalProperties: false
+      required: [job, outputs, recalculate]
+      properties:
+        job:
+          description: Every JobView field plus the five below.
+          type: object
+          required: [id, state, revision, lease_generation, kind, target_kind, target_ref, checkpoint, next_action]
+          properties:
+            kind: { type: string }
+            target_kind: { type: string }
+            target_ref: { type: string }
+            checkpoint: { type: object }
+            next_action: { type: [string, "null"] }
+        outputs:
+          type: array
+          items:
+            type: object
+            required: [name, seq, value, basis, policy, committed, evidence_id]
+            properties:
+              name: { type: string }
+              seq: { type: integer }
+              value: {}
+              basis: { type: string, enum: [unverified, verified, effect] }
+              policy: { type: object }
+              committed: { type: boolean }
+              evidence_id: { type: [string, "null"] }
+        recalculate: { type: array, items: { type: string } }

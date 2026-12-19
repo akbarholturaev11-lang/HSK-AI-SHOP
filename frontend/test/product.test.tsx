@@ -1,0 +1,301 @@
+// Step 6.4: C03.1 Product detail, C03.2 Gallery lightbox, C04.1 Variant/quantity sheet,
+// and single-SKU boundary tests.
+import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
+import {
+  buildSingleSkuOrderIntent,
+  canContinueChinaOrder,
+  closeGallery,
+  closeVariantSheet,
+  createInitialProductState,
+  createProductDetailClient,
+  findExactSku,
+  getProductDetailCopy,
+  getSelectedOffer,
+  getSelectedSku,
+  getVariantSheetCopy,
+  isAttributeOptionValid,
+  isPackOptionValid,
+  openGallery,
+  openVariantSheet,
+  ProductDetailView,
+  selectAttribute,
+  selectChannel,
+  selectPackQty,
+  setQuantity,
+  verifiedLaklakUrl,
+} from "../src/catalog/product";
+
+const PRODUCT_ID = "prd_1111111111111111111111";
+const SKU_BLUE_1 = "sku_1111111111111111111111";
+const SKU_BLACK_2 = "sku_2222222222222222222222";
+const MED_BLUE_1 = "med_1111111111111111111111";
+const MED_BLUE_2 = "med_2222222222222222222222";
+const MED_BLACK_1 = "med_3333333333333333333333";
+const OFR_A_LAKLAK = "ofr_1111111111111111111111";
+const OFR_A_CHINA = "ofr_2222222222222222222222";
+const OFR_B_LAKLAK = "ofr_3333333333333333333333";
+const OFR_B_CHINA = "ofr_4444444444444444444444";
+
+const SAMPLE_PRODUCT: PublicProductDetailResponse = {
+  generated_at: "2026-12-18T12:00:00.000Z",
+  market: { currency: "TJS", delivery_country: "TJ", public_browse: true },
+  product_id: PRODUCT_ID,
+  slug: "hsk-writing-set",
+  title_tj: "Маҷмӯаи машқи хат",
+  title_ru: "Набор для прописей HSK",
+  description_tj: "Дафтари машқ бо ручка барои омӯзиши иероглифҳо.",
+  description_ru: "Прописи и ручка для тренировки иероглифов.",
+  categories: ["writing"],
+  skus: [
+    {
+      sku_id: SKU_BLUE_1,
+      pack_qty: 1,
+      attributes: { color: "Кабуд" },
+      media: [
+        {
+          id: MED_BLUE_1,
+          url: `/api/v1/catalog/media/${MED_BLUE_1}.webp`,
+          alt_tj: "Маҷмӯаи кабуд 1",
+          alt_ru: "Синий набор 1",
+          width: 800,
+          height: 800,
+          sort_order: 0,
+        },
+        {
+          id: MED_BLUE_2,
+          url: `/api/v1/catalog/media/${MED_BLUE_2}.webp`,
+          alt_tj: "Маҷмӯаи кабуд 2",
+          alt_ru: "Синий набор 2",
+          width: 800,
+          height: 800,
+          sort_order: 1,
+        },
+      ],
+      offers: [
+        {
+          offer_id: OFR_A_LAKLAK,
+          channel: "laklak",
+          sold_by: "laklak",
+          price_tjs_minor: 3900,
+          price_preliminary: false,
+          availability: "in_stock",
+          available_qty: 6,
+          fresh: true,
+          observed_at: "2026-12-18T10:00:00.000Z",
+          stale_after: "2026-12-19T10:00:00.000Z",
+          eta_min_days: null,
+          eta_max_days: null,
+          action: { kind: "link_out", url: "https://laklak.example/item/blue" },
+        },
+        {
+          offer_id: OFR_A_CHINA,
+          channel: "china",
+          sold_by: "hsk_ai_shop",
+          price_tjs_minor: 2800,
+          price_preliminary: true,
+          availability: "in_stock",
+          available_qty: 25,
+          fresh: true,
+          observed_at: "2026-12-18T10:00:00.000Z",
+          stale_after: "2026-12-19T10:00:00.000Z",
+          eta_min_days: 20,
+          eta_max_days: 30,
+          action: { kind: "preorder" },
+        },
+      ],
+      primary: "laklak",
+      route_reason: null,
+    },
+    {
+      sku_id: SKU_BLACK_2,
+      pack_qty: 2,
+      attributes: { color: "Сиёҳ" },
+      media: [
+        {
+          id: MED_BLACK_1,
+          url: `/api/v1/catalog/media/${MED_BLACK_1}.webp`,
+          alt_tj: "Маҷмӯаи сиёҳ",
+          alt_ru: "Чёрный набор",
+          width: 800,
+          height: 800,
+          sort_order: 0,
+        },
+      ],
+      offers: [
+        {
+          offer_id: OFR_B_LAKLAK,
+          channel: "laklak",
+          sold_by: "laklak",
+          price_tjs_minor: null,
+          price_preliminary: false,
+          availability: "out_of_stock",
+          available_qty: 0,
+          fresh: true,
+          observed_at: "2026-12-18T10:00:00.000Z",
+          stale_after: "2026-12-19T10:00:00.000Z",
+          eta_min_days: null,
+          eta_max_days: null,
+          action: null,
+        },
+        {
+          offer_id: OFR_B_CHINA,
+          channel: "china",
+          sold_by: "hsk_ai_shop",
+          price_tjs_minor: 5200,
+          price_preliminary: true,
+          availability: "in_stock",
+          available_qty: 14,
+          fresh: true,
+          observed_at: "2026-12-18T10:00:00.000Z",
+          stale_after: "2026-12-19T10:00:00.000Z",
+          eta_min_days: 22,
+          eta_max_days: 32,
+          action: { kind: "preorder" },
+        },
+      ],
+      primary: "china",
+      route_reason: "local_stockout",
+    },
+  ],
+  similar_items: [],
+};
+
+function renderProduct(
+  state = createInitialProductState(SAMPLE_PRODUCT),
+  lang: "tj" | "ru" = "tj",
+  authenticated = false,
+): string {
+  return renderToString(
+    <ProductDetailView
+      lang={lang}
+      authenticated={authenticated}
+      product={SAMPLE_PRODUCT}
+      state={state}
+      favoriteIds={new Set()}
+      onBack={() => undefined}
+      onShare={() => undefined}
+      onToggleFavorite={() => undefined}
+      onRequireAuth={() => undefined}
+      onSelectChannel={() => undefined}
+      onOpenVariantSheet={() => undefined}
+      onCloseVariantSheet={() => undefined}
+      onSelectAttribute={() => undefined}
+      onSelectPack={() => undefined}
+      onChangeQuantity={() => undefined}
+      onContinueChina={() => undefined}
+      onOpenGallery={() => undefined}
+      onCloseGallery={() => undefined}
+      onSelectGalleryIndex={() => undefined}
+      onOpenSimilarProduct={() => undefined}
+    />,
+  );
+}
+
+describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU boundary", () => {
+  it("renders verified external LakLak link-out, no local cart, and switches cleanly to China CTA", () => {
+    const initial = createInitialProductState(SAMPLE_PRODUCT);
+    const sku = getSelectedSku(SAMPLE_PRODUCT, initial);
+    const offer = getSelectedOffer(sku, initial.selectedChannel);
+    expect(verifiedLaklakUrl(offer)).toBe("https://laklak.example/item/blue");
+
+    const laklakHtml = renderProduct(initial, "tj", false);
+    expect(laklakHtml).toContain('data-testid="product-cta-laklak"');
+    expect(laklakHtml).toContain('href="https://laklak.example/item/blue"');
+    expect(laklakHtml).toContain(getProductDetailCopy("tj").buyOnLaklak);
+    expect(laklakHtml).toContain(MED_BLUE_1);
+    expect(laklakHtml).not.toMatch(/сабад|корзин|cart/i);
+
+    const chinaState = selectChannel(initial, "china");
+    const chinaHtml = renderProduct(chinaState, "ru", true);
+    expect(chinaHtml).toContain('data-testid="product-cta-china"');
+    expect(chinaHtml).toContain(getProductDetailCopy("ru").orderFromChina);
+  });
+
+  it("blocks invalid attribute/pack combinations without silent substitution, updates exact SKU image/subtotal, and preserves selection across C04.1 close/reopen", () => {
+    let state = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
+
+    // Selecting Сиёҳ while pack_qty is still 1 has no exact SKU -> invalid, Continue disabled
+    expect(isAttributeOptionValid(SAMPLE_PRODUCT.skus, state, "color", "Сиёҳ")).toBe(false);
+    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сиёҳ");
+    expect(findExactSku(SAMPLE_PRODUCT.skus, state.selectedAttributes, state.selectedPackQty)).toBeNull();
+    expect(canContinueChinaOrder(SAMPLE_PRODUCT, state)).toBe(false);
+    expect(buildSingleSkuOrderIntent(SAMPLE_PRODUCT, state)).toBeNull();
+
+    const invalidHtml = renderProduct(state, "tj", true);
+    expect(invalidHtml).toContain('data-testid="variant-sheet"');
+    expect(invalidHtml).toContain('id="variant-continue-reason"');
+    expect(invalidHtml).toContain(getVariantSheetCopy("tj").invalidVariant);
+
+    // Selecting valid pack 2 resolves exact SKU_BLACK_2 (local_stockout -> China)
+    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 1)).toBe(false);
+    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 2)).toBe(true);
+    state = selectPackQty(state, SAMPLE_PRODUCT, 2);
+    state = setQuantity(state, 3);
+    expect(state.selectedSkuId).toBe(SKU_BLACK_2);
+    expect(canContinueChinaOrder(SAMPLE_PRODUCT, state)).toBe(true);
+
+    // Close and reopen C04.1 -> preserves exact SKU, channel, and quantity
+    state = closeVariantSheet(state);
+    expect(state.sheetOpen).toBe(false);
+    expect(state.selectedSkuId).toBe(SKU_BLACK_2);
+    expect(state.quantity).toBe(3);
+
+    state = openVariantSheet(state);
+    const validHtml = renderProduct(state, "tj", true);
+    expect(validHtml).toContain(MED_BLACK_1);
+    expect(validHtml).toContain('data-testid="product-local-stockout"');
+    expect(validHtml).toContain('data-testid="variant-sheet-subtotal"');
+    expect(validHtml).toContain("156");
+    expect(validHtml).not.toContain('id="variant-continue-reason"');
+
+    // Single-SKU intent carries exactly one SKU + quantity + preliminary total
+    expect(buildSingleSkuOrderIntent(SAMPLE_PRODUCT, state)).toEqual({
+      productId: PRODUCT_ID,
+      skuId: SKU_BLACK_2,
+      channel: "china",
+      quantity: 3,
+      unitPriceTjsMinor: 5200,
+      estimatedSubtotalTjsMinor: 15600,
+      pricePreliminary: true,
+    });
+  });
+
+  it("renders C03.2 gallery lightbox bound to selected SKU media and closes cleanly", () => {
+    let state = openGallery(createInitialProductState(SAMPLE_PRODUCT), 1);
+    const openHtml = renderProduct(state, "tj", true);
+    expect(openHtml).toContain('data-testid="product-gallery-modal"');
+    expect(openHtml.replace(/<!-- -->/g, "")).toContain("2 / 2");
+    expect(openHtml).toContain(MED_BLUE_2);
+
+    state = closeGallery(state);
+    const closedHtml = renderProduct(state, "tj", true);
+    expect(closedHtml).not.toContain('data-testid="product-gallery-modal"');
+  });
+
+  it("fetches canonical product detail via createProductDetailClient and keeps TJ/RU copy Uzbek-free", async () => {
+    let capturedUrl = "";
+    const client = createProductDetailClient({
+      fetch: (async (url: string) => {
+        capturedUrl = url;
+        return new Response(JSON.stringify(SAMPLE_PRODUCT), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    const result = await client.fetchProduct("hsk-writing-set");
+    expect(result.product_id).toBe(PRODUCT_ID);
+    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set");
+
+    const allCopy = JSON.stringify([
+      getProductDetailCopy("tj"),
+      getProductDetailCopy("ru"),
+      getVariantSheetCopy("tj"),
+      getVariantSheetCopy("ru"),
+    ]);
+    expect(allCopy).not.toMatch(/[ўЎʻʼ]/);
+  });
+});

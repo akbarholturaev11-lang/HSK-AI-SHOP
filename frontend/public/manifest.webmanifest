@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "HSK AI Shop",
+  "short_name": "HSK Shop",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fdf9f0",
+  "theme_color": "#fdf9f0",
+  "icons": [
+    {
+      "src": "/icons/shop-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
