@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Lang } from "../locales";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
 import { withCustomerReadDeadline } from "../account/customerRead";
+import { OrderHandoverPanel } from "./OrderHandoverPanel";
 import type { ShopOrdersTab } from "./ShopOrdersRoute";
 
 function loadJson(url: string, signal: AbortSignal): Promise<unknown> {
@@ -117,6 +118,7 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
   const [read, setRead] = useState<{ key: string; tracking: ReturnType<typeof customerOrderTrackingSchema.parse> | null }>();
   const [attempt, setAttempt] = useState(0);
   const key = `${ownerKey}:${reference}:${attempt}`;
+  const [handoverKey, setHandoverKey] = useState<string | null>(null);
   useEffect(() => {
     if (!ownerKey) return;
     const controller = new AbortController();
@@ -131,6 +133,7 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
     return () => { clearTimeout(start); controller.abort(); };
   }, [key, ownerKey, reference]);
   const record = sessionState === "signed-in" && read?.key === key ? read.tracking : undefined;
+  if (record && handoverKey === key) return <OrderHandoverPanel key={key} lang={lang} order={record} onBack={() => setHandoverKey(null)} />;
   return <main className="mx-auto min-h-dvh max-w-[600px] bg-paper-raised px-4 pb-20">
     <header className="sticky top-0 z-20 -mx-4 flex min-h-16 items-center gap-2 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
       <IconButton label={t.back} onClick={onBack}>
@@ -159,6 +162,8 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
           ))}
           {record.has_more_parcels && <p className="mt-3 text-xs text-ink-secondary">{t.more}</p>}
         </section>
+        {["arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received"].includes(record.logistics)
+          && <Button className="mt-4 min-h-12 w-full" onClick={() => setHandoverKey(key)}>{lang === "ru" ? "Информация о получении" : "Тафсилоти қабул"}</Button>}
         {recommendations}
       </>}
   </main>;

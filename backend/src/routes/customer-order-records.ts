@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { customerOrderRecordsSchema, customerOrderTrackingSchema } from "@hsk-ai-shop/shared";
+import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -82,5 +82,59 @@ customerOrderRecords.get("/records/:ref", async (c) => {
   `).bind(customer.ref, ref).all();
   return c.json(customerOrderTrackingSchema.parse({
     ...project(row), parcels: parcels.results.slice(0, 8), has_more_parcels: parcels.results.length > 8,
+  }), 200);
+});
+
+// One bounded snapshot: the first order line is the same scope as C08.4.
+// Join all private facts under the existing owner and service restriction.
+customerOrderRecords.get("/records/:ref/handover", async (c) => {
+  const customer = c.get("principal");
+  const ref = c.req.param("ref");
+  if (!REF.test(ref) || !(await isAllowed(c))) return fail(c, "not_found");
+  const data = await c.env.SHOP_DB.prepare(`
+    SELECT w.status AS pickup_status, w.required_id_mode AS identification,
+      w.warehouse_name, w.warehouse_address, w.warehouse_contact,
+      w.recipient_name, w.recipient_phone, w.salam_freight_paid_by_seller, w.contract_kind,
+      d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,
+      d.consented_fee_tjs_minor, d.fee_consented_at, d.mode,
+      r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units
+    FROM orders o
+    JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
+    LEFT JOIN warehouse_releases w ON w.order_ref = o.order_ref AND w.item_ref = i.id AND w.authorized_customer_ref = o.customer_id
+    LEFT JOIN handover_intents d ON d.release_id = w.id
+    LEFT JOIN handover_receipts r ON r.release_id = w.id AND r.authorized_customer_ref = o.customer_id
+    WHERE o.customer_id = ? AND o.order_ref = ?
+      AND o.order_status NOT IN ('inquiry_submitted','quote_pending','quote_ready','expired','cancelled')
+    LIMIT 1
+  `).bind(customer.ref, ref).first<Record<string, unknown>>();
+  if (!data) return fail(c, "not_found");
+
+  // Only a usable self-pickup step discloses contact; the session owner never
+  // receives stored QR/evidence references. A closed/unknown delivery is not pickup.
+  const canShowPickup = data.pickup_status === "ready_for_pickup" &&
+    (data.delivery_state == null || data.delivery_state === "pickup_active" || data.delivery_state === "cancelled_verified" ||
+      data.delivery_state === "delivery_quote_pending_consent");
+  const quoted = data.carrier_covers_destination === 1 && data.mode === "carrier_delivery" &&
+    ["delivery_quote_pending_consent", "delivery_consented", "delivery_dispatched", "completed"].includes(String(data.delivery_state))
+    ? data.quoted_fee_tjs_minor : null;
+  const consented = quoted !== null && data.fee_consented_at && data.consented_fee_tjs_minor === quoted &&
+    ["delivery_consented", "delivery_dispatched", "completed"].includes(String(data.delivery_state))
+    ? quoted : null;
+  c.header("Cache-Control", "private, no-store");
+  return c.json(customerHandoverSchema.parse({
+    pickup: !data.pickup_status ? null : {
+      status: data.pickup_status,
+      warehouse_name: canShowPickup ? data.warehouse_name : null,
+      warehouse_address: canShowPickup ? data.warehouse_address : null,
+      warehouse_contact: canShowPickup ? data.warehouse_contact : null,
+      identification: canShowPickup ? data.identification : null,
+      recipient_name: canShowPickup && data.identification === "name_and_phone" ? data.recipient_name : null,
+      recipient_phone: canShowPickup && ["name_and_phone", "phone_only"].includes(String(data.identification)) ? data.recipient_phone : null,
+      seller_freight_paid: canShowPickup && data.contract_kind === "salam" && data.salam_freight_paid_by_seller === 1,
+    },
+    delivery: !data.delivery_state ? null : { state: data.delivery_state, quoted_fee: quoted, consented_fee: consented },
+    receipt: !data.receipt_state ? null : {
+      state: data.receipt_state, total: data.total_units, received: data.received_units, disputed: data.disputed_units,
+    },
   }), 200);
 });

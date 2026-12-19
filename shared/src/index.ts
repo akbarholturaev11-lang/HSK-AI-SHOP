@@ -4,3 +4,4 @@ export * from "./inbox";
 export * from "./customer-returns";
 export * from "./carrier-directory";
 export * from "./owner-catalog-jobs";
+export * from "./customer-handover";

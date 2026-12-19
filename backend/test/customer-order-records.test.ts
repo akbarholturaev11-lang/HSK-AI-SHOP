@@ -38,6 +38,55 @@ async function seedOrder(db: D1Database, by: Awaited<ReturnType<typeof seedCusto
 }
 
 describe("My Orders active, history and tracking boundary", () => {
+  it("projects only owned confirmed handover facts without private evidence or manufactured delivery", async () => {
+    const { mf, db } = await localD1();
+    try {
+      await applyMigrations(db);
+      const owner = await seedCustomer(db, "handover");
+      const other = await seedCustomer(db, "other");
+      const ref = await seedOrder(db, owner, 9, "active", "ready_for_collection");
+      const url = BASE + "/records/" + ref + "/handover";
+      const env = testEnvBindings({ SHOP_DB: db });
+      async function read() {
+        const response = await app.request(url, owner.options, env);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        return response.json();
+      }
+      expect(await read()).toEqual({ pickup: null, delivery: null, receipt: null });
+      await db.prepare(`INSERT INTO warehouse_releases
+        (id,order_ref,item_ref,authorized_customer_ref,contract_kind,warehouse_name,warehouse_address,warehouse_contact,
+        required_id_mode,recipient_name,recipient_phone,carrier_qr_ref,handover_evidence_ref,actor_ref,last_operation_key)
+        VALUES ('synthetic-release',?,'oi_records_9',?,'custom_agency','Fixture warehouse','Fixture address','Fixture contact',
+          'carrier_qr','Fixture Recipient','+992000000000','private-qr','private-proof','internal-actor','internal-key')`)
+        .bind(ref, owner.customer).run();
+      const pending = await read();
+      expect(pending).toMatchObject({ pickup: { status: "pending_readiness", warehouse_name: null, recipient_phone: null } });
+      await db.prepare("UPDATE warehouse_releases SET status = 'ready_for_pickup' WHERE id = 'synthetic-release'").run();
+      const qr = await read();
+      expect(qr).toMatchObject({ pickup: { identification: "carrier_qr", warehouse_name: "Fixture warehouse", recipient_name: null, recipient_phone: null } });
+      expect(JSON.stringify(qr)).not.toMatch(/private-qr|private-proof|internal-actor|synthetic-release/);
+      await db.prepare("UPDATE warehouse_releases SET required_id_mode = 'phone_only' WHERE id = 'synthetic-release'").run();
+      expect(await read()).toMatchObject({ pickup: { recipient_name: null, recipient_phone: "+992000000000" } });
+      await db.prepare(`INSERT INTO handover_intents
+        (id, release_id, carrier_id, mode, state, carrier_covers_destination, quoted_fee_tjs_minor, consented_fee_tjs_minor, fee_consented_at, actor_ref, last_operation_key)
+        VALUES ('synthetic-intent','synthetic-release','synthetic-carrier','carrier_delivery','delivery_consented',1,2300,2300,?,'actor','op')`).bind(NOW).run();
+      await db.prepare(`INSERT INTO handover_receipts
+        (id, release_id, authorized_customer_ref, total_units, received_units, disputed_units, status, milestone_at, actor_ref, last_operation_key)
+        VALUES ('synthetic-receipt','synthetic-release',?,2,1,1,'partially_received',?,'actor','op')`).bind(owner.customer, NOW).run();
+      expect(await read()).toMatchObject({ pickup: { warehouse_name: null, recipient_phone: null },
+        delivery: { state: "delivery_consented", quoted_fee: 2300, consented_fee: 2300 },
+        receipt: { state: "partially_received", total: 2, received: 1, disputed: 1 } });
+      await db.prepare("UPDATE handover_intents SET state = 'dispatch_outcome_unknown' WHERE id = 'synthetic-intent'").run();
+      expect(await read()).toMatchObject({ pickup: { warehouse_name: null }, delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
+      expect((await app.request(url, other.options, env)).status).toBe(404);
+      expect((await app.request(url, {}, env)).status).toBe(401);
+      await db.prepare("UPDATE warehouse_releases SET authorized_customer_ref = ? WHERE id = 'synthetic-release'").bind(other.customer).run();
+      expect(await read()).toEqual({ pickup: null, delivery: null, receipt: null });
+    } finally { await mf.dispose(); }
+  }, 15_000);
+
+
   it("lists only owned records and does not call an incomplete delivery finished or infer a payment/ETA", async () => {
     const { mf, db } = await localD1();
     try {
