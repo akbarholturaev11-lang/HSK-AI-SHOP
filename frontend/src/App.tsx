@@ -1,3 +1,4 @@
+import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
 // customer storefront routes with live SEO head synchronization (TJ primary, RU /ru/*).
 import {
@@ -8,7 +9,7 @@ import {
   type PublicProductDetailResponse,
   type PublicSearchResponse,
 } from "@hsk-ai-shop/shared";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./admin/access/api";
 import { AdminRouteSkeleton } from "./admin/access/entry";
 export { takeGrant } from "./admin/access/entry";
@@ -83,16 +84,47 @@ const ShopFavoritesRoute = lazy(() => import("./account/favorites/ShopFavoritesR
 const ReturnHistory = lazy(() => import("./account/return-history/ReturnHistory").then(({ ReturnHistory }) => ({ default: ReturnHistory })));
 const PaymentHistoryPanel = lazy(() => import("./account/payment-history/Panel").then(({ PaymentHistoryPanel }) => ({ default: PaymentHistoryPanel })));
 
-function PrivateScreenLoading({ lang, title, grid, onBack }: { lang: Lang; title: string; grid?: boolean; onBack: () => void }) {
-  return <main className="mx-auto min-h-dvh max-w-[1000px] bg-paper-raised px-4" aria-busy="true">
-    <header className="flex min-h-[72px] items-center gap-1.5">
-      <IconButton label={lang === "ru" ? "Назад" : "Бозгашт"} onClick={onBack}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
-      </IconButton>
-      <h1 className="text-[22px] font-bold">{title}</h1>
+type PrivateFrameProps = { lang: Lang; title: string; onBack: () => void; grid?: boolean; navigation?: ReactNode };
+
+function PrivateScreenFrame({ lang, title, grid, navigation, onBack, mode }: PrivateFrameProps & {
+  mode: "loading" | "offline" | "failed";
+}) {
+  const width = grid ? "max-w-[1200px]" : "max-w-[1000px]";
+  return <div className="min-h-dvh bg-paper-raised text-ink" aria-busy={mode === "loading"}>
+    <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
+      <div className={`mx-auto flex min-h-[72px] items-center gap-1.5 px-1.5 sm:px-5 ${width}`}>
+        <IconButton label={lang === "ru" ? "Назад" : "Бозгашт"} onClick={onBack}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+        </IconButton>
+        <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+      </div>
     </header>
-    {grid ? <ProductGridSkeleton count={2} lang={lang} /> : <ListRowSkeleton rows={2} lang={lang} />}
-  </main>;
+    <main className={`mx-auto px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 ${width} ${grid ? "pt-1.5" : "pt-5"}`}>
+      {mode === "offline" ? <OfflineBanner lang={lang} /> : mode === "failed" ? <SplitRouteError lang={lang} />
+        : grid ? <>
+          <div className="flex min-h-11 gap-2" aria-hidden="true">
+            {[90, 108, 96].map((size) => <span key={size} className="mt-1 h-9 rounded-full bg-card-surface" style={{ width: size }} />)}
+          </div>
+          <div className="mt-[26px]"><ProductGridSkeleton count={2} lang={lang} /></div>
+        </> : <ListRowSkeleton rows={2} lang={lang} />}
+    </main>
+    {navigation}
+  </div>;
+}
+
+function PrivateSplitScreen({ offline, children, ...frame }: PrivateFrameProps & { offline: boolean; children: ReactNode }) {
+  if (offline) return <PrivateScreenFrame {...frame} mode="offline" />;
+  return <RouteLoadBoundary loading={<PrivateScreenFrame {...frame} mode="loading" />}
+    failed={<PrivateScreenFrame {...frame} mode="failed" />}>{children}</RouteLoadBoundary>;
+}
+
+function SplitRouteError({ lang }: { lang: Lang }) {
+  return <section role="alert" className="rounded-md bg-card-surface p-4 text-sm">
+    <p>{lang === "ru" ? "Не удалось открыть раздел." : "Бахш кушода нашуд."}</p>
+    <button type="button" className="min-h-11 font-semibold text-cinnabar-dark" onClick={() => window.location.reload()}>
+      {lang === "ru" ? "Перезагрузить" : "Аз нав бор кардан"}
+    </button>
+  </section>;
 }
 
 type HskLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -635,6 +667,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
     visibleHomeState === "error" ? "error" : visibleHomeState === "ready" ? "ready" : "loading";
 
+  const backFromAddress = () => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"]);
+  const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
+  const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
     <div data-testid="app-shell" data-api={API_VERSION} className="min-h-dvh bg-paper-raised">
       {route.kind === "home" && (
@@ -874,42 +909,31 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           support={() => navigate(buildStorefrontPath("/support", lang))} />
       )}
 
-      {accountPath === "/addresses" && <>
-        {offline && <OfflineBanner lang={lang} />}
-        <Suspense fallback={<PrivateScreenLoading lang={lang} title={lang === "ru" ? "Адреса" : "Суроғаҳо"}
-          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile"])} />}>
-        <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession}
-          onBack={() => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"])}
+      {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}
+        title={addressDetail ? (lang === "ru" ? "Адрес" : "Суроға") : (lang === "ru" ? "Адреса" : "Суроғаҳо")}
+        onBack={backFromAddress} navigation={!addressDetail && customerNavigation}>
+        <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession} onBack={backFromAddress}
           onOpenAddress={(id) => navigate(buildStorefrontPath(`/addresses/${encodeURIComponent(id)}`, lang))}
           onSignIn={() => navigateAccount("/auth", "/addresses")} onRetrySession={refreshCustomerSession}
-          recommendations={customerCatalogRecommendations}
-          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
-        />
-        </Suspense>
-      </>}
-      {accountPath === "/favorites" && <>
-        {offline && <OfflineBanner lang={lang} />}
-        <Suspense fallback={<PrivateScreenLoading lang={lang} title={lang === "ru" ? "Избранное" : "Писандидаҳо"} grid
-          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"])} />}>
-        <ShopFavoritesRoute lang={lang} session={orderSession}
-          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"])}
+          recommendations={customerCatalogRecommendations} navigation={customerNavigation} />
+      </PrivateSplitScreen>}
+      {accountPath === "/favorites" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang} grid
+        title={lang === "ru" ? "Избранное" : "Писандидаҳо"} onBack={backFromFavorites} navigation={customerNavigation}>
+        <ShopFavoritesRoute lang={lang} session={orderSession} onBack={backFromFavorites}
           onOpenProduct={(slug) => {
             previousProductList.current = currentPath.current;
             navigate(buildStorefrontPath(`/p/${slug}`, lang));
           }}
           onSignIn={() => navigateAccount("/auth", "/favorites")} onRetrySession={refreshCustomerSession}
-          recommendations={customerCatalogRecommendations}
-          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
-        />
-        </Suspense>
-      </>}
+          recommendations={customerCatalogRecommendations} navigation={customerNavigation} />
+      </PrivateSplitScreen>}
       {accountPath && accountPath !== "/addresses" && accountPath !== "/favorites" && <>
         {offline && <OfflineBanner lang={lang} />}
         <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
-          payments={accountPath === "/payments" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+          payments={accountPath === "/payments" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
             <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
               onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")}
               recommendations={customerCatalogRecommendations && <section className="mt-10"
@@ -917,19 +941,19 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
                 <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
                 {customerCatalogRecommendations}
               </section>} />
-          </Suspense> : undefined}
-          returnHistory={accountPath === "/returns" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+          </RouteLoadBoundary> : undefined}
+          returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
             <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")}
               recommendations={customerCatalogRecommendations && <section className="mt-10"
                 aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
                 <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
                 {customerCatalogRecommendations}
               </section>} />
-          </Suspense> : undefined}
+          </RouteLoadBoundary> : undefined}
           inbox={accountPath === "/notifications" && ownerKey && customerSession.kind === "customer"
-            ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+            ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
               <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} />
-            </Suspense> : undefined}
+            </RouteLoadBoundary> : undefined}
           recommendations={customerRecommendations && (!ownerKey || (accountPath !== "/payments" && accountPath !== "/returns")) ? customerCatalogRecommendations : undefined}
         />
         <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
@@ -940,6 +964,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
 export function App({ path = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search }: { path?: string }) {
   const route = parseStorefrontRoute(path);
-  if (route.kind === "admin") return <Suspense fallback={<AdminRouteSkeleton />}><BrowserAdmin initialPath={route.path} /></Suspense>;
+  if (route.kind === "admin") return <RouteLoadBoundary loading={<AdminRouteSkeleton />} failed={<SplitRouteError lang={route.lang} />}><BrowserAdmin initialPath={route.path} /></RouteLoadBoundary>;
   return <CustomerStorefront initialPath={path} />;
 }
