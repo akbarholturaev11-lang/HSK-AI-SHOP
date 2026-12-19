@@ -1520,6 +1520,27 @@ paths:
         "200": {description: Redacted instruction and bank match amounts; no receiving credentials or original receipts.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/return-cases:
+    get:
+      summary: Read recorded Shop return cases separately from refund movement
+      parameters:
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [active, history]
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 980
+            multipleOf: 20
+      responses:
+        "200":
+          description: Up to 20 cases with no raw customer identifiers and no assumption of an unconfirmed transfer
+        "403":
+          description: Owner authority required
   /api/v1/owner/custom-commerce/refunds:
     get:
       operationId: ownerReadCustomRefundEvidence
