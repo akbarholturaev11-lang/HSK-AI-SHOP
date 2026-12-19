@@ -1,0 +1,249 @@
+// Step 3.3. Private evidence references (PLAN S15.02a, S15.03a).
+//
+// - Bytes live in the private R2 bucket under a random key that never leaves
+//   the server. Clients see only an evidence id.
+// - The uploader owns the row. The owner reads every row; anyone else reads
+//   only rows they uploaded. A foreign or unknown id answers not_found and
+//   writes a "denied" audit row, so probing leaves a trace.
+// - Content is fetched with a ticket: 60 seconds, single use, bound to the
+//   credential that asked and to one evidence id.
+// - File content is data. Nothing in it is parsed for meaning, logged or
+//   copied into a row; only the server-built facts (kind, type, size,
+//   digest) are stored.
+import { evidenceRecordSchema, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
+import { actorLabel, pauseScopesFor, POLICY, type Principal, type PrincipalKind } from "../auth/policy";
+import { digestToken } from "../auth/credentials";
+import { pauseActive, priorCreate } from "../db";
+import { auditInsert, recordAudit } from "../audit";
+import { runCreate, storedResult } from "../operations";
+import { quarantinedSql } from "../recovery/gates";
+import type { EvidenceType } from "./sniff";
+
+export const TICKET_TTL_MS = 60 * 1000;
+const TABLE = "evidence_objects";
+const EVIDENCE_ID = /^ev_[A-Za-z0-9_-]{22}$/;
+const TICKET_TOKEN = /^evt_[A-Za-z0-9_-]{43}$/;
+
+// Kinds each actor may upload. The owner may file any kind; a customer only
+// a payment receipt; an agent only what catalog preparation needs.
+export const UPLOAD_KINDS: Record<PrincipalKind, readonly EvidenceKind[]> = {
+  owner: ["payment_receipt", "listing_capture", "delivery_proof", "supplier_document"],
+  customer: ["payment_receipt"],
+  agent: ["listing_capture", "supplier_document"],
+  service: [],
+};
+
+function base64url(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const random = (n: number) => base64url(crypto.getRandomValues(new Uint8Array(n)));
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+  return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export const isEvidenceId = (id: string) => EVIDENCE_ID.test(id);
+export const isTicketToken = (token: string) => TICKET_TOKEN.test(token);
+
+interface EvidenceRow {
+  id: string;
+  kind: EvidenceKind;
+  owner_kind: PrincipalKind;
+  owner_ref: string;
+  content_type: EvidenceType;
+  byte_size: number;
+  sha256: string;
+  object_key: string;
+  created_at: string;
+}
+
+export function toRecord(r: EvidenceRow): EvidenceRecord {
+  return {
+    id: r.id,
+    kind: r.kind,
+    content_type: r.content_type,
+    byte_size: r.byte_size,
+    sha256: r.sha256,
+    created_at: r.created_at,
+  };
+}
+
+export async function loadEvidence(db: D1Database, id: string): Promise<EvidenceRow | null> {
+  if (!isEvidenceId(id)) return null;
+  return db
+    .prepare(
+      // Step 3.8: evidence whose object a restore found missing or changed
+      // stays out of use until it is recovered.
+      `SELECT id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at FROM evidence_objects
+       WHERE id = ? AND NOT ${quarantinedSql("evidence", "evidence_objects.id")}`,
+    )
+    .bind(id)
+    .first<EvidenceRow>();
+}
+
+export function visibleTo(row: EvidenceRow, p: Principal): boolean {
+  return p.kind === "owner" || (row.owner_kind === p.kind && row.owner_ref === p.ref);
+}
+
+// For later steps that attach evidence to an order, offer or delivery: the
+// reference must exist, belong to the caller (or the caller is the owner)
+// and be one of the expected kinds. A foreign reference is refused.
+export async function assertEvidenceUsable(
+  db: D1Database,
+  p: Principal,
+  id: string,
+  kinds: readonly EvidenceKind[],
+): Promise<boolean> {
+  const row = await loadEvidence(db, id);
+  return row !== null && visibleTo(row, p) && kinds.includes(row.kind);
+}
+
+export async function auditDenied(db: D1Database, p: Principal, action: "evidence.read" | "evidence.ticket", id: string) {
+  await recordAudit(db, { actor: actorLabel(p), action, resourceType: "evidence", resourceId: id, outcome: "denied" });
+}
+
+export type UploadResult =
+  | { outcome: "applied" | "replayed"; record: EvidenceRecord }
+  | { outcome: "revoked" | "paused" | "key_reused" };
+
+// `bytes` must already have passed inspectEvidence (sniff.ts).
+export async function uploadEvidence(
+  db: D1Database,
+  media: R2Bucket,
+  p: Principal,
+  input: { kind: EvidenceKind; type: EvidenceType; bytes: Uint8Array; operationKey: string },
+): Promise<UploadResult> {
+  const sha256 = await sha256Hex(input.bytes);
+  const operation = {
+    key: input.operationKey,
+    actor: actorLabel(p),
+    action: "evidence.upload",
+    payloadHash: await digestToken(JSON.stringify(["evidence.upload", input.kind, input.type, sha256])),
+  };
+  // A repeat returns the stored first result without storing the bytes again.
+  const replayed = (r: { result?: string }): UploadResult => {
+    const record = storedResult(r, (v) => evidenceRecordSchema.parse(v));
+    if (record === null) throw new Error("evidence upload stored no result");
+    return { outcome: "replayed", record };
+  };
+  const prior = await priorCreate(db, TABLE, operation);
+  if (prior?.outcome === "replayed") return replayed(prior);
+  if (prior?.outcome === "key_reused") return prior;
+  const pauses = pauseScopesFor(POLICY["evidence.upload"], p);
+  if (await pauseActive(db, pauses)) return { outcome: "paused" };
+
+  const id = `ev_${random(16)}`;
+  const objectKey = `evidence/${random(24)}`;
+  const record: EvidenceRecord = {
+    id,
+    kind: input.kind,
+    content_type: input.type,
+    byte_size: input.bytes.length,
+    sha256,
+    created_at: new Date().toISOString(),
+  };
+  await media.put(objectKey, input.bytes, { httpMetadata: { contentType: input.type } });
+  let kept = false;
+  try {
+    const result = await runCreate(db, {
+      table: TABLE,
+      id,
+      operation,
+      credentialId: p.credentialId,
+      pauseScopes: pauses,
+      values: {
+        kind: input.kind,
+        owner_kind: p.kind,
+        owner_ref: p.ref,
+        content_type: input.type,
+        byte_size: input.bytes.length,
+        sha256,
+        object_key: objectKey,
+        created_at: record.created_at,
+      },
+      resourceType: "evidence",
+      audit: { kind: input.kind, content_type: input.type, byte_size: input.bytes.length },
+      result: record,
+    });
+    if (result.outcome === "applied") {
+      kept = true;
+      return { outcome: "applied", record };
+    }
+    if (result.outcome === "replayed") return replayed(result);
+    return result;
+  } finally {
+    // The object is ours only if this call created the row. Otherwise remove
+    // it; a failed delete leaves an orphan for the 3.8 reconciliation.
+    if (!kept) await media.delete(objectKey).catch(() => undefined);
+  }
+}
+
+// Issues a ticket for content the caller may see. Commits only while the
+// caller's credential is still live.
+export async function issueTicket(
+  db: D1Database,
+  p: Principal,
+  row: EvidenceRow,
+  now: Date = new Date(),
+): Promise<{ token: string; expires_at: string } | null> {
+  const token = `evt_${random(32)}`;
+  const expiresAt = new Date(now.getTime() + TICKET_TTL_MS).toISOString();
+  const audit = auditInsert({
+    actor: actorLabel(p),
+    action: "evidence.ticket",
+    resourceType: "evidence",
+    resourceId: row.id,
+    outcome: "applied",
+  });
+  const ticketId = crypto.randomUUID();
+  const live =
+    "EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+  const [insert] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO evidence_tickets (id, evidence_id, credential_id, token_digest, expires_at) SELECT ?, ?, ?, ?, ? WHERE ${live}`,
+      )
+      .bind(ticketId, row.id, p.credentialId, await digestToken(token), expiresAt, p.credentialId),
+    db
+      .prepare(
+        `INSERT INTO audit_events (actor, action, resource_type, resource_id, outcome, detail) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM evidence_tickets WHERE id = ?)`,
+      )
+      .bind(...Object.values(audit.values), ticketId),
+  ]);
+  return (insert?.meta.changes ?? 0) === 1 ? { token, expires_at: expiresAt } : null;
+}
+
+// Consumes a ticket. Only the credential it was issued to can use it, once,
+// before it expires. Another credential's attempt does not consume it.
+export async function redeemTicket(
+  db: D1Database,
+  media: R2Bucket,
+  p: Principal,
+  token: string,
+  now: Date = new Date(),
+): Promise<{ row: EvidenceRow; object: R2ObjectBody } | null> {
+  if (!isTicketToken(token)) return null;
+  const claimed = await db
+    .prepare(
+      "UPDATE evidence_tickets SET consumed_at = ? WHERE token_digest = ? AND credential_id = ? AND consumed_at IS NULL AND expires_at > ? RETURNING evidence_id",
+    )
+    .bind(now.toISOString(), await digestToken(token), p.credentialId, now.toISOString())
+    .first<{ evidence_id: string }>();
+  if (claimed === null) return null;
+  const row = await loadEvidence(db, claimed.evidence_id);
+  if (row === null || !visibleTo(row, p)) return null;
+  const object = await media.get(row.object_key);
+  if (object === null) return null;
+  await recordAudit(db, {
+    actor: actorLabel(p),
+    action: "evidence.read",
+    resourceType: "evidence",
+    resourceId: row.id,
+    outcome: "read",
+  });
+  return { row, object };
+}

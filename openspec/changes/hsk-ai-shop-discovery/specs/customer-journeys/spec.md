@@ -54,7 +54,7 @@ Order tab MUST show focused custom CTA then verified contextual products, separa
 - **THEN** preserve original draft/source; form is inquiry, not confirmed order or payment.
 
 ### Requirement: S04.01e Custom inquiry form
-Custom form MUST require nonblank product name/description, positive integer qty default 1, optional photo/source/preferences; one Get price action disabled on invalid required data. Guest may draft; submit after real verified sign-in with ownership, attachment validation and idempotency.
+Custom form MUST require nonblank product name/description, positive integer qty default 1, optional photo/source/preferences; one Order action disabled on invalid required data; no price is asked for or shown on the form. Guest may draft; submit after real verified sign-in with ownership, attachment validation and idempotency.
 
 #### Scenario: ID-02 Resume an inquiry
 - **WHEN** a guest drafts a custom request in C05 and signs in
@@ -64,12 +64,12 @@ Custom form MUST require nonblank product name/description, positive integer qty
 - **WHEN** Guest fills request then signs in or retries upload
 - **THEN** resume same draft safely; one request, no initial payment or compulsory recipient/address/locality field.
 
-### Requirement: S04.01e Custom quote acceptance
-Verified inquiry MUST show pending/ready/expired/unsupported in My Orders and Inbox, with bot notification only when permitted. At quote acceptance collect necessary recipient/contact/locality, supported route/timing and reviewed agency supplier expense, agreed service fee and funded freight authority before payment.
+### Requirement: S04.01e Custom found to checkout
+Verified inquiry MUST show searching/found/not-found/unsupported/expired in My Orders and Inbox, with bot notification only when permitted. No separate price-check or quote-review screen: the found notification and My Orders entry open checkout directly. At checkout show the exact price, deadline and terms, collect necessary recipient/contact/locality, supported route/timing and reviewed agency supplier expense, agreed service fee and funded freight authority, and take consent before payment.
 
-#### Scenario: S04.01e Custom quote acceptance acceptance
-- **WHEN** Agent cannot source eligible goods or customer receives a quote
-- **THEN** unsupported stays blocked, no invented price; eligible quote proceeds through consent, owner actual funds verification and purchase rules.
+#### Scenario: S04.01e Custom found to checkout acceptance
+- **WHEN** Agent cannot source eligible goods or customer opens a found result
+- **THEN** not-found or unsupported stays blocked with a support path and no invented price; a found result opens checkout with exact terms and proceeds through consent, owner actual funds verification and purchase rules.
 
 ### Requirement: S04.01f Profile shortcuts
 Profile MUST support one HSK AI entry, resume a verified session without a second routine prompt, and show compact verified account/sign-in row, settings gear, exactly six shortcuts in three-column/two-row grid: Orders, Favorites, Returns, Payments, Support, Addresses; recommendations below. No inactive provider buttons or wallet; private shortcuts authenticate and resume intended action.

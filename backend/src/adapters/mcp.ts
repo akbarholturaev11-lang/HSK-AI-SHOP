@@ -1,0 +1,111 @@
+// Step 3.7. Remote MCP adapter for the agent job API (PLAN S13.02b). Mounted
+// at /api/v1/agent/mcp, inside the agent group, so the same Bearer agent
+// credential check runs before any MCP message is read: a revoked or wrong
+// credential gets the same 401 or 403 as on REST.
+//
+// Transport: stateless Streamable HTTP, one JSON-RPC 2.0 request per POST,
+// answered with application/json. No session id, no server-sent events and
+// no batches. PLAN leaves the transport open and prefers a simple stateless
+// one; decided by default 2026-12-18 (register, task 3.7).
+//
+// Tool calls go through runJobCommand, the same code as the REST routes.
+// A refusal is a tool result with isError true and the same error code REST
+// returns; JSON-RPC errors are only for malformed protocol messages.
+import { Hono } from "hono";
+import { MCP_JOB_TOOLS, mcpJobToolList, type McpJobToolName } from "@hsk-ai-shop/shared";
+import { fail, jsonBody, type AppEnv } from "../http";
+import { JOB_BODY_BYTES, runJobCommand } from "./jobs-commands";
+
+export const mcp = new Hono<AppEnv>();
+
+export const MCP_PROTOCOL_VERSION = "2025-06-18";
+const SERVER_INFO = { name: "hsk-ai-shop", version: "v1" };
+
+type RpcId = string | number;
+interface RpcRequest {
+  jsonrpc: "2.0";
+  id?: RpcId;
+  method: string;
+  params?: unknown;
+}
+
+const PARSE_ERROR = -32700;
+const INVALID_REQUEST = -32600;
+const METHOD_NOT_FOUND = -32601;
+const INVALID_PARAMS = -32602;
+
+function isRequest(v: unknown): v is RpcRequest {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const idOk = r.id === undefined || typeof r.id === "string" || (typeof r.id === "number" && Number.isSafeInteger(r.id));
+  return r.jsonrpc === "2.0" && typeof r.method === "string" && idOk;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function toolResult(body: unknown, isError: boolean) {
+  const structured = isObject(body) ? body : { value: body };
+  return { content: [{ type: "text", text: JSON.stringify(structured) }], structuredContent: structured, isError };
+}
+
+mcp.post("/", async (c) => {
+  const message = await jsonBody(c, JOB_BODY_BYTES);
+  const reply = (id: RpcId | null, payload: { result: unknown } | { error: { code: number; message: string } }) =>
+    c.json({ jsonrpc: "2.0", id, ...payload }, 200);
+  if (message === undefined) return reply(null, { error: { code: PARSE_ERROR, message: "parse error" } });
+  if (!isRequest(message)) return reply(null, { error: { code: INVALID_REQUEST, message: "invalid request" } });
+
+  // A notification (no id) needs no answer.
+  if (message.id === undefined) return c.body(null, 202);
+  const id = message.id;
+
+  switch (message.method) {
+    case "initialize":
+      return reply(id, {
+        result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO },
+      });
+    case "ping":
+      return reply(id, { result: {} });
+    case "tools/list":
+      return reply(id, { result: { tools: mcpJobToolList() } });
+    case "tools/call": {
+      const params = message.params;
+      if (!isObject(params) || typeof params.name !== "string" || !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
+        return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
+      }
+      const args = params.arguments === undefined ? {} : params.arguments;
+      if (!isObject(args)) return reply(id, { error: { code: INVALID_PARAMS, message: "arguments must be an object" } });
+      const tool = MCP_JOB_TOOLS[params.name as McpJobToolName];
+      const body: Record<string, unknown> = { ...args };
+      let jobId: string | undefined;
+      let operationKey: string | undefined;
+      if (tool.command !== "job.claim" && "job_id" in body) {
+        if (typeof body.job_id !== "string") {
+          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+        }
+        jobId = body.job_id;
+        delete body.job_id;
+      }
+      if (tool.command !== "job.read" && "operation_key" in body) {
+        if (typeof body.operation_key !== "string") {
+          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+        }
+        operationKey = body.operation_key;
+        delete body.operation_key;
+      }
+      const outcome = await runJobCommand(c.env.SHOP_DB, c.get("principal"), tool.command, {
+        jobId,
+        operationKey,
+        body,
+      });
+      return reply(id, {
+        result: outcome.ok ? toolResult(outcome.body, false) : toolResult({ error: { code: outcome.code } }, true),
+      });
+    }
+    default:
+      return reply(id, { error: { code: METHOD_NOT_FOUND, message: "method not found" } });
+  }
+});
+
+// No server-sent event stream and no session to close.
+mcp.all("/", (c) => fail(c, "method_not_allowed", { Allow: "POST" }));

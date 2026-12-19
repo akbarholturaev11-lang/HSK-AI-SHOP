@@ -1,0 +1,176 @@
+// Step 2.2. Binding types and fail-closed validation (PLAN S02.01a).
+// Validation runs before any I/O: a wrong or missing binding stops the request.
+
+export type ShopEnvName = "local" | "test";
+
+export interface Env {
+  SHOP_DB: D1Database;
+  SHOP_MEDIA: R2Bucket;
+  SHOP_ENV: string;
+  // JSON object of release flags. Every flag stays false until an authorized
+  // release step; an empty object means "all off".
+  RELEASE_FLAGS: string;
+  // Step 3.2. The one browser origin allowed to change state (admin and
+  // passkey ceremonies). https, or http on localhost for local work only.
+  SHOP_ORIGIN: string;
+  // Step 4.5. Owner bridge from the single admin panel. Both set or both
+  // absent; absent means the bridge is off. The origin is the parent Admin
+  // PWA origin; the key is its Ed25519 bridge public key, 32 bytes base64url.
+  // A public key is not a secret.
+  PARENT_ADMIN_ORIGIN?: string;
+  PARENT_BRIDGE_PUBLIC_KEY?: string;
+}
+
+// Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
+export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-statistics"];
+
+const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test"];
+const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
+
+export class BindingError extends Error {
+  override name = "BindingError";
+}
+
+export interface ValidatedEnv {
+  env: Env;
+  envName: ShopEnvName;
+  releaseFlags: Readonly<Record<string, false>>;
+  origin: string;
+  // WebAuthn relying party id: the host of SHOP_ORIGIN.
+  rpId: string;
+  // Step 4.5. null while the owner bridge is off.
+  bridge: BridgeSettings | null;
+}
+
+export interface BridgeSettings {
+  parentOrigin: string;
+  // Raw Ed25519 public key, 32 bytes.
+  publicKey: Uint8Array;
+}
+
+export function validateEnv(raw: unknown): ValidatedEnv {
+  if (typeof raw !== "object" || raw === null) throw new BindingError("missing environment");
+  const record = raw as Record<string, unknown>;
+  for (const name of REQUIRED_BINDINGS) {
+    if (record[name] === undefined || record[name] === null) {
+      throw new BindingError(`missing binding ${name}`);
+    }
+  }
+  for (const name of Object.keys(record)) {
+    // No live credential may be injected into a local or test Worker.
+    if (SECRET_NAME.test(name)) throw new BindingError(`unexpected credential binding ${name}`);
+  }
+  const envName = record["SHOP_ENV"];
+  if (typeof envName !== "string" || !ALLOWED_ENVS.includes(envName as ShopEnvName)) {
+    throw new BindingError("unsupported SHOP_ENV");
+  }
+  const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
+  const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
+  const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
+  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge };
+}
+
+const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
+
+export function parseBridge(origin: unknown, key: unknown, shopOrigin: string): BridgeSettings | null {
+  if (origin === undefined && key === undefined) return null;
+  if (typeof origin !== "string" || typeof key !== "string") {
+    throw new BindingError("PARENT_ADMIN_ORIGIN and PARENT_BRIDGE_PUBLIC_KEY are set together");
+  }
+  let parentOrigin: string;
+  try {
+    parentOrigin = parseOrigin(origin).origin;
+  } catch {
+    throw new BindingError("PARENT_ADMIN_ORIGIN must be https or local http and a bare origin");
+  }
+  if (parentOrigin === shopOrigin) throw new BindingError("PARENT_ADMIN_ORIGIN must differ from SHOP_ORIGIN");
+  if (!BASE64URL_32.test(key)) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
+  const bin = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=");
+  const publicKey = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  if (publicKey.length !== 32) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
+  return { parentOrigin, publicKey };
+}
+
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
+
+export function parseOrigin(value: unknown): { origin: string; rpId: string } {
+  if (typeof value !== "string") throw new BindingError("SHOP_ORIGIN must be a string");
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new BindingError("SHOP_ORIGIN is not a URL");
+  }
+  const secure = url.protocol === "https:";
+  const local = url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname);
+  if (!secure && !local) throw new BindingError("SHOP_ORIGIN must be https or local http");
+  if (url.origin !== value) throw new BindingError("SHOP_ORIGIN must be a bare origin");
+  return { origin: url.origin, rpId: url.hostname };
+}
+
+function parseReleaseFlags(value: unknown): Record<string, false> {
+  if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new BindingError("RELEASE_FLAGS is not valid JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new BindingError("RELEASE_FLAGS must be an object");
+  }
+  for (const [flag, on] of Object.entries(parsed)) {
+    if (on !== false) throw new BindingError(`release flag ${flag} must stay off`);
+  }
+  return parsed as Record<string, false>;
+}
+
+// Static check of the Worker configuration, run in tests and CI before any
+// local Worker starts.
+export interface WranglerConfig {
+  name?: unknown;
+  account_id?: unknown;
+  routes?: unknown;
+  route?: unknown;
+  workers_dev?: unknown;
+  env?: unknown;
+  d1_databases?: { binding?: unknown; database_name?: unknown }[];
+  r2_buckets?: { binding?: unknown; bucket_name?: unknown }[];
+  vars?: Record<string, unknown>;
+}
+
+export function validateWranglerConfig(config: WranglerConfig): void {
+  if (config.account_id !== undefined) throw new BindingError("account_id is not allowed");
+  if (config.routes !== undefined || config.route !== undefined) {
+    throw new BindingError("routes are not allowed");
+  }
+  if (config.workers_dev !== false) throw new BindingError("workers_dev must be false");
+  // One environment only: a second named environment would be a duplicate.
+  if (config.env !== undefined) throw new BindingError("named environments are not allowed");
+  const names = [
+    ...(config.d1_databases ?? []).map((d) => d.database_name),
+    ...(config.r2_buckets ?? []).map((b) => b.bucket_name),
+  ];
+  for (const name of names) {
+    if (typeof name !== "string" || !name.startsWith("hsk-ai-shop-")) {
+      throw new BindingError(`resource ${String(name)} is not a Shop resource`);
+    }
+    if (PARENT_RESOURCES.includes(name)) throw new BindingError(`parent resource ${name}`);
+  }
+  const bindings = [
+    ...(config.d1_databases ?? []).map((d) => d.binding),
+    ...(config.r2_buckets ?? []).map((b) => b.binding),
+  ];
+  if (new Set(bindings).size !== bindings.length) throw new BindingError("duplicate binding");
+  // The Worker cannot start without its own database and media bucket.
+  if (!(config.d1_databases ?? []).some((d) => d.binding === "SHOP_DB")) {
+    throw new BindingError("missing D1 binding SHOP_DB");
+  }
+  if (!(config.r2_buckets ?? []).some((b) => b.binding === "SHOP_MEDIA")) {
+    throw new BindingError("missing R2 binding SHOP_MEDIA");
+  }
+  for (const key of Object.keys(config.vars ?? {})) {
+    if (SECRET_NAME.test(key)) throw new BindingError(`credential in vars: ${key}`);
+  }
+}

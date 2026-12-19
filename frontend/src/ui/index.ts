@@ -1,0 +1,73 @@
+// Step 6.1: Canonical shared UI library exports.
+export { Button, IconButton, type ButtonProps, type IconButtonProps } from "./Button";
+export { BlockMessage, Card } from "./Card";
+export { contrastRatio, meetsWcagAA, PALETTE, relativeLuminance, type PaletteToken } from "./contrast";
+export { Logo } from "./Logo";
+export {
+  CustomerNav,
+  LocaleSwitch,
+  PageHeader,
+  type CustomerNavProps,
+  type LocaleSwitchProps,
+  type PageHeaderProps,
+} from "./Navigation";
+export {
+  deduplicateProducts,
+  ProductCard,
+  ProductGrid,
+  productTitle,
+  resolveOfferStatus,
+  type OfferAvailability,
+  type OfferChannel,
+  type ProductCardItem,
+  type ProductCardProps,
+  type ProductGridProps,
+  type ResolvedOfferStatus,
+} from "./ProductCard";
+export {
+  applyBackgroundRefresh,
+  CANONICAL_TABS,
+  clearBlockOperationKey,
+  clearPrivateState,
+  continueNoMatchToOrder,
+  createInitialSessionState,
+  currentEntry,
+  defaultSearchFilters,
+  getOrCreateBlockOperationKey,
+  goBack,
+  PRIVATE_STORAGE_PREFIX,
+  pushRoute,
+  recordScroll,
+  switchAuthenticatedUser,
+  switchTab,
+  type NavigationEntry,
+  type NavTab,
+  type OrderDraft,
+  type PrivateUserState,
+  type SearchContext,
+  type SearchFilters,
+  type SearchMode,
+  type SelectedSkuState,
+  type ShopSessionState,
+} from "./sessionState";
+export {
+  AsyncBlock,
+  ConfirmDialog,
+  DetailBlockSkeleton,
+  FieldError,
+  FilterChip,
+  ListRowSkeleton,
+  OfflineBanner,
+  ProductCardSkeleton,
+  ProductGridSkeleton,
+  QuantityControl,
+  SearchField,
+  Toast,
+  type AsyncBlockProps,
+  type BlockState,
+  type ConfirmDialogProps,
+  type FilterChipProps,
+  type QuantityControlProps,
+  type SearchFieldProps,
+  type ToastProps,
+} from "./States";

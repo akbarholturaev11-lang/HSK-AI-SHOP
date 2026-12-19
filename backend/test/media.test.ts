@@ -1,0 +1,368 @@
+// Step 5.2. SKU media provenance, rights and approved square 1:1 WebP
+// integration tests (PLAN S06.05a).
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { publicSkuMediaSchema, skuMediaSchema } from "@hsk-ai-shop/shared";
+import { app } from "../src/index";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import { createProduct, resolveSku } from "../src/catalog";
+import { attachSource } from "../src/catalog/sources";
+import { loadEvidence } from "../src/evidence/store";
+import { listPublicSkuMedia } from "../src/media";
+import { inspectWebpSquare } from "../src/media/webp";
+import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
+
+const ORIGIN = "http://localhost:5173";
+
+// Minimal valid PDF bytes for testing non-image rejection.
+const TINY_PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+
+// Build a valid 2x2 uncompressed-filter-0 RGB PNG with an exact RGB color.
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  out.set(new TextEncoder().encode(type), 4);
+  out.set(data, 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  return out;
+}
+
+async function solidRgbPng(r: number, g: number, b: number): Promise<Uint8Array> {
+  const width = 2;
+  const height = 2;
+  const ihdr = new Uint8Array(13);
+  const iv = new DataView(ihdr.buffer);
+  iv.setUint32(0, width);
+  iv.setUint32(4, height);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const raw = new Uint8Array(height * (1 + width * 3));
+  for (let y = 0; y < height; y++) {
+    const row = y * (1 + width * 3);
+    raw[row] = 0; // filter None
+    for (let x = 0; x < width; x++) {
+      raw[row + 1 + x * 3] = r;
+      raw[row + 1 + x * 3 + 1] = g;
+      raw[row + 1 + x * 3 + 2] = b;
+    }
+  }
+  const cs = new CompressionStream("deflate");
+  const w = cs.writable.getWriter();
+  void w.write(raw);
+  void w.close();
+  const idat = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const parts = [sig, pngChunk("IHDR", ihdr), pngChunk("IDAT", idat), pngChunk("IEND", new Uint8Array(0))];
+  const total = parts.reduce((s, p) => s + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+let mf: Miniflare;
+let db: D1Database;
+let media: R2Bucket;
+let ownerCookie = "";
+let owner: Principal;
+let keySeq = 0;
+const key = (tag: string) => `media_52_${tag}_${String(++keySeq).padStart(4, "0")}`;
+
+const env = () => testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media });
+
+function ownerReq(method: string, path: string, body?: unknown, opKey?: string) {
+  const headers: Record<string, string> = { Cookie: `__Host-hsk_shop_owner=${ownerCookie}` };
+  if (method !== "GET") headers.Origin = ORIGIN;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (opKey !== undefined) headers["Idempotency-Key"] = opKey;
+  return app.request(
+    `/api/v1/owner${path}`,
+    { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+    env(),
+  );
+}
+
+async function uploadFile(bytes: Uint8Array, contentType: string, kind: "listing_capture" | "supplier_document") {
+  const res = await app.request(
+    `/api/v1/owner/evidence?kind=${kind}`,
+    {
+      method: "POST",
+      headers: {
+        Cookie: `__Host-hsk_shop_owner=${ownerCookie}`,
+        Origin: ORIGIN,
+        "Content-Type": contentType,
+        "Idempotency-Key": key("ev"),
+      },
+      body: bytes,
+    },
+    env(),
+  );
+  expect(res.status).toBe(201);
+  return (await res.json()) as { id: string };
+}
+
+async function seedSkuWithSource() {
+  const prod = await createProduct(db, owner, {
+    key: key("prd"),
+    slug: "hsk-notebook-red",
+    titleTj: "Дафтари HSK сурх",
+    titleRu: "Тетрадь HSK красная",
+    scope: "educational",
+    categories: ["writing"],
+  });
+  if (prod.outcome !== "applied") throw new Error("expected product");
+  const sku = await resolveSku(db, owner, {
+    key: key("sku"),
+    productId: prod.productId,
+    attributes: { color: "cinnabar" },
+    packQty: 1,
+  });
+  if (sku.outcome !== "created") throw new Error("expected sku");
+  const srcEv = await uploadFile(await solidRgbPng(200, 62, 43), "image/png", "listing_capture");
+  const src = await attachSource(db, owner, {
+    key: key("src"),
+    skuId: sku.skuId,
+    provider: "1688",
+    listingRef: "9901",
+    exactVariantRef: "cinnabar-1",
+    packQty: 1,
+    attributes: { color: "cinnabar" },
+    terms: {
+      verifiedUrl: "https://1688.example/offer/9901.html",
+      originCountry: "CN",
+      priceMinor: 1200,
+      currency: "CNY",
+      availability: "in_stock",
+      qty: 50,
+    },
+    observation: {
+      evidenceRef: srcEv.id,
+      observedAt: new Date("2026-12-18T00:00:00Z"),
+    },
+  });
+  if (src.outcome !== "applied") throw new Error("expected source");
+  return { skuId: sku.skuId, sourceId: src.sourceId, evidenceId: srcEv.id };
+}
+
+beforeEach(async () => {
+  ({ mf, db, media } = await localStack());
+  await applyMigrations(db);
+  await seedOperators(db, ["akbarshoh"]);
+  ownerCookie = (await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 })).token;
+  const p = await resolveCredential(db, ownerCookie);
+  if (p === null) throw new Error("no owner");
+  owner = p;
+});
+
+afterEach(async () => {
+  await mf?.dispose();
+});
+
+describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a)", () => {
+  it("preserves exact RGB color in square 1:1 WebP and localized TJ/RU alt text only after rights & accuracy approval", async () => {
+    const { skuId, sourceId, evidenceId } = await seedSkuWithSource();
+
+    // 1. Bind original evidence + versioned supplier source -> starts PENDING, NOT publicly renderable.
+    const bindRes = await ownerReq(
+      "POST",
+      "/media",
+      {
+        sku_id: skuId,
+        evidence_id: evidenceId,
+        source_id: sourceId,
+        rights_state: "VERIFIED_OWNED",
+        exact_color: "#c83e2b",
+      },
+      key("bind"),
+    );
+    expect(bindRes.status).toBe(201);
+    const bound = skuMediaSchema.parse(((await bindRes.json()) as { media: unknown }).media);
+    expect(bound.status).toBe("PENDING");
+    expect(bound.source_id).toBe(sourceId);
+    expect(bound.source_material_revision).toBe(1);
+    expect(bound.public_renderable).toBe(false);
+    expect(bound.webp_sha256).toBeNull();
+
+    // Before approval: public list is empty and /webp returns 404.
+    expect(await listPublicSkuMedia(db, skuId)).toEqual([]);
+    const preWebp = await ownerReq("GET", `/media/${bound.id}/webp`);
+    expect(preWebp.status).toBe(404);
+
+    // Approving without localized TJ/RU alt text is refused.
+    const missingAlt = await ownerReq(
+      "POST",
+      `/media/${bound.id}/review`,
+      {
+        expected_revision: bound.revision,
+        rights_state: "VERIFIED_OWNED",
+        accuracy_state: "APPROVED",
+        accuracy_blocker: null,
+        alt_tj: "Дафтари сурхи HSK",
+      },
+      key("no_ru_alt"),
+    );
+    expect(missingAlt.status).toBe(400);
+
+    // 2. Owner approves rights + accuracy with TJ & RU alt text -> generates lossless square 1:1 WebP.
+    const approveRes = await ownerReq(
+      "POST",
+      `/media/${bound.id}/review`,
+      {
+        expected_revision: bound.revision,
+        rights_state: "VERIFIED_OWNED",
+        accuracy_state: "APPROVED",
+        accuracy_blocker: null,
+        alt_tj: "Дафтари HSK бо муқоваи сурх (#c83e2b)",
+        alt_ru: "Тетрадь HSK в красной обложке (#c83e2b)",
+      },
+      key("approve"),
+    );
+    expect(approveRes.status).toBe(200);
+    const approved = skuMediaSchema.parse(((await approveRes.json()) as { media: unknown }).media);
+    expect(approved.status).toBe("APPROVED");
+    expect(approved.public_renderable).toBe(true);
+    expect(approved.webp_width).toBe(512);
+    expect(approved.webp_height).toBe(512);
+    expect(approved.preserved_rgb).toBe("#c83e2b");
+    expect(approved.webp_sha256).not.toBeNull();
+
+    // Verify served WebP bytes are square 1:1 and preserve exact RGB (200, 62, 43).
+    const webpRes = await ownerReq("GET", `/media/${approved.id}/webp`);
+    expect(webpRes.status).toBe(200);
+    expect(webpRes.headers.get("Content-Type")).toBe("image/webp");
+    const webpBytes = new Uint8Array(await webpRes.arrayBuffer());
+    const inspected = inspectWebpSquare(webpBytes);
+    expect(inspected).toEqual({ width: 512, height: 512, rgb: { r: 200, g: 62, b: 43 } });
+
+    // Public rendering list includes only approved square WebP + TJ/RU alt text, never evidence_id.
+    const pub = await listPublicSkuMedia(db, skuId);
+    expect(pub).toHaveLength(1);
+    const pubItem = publicSkuMediaSchema.parse(pub[0]);
+    expect(pubItem.alt_tj).toBe("Дафтари HSK бо муқоваи сурх (#c83e2b)");
+    expect(pubItem.alt_ru).toBe("Тетрадь HSK в красной обложке (#c83e2b)");
+    expect(pubItem.width).toBe(512);
+    expect(pubItem.height).toBe(512);
+    expect("evidence_id" in pubItem).toBe(false);
+  });
+
+  it("blocks mismatched or unlicensed images from public rendering without losing original evidence", async () => {
+    const { skuId, evidenceId } = await seedSkuWithSource();
+
+    const bindRes = await ownerReq(
+      "POST",
+      "/media",
+      { sku_id: skuId, evidence_id: evidenceId, rights_state: "VERIFIED_SUPPLIER_LICENSE" },
+      key("bind1"),
+    );
+    const bound = skuMediaSchema.parse(((await bindRes.json()) as { media: unknown }).media);
+
+    // Approve first, then catch an added accessory mismatch on re-review.
+    const approveRes = await ownerReq(
+      "POST",
+      `/media/${bound.id}/review`,
+      {
+        expected_revision: bound.revision,
+        rights_state: "VERIFIED_SUPPLIER_LICENSE",
+        accuracy_state: "APPROVED",
+        accuracy_blocker: null,
+        alt_tj: "Тасвири дафтар",
+        alt_ru: "Фото тетради",
+      },
+      key("app1"),
+    );
+    const approved = skuMediaSchema.parse(((await approveRes.json()) as { media: unknown }).media);
+    expect(approved.status).toBe("APPROVED");
+
+    const mismatchRes = await ownerReq(
+      "POST",
+      `/media/${approved.id}/review`,
+      {
+        expected_revision: approved.revision,
+        rights_state: "VERIFIED_SUPPLIER_LICENSE",
+        accuracy_state: "MISMATCHED",
+        accuracy_blocker: "accessory_added",
+      },
+      key("mismatch"),
+    );
+    expect(mismatchRes.status).toBe(200);
+    const blocked = skuMediaSchema.parse(((await mismatchRes.json()) as { media: unknown }).media);
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.accuracy_blocker).toBe("accessory_added");
+    expect(blocked.public_renderable).toBe(false);
+    expect(blocked.webp_sha256).toBeNull();
+    expect(blocked.evidence_id).toBe(evidenceId);
+
+    // Public rendering is blocked (empty list + 404 on /webp).
+    expect(await listPublicSkuMedia(db, skuId)).toEqual([]);
+    expect((await ownerReq("GET", `/media/${blocked.id}/webp`)).status).toBe(404);
+
+    // Original evidence_objects row and R2 bytes remain completely intact!
+    const evRow = await loadEvidence(db, evidenceId);
+    expect(evRow).not.toBeNull();
+    if (evRow === null) throw new Error("expected evidence row");
+    const r2Original = await media.get(evRow.object_key);
+    expect(r2Original).not.toBeNull();
+
+    // Unlicensed (DENIED / UNKNOWN) second image is also blocked without losing original evidence.
+    const ev2 = await uploadFile(await solidRgbPng(30, 90, 160), "image/png", "listing_capture");
+    const bind2 = skuMediaSchema.parse(
+      ((await (await ownerReq("POST", "/media", { sku_id: skuId, evidence_id: ev2.id }, key("bind2"))).json()) as {
+        media: unknown;
+      }).media,
+    );
+    const denyRes = await ownerReq(
+      "POST",
+      `/media/${bind2.id}/review`,
+      {
+        expected_revision: bind2.revision,
+        rights_state: "DENIED",
+        rights_note: "No supplier license for storefront use",
+        accuracy_state: "APPROVED",
+        accuracy_blocker: null,
+        alt_tj: "Тасвир",
+        alt_ru: "Фото",
+      },
+      key("deny"),
+    );
+    expect(denyRes.status).toBe(200);
+    const denied = skuMediaSchema.parse(((await denyRes.json()) as { media: unknown }).media);
+    expect(denied.status).toBe("BLOCKED");
+    expect(denied.public_renderable).toBe(false);
+    expect(denied.evidence_id).toBe(ev2.id);
+    expect(await loadEvidence(db, ev2.id)).not.toBeNull();
+  });
+
+  it("prevents duplicate bindings (no inflated image count) and rejects non-image PDFs", async () => {
+    const { skuId, evidenceId } = await seedSkuWithSource();
+
+    const first = await ownerReq("POST", "/media", { sku_id: skuId, evidence_id: evidenceId }, key("dup_a"));
+    expect(first.status).toBe(201);
+
+    // Duplicate (sku_id, evidence_id) with a new operation key returns 409 state_conflict.
+    const dup = await ownerReq("POST", "/media", { sku_id: skuId, evidence_id: evidenceId }, key("dup_b"));
+    expect(dup.status).toBe(409);
+
+    const listed = (await (await ownerReq("GET", `/skus/${skuId}/media`)).json()) as { media: unknown[] };
+    expect(listed.media).toHaveLength(1);
+
+    // PDF evidence cannot be bound as SKU media.
+    const pdfEv = await uploadFile(TINY_PDF, "application/pdf", "supplier_document");
+    const pdfBind = await ownerReq("POST", "/media", { sku_id: skuId, evidence_id: pdfEv.id }, key("pdf"));
+    expect(pdfBind.status).toBe(400);
+  });
+});

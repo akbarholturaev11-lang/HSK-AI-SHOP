@@ -1,0 +1,180 @@
+// Step 3.3. Redacted, append-only audit trail (PLAN S15.01a "attributable,
+// redacted audit history"; S15.03a "audit sensitive access").
+// The detail object is built only from allowlisted fields whose values are
+// short enums, ids or numbers produced by server code. Free text from a
+// request, a file or a supplier never reaches it. Every winning business
+// write adds its row through operations/ (step 3.4).
+import type { DependentInsert } from "./db";
+
+export type AuditOutcome = "applied" | "read" | "denied";
+
+// Allowed detail keys per action, with the value shape each may hold.
+const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
+  "evidence.upload": { kind: "enum", content_type: "enum", byte_size: "int" },
+  "evidence.ticket": {},
+  "evidence.read": {},
+  // Step 3.4.
+  "shop.set_pause": { scope: "enum", active: "int" },
+  // Step 3.6. Durable jobs.
+  "job.create": { kind: "enum", priority: "int" },
+  "job.claim": { generation: "int", attempts: "int" },
+  "job.renew": { generation: "int" },
+  "job.checkpoint": { seq: "int", outputs: "int", effect: "enum" },
+  "job.takeover": { generation: "int", from: "enum" },
+  "job.release": { to: "enum" },
+  "job.handback": { to: "enum" },
+  "job.expire": { generation: "int", to: "enum" },
+  "job.retry": { attempts: "int", to: "enum" },
+  "job.block": { blocker: "enum" },
+  "job.fail": { code: "enum" },
+  "job.complete": {},
+  "job.cancel": { from: "enum" },
+  "job.unblock": {},
+  // Step 3.8. Restore and reconciliation.
+  "recovery.resolve": { kind: "enum", resolution: "enum" },
+  "recovery.unlock": {},
+  // Step 4.1. Canonical catalog.
+  "product.create": { scope: "enum" },
+  "product.set_categories": { count: "int" },
+  "product.publish": {},
+  "product.unpublish": {},
+  "sku.resolve": { pack_qty: "int" },
+  "offer.create": { channel: "enum" },
+  "offer.edit": { channel: "enum", changed: "int" },
+  "source.attach": { verified: "int" },
+  "source.observe": { changed: "int" },
+  "source.retire": {},
+  "source.restore": { to_revision: "int" },
+  "bundle.set_composition": { components: "int", version: "int" },
+  // Step 5.2. SKU media provenance and review.
+  "media.bind": { rights: "enum" },
+  "media.review": { status: "enum", rights: "enum", accuracy: "enum" },
+  // Step 5.3. Periodic source monitoring cadence.
+  "source.configure_monitor": { interval_hours: "int" },
+  // Step 5.4. Scoped autonomous website publication.
+  "offer.publish_website": { channel: "enum", margin_bps: "int" },
+  // Step 10.1. Append-only financial ledger.
+  "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
+  "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
+  // Step 10.2. Finance settings versions and atomic capacity reservations.
+  "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
+  "capacity.reserve": { purpose: "enum", funding_source: "enum", amount_minor: "int" },
+  "capacity.release": { to_state: "enum" },
+  // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
+  "locality.create": { region_type: "enum" },
+  "locality.toggle": { active: "int" },
+  "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
+  "carrier.update": { status: "enum", version: "int" },
+  "carrier.coverage_set": { active: "int" },
+  // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
+  "fx.record": { base_currency: "enum", rate_micros: "int" },
+  "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
+  // Step 10.5. Single-transaction conditional reserve & payable intentions.
+  "reserve.intention_create": { kind: "enum", total_minor: "int", residual_minor: "int" },
+  "reserve.funds_mark": { certainty: "enum" },
+  "reserve.dispose": { to_state: "enum" },
+  "reserve.expire": { to_state: "enum" },
+  // Step 10.6. Versioned lawful receiving methods & C06/C07 instructions.
+  "receiving.create": { active: "int", verified: "int", version: "int" },
+  "receiving.update": { active: "int", verified: "int", version: "int" },
+  "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
+  "payment.submit_receipt": { status: "enum" },
+  // Step 10.7. Owner-only A06.2 actual bank evidence reconciliation.
+  "payment.reconcile_bank": {
+    status: "enum",
+    amount_minor: "int",
+    shortfall_minor: "int",
+    excess_minor: "int",
+    is_late: "int",
+  },
+  "payment.reject_receipt": { reason: "enum" },
+  "payment.flag_ambiguous": { count: "int" },
+  "payment.settle_excess_refund": { amount_minor: "int" },
+  // Step 10.8. Atomic matched-receipt commit to ledger, outbox & procurement task guard.
+  "payment.commit_receipt": { status: "enum", amount_minor: "int", task_created: "int", ready: "int" },
+  // Step 11.1. A03.3 exact source preparation & owner-only manual purchase.
+  "procurement.prepare_source": { is_primary: "int", unit_cost_minor: "int" },
+  "procurement.start_purchase": { ceiling_minor: "int" },
+  "procurement.mark_unknown": { status: "enum" },
+  "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
+  "procurement.cancel_purchase": { refund_owed_minor: "int" },
+  // Step 11.2. Cargo batches, parcel custody & verified vs schematic tracking (A04.2).
+  "logistics.batch_create": { mode: "enum" },
+  "logistics.kit_define": { components: "int" },
+  "logistics.parcel_attach": { affected_qty: "int", cost_minor: "int" },
+  "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
+  // Step 11.3. Warehouse release, carrier identification & handover (C09.1, A04.3).
+  "logistics.release_prepare": { status: "enum", id_mode: "enum" },
+  "logistics.release_mode": { mode: "enum", status: "enum" },
+  "logistics.release_reminder": { status: "enum" },
+  "logistics.release_handover": { mode: "enum" },
+  // Step 11.4. Single handover intent, optional carrier delivery & direct fee consent (C09.2).
+  "logistics.intent_open": { mode: "enum", state: "enum", fee_minor: "int" },
+  "logistics.intent_consent": { state: "enum", fee_minor: "int" },
+  "logistics.intent_dispatch": { state: "enum" },
+  "logistics.intent_withdraw": { state: "enum" },
+  "logistics.intent_switch": { mode: "enum", state: "enum" },
+  // Step 11.5. Common per-unit receipt authority & 24h/72h/storage notices (C09.3).
+  "logistics.receipt_open": { total_units: "int" },
+  "logistics.receipt_confirm": { source: "enum", qty_received: "int", qty_disputed: "int", status: "enum" },
+  "logistics.receipt_notice": { count: "int" },
+  "logistics.storage_exception": { status: "enum" },
+  // Step 12.1. Return/cancellation cases & support fallback (C10.1-C10.4, A05.1).
+  "cases.open": { route: "enum", reason: "enum", support_assisted: "int" },
+  "cases.refund_complete": { amount_minor: "int", status: "enum" },
+};
+
+const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
+const RESOURCE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export interface AuditEvent {
+  actor: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  outcome: AuditOutcome;
+  detail?: Record<string, string | number>;
+}
+
+export function auditDetail(action: string, detail: Record<string, string | number> = {}): string {
+  const allowed = DETAIL_FIELDS[action];
+  if (allowed === undefined) throw new Error(`no audit allowlist for ${action}`);
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(detail)) {
+    const shape = allowed[key];
+    if (shape === "enum" && typeof value === "string" && ENUM_VALUE.test(value)) out[key] = value;
+    else if (shape === "int" && typeof value === "number" && Number.isSafeInteger(value)) out[key] = value;
+    else throw new Error(`audit field ${key} not allowed for ${action}`);
+  }
+  return JSON.stringify(out);
+}
+
+// A resource id that is not well formed (for example a probe with injected
+// text) is recorded as "invalid", never verbatim.
+export function safeResourceId(id: string): string {
+  return RESOURCE_ID.test(id) ? id : "invalid";
+}
+
+function values(e: AuditEvent): Record<string, string> {
+  return {
+    actor: e.actor,
+    action: e.action,
+    resource_type: e.resourceType,
+    resource_id: safeResourceId(e.resourceId),
+    outcome: e.outcome,
+    detail: auditDetail(e.action, e.detail),
+  };
+}
+
+// For a guarded write: commits only if the guard won.
+export function auditInsert(e: AuditEvent): DependentInsert {
+  return { table: "audit_events", values: values(e) };
+}
+
+export async function recordAudit(db: D1Database, e: AuditEvent): Promise<void> {
+  const v = values(e);
+  await db
+    .prepare("INSERT INTO audit_events (actor, action, resource_type, resource_id, outcome, detail) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(v.actor, v.action, v.resource_type, v.resource_id, v.outcome, v.detail)
+    .run();
+}

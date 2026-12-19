@@ -1,0 +1,185 @@
+// Step 4.6: A02.1 product list and A02.2 offer editor client, TJ/RU copy and views.
+import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import type { AdminOffer, AdminProductDetail, AdminProductSummary } from "@hsk-ai-shop/shared";
+import { ApiError } from "../src/admin/access/api";
+import { createProductsClient } from "../src/admin/products/api";
+import { PRODUCTS_COPY } from "../src/admin/products/copy";
+import { ProductDetailView } from "../src/admin/products/ProductsView";
+
+interface Call {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+function fakeFetch(responses: Array<{ status: number; json: unknown }>) {
+  const calls: Call[] = [];
+  const fn = (async (url: string, init: RequestInit = {}) => {
+    calls.push({
+      url,
+      method: init.method ?? "GET",
+      headers: (init.headers as Record<string, string> | undefined) ?? {},
+      body: init.body === undefined ? undefined : JSON.parse(init.body as string),
+    });
+    const next = responses.shift();
+    if (next === undefined) throw new TypeError("network");
+    return new Response(JSON.stringify(next.json), { status: next.status });
+  }) as unknown as typeof fetch;
+  return { fn, calls };
+}
+
+const summary: AdminProductSummary = {
+  id: "prd_0123456789abcdefghijkl",
+  slug: "hsk1-workbook",
+  title_tj: "Дафтари машқи HSK 1",
+  title_ru: "Рабочая тетрадь HSK 1",
+  scope: "educational",
+  status: "DRAFT",
+  categories: ["books"],
+  revision: 1,
+  updated_at: "2026-12-18T00:00:00.000Z",
+  sku_count: 1,
+  offer_count: 2,
+  published_offer_count: 1,
+  stale_offer_count: 1,
+  pending_evidence_count: 2,
+};
+
+const laklakOffer: AdminOffer = {
+  id: "ofr_laklak0123456789abcdef",
+  sku_id: "sku_0123456789abcdefghijkl",
+  channel: "laklak",
+  status: "PUBLISHED",
+  price_tjs_minor: 8500,
+  availability_state: "in_stock",
+  available_qty: 5,
+  observed_at: "2026-12-18T00:00:00.000Z",
+  expires_at: "2026-12-19T00:00:00.000Z",
+  fresh: true,
+  eta_min_days: null,
+  eta_max_days: null,
+  destination_ref: "https://laklak.example/item/1",
+  revision: 2,
+  updated_at: "2026-12-18T00:00:00.000Z",
+};
+
+const chinaOffer: AdminOffer = {
+  id: "ofr_china00123456789abcdef",
+  sku_id: "sku_0123456789abcdefghijkl",
+  channel: "china",
+  status: "DRAFT",
+  price_tjs_minor: 6000,
+  availability_state: "unknown",
+  available_qty: null,
+  observed_at: null,
+  expires_at: null,
+  fresh: false,
+  eta_min_days: 12,
+  eta_max_days: 18,
+  destination_ref: null,
+  revision: 1,
+  updated_at: "2026-12-18T00:00:00.000Z",
+};
+
+const detail: AdminProductDetail = {
+  id: summary.id,
+  slug: summary.slug,
+  title_tj: summary.title_tj,
+  title_ru: summary.title_ru,
+  description_tj: null,
+  description_ru: null,
+  scope: "educational",
+  status: "DRAFT",
+  categories: ["books"],
+  tags: [],
+  revision: 1,
+  updated_at: summary.updated_at,
+  skus: [
+    {
+      id: "sku_0123456789abcdefghijkl",
+      variant_key: "pack=1|edition=2024",
+      attributes: { edition: "2024" },
+      pack_qty: 1,
+      barcode: null,
+      weight_g: null,
+      status: "ACTIVE",
+      revision: 1,
+      offers: [laklakOffer, chinaOffer],
+      sources: [
+        {
+          id: "src_0123456789abcdefghijkl",
+          provider: "1688",
+          listing_ref: "item-8801",
+          exact_variant_ref: "var-1",
+          status: "ACTIVE",
+          verification_state: "UNVERIFIED",
+          price_minor: 1500,
+          currency: "CNY",
+          availability: "unknown",
+          qty: null,
+          observed_at: null,
+          expires_at: null,
+          usable: false,
+          revision: 1,
+        },
+      ],
+    },
+  ],
+  pending_jobs: [
+    {
+      id: "job_0123456789abcdefghijkl",
+      kind: "catalog.prepare_offer",
+      state: "QUEUED",
+      target_kind: "sku",
+      target_ref: "sku_0123456789abcdefghijkl",
+      blocker_code: null,
+    },
+  ],
+};
+
+describe("4.6 products client & TJ/RU copy", () => {
+  it("lists products, saves offers with Idempotency-Key, and surfaces revision_conflict", async () => {
+    const f = fakeFetch([
+      { status: 200, json: { products: [summary] } },
+      { status: 200, json: { offer: { ...chinaOffer, revision: 2, price_tjs_minor: 6200 } } },
+      { status: 409, json: { error: { code: "revision_conflict" } } },
+    ]);
+    const client = createProductsClient({ fetch: f.fn, newKey: () => "ofr_test_key_00000001" });
+
+    expect(await client.listProducts()).toEqual([summary]);
+    const updated = await client.editOffer(chinaOffer.id, { expected_revision: 1, price_tjs_minor: 6200 });
+    expect(updated.revision).toBe(2);
+    expect(f.calls[1]?.headers["Idempotency-Key"]).toBe("ofr_test_key_00000001");
+
+    const err = await client.editOffer(laklakOffer.id, { expected_revision: 1, availability_state: "out_of_stock" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe("revision_conflict");
+  });
+
+  it("keeps TJ/RU copy complete with no Uzbek characters", () => {
+    expect(Object.keys(PRODUCTS_COPY.ru).sort()).toEqual(Object.keys(PRODUCTS_COPY.tj).sort());
+    expect(JSON.stringify(PRODUCTS_COPY)).not.toMatch(/[ўЎʻʼ]/);
+  });
+
+  it("renders both channel editors, pending evidence, and conflict alert", () => {
+    const html = renderToString(
+      <ProductDetailView
+        product={detail}
+        lang="tj"
+        busyOffer={null}
+        notices={{ [laklakOffer.id]: "conflict" }}
+        onBack={() => undefined}
+        onReload={() => undefined}
+        onSaveOffer={async () => undefined}
+      />,
+    );
+    expect(html).toContain(PRODUCTS_COPY.tj.channelLaklak);
+    expect(html).toContain(PRODUCTS_COPY.tj.channelChina);
+    expect(html).toContain("1688:item-8801");
+    expect(html).toContain("catalog.prepare_offer");
+    expect(html).toContain(PRODUCTS_COPY.tj.conflict);
+    expect(html).toContain(PRODUCTS_COPY.tj.laklakReadOnlyNote);
+  });
+});

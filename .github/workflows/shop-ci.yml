@@ -1,0 +1,43 @@
+name: Shop app CI
+# Step 2.6: product checks. Kept separate from the OpenSpec planning gate.
+# No deploy step and no Cloudflare credentials: everything runs locally.
+on:
+  pull_request:
+    paths-ignore:
+      - PLAN.md
+      - openspec/**
+  push:
+    branches: [main]
+    paths-ignore:
+      - PLAN.md
+      - openspec/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install exact lockfile
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Types
+        run: npm run typecheck
+      - name: Unit, contract and migration tests
+        run: npm test
+      - name: Build (frontend bundle + Worker dry run)
+        run: npm run build
+      - name: Secret scan
+        run: npm run check:secrets
+      - name: Dependency audit
+        run: npm run check:deps
