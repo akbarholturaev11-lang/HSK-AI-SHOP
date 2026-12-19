@@ -4,7 +4,7 @@ import { withCustomerReadDeadline } from "../customerRead";
 
 export interface FavoriteProduct { slug: string; product_id: string }
 const base = "/api/v1/customer/favorites";
-const slugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(120);
+const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/);
 const idSchema = z.string().regex(/^fav_[A-Za-z0-9_-]{1,96}$/);
 const marksSchema = z.object({ saved: z.array(z.object({ slug: slugSchema, id: idSchema })).max(48) });
 const savedSchema = z.object({ saved: z.literal(true), id: idSchema });

@@ -374,6 +374,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [submitError, setSubmitError] = useState<string>();
   const [receivedRequest, setRequestReceipt] = useState<{ ownerKey: string; receipt: CustomerRequestReceipt }>();
   const requestReceipt = ownerKey !== null && receivedRequest?.ownerKey === ownerKey ? receivedRequest.receipt : undefined;
+  const [favoriteIntent, setFavoriteIntent] = useState<{ id: string; path: string }>();
   const favoriteOwner = customerSession.kind === "customer" && customerSession.status === "active" && !offline ? customerSession.ownerKey : null;
   const visibleFavoritesRecommendations = customerRecommendations && accountPath !== "/payments" && accountPath !== "/returns";
   const favorites = useFavoriteActions(favoriteOwner ?? null,
@@ -382,6 +383,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       : route.kind === "product" && currentProduct ? [currentProduct, ...currentProduct.similar_items]
       : visibleHomeState === "ready" && ((route.kind === "order" && !orderEntryState.draftOpen && !requestReceipt) || visibleFavoritesRecommendations || route.kind === "orders" || route.kind === "order-record") ? recommendations
       : []);
+  const displayedFavoritePending = favoriteIntent?.path === path ? new Set([...favorites.pendingIds, favoriteIntent.id]) : favorites.pendingIds;
   const changeFavorite = (productId: string, saved: boolean) => { void favorites.toggle(productId, saved); };
   const activeDraftOwner = useRef(ownerKey);
   activeDraftOwner.current = ownerKey;
@@ -644,6 +646,37 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     if (target === "/auth") setResumeAccountPath(resume);
     navigate(buildStorefrontPath(target, lang));
   };
+  const requestFavoriteSession = (id: string) => {
+    if (offline) return;
+    if (customerSession.kind === "guest") {
+      navigateAccount("/auth", "/favorites"); return;
+    }
+    if (customerSession.kind === "customer" && customerSession.status === "restricted") {
+      navigateAccount("/favorites"); return;
+    }
+    setFavoriteIntent({ id, path });
+    if (customerSession.kind === "unavailable") refreshCustomerSession();
+    else setSessionStarted(true);
+  };
+  useEffect(() => {
+    if (!favoriteIntent) return;
+    if (favoriteIntent.path !== path || offline || favorites.error) { setFavoriteIntent(undefined); return; }
+    if (customerSession.kind === "guest") {
+      setFavoriteIntent(undefined);
+      navigateAccount("/auth", "/favorites");
+      return;
+    }
+    if (customerSession.kind === "customer" && customerSession.status === "restricted") {
+      setFavoriteIntent(undefined); navigateAccount("/favorites"); return;
+    }
+    if (customerSession.kind === "unavailable") { setFavoriteIntent(undefined); return; }
+    if (!favoriteOwner || favorites.pendingIds.has(favoriteIntent.id)) return;
+    setFavoriteIntent(undefined);
+    // The icon was not yet known when tapped. An explicit save action may
+    // save, but must not turn into removing a previously saved product.
+    if (!favorites.ids.has(favoriteIntent.id)) void favorites.toggle(favoriteIntent.id, true);
+  }, [favoriteIntent, path, offline, customerSession.kind, favoriteOwner, favorites, navigateAccount]);
+
 
   const handleSelectTab = useCallback(
     (tab: NavTab) => {
@@ -686,8 +719,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const customerCatalogRecommendations = visibleHomeState === "loading" ? <ProductGridSkeleton count={2} lang={lang} />
     : recommendations.length > 0 ? <ProductGrid
       items={recommendations.map((item) => toProductCardItem(item, lang, favorites.ids))}
-      lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={favorites.pendingIds}
-      onToggleFavorite={changeFavorite} onRequireAuth={() => navigateAccount("/auth", "/favorites")} /> : undefined;
+      lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={displayedFavoritePending}
+      onToggleFavorite={changeFavorite} onRequireAuth={requestFavoriteSession} /> : undefined;
   const openOrderRecord = (ref: string) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}`, lang));
 
   const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
@@ -716,10 +749,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           recommendationsState={visibleHomeState}
           recommendations={recommendations}
           favoriteIds={favorites.ids}
-          pendingFavoriteIds={favorites.pendingIds}
+          pendingFavoriteIds={displayedFavoritePending}
           onChangeLang={handleChangeLang}
           onOpenInbox={() => navigateAccount("/notifications")}
-          onRequireAuth={(reason) => navigateAccount("/auth", reason === "inbox" ? "/notifications" : "/favorites")}
+          onRequireAuth={(reason, id) => { if (reason === "favorite" && id) requestFavoriteSession(id); else navigateAccount("/auth", "/notifications"); }}
           onSearchChange={setHomeSearchDraft}
           onSearchSubmit={(query) => {
             previousSearchPath.current = currentPath.current;
@@ -756,7 +789,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           filterSheetOpen={filterSheetOpen}
           editingFilters={editingFilters}
           favoriteIds={favorites.ids}
-          pendingFavoriteIds={favorites.pendingIds}
+          pendingFavoriteIds={displayedFavoritePending}
           onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
@@ -787,7 +820,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           onOpenProduct={openProductByIdOrSlug}
           onToggleFavorite={changeFavorite}
-          onRequireAuth={() => navigateAccount("/auth", "/favorites")}
+          onRequireAuth={requestFavoriteSession}
         />
       )}
 
@@ -800,12 +833,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             offline={offline}
             state={productSelection}
             favoriteIds={favorites.ids}
-            favoritePending={favorites.pendingIds.has(currentProduct.product_id)}
-            pendingFavoriteIds={favorites.pendingIds}
+            favoritePending={displayedFavoritePending.has(currentProduct.product_id)}
+            pendingFavoriteIds={displayedFavoritePending}
             onBack={backFromProduct}
             onShare={handleShareProduct}
             onToggleFavorite={changeFavorite}
-            onRequireAuth={() => navigateAccount("/auth", "/favorites")}
+            onRequireAuth={(reason, id) => { if (reason === "favorite") requestFavoriteSession(id); else navigateAccount("/auth", "/order"); }}
             onSelectChannel={(ch) => setProductSelection((prev) => (prev ? selectChannel(prev, ch) : prev))}
             onOpenVariantSheet={() =>
               setProductSelection((prev) => (prev ? { ...prev, sheetOpen: true } : prev))
@@ -878,7 +911,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           recommendationsStatus={orderRecommendationsStatus}
           recommendations={recommendations}
           favoriteIds={favorites.ids}
-          favoritePendingIds={favorites.pendingIds}
+          favoritePendingIds={displayedFavoritePending}
           favoritesAuthenticated={Boolean(favoriteOwner)}
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
@@ -914,7 +947,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onRetryRecommendations={retryHome}
           onOpenProduct={openProductByIdOrSlug}
           onToggleFavorite={changeFavorite}
-          onRequireAuthForFavorite={() => navigateAccount("/auth", "/favorites")}
+          onRequireAuthForFavorite={requestFavoriteSession}
         />
       ))}
 
