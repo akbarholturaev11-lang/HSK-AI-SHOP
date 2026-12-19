@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { fail, sameOriginWrite, type AppEnv } from "../http";
+import { getCurrentFinanceSettings } from "../finance/capacity";
 import { getLakLakReconciliationSummary } from "../laklak";
 import { CUSTOM_SOURCING_EVENT, prepareCustomSourcing } from "../outbox/custom-sourcing";
 
@@ -116,4 +117,20 @@ ownerRead.get("/operations/history", async (c) => {
      ORDER BY created_at DESC, id DESC LIMIT 50`,
   ).bind(view).all();
   return c.json({ kind: "alerts", items: rows.results }, 200);
+});
+
+
+ownerRead.get("/finance/settings", async (c) => {
+  if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
+  const saved = await getCurrentFinanceSettings(c.env.SHOP_DB);
+  // The policy's fallback margin constants are not a saved owner decision.
+  if (saved.version === 0) return c.json({ settings: null }, 200);
+  return c.json({ settings: {
+    version: saved.version,
+    budget_tjs_minor: saved.budget_tjs_minor,
+    protected_reserve_tjs_minor: saved.protected_reserve_tjs_minor,
+    min_margin_bps: saved.min_margin_bps,
+    target_margin_bps: saved.target_margin_bps,
+    effective_at: saved.effective_at,
+  } }, 200);
 });

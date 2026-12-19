@@ -5,10 +5,7 @@ import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/sh
 import type { Lang } from "./access/copy";
 import { OperationsHistory } from "./alerts/OperationsHistory";
 import { DemandOverview, RecommendationRules } from "./demand/DemandOverview";
-import {
-  A065FinanceSettings,
-  type FinanceSettingsSnapshot,
-} from "./finance/settings/A065FinanceSettings";
+import { FinanceSettingsEvidence } from "./finance/settings/FinanceSettingsEvidence";
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
@@ -236,20 +233,6 @@ export function AdminSectionSubNav({ lang, activeId, navigate }: {
   );
 }
 
-const EMPTY_FINANCE_SETTINGS: FinanceSettingsSnapshot = {
-  version: 0,
-  budget_tjs_minor: null,
-  protected_reserve_tjs_minor: null,
-  min_margin_bps: 0,
-  target_margin_bps: 0,
-  verified_discretionary_liquidity_minor: 0,
-  outstanding_commitments_minor: 0,
-  available_tjs_minor: 0,
-  funding_ready: false,
-  shortage_alert: false,
-  owed_refunds_minor: 0,
-};
-
 const NOOP_ASYNC = async () => {};
 
 function LiveIntakeSection({ lang }: { lang: Lang }) {
@@ -321,7 +304,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
@@ -336,7 +319,7 @@ export function AdminSectionWorkspace({
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (
-        <A065FinanceSettings lang={lang} snapshot={EMPTY_FINANCE_SETTINGS} onSave={NOOP_ASYNC} />
+        <FinanceSettingsEvidence lang={lang} navigate={navigate} />
       )}
       {sectionId === "receiving" && (
         <A065ReceivingMethods
