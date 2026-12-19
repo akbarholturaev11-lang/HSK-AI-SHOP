@@ -1144,6 +1144,49 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/settings:
+    get:
+      operationId: readShopCustomerSettingsPreview
+      summary: Read own Shop settings and verified destination kind, without changing preferences or contacting a provider.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Private settings projection. Verification does not establish current device permission or delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [preferences, destination]
+                properties:
+                  preferences:
+                    type: object
+                    additionalProperties: false
+                    required: [source, locale, order_notifications_enabled, promotional_notifications_enabled]
+                    properties:
+                      source: {type: string, enum: [defaults, saved]}
+                      locale: {type: string, enum: [tj, ru]}
+                      order_notifications_enabled: {type: boolean}
+                      promotional_notifications_enabled: {type: boolean}
+                  destination:
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [status]
+                        properties:
+                          status: {type: string, const: not_verified}
+                      - type: object
+                        additionalProperties: false
+                        required: [status, channel, verified_at]
+                        properties:
+                          status: {type: string, const: verified_destination}
+                          channel: {type: string, enum: [web, telegram]}
+                          verified_at: {type: string, format: date-time}
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   /api/v1/customer/inbox:
     get:
       operationId: readCustomerInbox

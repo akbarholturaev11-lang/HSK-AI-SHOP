@@ -29,6 +29,7 @@ import { customerFavorites } from "./routes/customer-favorites";
 import { customerReturns } from "./routes/customer-returns";
 import { customerAddressBook } from "./routes/customer-address-book";
 import { customerInbox } from "./routes/customer-inbox";
+import { customerSettingsPreview } from "./routes/customer-settings-preview";
 import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
 import { seoRoutes } from "./seo";
 
@@ -148,6 +149,7 @@ app.route("/", publicLinks);
 app.route("/api/v1/owner", owner);
 app.route("/api/v1/customer/orders", customerRequests);
 app.route("/api/v1/customer/inbox", customerInbox);
+app.route("/api/v1/customer/settings", customerSettingsPreview);
 app.route("/api/v1/customer/addresses", customerAddressBook);
 app.route("/api/v1/customer/returns", customerReturns);
 app.route("/api/v1/customer/favorites", customerFavorites);

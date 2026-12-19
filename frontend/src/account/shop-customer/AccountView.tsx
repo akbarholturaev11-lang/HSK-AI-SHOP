@@ -4,6 +4,7 @@ import type { Lang } from "../../locales";
 import { accountVectors, type AccountIconName } from "./vectors";
 import type { AccountNavigation, AccountReturnPath, ShopAccountPath } from "./routes";
 import { signOutShopCustomer, type ShopCustomerSession } from "./session";
+import { AccountChannelDetails, AccountSettingsDetails, ShopSettingsSnapshot, settingsChannelLabel, useSettingsPreview } from "./settingsPreview";
 
 const COPY = {
   tj: {
@@ -154,6 +155,14 @@ export function ShopAccountView({
   const profile = path === "/profile";
   const customer = session.kind === "customer";
   const [languageOpen, showLanguage] = useState(false);
+  const settings = useSettingsPreview(path === "/settings" || path === "/settings/notifications", session, offline ?? false);
+  const doLogout = () => {
+    if (!customer || logout === "pending" || offline) return;
+    setLogout("pending");
+    void signOutShopCustomer().then((ok) => {
+      setLogout(ok ? "idle" : "error"); refreshSession(); if (ok) navigate("/profile");
+    });
+  };
   const isRecPage = ["/profile", "/favorites", "/addresses", "/payments", "/notifications", "/support"].includes(path);
   const future = (target: ShopAccountPath | "/orders") => navigate(target);
   const byPath = () => { if (back) back(resume ?? "/profile"); else navigate(resume ?? "/profile"); };
@@ -187,26 +196,30 @@ export function ShopAccountView({
       </section>; break;
     case "/settings":
       content = <div className="pt-2">
+        {offline && <p role="status" className="mb-3 rounded-md bg-card-surface p-3 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета. Состояние уведомлений неизвестно." : "Интернет нест. Ҳолати огоҳиномаҳо номаълум аст."}</p>}
         <div className="mb-3 min-h-[72px]"><ActionRow icon="user" label={t.account} detail={t.accountNote} run={() => future("/settings/account")} /></div>
         <ActionRow icon="down" label={t.language + " · " + (lang === "tj" ? "Тоҷикӣ" : "Русский")} run={() => showLanguage(!languageOpen)} />
         {languageOpen && <div className="flex gap-3">{(["tj", "ru"] as const).map((language) => <button key={language}
           type="button" aria-pressed={lang === language} className="min-h-11 rounded-md border border-divider px-3"
           onClick={() => { changeLang(language); showLanguage(false); }}>{language === "tj" ? "Тоҷикӣ" : "Русский"}</button>)}</div>}
         <div className="mt-3 border-y border-divider py-3">
-          <ActionRow icon="bell" label={t.channel} detail={t.notConfigured} run={() => future("/settings/notifications")} />
+          <ActionRow icon="bell" label={t.channel} detail={settingsChannelLabel(lang, settings.state)} run={() => future("/settings/notifications")} />
           <label className="flex min-h-14 items-center justify-between gap-2 text-ink-secondary">
-            {t.promo}<input type="checkbox" role="switch" disabled aria-label={t.promo} className="size-5" />
+            {t.promo}{settings.state.kind === "ready" ?
+              <input type="checkbox" role="switch" disabled checked={settings.state.data.preferences.promotional_notifications_enabled}
+                aria-label={t.promo} className="size-5" /> :
+              <span className="text-xs" aria-label={settingsChannelLabel(lang, settings.state)}>—</span>}
+
           </label>
+          <ShopSettingsSnapshot lang={lang} state={settings.state} retry={settings.retry} />
         </div>
         <div className="border-b border-divider py-2">
           <ActionRow icon="check" label={t.privacy} run={() => future("/settings/about")} />
           <ActionRow icon="card" label={t.terms} run={() => future("/settings/about")} />
           <ActionRow icon="help" label={t.about} run={() => future("/settings/about")} />
         </div>
-        <ActionRow icon="undo" label={t.logout} {...(customer && logout !== "pending" ? {
-          run: () => { setLogout("pending"); void signOutShopCustomer().then((ok) => {
-            setLogout(ok ? "idle" : "error"); refreshSession(); if (ok) navigate("/profile");
-          }); },
+        <ActionRow icon="undo" label={t.logout} {...(customer && logout !== "pending" && !offline ? {
+          run: doLogout,
         } : {})} />
         {logout === "error" && <p role="alert" className="text-sm text-ink-secondary">{t.unavailable}</p>}
         <button type="button" onClick={() => future("/settings/delete")} className="mt-4 min-h-11 w-full text-cinnabar-dark">{t.delete}</button>
@@ -217,11 +230,16 @@ export function ShopAccountView({
       content = <><p className="mb-4 rounded-md bg-card-surface p-4 text-sm leading-5">{t.deleteNote}</p>{status}
         <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.requestDeletion}</button></>; break;
     case "/settings/notifications":
-      content = <>{status}<ActionRow icon="bell" label={t.install} run={() => future("/settings/install")} /></>; break;
+      content = <>{!customer && status}{offline && <p role="status" className="mt-2 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета." : "Интернет нест."}</p>}<AccountChannelDetails lang={lang} state={settings.state} retry={settings.retry} />
+        <ActionRow icon="bell" label={t.install} run={() => future("/settings/install")} /></>; break;
     case "/settings/install":
       content = <section className="rounded-md bg-card-surface p-4"><h2 className="text-lg font-semibold">{t.iosTitle}</h2><p className="my-3 text-sm">{t.iosIntro}</p>
         <ol className="ml-5 list-decimal space-y-3 text-sm">{t.iosSteps.map((step) => <li key={step}>{step}</li>)}</ol><p className="mt-4 text-sm text-ink-secondary">{t.notConfigured}</p></section>; break;
-    case "/settings/account": content = status; break;
+    case "/settings/account": content = <>
+      {!customer && status}
+      <AccountSettingsDetails lang={lang} logout={doLogout} busy={logout === "pending"} enabled={customer && !offline} />
+      {logout === "error" && <p role="alert" className="mt-2 text-sm text-ink-secondary">{t.unavailable}</p>}
+    </>; break;
     case "/favorites": content = <><AccountFilters labels={[t.all, "LakLak", t.china]} />{status}</>; break;
     case "/returns": content = returnHistory ?? <><AccountFilters labels={[t.active, t.history]} />{status}</>; break;
     case "/payments": content = payments ?? <><AccountFilters labels={[t.all, t.payment, t.refund]} />{status}</>; break;
