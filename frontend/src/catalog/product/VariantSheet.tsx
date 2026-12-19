@@ -3,8 +3,9 @@
 // Disables invalid combinations; preserves selection on close; single SKU only
 // (no cart / add-to-cart); Continue never places an order or payment.
 import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
+import { useEffect, useRef } from "react";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
-import { Button, FilterChip, IconButton, QuantityControl } from "../../ui";
+import { Button, IconButton, QuantityControl } from "../../ui";
 import {
   buildSingleSkuOrderIntent,
   collectAttributeOptions,
@@ -67,53 +68,60 @@ export function VariantSheet({
   onContinue,
   onClose,
 }: VariantSheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const target = dialog.current;
+    target?.showModal();
+    return () => target?.close();
+  }, [open]);
   if (!open) return null;
   const t = getMessages(lang);
   const copy = SHEET_COPY[lang];
 
   const sku = getSelectedSku(product, state);
-  const chinaOffer = sku?.offers.find((o) => o.channel === "china") ?? getSelectedOffer(sku, state.selectedChannel);
+  const selectedOffer = sku?.offers.find((o) => o.channel === "china") ?? getSelectedOffer(sku, state.selectedChannel);
   const primaryMedia = sku?.media[0] ?? null;
   const attrOptions = collectAttributeOptions(product.skus);
   const packOptions = collectPackOptions(product.skus);
   const intent = buildSingleSkuOrderIntent(product, state);
 
   const unitPriceText =
-    chinaOffer && chinaOffer.price_tjs_minor !== null && chinaOffer.action !== null
-      ? chinaOffer.price_preliminary
-        ? formatTemplate(t.offer.priceFrom, { price: formatTjs(chinaOffer.price_tjs_minor) })
-        : formatTjs(chinaOffer.price_tjs_minor)
+    selectedOffer && selectedOffer.price_tjs_minor !== null && selectedOffer.action !== null
+      ? selectedOffer.price_preliminary
+        ? formatTemplate(t.offer.priceFrom, { price: formatTjs(selectedOffer.price_tjs_minor) })
+        : formatTjs(selectedOffer.price_tjs_minor)
       : t.offer.unverified;
 
   const disabledReason =
     sku === null ? copy.invalidVariant : intent === null ? copy.unavailableOffer : undefined;
 
   return (
-    <div
+    <dialog
+      ref={dialog}
       data-testid="variant-sheet-backdrop"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 lg:items-center lg:p-4"
+      aria-labelledby="variant-sheet-title"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent backdrop:bg-ink/37"
     >
+      <div className="flex h-full items-end justify-center lg:items-center lg:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="variant-sheet-title"
         data-testid="variant-sheet"
-        className="w-full max-w-[480px] rounded-t-lg bg-paper-raised p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-ink lg:rounded-lg lg:pb-5"
+        className="relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
       >
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="variant-sheet-title" className="text-base font-semibold">
+        <div aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-divider lg:hidden" />
+        <div className="mt-2 flex min-h-12 items-center justify-between gap-2">
+          <h2 id="variant-sheet-title" className="text-xl font-bold">
             {copy.title}
           </h2>
-          <IconButton label={t.nav.close} data-testid="variant-sheet-close" onClick={onClose}>
-            ×
+          <IconButton label={t.nav.close} data-testid="variant-sheet-close" onClick={onClose} className="-mr-2 min-h-12 min-w-12">
+            <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
           </IconButton>
         </div>
 
         {/* Selected SKU summary bound to exact image and unit price */}
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex items-center gap-4">
           <div className="size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
             {primaryMedia ? (
               <img
@@ -129,20 +137,20 @@ export function VariantSheet({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <p data-testid="variant-sheet-unit-price" className="text-base font-semibold tabular-nums">
-              {unitPriceText}
-            </p>
-            <p className="mt-0.5 break-words text-xs text-ink-secondary">
+            <p className="break-words text-base font-semibold">
               {lang === "ru" ? product.title_ru : product.title_tj}
+            </p>
+            <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">
+              {unitPriceText}
             </p>
           </div>
         </div>
 
         {/* Attribute selectors (invalid combinations disabled, no silent substitution) */}
-        <div className="mt-5 flex flex-col gap-4">
+        <div className="mt-7 flex flex-col gap-5">
           {attrOptions.map(({ key, values }) => (
             <fieldset key={key} className="flex flex-col gap-2">
-              <legend className="text-xs font-semibold capitalize text-ink-secondary">{key}</legend>
+              <legend className="text-base font-semibold capitalize text-ink">{key}</legend>
               <div className="flex flex-wrap gap-2">
                 {values.map((val) => {
                   const selected = state.selectedAttributes[key] === val;
@@ -172,21 +180,22 @@ export function VariantSheet({
           {/* Pack selector */}
           {packOptions.length > 0 && (
             <fieldset className="flex flex-col gap-2">
-              <legend className="text-xs font-semibold text-ink-secondary">{copy.packLabel}</legend>
+              <legend className="text-base font-semibold text-ink">{copy.packLabel}</legend>
               <div className="flex flex-wrap gap-2">
                 {packOptions.map((pack) => {
                   const selected = state.selectedPackQty === pack;
                   const valid = isPackOptionValid(product.skus, state, pack);
                   return (
-                    <div key={pack} className={!valid ? "opacity-40" : ""}>
-                      <FilterChip
-                        label={`${pack} ${copy.packUnit}`}
-                        selected={selected}
-                        onClick={() => {
-                          if (valid) onSelectPack(pack);
-                        }}
-                      />
-                    </div>
+                    <button
+                      key={pack}
+                      type="button"
+                      disabled={!valid}
+                      aria-pressed={selected}
+                      onClick={() => onSelectPack(pack)}
+                      className={`min-h-11 min-w-11 rounded-full px-4 text-sm font-semibold disabled:opacity-40 ${selected ? "bg-cinnabar-dark text-paper-raised" : "bg-card-surface text-ink"}`}
+                    >
+                      {pack} {copy.packUnit}
+                    </button>
                   );
                 })}
               </div>
@@ -195,16 +204,17 @@ export function VariantSheet({
 
           {/* Quantity stepper (single SKU only) */}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-ink">{t.states.quantityLabel}</span>
+            <span className="text-base font-semibold text-ink">{t.states.quantityLabel}</span>
             <QuantityControl value={state.quantity} min={1} max={99} lang={lang} onChange={onChangeQuantity} />
           </div>
         </div>
 
         {/* Estimated subtotal + single dominant primary Continue CTA */}
-        <div className="mt-5 border-t border-divider pt-4">
+        <div className="mt-auto pt-5">
+          <div className="border-t border-divider pt-4">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm text-ink-secondary">{copy.subtotalLabel}</span>
-            <span data-testid="variant-sheet-subtotal" className="text-base font-semibold tabular-nums">
+            <span className="text-base font-medium text-ink-secondary">{copy.subtotalLabel}</span>
+            <span data-testid="variant-sheet-subtotal" className="text-xl font-bold tabular-nums" aria-live="polite">
               {intent ? formatTjs(intent.estimatedSubtotalTjsMinor) : "—"}
             </span>
           </div>
@@ -215,7 +225,7 @@ export function VariantSheet({
               id="variant-continue"
               variant="primary"
               data-testid="variant-sheet-continue"
-              className="w-full"
+              className="min-h-12 w-full text-base font-semibold"
               disabled={intent === null}
               {...(disabledReason ? { disabledReason } : {})}
               onClick={() => {
@@ -225,8 +235,10 @@ export function VariantSheet({
               {copy.continueCta}
             </Button>
           </div>
+          </div>
         </div>
       </div>
-    </div>
+      </div>
+    </dialog>
   );
 }

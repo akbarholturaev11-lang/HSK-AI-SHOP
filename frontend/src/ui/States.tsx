@@ -357,22 +357,26 @@ export interface SearchFieldProps {
   lang: Lang;
   onChange: (next: string) => void;
   onClear?: () => void;
+  onCommit?: (value: string) => void;
   placeholder?: string;
   id?: string;
 }
 
-export function SearchField({ value, lang, onChange, onClear, placeholder, id = "shop-search" }: SearchFieldProps) {
+export function SearchField({ value, lang, onChange, onClear, onCommit, placeholder, id = "shop-search" }: SearchFieldProps) {
   const t = getMessages(lang);
   return (
     <div className="relative flex items-center">
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute left-3 size-6 text-ink-secondary" fill="none" stroke="currentColor" strokeWidth={1.8}><circle cx="10.5" cy="10.5" r="6.25" /><path strokeLinecap="round" d="m15.3 15.3 4 4" /></svg>
       <input
         id={id}
         type="search"
         value={value}
         placeholder={placeholder ?? t.search.placeholder}
         aria-label={placeholder ?? t.search.placeholder}
+        maxLength={160}
         onChange={(e) => onChange(e.target.value)}
-        className="min-h-11 w-full rounded-md border border-divider bg-paper-raised py-2 pl-3.5 pr-12 text-sm text-ink placeholder:text-ink-secondary"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onCommit?.(value); }}
+        className="min-h-12 w-full rounded-md bg-card-surface py-2 pl-[46px] pr-12 text-base text-ink placeholder:text-ink-secondary [&::-webkit-search-cancel-button]:appearance-none"
       />
       {value !== "" && (
         <IconButton

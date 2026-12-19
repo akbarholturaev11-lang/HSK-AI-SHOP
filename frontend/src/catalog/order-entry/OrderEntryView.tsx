@@ -13,6 +13,7 @@ import {
   CustomerNav,
   OfflineBanner,
   ProductGrid,
+  ProductGridSkeleton,
   type NavTab,
   type OrderDraft,
 } from "../../ui";
@@ -24,8 +25,8 @@ const ORDER_ENTRY_COPY = {
   tj: {
     heading: "Фармоиш додан",
     heroTitle: "Моли лозимиро наёфтед?",
-    heroBody: "Ном ё аксашро фиристед. Мо нарх ва имкони харидро аз Чин месанҷем.",
-    heroCta: "Фармоиш аз Чин",
+    heroBody: "Номи молро фиристед. Мо нарх ва имкони харидро аз Чин месанҷем.",
+    heroCta: "Дархости нарх",
     heroNote: "Дархост фармоиши тасдиқшуда ё пардохт нест.",
     recommendationsHeading: "Барои шумо",
     draftSavedBadge: "Лоиҳаи шумо нигоҳ дошта шудааст",
@@ -33,8 +34,8 @@ const ORDER_ENTRY_COPY = {
   ru: {
     heading: "Заказать",
     heroTitle: "Не нашли нужный товар?",
-    heroBody: "Пришлите название или фото. Мы проверим цену и возможность покупки в Китае.",
-    heroCta: "Заказ из Китая",
+    heroBody: "Пришлите название товара. Мы проверим цену и возможность покупки в Китае.",
+    heroCta: "Запросить цену",
     heroNote: "Запрос не является подтверждённым заказом или оплатой.",
     recommendationsHeading: "Для вас",
     draftSavedBadge: "Ваш черновик сохранён",
@@ -130,55 +131,53 @@ export function OrderEntryView({
           : "ready";
 
   return (
-    <div data-testid="order-entry-screen" className="min-h-dvh bg-paper text-ink">
+    <div data-testid="order-entry-screen" className="min-h-dvh bg-paper-raised text-ink">
       {offline && <OfflineBanner lang={lang} />}
 
-      <header className="sticky top-0 z-20 border-b border-divider bg-paper-raised pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex min-h-14 max-w-[1200px] items-center justify-between px-4 py-2 sm:px-6 lg:px-8">
-          <h1 className="text-lg font-semibold text-ink">{copy.heading}</h1>
-        </div>
-      </header>
+      <CustomerNav activeTab="order" lang={lang} onSelectTab={onSelectTab} onChangeLang={onChangeLang} />
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-6 px-4 pb-24 pt-4 sm:px-6 lg:px-8 lg:pb-12">
-        {/* Focused China custom-order marketing block with ONE primary CTA (C04.2) */}
+      <main className="mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(22px+env(safe-area-inset-top))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-8">
+        <h1 className="text-[24px] font-bold leading-[33px]">{copy.heading}</h1>
+
         <section
           data-testid="order-custom-cta-card"
           aria-labelledby="order-custom-cta-title"
-          className="mx-auto flex w-full max-w-[560px] flex-col gap-3 rounded-lg border border-divider bg-paper-raised p-5 lg:mx-0 lg:max-w-none lg:flex-row lg:items-center lg:justify-between"
+          className="mt-[29px] flex max-w-[560px] flex-col rounded-2xl bg-card-surface p-5"
         >
-          <div className="flex flex-col gap-1.5">
-            <h2 id="order-custom-cta-title" className="text-base font-semibold text-ink">
-              {copy.heroTitle}
-            </h2>
-            <p className="break-words text-sm text-ink-secondary">{copy.heroBody}</p>
-            <p className="text-xs text-ink-secondary">{copy.heroNote}</p>
-            {hasSavedDraft && (
-              <p data-testid="order-saved-draft-indicator" className="mt-1 text-xs font-medium text-jade-ink">
-                {copy.draftSavedBadge}: {entryState.draft.query.trim()}
-              </p>
-            )}
-          </div>
-          <div className="shrink-0">
-            <Button
-              variant="primary"
-              data-testid="order-open-custom-cta"
-              onClick={onOpenCustomDraft}
-              className="w-full lg:w-auto"
-            >
-              {copy.heroCta}
-            </Button>
-          </div>
+          <svg aria-hidden="true" viewBox="0 0 32 32" className="size-8 text-cinnabar-dark" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m5 10 11-6 11 6v12l-11 6-11-6V10Zm0 0 11 6 11-6M16 16v12M10.5 7l11 6v5" />
+          </svg>
+          <h2 id="order-custom-cta-title" className="mt-6 text-xl font-bold leading-[27px]">
+            {copy.heroTitle}
+          </h2>
+          <p className="mt-[15px] min-h-[68px] break-words text-base leading-6 text-ink-secondary">
+            {copy.heroBody}
+          </p>
+          {hasSavedDraft && (
+            <p data-testid="order-saved-draft-indicator" className="mb-2 break-words text-xs font-medium text-jade-ink">
+              {copy.draftSavedBadge}{entryState.draft.query.trim() !== "" ? `: ${entryState.draft.query.trim()}` : ""}
+            </p>
+          )}
+          <Button
+            variant="primary"
+            data-testid="order-open-custom-cta"
+            aria-describedby="order-entry-disclosure"
+            onClick={onOpenCustomDraft}
+            className="mt-5 min-h-12 w-full rounded-xl bg-cinnabar-dark text-base font-semibold text-paper-raised"
+          >
+            {copy.heroCta}
+          </Button>
+          <p id="order-entry-disclosure" className="sr-only">{copy.heroNote}</p>
         </section>
 
-        {/* Verified contextual / popular products below using shared ProductGrid */}
-        <section data-testid="order-recommendations-section" className="flex flex-col gap-3">
-          <h2 className="text-base font-semibold text-ink">{copy.recommendationsHeading}</h2>
+        <section data-testid="order-recommendations-section" className="mt-[50px] flex flex-col gap-[17px]">
+          <h2 className="text-xl font-bold leading-[27px]">{copy.recommendationsHeading}</h2>
 
           <AsyncBlock
             blockId="order-recommendations"
             state={blockState}
             lang={lang}
-            skeleton="grid"
+            skeleton={<ProductGridSkeleton count={2} lang={lang} />}
             onRetry={onRetryRecommendations}
             {...(recommendationsOperationKey ? { operationKey: recommendationsOperationKey } : {})}
           >
@@ -195,7 +194,6 @@ export function OrderEntryView({
         </section>
       </main>
 
-      <CustomerNav activeTab="order" lang={lang} onSelectTab={onSelectTab} onChangeLang={onChangeLang} />
     </div>
   );
 }

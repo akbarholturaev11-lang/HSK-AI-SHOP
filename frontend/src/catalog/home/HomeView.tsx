@@ -12,9 +12,7 @@ import { getMessages, type Lang } from "../../locales";
 import {
   AsyncBlock,
   CustomerNav,
-  FilterChip,
   IconButton,
-  LocaleSwitch,
   Logo,
   OfflineBanner,
   ProductGrid,
@@ -166,6 +164,26 @@ export function HomeView({
 
   // Private inbox badge is shown ONLY when authenticated; guests see no private state.
   const showUnreadDot = authenticated && unreadInboxCount > 0;
+  const localState = laklakState === "ready" && laklakCards.length === 0 ? "empty" : laklakState;
+  const recommendationState = recommendationsState === "ready" && recommendationCards.length === 0
+    ? "empty"
+    : recommendationsState;
+  const categoryControl = (label: string, slug: string | null) => {
+    const active = activeCategory === slug;
+    return (
+      <button
+        key={slug ?? "all"}
+        type="button"
+        aria-pressed={active}
+        onClick={() => onSelectCategory(slug)}
+        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#b23530]"
+      >
+        <span className={`flex min-h-9 items-center rounded-full px-3.5 text-sm font-medium ${active ? "bg-cinnabar-dark font-semibold text-paper-raised" : "bg-card-surface text-ink-secondary"}`}>
+          {label}
+        </span>
+      </button>
+    );
+  };
   const inboxAriaLabel = authenticated ? copy.inboxLabel : copy.inboxSignIn;
 
   const inboxButton = (
@@ -179,9 +197,9 @@ export function HomeView({
         }
         onOpenInbox();
       }}
-      className="relative"
+      className="relative size-12 justify-center"
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}>
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -192,14 +210,16 @@ export function HomeView({
         <span
           data-testid="home-inbox-unread"
           aria-hidden="true"
-          className="absolute right-2 top-2 size-2 rounded-full bg-cinnabar-dark"
-        />
+          className="absolute right-1 top-0.5 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-cinnabar-dark px-1 text-xs font-bold leading-none text-paper-raised"
+        >
+          {unreadInboxCount > 99 ? "99+" : unreadInboxCount}
+        </span>
       )}
     </IconButton>
   );
 
   return (
-    <div data-testid="home-screen" className="min-h-dvh bg-paper text-ink">
+    <div data-testid="home-screen" className="min-h-dvh bg-paper-raised text-ink">
       {offline && <OfflineBanner lang={lang} />}
 
       {/* Desktop persistent nav (with inbox bell + locale) & mobile compact header */}
@@ -213,66 +233,119 @@ export function HomeView({
 
       <header
         data-testid="home-header"
-        className="sticky top-0 z-20 border-b border-divider bg-paper-raised pt-[env(safe-area-inset-top)] lg:hidden"
+        className="sticky top-0 z-20 bg-paper-raised pt-[calc(env(safe-area-inset-top)+8px)] lg:hidden"
       >
-        <div className="flex min-h-14 items-center justify-between gap-2 px-4 py-2 sm:px-6">
-          <div className="flex items-center gap-2">
+        <div className="mx-auto flex min-h-14 max-w-[1200px] items-center justify-between gap-2 pl-4 pr-3 sm:pl-6 sm:pr-5">
+          <div className="flex min-w-0 items-center gap-2 whitespace-nowrap text-[24px] font-extrabold leading-tight text-ink">
             <Logo size={28} />
-            <span className="text-base font-semibold text-ink">HSK AI SHOP</span>
+            <span>HSK AI <span className="text-cinnabar-dark">SHOP</span></span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <LocaleSwitch lang={lang} onChange={onChangeLang} />
+          <div className="flex shrink-0 items-center gap-2.5 text-ink">
+            <button
+              type="button"
+              data-testid="locale-switch"
+              aria-label={t.locale.switchToOther}
+              onClick={() => onChangeLang(lang === "ru" ? "tj" : "ru")}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg px-1.5 text-base font-semibold focus-visible:outline-2 focus-visible:outline-[#b23530]"
+            >
+              {t.locale.label}
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="m7 10 5 5 5-5" />
+              </svg>
+            </button>
             {inboxButton}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 pb-24 pt-4 sm:px-6 lg:px-8 lg:pb-12">
-        <h1 data-testid="home-heading" className="text-lg font-semibold leading-snug text-ink">
-          {copy.heroHeading}
-        </h1>
+      <main className="mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-2 sm:px-6 lg:px-8 lg:pb-12 lg:pt-6">
+        <h1 data-testid="home-heading" className="sr-only">{copy.heroHeading}</h1>
 
-        {/* 2. Search field */}
         <form
           data-testid="home-search"
+          className="relative [&_input]:min-h-12 [&_input]:rounded-xl [&_input]:border-transparent [&_input]:bg-card-surface [&_input]:pl-12 [&_input]:text-base"
           onSubmit={(e) => {
             e.preventDefault();
             onSearchSubmit?.(searchQuery);
           }}
         >
           <SearchField value={searchQuery} lang={lang} onChange={onSearchChange} />
+          <button
+            type="submit"
+            aria-label={t.search.placeholder}
+            className="absolute inset-y-0 left-0 inline-flex w-12 items-center justify-center rounded-l-xl text-ink-secondary focus-visible:outline-2 focus-visible:outline-[#b23530]"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}>
+              <circle cx="10.8" cy="10.8" r="6.3" />
+              <path strokeLinecap="round" d="m15.5 15.5 4.4 4.4" />
+            </svg>
+          </button>
         </form>
 
-        {/* 3. Horizontally scrollable All + approved category chips */}
         <div
           data-testid="home-categories"
           role="group"
           aria-label={t.categories.all}
-          className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
+          className="-mx-4 mt-3 flex min-h-11 gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
         >
-          <div className="shrink-0">
-            <FilterChip
-              label={t.categories.all}
-              selected={activeCategory === null}
-              onClick={() => onSelectCategory(null)}
-            />
-          </div>
-          {categories.map((cat) => (
-            <div key={cat.slug} className="shrink-0">
-              <FilterChip
-                label={lang === "ru" ? cat.label_ru : cat.label_tj}
-                selected={activeCategory === cat.slug}
-                onClick={() => onSelectCategory(cat.slug)}
-              />
-            </div>
-          ))}
+          {categoryControl(t.categories.all, null)}
+          {categories.map((cat) => categoryControl(lang === "ru" ? cat.label_ru : cat.label_tj, cat.slug))}
         </div>
+
+        {/* 4. Verified available LakLak first */}
+        <section data-testid="home-laklak-section" aria-label={copy.laklakHeading} className="mt-4 flex flex-col gap-2">
+          {laklakState === "ready" && !hasVerifiedLaklakStock && laklakItems.length > 0 && (
+            <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
+              {copy.noVerifiedLocalStock}
+            </p>
+          )}
+          <AsyncBlock
+            blockId="home-laklak"
+            state={localState}
+            lang={lang}
+            emptyText={copy.noVerifiedLocalStock}
+            skeleton={<ProductGridSkeleton count={2} lang={lang} />}
+            onRetry={onRetryLaklak}
+          >
+            <ProductGrid
+              items={laklakCards}
+              lang={lang}
+              authenticated={authenticated}
+              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
+              onOpen={onOpenProduct}
+              onToggleFavorite={onToggleFavorite}
+              onRequireAuth={(id) => onRequireAuth("favorite", id)}
+            />
+          </AsyncBlock>
+        </section>
+
+        {/* 5. Eligible recommendations beneath (independent block) */}
+        <section data-testid="home-recommendations-section" className="mt-8 flex flex-col gap-4">
+          <h2 className="text-xl font-bold leading-[27px] text-ink">{copy.recommendationsHeading}</h2>
+          <AsyncBlock
+            blockId="home-recommendations"
+            state={recommendationState}
+            lang={lang}
+            skeleton={<ProductGridSkeleton count={2} lang={lang} />}
+            onRetry={onRetryRecommendations}
+          >
+            <ProductGrid
+              items={recommendationCards}
+              lang={lang}
+              authenticated={authenticated}
+              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
+              onOpen={onOpenProduct}
+              onToggleFavorite={onToggleFavorite}
+              onRequireAuth={(id) => onRequireAuth("favorite", id)}
+            />
+          </AsyncBlock>
+        </section>
 
         {/* Semantic HSK 1-6 entry links for direct discovery and SEO crawl depth */}
         <nav
           data-testid="home-hsk-links"
           aria-label={copy.hskNavLabel}
-          className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
+          className="-mx-4 mt-8 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
         >
           {HSK_LEVELS.map((level) => (
             <a
@@ -292,57 +365,7 @@ export function HomeView({
           ))}
         </nav>
 
-        {/* 4. Verified available LakLak first */}
-        <section data-testid="home-laklak-section" className="flex flex-col gap-2">
-          {laklakState === "ready" && !hasVerifiedLaklakStock && laklakItems.length > 0 && (
-            <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
-              {copy.noVerifiedLocalStock}
-            </p>
-          )}
-          <AsyncBlock
-            blockId="home-laklak"
-            state={laklakState}
-            lang={lang}
-            title={copy.laklakHeading}
-            emptyText={copy.noVerifiedLocalStock}
-            skeleton={<ProductGridSkeleton count={4} lang={lang} />}
-            onRetry={onRetryLaklak}
-          >
-            <ProductGrid
-              items={laklakCards}
-              lang={lang}
-              authenticated={authenticated}
-              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
-              onOpen={onOpenProduct}
-              onToggleFavorite={onToggleFavorite}
-              onRequireAuth={(id) => onRequireAuth("favorite", id)}
-            />
-          </AsyncBlock>
-        </section>
-
-        {/* 5. Eligible recommendations beneath (independent block) */}
-        <section data-testid="home-recommendations-section" className="flex flex-col gap-2">
-          <AsyncBlock
-            blockId="home-recommendations"
-            state={recommendationsState}
-            lang={lang}
-            title={copy.recommendationsHeading}
-            skeleton={<ProductGridSkeleton count={4} lang={lang} />}
-            onRetry={onRetryRecommendations}
-          >
-            <ProductGrid
-              items={recommendationCards}
-              lang={lang}
-              authenticated={authenticated}
-              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
-              onOpen={onOpenProduct}
-              onToggleFavorite={onToggleFavorite}
-              onRequireAuth={(id) => onRequireAuth("favorite", id)}
-            />
-          </AsyncBlock>
-        </section>
-
-        <p data-testid="home-market-note" className="text-xs text-ink-secondary">
+        <p data-testid="home-market-note" className="mt-4 text-xs text-ink-secondary">
           {copy.deliveryNote}
         </p>
       </main>
