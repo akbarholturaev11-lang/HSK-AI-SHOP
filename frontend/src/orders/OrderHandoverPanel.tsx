@@ -69,15 +69,15 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
   const current = result?.attempt === attempt ? result.value : undefined;
   const go = (next: Step) => { setShowPhone(false); setStep(next); };
   const back = () => step === "pickup" ? onBack() : go("pickup");
-  return <main className="mx-auto flex min-h-dvh max-w-[600px] flex-col bg-white px-4 pb-[max(24px,env(safe-area-inset-bottom))]">
-    <header className="sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-white px-2 pt-[env(safe-area-inset-top)]">
+  return <main className="mx-auto flex min-h-dvh max-w-[600px] flex-col bg-paper-raised px-4 pb-[max(24px,env(safe-area-inset-bottom))]">
+    <header className="sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
       <IconButton label={t.back} onClick={back}><svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg></IconButton>
       <h1 ref={heading} tabIndex={-1} className="text-[22px] font-bold leading-8">{step === "pickup" && (current?.kind !== "ready" || !current.data.pickup?.warehouse_name) ? t.open : t[step]}</h1>
     </header>
     {!current ? <section role="status" aria-label={t.loading} className="mt-[22px] space-y-9 motion-safe:animate-pulse">
-      <div aria-hidden="true" className="h-[108px] rounded-2xl bg-paper-raised" />
-      <div aria-hidden="true" className="space-y-4"><div className="h-6 w-3/5 rounded bg-paper-raised" /><div className="h-4 w-4/5 rounded bg-paper-raised" /><div className="h-12 rounded-xl bg-paper-raised" /></div>
-    </section> : current.kind !== "ready" ? <section className="mt-[22px] min-h-[108px] rounded-2xl bg-paper-raised p-4">
+      <div aria-hidden="true" className="h-[108px] rounded-2xl bg-card-surface" />
+      <div aria-hidden="true" className="space-y-4"><div className="h-6 w-3/5 rounded bg-card-surface" /><div className="h-4 w-4/5 rounded bg-card-surface" /><div className="h-12 rounded-xl bg-card-surface" /></div>
+    </section> : current.kind !== "ready" ? <section className="mt-[22px] min-h-[108px] rounded-2xl bg-card-surface p-4">
       <p role="alert">{current.kind === "offline" ? t.offline : t.unavailable}</p><Button className="mt-3" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</Button>
     </section> : (() => {
       const { pickup, delivery, receipt } = current.data;
@@ -91,11 +91,11 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
         </section>}
       </div>;
       if (step === "receipt") return <div className="mt-[26px]">
-        <section className="flex min-h-20 items-center gap-4"><span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-paper-raised"><svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/></svg></span>
+        <section className="flex min-h-20 items-center gap-4"><span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-card-surface"><svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/></svg></span>
           <div><p className="break-words font-semibold">{lang === "ru" ? order.title_ru : order.title_tj}</p><p className="mt-1 text-sm text-ink-secondary">{order.ref}</p></div>
         </section>
         <section className="mt-12"><h2 className="text-xl font-bold">{t.receiptSaved}</h2>
-          {receipt ? <div className="mt-6 rounded-xl bg-paper-raised p-4"><p>{t.count}: <strong>{receipt.received}/{receipt.total}</strong></p>{receipt.disputed > 0 && <p>{t.disputed}: {receipt.disputed}</p>}</div> : <p role="status" className="mt-6 rounded-xl bg-paper-raised p-4">{t.receiptMissing}</p>}
+          {receipt ? <div className="mt-6 rounded-xl bg-card-surface p-4"><p>{t.count}: <strong>{receipt.received}/{receipt.total}</strong></p>{receipt.disputed > 0 && <p>{t.disputed}: {receipt.disputed}</p>}</div> : <p role="status" className="mt-6 rounded-xl bg-card-surface p-4">{t.receiptMissing}</p>}
           <p className="mt-8 text-sm text-ink-secondary">{t.onlyRead}</p>
         </section>
       </div>;
@@ -130,8 +130,8 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
 }
 
 function Notice({ title, reference, confirmed = true }: { title: string; reference: string; confirmed?: boolean }) {
-  return <div role="status" className={`min-h-[108px] rounded-2xl p-4 ${confirmed ? "bg-[#e3f4ea]" : "bg-paper-raised"}`}>
-    <p className={`text-[17px] font-semibold ${confirmed ? "text-[#175b3a]" : ""}`}>{title}</p>
+  return <div role="status" className={`min-h-[108px] rounded-2xl p-4 ${confirmed ? "bg-jade-soft" : "bg-card-surface"}`}>
+    <p className={`text-[17px] font-semibold ${confirmed ? "text-jade-ink" : ""}`}>{title}</p>
     <p className="mt-2 break-words text-sm">{reference}</p>
   </div>;
 }
