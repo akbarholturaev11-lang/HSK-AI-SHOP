@@ -53,6 +53,75 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "source.configure_monitor": { interval_hours: "int" },
   // Step 5.4. Scoped autonomous website publication.
   "offer.publish_website": { channel: "enum", margin_bps: "int" },
+  // Step 10.1. Append-only financial ledger.
+  "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
+  "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
+  // Step 10.2. Finance settings versions and atomic capacity reservations.
+  "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
+  "capacity.reserve": { purpose: "enum", funding_source: "enum", amount_minor: "int" },
+  "capacity.release": { to_state: "enum" },
+  // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
+  "locality.create": { region_type: "enum" },
+  "locality.toggle": { active: "int" },
+  "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
+  "carrier.update": { status: "enum", version: "int" },
+  "carrier.coverage_set": { active: "int" },
+  // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
+  "fx.record": { base_currency: "enum", rate_micros: "int" },
+  "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
+  // Step 10.5. Single-transaction conditional reserve & payable intentions.
+  "reserve.intention_create": { kind: "enum", total_minor: "int", residual_minor: "int" },
+  "reserve.funds_mark": { certainty: "enum" },
+  "reserve.dispose": { to_state: "enum" },
+  "reserve.expire": { to_state: "enum" },
+  // Step 10.6. Versioned lawful receiving methods & C06/C07 instructions.
+  "receiving.create": { active: "int", verified: "int", version: "int" },
+  "receiving.update": { active: "int", verified: "int", version: "int" },
+  "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
+  "payment.submit_receipt": { status: "enum" },
+  // Step 10.7. Owner-only A06.2 actual bank evidence reconciliation.
+  "payment.reconcile_bank": {
+    status: "enum",
+    amount_minor: "int",
+    shortfall_minor: "int",
+    excess_minor: "int",
+    is_late: "int",
+  },
+  "payment.reject_receipt": { reason: "enum" },
+  "payment.flag_ambiguous": { count: "int" },
+  "payment.settle_excess_refund": { amount_minor: "int" },
+  // Step 10.8. Atomic matched-receipt commit to ledger, outbox & procurement task guard.
+  "payment.commit_receipt": { status: "enum", amount_minor: "int", task_created: "int", ready: "int" },
+  // Step 11.1. A03.3 exact source preparation & owner-only manual purchase.
+  "procurement.prepare_source": { is_primary: "int", unit_cost_minor: "int" },
+  "procurement.start_purchase": { ceiling_minor: "int" },
+  "procurement.mark_unknown": { status: "enum" },
+  "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
+  "procurement.cancel_purchase": { refund_owed_minor: "int" },
+  // Step 11.2. Cargo batches, parcel custody & verified vs schematic tracking (A04.2).
+  "logistics.batch_create": { mode: "enum" },
+  "logistics.kit_define": { components: "int" },
+  "logistics.parcel_attach": { affected_qty: "int", cost_minor: "int" },
+  "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
+  // Step 11.3. Warehouse release, carrier identification & handover (C09.1, A04.3).
+  "logistics.release_prepare": { status: "enum", id_mode: "enum" },
+  "logistics.release_mode": { mode: "enum", status: "enum" },
+  "logistics.release_reminder": { status: "enum" },
+  "logistics.release_handover": { mode: "enum" },
+  // Step 11.4. Single handover intent, optional carrier delivery & direct fee consent (C09.2).
+  "logistics.intent_open": { mode: "enum", state: "enum", fee_minor: "int" },
+  "logistics.intent_consent": { state: "enum", fee_minor: "int" },
+  "logistics.intent_dispatch": { state: "enum" },
+  "logistics.intent_withdraw": { state: "enum" },
+  "logistics.intent_switch": { mode: "enum", state: "enum" },
+  // Step 11.5. Common per-unit receipt authority & 24h/72h/storage notices (C09.3).
+  "logistics.receipt_open": { total_units: "int" },
+  "logistics.receipt_confirm": { source: "enum", qty_received: "int", qty_disputed: "int", status: "enum" },
+  "logistics.receipt_notice": { count: "int" },
+  "logistics.storage_exception": { status: "enum" },
+  // Step 12.1. Return/cancellation cases & support fallback (C10.1-C10.4, A05.1).
+  "cases.open": { route: "enum", reason: "enum", support_assisted: "int" },
+  "cases.refund_complete": { amount_minor: "int", status: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

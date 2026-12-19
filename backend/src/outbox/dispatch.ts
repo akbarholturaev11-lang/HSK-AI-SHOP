@@ -45,6 +45,8 @@ export const RESOLVERS: Record<string, Resolver> = {
   "shop.pause_changed": () => [],
   "customer_identity.reconcile_requested": () => [],
   "customer_identity.reconciled": () => [],
+  "payment.funds_confirmed": () => [],
+  "procurement.preparation_ready": () => [],
 };
 
 export interface Delivery {
