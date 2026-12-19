@@ -269,7 +269,7 @@ export async function emitOwnerAlert(
     .bind(input.dedupeKey)
     .first<AlertRow>();
 
-  if (existing && (existing.cooldown_until > nowIso || existing.delivery_status === "UNKNOWN")) {
+  if (existing && (existing.cooldown_until > nowIso || (existing.state !== "RESOLVED" && existing.delivery_status === "UNKNOWN"))) {
     return { outcome: "suppressed_cooldown", alert: toAlertView(existing) };
   }
 
