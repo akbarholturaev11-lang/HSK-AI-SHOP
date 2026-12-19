@@ -720,6 +720,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     : recommendations.length > 0 ? <ProductGrid
       items={recommendations.map((item) => toProductCardItem(item, lang, favorites.ids))}
       lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={displayedFavoritePending}
+      showFavorite={accountPath !== "/payments" && accountPath !== "/returns"}
       onToggleFavorite={changeFavorite} onRequireAuth={requestFavoriteSession} /> : undefined;
   const openOrderRecord = (ref: string) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}`, lang));
 

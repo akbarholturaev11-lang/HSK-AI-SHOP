@@ -421,3 +421,10 @@ describe("6.1 approved G0-07 WCAG AA contrast pairs", () => {
     expect(meetsWcagAA(PALETTE.blue, PALETTE.paperRaised, true)).toBe(true);
   });
 });
+
+it("allows product information links without dormant favorite actions in sensitive summaries", () => {
+  const html = renderToString(<ProductGrid items={[laklakItem]} lang="ru" authenticated
+    showFavorite={false} onOpen={() => {}} onToggleFavorite={() => {}} />);
+  expect(html).toContain("product-open-");
+  expect(html).not.toContain("product-favorite-");
+});

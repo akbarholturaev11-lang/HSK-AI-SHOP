@@ -88,6 +88,7 @@ export interface ProductCardProps {
   lang: Lang;
   authenticated: boolean;
   favoritePending?: boolean;
+  showFavorite?: boolean;
   onOpen: (id: string) => void;
   onToggleFavorite: (id: string, nextFavorite: boolean) => void;
   onRequireAuth?: (id: string) => void;
@@ -104,6 +105,7 @@ export function ProductCard({
   lang,
   authenticated,
   favoritePending = false,
+  showFavorite = true,
   onOpen,
   onToggleFavorite,
   onRequireAuth,
@@ -142,7 +144,7 @@ export function ProductCard({
       className="relative flex flex-col gap-2 rounded-md bg-paper-raised"
     >
       {/* Independent favorite heart control (44x44 minimum target, never triggers navigation) */}
-      <button
+      {showFavorite && <button
         type="button"
         data-testid={`product-favorite-${item.id}`}
         aria-label={heartLabel}
@@ -168,7 +170,7 @@ export function ProductCard({
             d="M12 20.5s-7-4.35-9-8.5C1.5 8.85 3.6 5.5 6.9 5.5c1.9 0 3.4 1.05 5.1 2.75 1.7-1.7 3.2-2.75 5.1-2.75 3.3 0 5.4 3.35 3.9 6.5-2 4.15-9 8.5-9 8.5Z"
           />
         </svg>
-      </button>
+      </button>}
 
       {/* Primary card open trigger: semantic link sibling of the heart button */}
       <a
@@ -225,6 +227,7 @@ export interface ProductGridProps {
   lang: Lang;
   authenticated: boolean;
   pendingFavoriteIds?: ReadonlySet<string>;
+  showFavorite?: boolean;
   onOpen: (id: string) => void;
   onToggleFavorite: (id: string, nextFavorite: boolean) => void;
   onRequireAuth?: (id: string) => void;
@@ -247,6 +250,7 @@ export function ProductGrid({
   lang,
   authenticated,
   pendingFavoriteIds,
+  showFavorite = true,
   onOpen,
   onToggleFavorite,
   onRequireAuth,
@@ -263,6 +267,7 @@ export function ProductGrid({
           item={item}
           lang={lang}
           authenticated={authenticated}
+          showFavorite={showFavorite}
           favoritePending={pendingFavoriteIds?.has(item.id) ?? false}
           onOpen={onOpen}
           onToggleFavorite={onToggleFavorite}
