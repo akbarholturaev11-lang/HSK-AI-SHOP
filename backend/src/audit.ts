@@ -53,6 +53,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "source.configure_monitor": { interval_hours: "int" },
   // Step 5.4. Scoped autonomous website publication.
   "offer.publish_website": { channel: "enum", margin_bps: "int" },
+  // Step 10.1. Append-only financial ledger.
+  "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
+  "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
