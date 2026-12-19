@@ -17,6 +17,14 @@ import {
   type EnrollState,
   type SignInNotice,
 } from "./access/views";
+import {
+  AdminSectionNav,
+  AdminSectionWorkspace,
+  isKnownAdminSectionPath,
+  resolveAdminSection,
+} from "./sections";
+
+export { ADMIN_SECTIONS, isKnownAdminSectionPath, resolveAdminSection } from "./sections";
 
 export const SETTINGS_PATH = "/admin/settings";
 export const ENROLL_PATH = "/admin/enroll";
@@ -126,11 +134,25 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
     }
   }, [client, loadPauses]);
 
+  const activeSection = resolveAdminSection(path);
+  const sessionLoaded = useRef(false);
+
   useEffect(() => {
+    if (!enrolling && !isKnownAdminSectionPath(path)) {
+      navigate(SETTINGS_PATH);
+    }
+  }, [enrolling, path, navigate]);
+
+  useEffect(() => {
+    if (enrolling) {
+      sessionLoaded.current = false;
+      return;
+    }
+    if (sessionLoaded.current) return;
     if (!takeSessionLoad(enrolling, skipNextLoad)) return;
-    if (path !== SETTINGS_PATH) navigate(SETTINGS_PATH);
+    sessionLoaded.current = true;
     void loadSession();
-  }, [enrolling, path, navigate, loadSession]);
+  }, [enrolling, loadSession]);
 
   const signIn = async () => {
     setScreen({ kind: "signin", notice: null, pending: true });
@@ -227,18 +249,25 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
         <EnrollView copy={copy} state={screen.state} supported={supported} onEnroll={() => void enroll()} />
       )}
       {screen.kind === "access" && (
-        <AccessView
-          copy={copy}
-          me={screen.me}
-          pauses={pauses}
-          busy={busy}
-          message={message}
-          signingOut={signingOut}
-          onPause={(s) => startChange(s, true)}
-          onResume={(s) => startChange(s, false)}
-          onRetry={retry}
-          onSignOut={() => void signOut()}
-        />
+        <>
+          <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} />
+          {activeSection.id === "settings" ? (
+            <AccessView
+              copy={copy}
+              me={screen.me}
+              pauses={pauses}
+              busy={busy}
+              message={message}
+              signingOut={signingOut}
+              onPause={(s) => startChange(s, true)}
+              onResume={(s) => startChange(s, false)}
+              onRetry={retry}
+              onSignOut={() => void signOut()}
+            />
+          ) : (
+            <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} />
+          )}
+        </>
       )}
     </div>
   );
