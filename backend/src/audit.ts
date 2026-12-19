@@ -103,6 +103,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.kit_define": { components: "int" },
   "logistics.parcel_attach": { affected_qty: "int", cost_minor: "int" },
   "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
+  // Step 11.3. Warehouse release, carrier identification & handover (C09.1, A04.3).
+  "logistics.release_prepare": { status: "enum", id_mode: "enum" },
+  "logistics.release_mode": { mode: "enum", status: "enum" },
+  "logistics.release_reminder": { status: "enum" },
+  "logistics.release_handover": { mode: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
