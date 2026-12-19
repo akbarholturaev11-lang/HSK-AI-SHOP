@@ -274,7 +274,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
                 onSignOut={() => void signOut()}
               />
             ) : (
-              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} />
+              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} />
             )}
           </div>
         </div>

@@ -4,8 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
 import { ReportsAndAlertsPanel } from "./alerts/ReportsAndAlertsPanel";
-import { A042BatchesParcels } from "./batches/A042BatchesParcels";
-import { A041CarriersAdmin } from "./carriers/A041CarriersAdmin";
 import { DemandAndRecommendationsPanel } from "./demand/DemandAndRecommendationsPanel";
 import type { DemandDashboardViewModel, RecommendationPreviewModel } from "./demand/types";
 import {
@@ -15,14 +13,14 @@ import {
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
-import { LiveCustomRequestQueue, LiveFinanceEvidence, LiveLakLakSnapshot } from "./OwnerReadSections";
+import { LiveFinanceEvidence, LiveLakLakSnapshot } from "./OwnerReadSections";
 import { createMediaClient } from "./media/api";
 import { MediaView } from "./media/MediaView";
 import { createProductsClient } from "./products/api";
 import { ProductsView } from "./products/ProductsView";
-import { A033ManualPurchase } from "./purchase/A033ManualPurchase";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
+import { AdminOrdersWorkspace, UnavailableAdminOperations } from "./AdminOrdersWorkspace";
 
 export type AdminSectionId =
   | "overview"
@@ -342,25 +340,25 @@ function LiveMediaSection({ lang }: { lang: Lang }) {
 export function AdminSectionWorkspace({
   sectionId,
   lang,
+  navigate,
 }: {
   sectionId: Exclude<AdminSectionId, "settings">;
   lang: Lang;
+  navigate?: ((path: string) => void) | undefined;
 }) {
   const productsClient = useMemo(() => createProductsClient(), []);
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
     <main className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8" data-testid={`admin-panel-${sectionId}`}>
-      {sectionId === "queue" && <LiveCustomRequestQueue lang={lang} />}
+      {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
       {(sectionId === "quotes" || sectionId === "payments") && <CustomCommerceEvidence lang={lang} area={sectionId} />}
-      {sectionId === "purchase" && (
-        <A033ManualPurchase locale={lang} actorRole="owner" tasks={[]} />
+      {(sectionId === "purchase" || sectionId === "carriers" || sectionId === "batches") && (
+        <UnavailableAdminOperations lang={lang} label={ADMIN_SECTIONS.find((item) => item.id === sectionId)?.label[lang] ?? sectionId} />
       )}
-      {sectionId === "carriers" && <A041CarriersAdmin lang={lang} carriers={[]} />}
-      {sectionId === "batches" && <A042BatchesParcels locale={lang} kits={[]} />}
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
       {sectionId === "finance" && <LiveFinanceEvidence lang={lang} />}
       {sectionId === "finance-settings" && (
