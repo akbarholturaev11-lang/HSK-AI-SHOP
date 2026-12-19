@@ -11,7 +11,9 @@ it("preserves the same intent across a tab reload but does not reuse it for chan
   const draft = { query: "Китоб", notes: "", quantity: 1, sourceUrl: "", updatedAt: 123 };
   const intent = { fingerprint: customDraftFingerprint(draft), key: "synthetic-intent-key-001" };
   saveRequestDraft(draft, intent, store);
-  expect(readRequestDraft(store)).toEqual({ draft, intent });
+  expect(readRequestDraft(store)).toEqual({ draft, intent, ownerKey: null });
+  saveRequestDraft(draft, intent, store, "customer_fixture_a");
+  expect(readRequestDraft(store)).toEqual({ draft, intent, ownerKey: "customer_fixture_a" });
   saveRequestDraft({ ...draft, quantity: 2 }, intent, store);
   expect(readRequestDraft(store)?.intent).toBeNull();
   saveRequestDraft({ ...draft, query: "" }, null, store);

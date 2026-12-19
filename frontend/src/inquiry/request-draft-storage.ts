@@ -7,6 +7,7 @@ export type SavedRequestIntent = { fingerprint: string; key: string };
 export interface SavedRequestDraft {
   draft: OrderDraft;
   intent: SavedRequestIntent | null;
+  ownerKey: string | null;
 }
 
 export function customDraftFingerprint(draft: OrderDraft): string {
@@ -34,6 +35,7 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
     const intent = value.intent;
     return {
       draft: d,
+      ownerKey: typeof value.ownerKey === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.ownerKey) ? value.ownerKey : null,
       intent: intent && intent.fingerprint === customDraftFingerprint(d) &&
         /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? intent : null,
     };
@@ -42,10 +44,10 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
   }
 }
 
-export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent | null, storage = draftStorage()) {
+export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent | null, storage = draftStorage(), ownerKey: string | null = null) {
   try {
     if (draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1) {
-      storage?.setItem(SLOT, JSON.stringify({ draft, intent: intent?.fingerprint === customDraftFingerprint(draft) ? intent : null }));
+      storage?.setItem(SLOT, JSON.stringify({ draft, ownerKey, intent: intent?.fingerprint === customDraftFingerprint(draft) ? intent : null }));
     } else {
       storage?.removeItem(SLOT);
     }
@@ -62,6 +64,9 @@ export function markRequestDraftResume(storage = draftStorage(), now = Date.now(
   try { storage?.setItem(RESUME_SLOT, String(now + RESUME_MS)); } catch { /* tab-local handoff only */ }
 }
 
+export function clearRequestDraftResume(storage = draftStorage()): void {
+  try { storage?.removeItem(RESUME_SLOT); } catch { /* tab-local handoff only */ }
+}
 export function consumeRequestDraftResume(storage = draftStorage(), now = Date.now()): boolean {
   try {
     const until = Number(storage?.getItem(RESUME_SLOT));
