@@ -1391,6 +1391,60 @@ paths:
         "404":
           description: Record unavailable or not owned
 
+  /api/v1/customer/returns:
+    get:
+      summary: Read an owning customer's current or historical return cases
+      description: Shows amounts only when actual transfer evidence and verification time exist; no bank destination, evidence references or mutation authority. At most 50 cases.
+      parameters:
+        - name: tab
+          in: query
+          schema: { type: string, enum: [active, history], default: active }
+      responses:
+        "200":
+          description: Recent cases and list limit indicator
+        "400":
+          description: Invalid tab
+        "401":
+          description: Customer session required
+        "404":
+          description: Customer recovery access unavailable
+
+  /api/v1/customer/addresses:
+    get:
+      summary: Read this customer's masked saved-address directory
+      description: Active customer only. Up to 50 address entries, verified locality presence, safe masked phone, no mutation.
+      responses:
+        "200":
+          description: Owner-scoped address rows and bounded-page indicator
+        "401":
+          description: Customer session required
+        "404":
+          description: Directory unavailable for this account
+  /api/v1/customer/favorites:
+    get:
+      summary: Read this customer's saved products
+      description: Bounded keyset page with offer display eligibility from shared projections. Offers remain unavailable if flags or freshness do not support them.
+      responses:
+        "200":
+          description: Current customer favorites and continuation cursor
+        "401":
+          description: Customer session required
+        "404":
+          description: Favorite access unavailable
+  /api/v1/customer/payment-history:
+    get:
+      summary: Read verified Shop payments and refunds for the owning customer
+      description: Owned movements from matched bank records and verified actual transfers. Pending receipts and unconfirmed refunds are not movements. Legacy or external marketplace totals are not represented.
+      responses:
+        "200":
+          description: 20 owned movements per keyset page and a continuation cursor
+        "400":
+          description: Invalid filter or keyset cursor
+        "401":
+          description: Customer session required
+        "404":
+          description: Payment history access unavailable
+
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.

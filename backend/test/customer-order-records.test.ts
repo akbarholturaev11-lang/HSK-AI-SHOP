@@ -3,7 +3,7 @@ import { applyMigrations, localD1, testEnvBindings } from "./helpers";
 import { issueCredential } from "../src/auth/credentials";
 import { CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
 import { app } from "../src/index";
-import { customerOrderRecordsSchema, customerOrderTrackingSchema } from "@hsk-ai-shop/shared";
+import { customerOrderRecordsSchema, customerOrderTrackingSchema, customerReturnsSchema } from "@hsk-ai-shop/shared";
 
 const BASE = "http://localhost:5173/api/v1/customer/orders";
 const NOW = "2026-12-20T00:00:00.000Z";
@@ -70,6 +70,29 @@ describe("My Orders active, history and tracking boundary", () => {
       expect((await app.request(BASE + "/records/" + ownActive, other.options, env)).status).toBe(404);
       expect((await app.request(BASE + "/records", {}, env)).status).toBe(401);
       expect((await app.request(BASE + "/records?tab=unknown", owner.options, env)).status).toBe(400);
+      async function seedReturn(ref: string, num: number, customer: string, approved: boolean) {
+        await db.prepare(`
+          INSERT INTO return_cases (id,order_ref,item_ref,issue_key,authorized_customer_ref,contract_kind,formed,purchased,custody_state,route,
+            reason_code,quantity,eligible_amount_minor,refunded_minor,evidence_status,status,refund_transfer_evidence_ref,refunded_at,actor_ref,last_operation_key)
+          VALUES (?, ?, ?, ?, ?, 'custom_agency',1,1,'received','post_receipt_return_review',
+            'defect_or_damaged',1,1000,500,'provided','refunded',?,?,'synthetic-owner','synthetic-case')
+        `).bind(`rc_records_${num}`, ref, `oi_records_${num}`, `issue_records_${num}`, customer,
+          approved ? "synthetic-proof" : null, approved ? NOW : null).run();
+      }
+      await seedReturn(ownActive, 1, owner.customer, false);
+      await seedReturn(ownCompleted, 2, owner.customer, true);
+      const returnBase = BASE.replace(/orders$/, "returns");
+      const activeReturn = await app.request(returnBase + "?tab=active", owner.options, env);
+      const activeCases = customerReturnsSchema.parse(await activeReturn.json());
+      expect(activeCases.cases).toHaveLength(1);
+      expect(activeCases.cases[0]).toMatchObject({ status: "verification_pending", verified_refund_tjs_minor: null });
+      const returnHistory = await app.request(returnBase + "?tab=history", owner.options, env);
+      const historyCases = customerReturnsSchema.parse(await returnHistory.json());
+      expect(historyCases.cases).toHaveLength(1);
+      expect(historyCases.cases[0]).toMatchObject({ status: "refunded", verified_refund_tjs_minor: 500 });
+      const otherCases = await app.request(returnBase + "?tab=history", other.options, env);
+      expect(customerReturnsSchema.parse(await otherCases.json()).cases).toEqual([]);
+
     } finally { await mf.dispose(); }
   });
 });

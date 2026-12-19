@@ -37,8 +37,6 @@ import { CatalogSelectionReview } from "./catalog/product/CatalogSelectionReview
 import { ProductRouteState, type ProductRouteAvailability } from "./catalog/product/ProductRouteState";
 import { readCatalogDraft, rememberCatalogDraft, selectCatalogDraft } from "./catalog/product/catalog-draft";
 import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalog/search";
-import { InboxRoutePanel } from "./inbox";
-import { ShopAddressBookRoute } from "./account/address-book/ShopAddressBookRoute";
 import { C052InquirySubmitted } from "./inquiry";
 import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
@@ -66,6 +64,8 @@ import {
   createInitialSessionState,
   CustomerNav,
   OfflineBanner,
+  IconButton,
+  ListRowSkeleton,
   ProductGrid,
   ProductGridSkeleton,
   defaultSearchFilters,
@@ -77,6 +77,23 @@ import {
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
 const BrowserAdmin = lazy(() => import("./admin/BrowserAdmin"));
+const InboxRoutePanel = lazy(() => import("./inbox/InboxRoutePanel").then(({ InboxRoutePanel }) => ({ default: InboxRoutePanel })));
+const ShopAddressBookRoute = lazy(() => import("./account/address-book/ShopAddressBookRoute").then(({ ShopAddressBookRoute }) => ({ default: ShopAddressBookRoute })));
+const ShopFavoritesRoute = lazy(() => import("./account/favorites/ShopFavoritesRoute").then(({ ShopFavoritesRoute }) => ({ default: ShopFavoritesRoute })));
+const ReturnHistory = lazy(() => import("./account/return-history/ReturnHistory").then(({ ReturnHistory }) => ({ default: ReturnHistory })));
+const PaymentHistoryPanel = lazy(() => import("./account/payment-history/Panel").then(({ PaymentHistoryPanel }) => ({ default: PaymentHistoryPanel })));
+
+function PrivateScreenLoading({ lang, title, grid, onBack }: { lang: Lang; title: string; grid?: boolean; onBack: () => void }) {
+  return <main className="mx-auto min-h-dvh max-w-[1000px] bg-paper-raised px-4" aria-busy="true">
+    <header className="flex min-h-[72px] items-center gap-1.5">
+      <IconButton label={lang === "ru" ? "Назад" : "Бозгашт"} onClick={onBack}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+      </IconButton>
+      <h1 className="text-[22px] font-bold">{title}</h1>
+    </header>
+    {grid ? <ProductGridSkeleton count={2} lang={lang} /> : <ListRowSkeleton rows={2} lang={lang} />}
+  </main>;
+}
 
 type HskLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -838,6 +855,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
       {accountPath === "/addresses" && <>
         {offline && <OfflineBanner lang={lang} />}
+        <Suspense fallback={<PrivateScreenLoading lang={lang} title={lang === "ru" ? "Адреса" : "Суроғаҳо"}
+          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile"])} />}>
         <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession}
           onBack={() => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"])}
           onOpenAddress={(id) => navigate(buildStorefrontPath(`/addresses/${encodeURIComponent(id)}`, lang))}
@@ -845,15 +864,41 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           recommendations={customerCatalogRecommendations}
           navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
         />
+        </Suspense>
       </>}
-      {accountPath && accountPath !== "/addresses" && <>
+      {accountPath === "/favorites" && <>
+        {offline && <OfflineBanner lang={lang} />}
+        <Suspense fallback={<PrivateScreenLoading lang={lang} title={lang === "ru" ? "Избранное" : "Писандидаҳо"} grid
+          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"])} />}>
+        <ShopFavoritesRoute lang={lang} session={orderSession}
+          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"])}
+          onOpenProduct={(slug) => {
+            previousProductList.current = currentPath.current;
+            navigate(buildStorefrontPath(`/p/${slug}`, lang));
+          }}
+          onSignIn={() => navigateAccount("/auth", "/favorites")} onRetrySession={refreshCustomerSession}
+          recommendations={customerCatalogRecommendations}
+          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
+        />
+        </Suspense>
+      </>}
+      {accountPath && accountPath !== "/addresses" && accountPath !== "/favorites" && <>
         {offline && <OfflineBanner lang={lang} />}
         <ShopAccountView key={accountPath} path={accountPath} lang={lang} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
+          payments={accountPath === "/payments" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+            <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
+              onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")} />
+          </Suspense> : undefined}
+          returnHistory={accountPath === "/returns" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+            <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")} />
+          </Suspense> : undefined}
           inbox={accountPath === "/notifications" && ownerKey && customerSession.kind === "customer"
-            ? <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} /> : undefined}
+            ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
+              <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} />
+            </Suspense> : undefined}
           recommendations={customerRecommendations ? customerCatalogRecommendations : undefined}
         />
         <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />

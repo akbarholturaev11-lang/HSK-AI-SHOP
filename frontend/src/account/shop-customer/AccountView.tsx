@@ -84,6 +84,8 @@ export interface ShopAccountViewProps {
   resume?: AccountReturnPath;
   recommendations?: ReactNode;
   inbox?: ReactNode;
+  returnHistory?: ReactNode;
+  payments?: ReactNode;
   /** Only pass a verified official Shop bot deep link. No production default. */
   telegramContactHref?: string;
 }
@@ -155,7 +157,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back, inbox,
+  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back, inbox, returnHistory, payments,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -233,8 +235,8 @@ export function ShopAccountView({
         <ol className="ml-5 list-decimal space-y-3 text-sm">{t.iosSteps.map((step) => <li key={step}>{step}</li>)}</ol><p className="mt-4 text-sm text-ink-secondary">{t.notConfigured}</p></section>; break;
     case "/settings/account": content = status; break;
     case "/favorites": content = <><AccountFilters labels={[t.all, "LakLak", t.china]} />{status}</>; break;
-    case "/returns": content = <><AccountFilters labels={[t.active, t.history]} />{status}</>; break;
-    case "/payments": content = <><AccountFilters labels={[t.all, t.payment, t.refund]} />{status}</>; break;
+    case "/returns": content = returnHistory ?? <><AccountFilters labels={[t.active, t.history]} />{status}</>; break;
+    case "/payments": content = payments ?? <><AccountFilters labels={[t.all, t.payment, t.refund]} />{status}</>; break;
     case "/addresses": content = <>{status}<button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.addAddress}</button></>; break;
     case "/notifications": content = inbox ?? <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}
       <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.readAll}</button></>; break;

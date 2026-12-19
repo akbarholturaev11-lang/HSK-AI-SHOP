@@ -37,7 +37,7 @@ describe("2.1 frontend shell and customer storefront routes", () => {
       slug: "hsk-1-book",
       lang: "ru",
     });
-    for (const path of ["/favorites", "/returns", "/payments", "/settings", "/settings/about", "/notifications", "/auth"]) {
+    for (const path of ["/returns", "/payments", "/settings", "/settings/about", "/notifications", "/auth"]) {
       expect(renderToString(<App path={`/ru${path}`} />)).toContain(`data-shop-account-board="${path}"`);
     }
     expect(parseStorefrontRoute("/ru/orders/HSK-20261220-F00000")).toMatchObject({

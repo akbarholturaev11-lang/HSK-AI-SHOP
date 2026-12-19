@@ -2,6 +2,7 @@
 // Keeps all private, authenticated, and API routes strictly out of caches.
 export const PUBLIC_SHELL_PATHS = [
   "/",
+  "/ru",
   "/index.html",
   "/manifest.webmanifest",
   "/icons/shop-icon.svg",
@@ -12,6 +13,10 @@ export const PRIVATE_ROUTE_PREFIXES = [
   "/profile",
   "/orders",
   "/inbox",
+  "/notifications",
+  "/favorites",
+  "/returns",
+  "/addresses",
   "/checkout",
   "/payments",
   "/admin",
@@ -22,8 +27,9 @@ export const PRIVATE_ROUTE_PREFIXES = [
 ] as const;
 
 export function isPrivateRoutePath(pathname: string): boolean {
+  const localPath = pathname.replace(/^\/ru(?=\/)/, "");
   for (const prefix of PRIVATE_ROUTE_PREFIXES) {
-    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+    if (localPath === prefix || localPath.startsWith(`${prefix}/`)) {
       return true;
     }
   }
@@ -44,7 +50,7 @@ export function isCacheablePublicRequest(input: {
   } catch {
     return false;
   }
-  if (parsed.origin !== input.origin) return false;
+  if (parsed.origin !== input.origin || parsed.search) return false;
   if (isPrivateRoutePath(parsed.pathname)) return false;
 
   return (
