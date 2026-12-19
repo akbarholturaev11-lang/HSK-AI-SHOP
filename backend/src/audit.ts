@@ -130,6 +130,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "refunds.transfer_unknown": { attempt: "int" },
   "refunds.transfer_failed": { attempt: "int" },
   "refunds.transfer_confirm": { amount_minor: "int", obligations_ended: "int" },
+  // Step 13.1. Shop-owned stock lots & FIFO movements (A02.4).
+  "stock.lot_post": { qty: "int", unit_cost_minor: "int", custody: "enum" },
+  "stock.lot_freeze": { status: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

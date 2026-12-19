@@ -1,0 +1,497 @@
+// Step 13.1. Shop-owned stock lots by SKU, location and custody, atomic FIFO reserve/consume,
+// shared idempotent movement paths, and A02.4 stock position summary (S09.04a, S09.04b).
+import { digestToken } from "../auth/credentials";
+import type { Principal } from "../auth/policy";
+import { runCreate, runUpdate } from "../operations";
+
+export type StockLocation =
+  | "dushanbe_warehouse"
+  | "china_warehouse"
+  | "in_transit"
+  | "laklak_warehouse";
+
+export type StockOwnershipKind = "shop_owned" | "principal_owned";
+
+export type StockCustodyState =
+  | "sellable"
+  | "reserved"
+  | "inbound"
+  | "damaged"
+  | "disputed_frozen";
+
+export type StockSourcePath = "automatic" | "manual_owner" | "a02_4";
+
+export interface StockLotRow {
+  id: string;
+  sku: string;
+  location: StockLocation;
+  ownership_kind: StockOwnershipKind;
+  custody_state: StockCustodyState;
+  title_verified: number;
+  buyout_confirmed: number;
+  qty_initial: number;
+  qty_available: number;
+  qty_reserved: number;
+  qty_consumed: number;
+  unit_cost_minor: number;
+  currency: string;
+  intake_at: string;
+  evidence_ref: string;
+  actor_ref: string;
+  revision: number;
+  last_operation_key: string;
+}
+
+export interface StockMovementRow {
+  id: string;
+  movement_key: string;
+  lot_id: string;
+  sku: string;
+  kind: "intake" | "reserve" | "release_reserve" | "consume" | "return_restore" | "freeze";
+  qty: number;
+  unit_cost_minor: number;
+  total_cost_minor: number;
+  source_path: StockSourcePath;
+  reference_id: string;
+  actor_ref: string;
+  occurred_at: string;
+}
+
+function isValidIso(s: string): boolean {
+  return !Number.isNaN(Date.parse(s));
+}
+
+export interface PostStockLotInput {
+  key: string;
+  sku: string;
+  location: StockLocation;
+  ownershipKind: StockOwnershipKind;
+  custodyState: StockCustodyState;
+  titleVerified: boolean;
+  /** Required true for buyout B lots (defaults to true for standard Shop purchases). */
+  buyoutConfirmed?: boolean;
+  qty: number;
+  unitCostMinor: number;
+  currency?: string;
+  intakeAt: string;
+  evidenceRef: string;
+}
+
+export type PostStockLotResult =
+  | { outcome: "applied" | "replayed"; lot: StockLotRow }
+  | { outcome: "duplicate_evidence"; existingLotId: string }
+  | { outcome: "forbidden" }
+  | { outcome: "blocked"; reason: string }
+  | { outcome: "invalid"; reason: string }
+  | { outcome: "conflict" | "revoked" | "paused" | "key_reused" | "step_up_required" };
+
+/**
+ * Posts an evidenced Shop-owned stock lot.
+ * - Excludes principal-owned goods, missing verified title, and unconfirmed buyout B.
+ * - Duplicate evidenceRef posts ONCE (shared idempotency across automatic/manual paths).
+ */
+export async function postStockLot(
+  db: D1Database,
+  principal: Principal,
+  input: PostStockLotInput,
+): Promise<PostStockLotResult> {
+  if (principal.kind !== "owner") return { outcome: "forbidden" };
+
+  if (input.ownershipKind !== "shop_owned") {
+    return { outcome: "blocked", reason: "principal_owned_excluded_from_shop_stock" };
+  }
+  if (!input.titleVerified) {
+    return { outcome: "blocked", reason: "missing_verified_title" };
+  }
+  if (input.buyoutConfirmed === false) {
+    return { outcome: "blocked", reason: "unconfirmed_buyout_b" };
+  }
+
+  const sku = input.sku.trim();
+  const evidenceRef = input.evidenceRef.trim();
+  if (
+    sku.length < 1 ||
+    evidenceRef.length < 3 ||
+    !Number.isSafeInteger(input.qty) ||
+    input.qty <= 0 ||
+    !Number.isSafeInteger(input.unitCostMinor) ||
+    input.unitCostMinor < 0 ||
+    !isValidIso(input.intakeAt)
+  ) {
+    return { outcome: "invalid", reason: "invalid_stock_lot_fields" };
+  }
+
+  const dup = await db
+    .prepare("SELECT id FROM stock_lots WHERE evidence_ref = ?")
+    .bind(evidenceRef)
+    .first<{ id: string }>();
+  if (dup !== null) {
+    return { outcome: "duplicate_evidence", existingLotId: dup.id };
+  }
+
+  const lotId = `lot_${(await digestToken(`lot:${sku}:${evidenceRef}`)).slice(0, 20)}`;
+  const payloadHash = await digestToken(JSON.stringify(["stock.lot_post", input]));
+
+  const res = await runCreate(db, {
+    table: "stock_lots",
+    id: lotId,
+    resourceType: "stock",
+    credentialId: principal.credentialId,
+    operation: {
+      key: input.key,
+      actor: principal.ref,
+      action: "stock.lot_post",
+      payloadHash,
+    },
+    values: {
+      sku,
+      location: input.location,
+      ownership_kind: "shop_owned",
+      custody_state: input.custodyState,
+      title_verified: 1,
+      buyout_confirmed: 1,
+      qty_initial: input.qty,
+      qty_available: input.custodyState === "sellable" ? input.qty : 0,
+      qty_reserved: 0,
+      qty_consumed: 0,
+      unit_cost_minor: input.unitCostMinor,
+      currency: input.currency?.trim() || "TJS",
+      intake_at: input.intakeAt,
+      evidence_ref: evidenceRef,
+      actor_ref: principal.ref,
+    },
+    audit: {
+      qty: input.qty,
+      unit_cost_minor: input.unitCostMinor,
+      custody: input.custodyState,
+    },
+    result: { lotId },
+  });
+
+  if (res.outcome === "applied" || res.outcome === "replayed") {
+    const lot = await db
+      .prepare("SELECT * FROM stock_lots WHERE id = ?")
+      .bind(lotId)
+      .first<StockLotRow>();
+    if (lot === null) return { outcome: "conflict" };
+    return { outcome: res.outcome, lot };
+  }
+  return { outcome: res.outcome };
+}
+
+export interface FifoAllocationLine {
+  lotId: string;
+  qty: number;
+  unitCostMinor: number;
+  lineCostMinor: number;
+  intakeAt: string;
+}
+
+export interface FifoMovementInput {
+  movementKey: string;
+  sku: string;
+  qty: number;
+  mode: "reserve" | "consume";
+  sourcePath: StockSourcePath;
+  referenceId: string;
+  occurredAt: string;
+  location?: StockLocation;
+}
+
+export type FifoMovementResult =
+  | {
+      outcome: "applied" | "replayed";
+      movementKey: string;
+      mode: "reserve" | "consume";
+      sku: string;
+      qty: number;
+      totalCostMinor: number;
+      allocations: FifoAllocationLine[];
+    }
+  | { outcome: "forbidden" }
+  | { outcome: "insufficient_stock"; availableQty: number }
+  | { outcome: "invalid"; reason: string };
+
+/**
+ * Atomically reserves or consumes eligible Shop-owned sellable units using
+ * deterministic FIFO (intake_at ASC, id ASC) at `occurredAt`.
+ * - Excludes future-dated, damaged, frozen, unverified-title, unconfirmed-B, and principal-owned lots.
+ * - Shared idempotency by `movementKey` across automatic & manual paths (no double movement).
+ * - Two concurrent attempts against the last unit yield exactly ONE movement (no negative stock).
+ */
+export async function allocateStockFifo(
+  db: D1Database,
+  principal: Principal,
+  input: FifoMovementInput,
+): Promise<FifoMovementResult> {
+  if (principal.kind !== "owner" && principal.kind !== "agent") {
+    return { outcome: "forbidden" };
+  }
+
+  const movementKey = input.movementKey.trim();
+  const sku = input.sku.trim();
+  if (
+    movementKey.length < 3 ||
+    sku.length < 1 ||
+    !Number.isSafeInteger(input.qty) ||
+    input.qty <= 0 ||
+    !isValidIso(input.occurredAt)
+  ) {
+    return { outcome: "invalid", reason: "invalid_fifo_movement_input" };
+  }
+
+  // Idempotent replay check: same movementKey (e.g., automatic + manual correction) posts ONCE
+  const existing = await db
+    .prepare("SELECT * FROM stock_movements WHERE movement_key LIKE ? ORDER BY id ASC")
+    .bind(`${movementKey}:%`)
+    .all<StockMovementRow>();
+  if (existing.results.length > 0) {
+    const allocations: FifoAllocationLine[] = existing.results.map((r) => ({
+      lotId: r.lot_id,
+      qty: r.qty,
+      unitCostMinor: r.unit_cost_minor,
+      lineCostMinor: r.total_cost_minor,
+      intakeAt: r.occurred_at,
+    }));
+    const totalCostMinor = allocations.reduce((acc, a) => acc + a.lineCostMinor, 0);
+    return {
+      outcome: "replayed",
+      movementKey,
+      mode: input.mode,
+      sku,
+      qty: allocations.reduce((acc, a) => acc + a.qty, 0),
+      totalCostMinor,
+      allocations,
+    };
+  }
+
+  const sql = input.location
+    ? `SELECT * FROM stock_lots
+       WHERE sku = ? AND location = ? AND ownership_kind = 'shop_owned'
+         AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
+         AND qty_available > 0 AND intake_at <= ?
+       ORDER BY intake_at ASC, id ASC`
+    : `SELECT * FROM stock_lots
+       WHERE sku = ? AND ownership_kind = 'shop_owned'
+         AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
+         AND qty_available > 0 AND intake_at <= ?
+       ORDER BY intake_at ASC, id ASC`;
+
+  const lotsRes = input.location
+    ? await db.prepare(sql).bind(sku, input.location, input.occurredAt).all<StockLotRow>()
+    : await db.prepare(sql).bind(sku, input.occurredAt).all<StockLotRow>();
+
+  const totalAvailable = lotsRes.results.reduce((sum, l) => sum + l.qty_available, 0);
+  if (totalAvailable < input.qty) {
+    return { outcome: "insufficient_stock", availableQty: totalAvailable };
+  }
+
+  // Plan FIFO slices
+  let remaining = input.qty;
+  const plan: Array<{ lot: StockLotRow; take: number }> = [];
+  for (const lot of lotsRes.results) {
+    if (remaining <= 0) break;
+    const take = Math.min(lot.qty_available, remaining);
+    plan.push({ lot, take });
+    remaining -= take;
+  }
+
+  // Execute conditional atomic updates (guarding qty_available >= take AND revision = lot.revision)
+  const applied: Array<{ lot: StockLotRow; take: number; movementId: string }> = [];
+  const targetCol = input.mode === "reserve" ? "qty_reserved" : "qty_consumed";
+
+  for (let i = 0; i < plan.length; i++) {
+    const step = plan[i];
+    if (!step) continue;
+    const { lot, take } = step;
+    const upd = await db
+      .prepare(
+        `UPDATE stock_lots
+         SET qty_available = qty_available - ?,
+             ${targetCol} = ${targetCol} + ?,
+             revision = revision + 1,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ? AND qty_available >= ? AND revision = ?`,
+      )
+      .bind(take, take, lot.id, take, lot.revision)
+      .run();
+
+    if ((upd.meta.changes ?? 0) !== 1) {
+      // Roll back any earlier partial slice from this call (concurrent race on last unit)
+      for (const prev of applied) {
+        await db
+          .prepare(
+            `UPDATE stock_lots
+             SET qty_available = qty_available + ?,
+                 ${targetCol} = ${targetCol} - ?,
+                 revision = revision + 1
+             WHERE id = ?`,
+          )
+          .bind(prev.take, prev.take, prev.lot.id)
+          .run();
+        await db.prepare("DELETE FROM stock_movements WHERE id = ?").bind(prev.movementId).run();
+      }
+      const freshAvail = await db
+        .prepare(
+          `SELECT COALESCE(SUM(qty_available), 0) AS avail FROM stock_lots
+           WHERE sku = ? AND ownership_kind = 'shop_owned' AND custody_state = 'sellable'
+             AND title_verified = 1 AND buyout_confirmed = 1 AND intake_at <= ?`,
+        )
+        .bind(sku, input.occurredAt)
+        .first<{ avail: number }>();
+      return { outcome: "insufficient_stock", availableQty: freshAvail?.avail ?? 0 };
+    }
+
+    const partKey = `${movementKey}:${i}`;
+    const movementId = `smv_${(await digestToken(`smv:${partKey}:${lot.id}`)).slice(0, 20)}`;
+    const lineCost = take * lot.unit_cost_minor;
+    await db
+      .prepare(
+        `INSERT INTO stock_movements
+          (id, movement_key, lot_id, sku, kind, qty, unit_cost_minor, total_cost_minor, source_path, reference_id, actor_ref, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        movementId,
+        partKey,
+        lot.id,
+        sku,
+        input.mode,
+        take,
+        lot.unit_cost_minor,
+        lineCost,
+        input.sourcePath,
+        input.referenceId,
+        principal.ref,
+        input.occurredAt,
+      )
+      .run();
+    applied.push({ lot, take, movementId });
+  }
+
+  const allocations: FifoAllocationLine[] = applied.map(({ lot, take }) => ({
+    lotId: lot.id,
+    qty: take,
+    unitCostMinor: lot.unit_cost_minor,
+    lineCostMinor: take * lot.unit_cost_minor,
+    intakeAt: lot.intake_at,
+  }));
+
+  return {
+    outcome: "applied",
+    movementKey,
+    mode: input.mode,
+    sku,
+    qty: input.qty,
+    totalCostMinor: allocations.reduce((acc, a) => acc + a.lineCostMinor, 0),
+    allocations,
+  };
+}
+
+/** Freezes a disputed lot so it is excluded from FIFO allocation while preserving history. */
+export async function freezeDisputedLot(
+  db: D1Database,
+  principal: Principal,
+  input: { key: string; lotId: string; expectedRevision: number },
+): Promise<
+  | { outcome: "applied" | "replayed"; lot: StockLotRow }
+  | { outcome: "forbidden" }
+  | { outcome: "not_found" }
+  | { outcome: "conflict" | "revoked" | "paused" | "key_reused" | "step_up_required" }
+> {
+  if (principal.kind !== "owner") return { outcome: "forbidden" };
+
+  const row = await db
+    .prepare("SELECT * FROM stock_lots WHERE id = ?")
+    .bind(input.lotId)
+    .first<StockLotRow>();
+  if (row === null) return { outcome: "not_found" };
+
+  const payloadHash = await digestToken(JSON.stringify(["stock.lot_freeze", input]));
+  const res = await runUpdate(db, {
+    table: "stock_lots",
+    id: row.id,
+    expectedRevision: input.expectedRevision,
+    resourceType: "stock",
+    credentialId: principal.credentialId,
+    operation: {
+      key: input.key,
+      actor: principal.ref,
+      action: "stock.lot_freeze",
+      payloadHash,
+    },
+    set: {
+      custody_state: "disputed_frozen",
+      actor_ref: principal.ref,
+    },
+    audit: { status: "disputed_frozen" },
+    result: { lotId: row.id },
+  });
+
+  if (res.outcome === "applied" || res.outcome === "replayed") {
+    const updated = await db
+      .prepare("SELECT * FROM stock_lots WHERE id = ?")
+      .bind(row.id)
+      .first<StockLotRow>();
+    if (updated === null) return { outcome: "not_found" };
+    return { outcome: res.outcome, lot: updated };
+  }
+  return { outcome: res.outcome };
+}
+
+export interface A024StockPosition {
+  sku: string;
+  sellableQty: number;
+  reservedQty: number;
+  inboundQty: number;
+  damagedQty: number;
+  disputedFrozenQty: number;
+  lots: StockLotRow[];
+}
+
+/**
+ * Connects A02.4: returns verified Shop-owned stock breakdown by SKU
+ * (sellable, reserved, inbound, damaged, disputed_frozen).
+ */
+export async function getStockPositionForA024(
+  db: D1Database,
+  sku: string,
+): Promise<A024StockPosition> {
+  const res = await db
+    .prepare(
+      `SELECT * FROM stock_lots
+       WHERE sku = ? AND ownership_kind = 'shop_owned'
+       ORDER BY intake_at ASC, id ASC`,
+    )
+    .bind(sku.trim())
+    .all<StockLotRow>();
+
+  let sellableQty = 0;
+  let reservedQty = 0;
+  let inboundQty = 0;
+  let damagedQty = 0;
+  let disputedFrozenQty = 0;
+
+  for (const lot of res.results) {
+    reservedQty += lot.qty_reserved;
+    if (lot.custody_state === "sellable" && lot.title_verified === 1 && lot.buyout_confirmed === 1) {
+      sellableQty += lot.qty_available;
+    } else if (lot.custody_state === "inbound") {
+      inboundQty += lot.qty_initial - lot.qty_consumed;
+    } else if (lot.custody_state === "damaged") {
+      damagedQty += lot.qty_initial - lot.qty_consumed;
+    } else if (lot.custody_state === "disputed_frozen") {
+      disputedFrozenQty += lot.qty_available;
+    }
+  }
+
+  return {
+    sku: sku.trim(),
+    sellableQty,
+    reservedQty,
+    inboundQty,
+    damagedQty,
+    disputedFrozenQty,
+    lots: res.results,
+  };
+}
