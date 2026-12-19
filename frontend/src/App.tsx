@@ -1,3 +1,4 @@
+import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
 import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
@@ -728,6 +729,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     visibleHomeState === "error" ? "error" : visibleHomeState === "ready" ? "ready" : "loading";
 
   const backFromAddress = () => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"]);
+  const backFromReturns = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "support", "order", "orders", "order-record", "home", "product"]);
   const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
   const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
@@ -1017,8 +1019,11 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
                 {customerCatalogRecommendations}
               </section>} />
           </RouteLoadBoundary> : undefined}
-          returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+          returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary
+            loading={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} />}
+            failed={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} failure={<SplitRouteError lang={lang} />} />}>
             <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")}
+              onBack={backFromReturns}
               recommendations={customerCatalogRecommendations && <section className="mt-10"
                 aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
                 <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
