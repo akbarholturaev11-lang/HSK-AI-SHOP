@@ -7,6 +7,8 @@
 // - Only owner (or system renewal in 9.4) can issue an immutable quote version.
 // - Material change creates a new quote_revision without spending or mutating
 //   payment_state, and records an append-only order_material_events entry.
+import { prefixedHexId } from "../lib/ids";
+import { evaluateSalamQuote, type EvaluateSalamQuoteInput, type QuoteBlocked } from "../pricing/quote";
 import { selectVerifiedSourceCost } from "../pricing/source";
 
 export type QuoteChannel = "china_catalog" | "custom_inquiry";
@@ -235,12 +237,7 @@ interface QuoteVersionDbRow {
 const CURRENCY_RE = /^[A-Z]{3}$/;
 const OP_KEY_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
 
-function randomId(prefix: "qdr" | "qtv" | "ome"): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${prefix}_${hex}`;
-}
+const randomId = (prefix: "qdr" | "qtv" | "ome") => prefixedHexId(prefix, 12);
 
 function mapDraft(row: QuoteDraftDbRow): QuoteDraftRecord {
   let pendingReasons: QuotePendingReason[] = [];
@@ -914,4 +911,71 @@ export async function issueQuoteVersion(
     quote: mapVersion(inserted),
     draft: finalDraft,
   };
+}
+
+export interface IssueSalamEvaluatedQuoteInput {
+  orderId: string;
+  draftId?: string;
+  actorType: "owner" | "agent" | "system";
+  actorId: string;
+  operationKey: string;
+  sourceEvidenceRef: string;
+  sourceId?: string | null;
+  evaluation: EvaluateSalamQuoteInput;
+  expiryHours?: number;
+  autoRenew?: boolean;
+  materialChangeReason?: string | null;
+  now?: Date;
+}
+
+export type IssueSalamEvaluatedQuoteResult =
+  | IssueQuoteVersionResult
+  | { ok: false; outcome: "pricing_blocked"; blocked: QuoteBlocked };
+
+/**
+ * Single bridged entry point: evaluates Salam pricing (verified source cost,
+ * route freight, FX, margin floor, and owner capacity via `pricing/quote.ts`)
+ * and immediately issues the immutable versioned quote (`quotes/issue.ts`).
+ */
+export async function issueQuoteFromSalamEvaluation(
+  db: D1Database,
+  input: IssueSalamEvaluatedQuoteInput,
+): Promise<IssueSalamEvaluatedQuoteResult> {
+  const evaluated = await evaluateSalamQuote(db, {
+    ...input.evaluation,
+    ...(input.now !== undefined && input.evaluation.now === undefined ? { now: input.now } : {}),
+  });
+  if (evaluated.outcome === "invalid_request") {
+    return { ok: false, outcome: "invalid_request", error: evaluated.message };
+  }
+  if (evaluated.outcome === "blocked") {
+    return { ok: false, outcome: "pricing_blocked", blocked: evaluated };
+  }
+
+  const unitCostMinor = Math.ceil(
+    evaluated.breakdown.source_cost_original_minor / input.evaluation.quantity,
+  );
+
+  return issueQuoteVersion(db, {
+    orderId: input.orderId,
+    ...(input.draftId !== undefined ? { draftId: input.draftId } : {}),
+    actorType: input.actorType,
+    actorId: input.actorId,
+    operationKey: input.operationKey,
+    ...(input.sourceId !== undefined ? { sourceId: input.sourceId } : {}),
+    sourceEvidenceRef: input.sourceEvidenceRef,
+    sourceUnitCostMinor: unitCostMinor,
+    sourceCurrency: evaluated.breakdown.source_cost_currency,
+    costVerified: true,
+    shippingEstimateTjsMinor: evaluated.breakdown.mandatory_freight_tjs_minor,
+    serviceFeeTjsMinor: evaluated.breakdown.packaging_tjs_minor + evaluated.breakdown.fees_tjs_minor,
+    quotedTotalTjsMinor: evaluated.fixed_delivered_total_tjs_minor,
+    ...(input.expiryHours !== undefined ? { expiryHours: input.expiryHours } : {}),
+    ...(input.autoRenew !== undefined ? { autoRenew: input.autoRenew } : {}),
+    ...(input.materialChangeReason !== undefined
+      ? { materialChangeReason: input.materialChangeReason }
+      : {}),
+    verifyCatalogSource: input.evaluation.skuId !== undefined,
+    ...(input.now !== undefined ? { now: input.now } : {}),
+  });
 }

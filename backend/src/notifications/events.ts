@@ -9,6 +9,7 @@ import {
   type NotificationChannel,
 } from "./channels";
 import { getCustomerSettings } from "../account/deletion";
+import { randomHex } from "../lib/ids";
 
 export const CUSTOMER_NOTIFICATION_EVENT_TYPES = [
   "quote.ready",
@@ -122,11 +123,7 @@ const ALLOWED_ROUTE_PREFIXES = [
   "/inbox",
 ] as const;
 
-function randomId(prefix: string): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  return prefix + [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+const randomId = (prefix: string) => `${prefix}${randomHex(12)}`;
 
 async function sha256Hex(input: string): Promise<string> {
   const data = new TextEncoder().encode(input);

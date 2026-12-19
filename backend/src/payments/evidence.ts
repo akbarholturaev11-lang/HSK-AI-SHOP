@@ -11,6 +11,8 @@
 // - Losing Web Push or revoking a notification channel NEVER blocks uploading
 //   a receipt or viewing receipt history for an existing order.
 
+import { prefixedHexId } from "../lib/ids";
+
 export type PaymentReceiptStatus = "pending_review" | "matched" | "rejected" | "superseded";
 
 export interface VerifiedPaymentInstruction {
@@ -103,12 +105,7 @@ interface ReceiptRow {
 
 const OP_KEY_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
 
-function randomId(prefix: "prc" | "ome"): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${prefix}_${hex}`;
-}
+const randomId = (prefix: "prc" | "ome") => prefixedHexId(prefix, 12);
 
 function mapReceipt(row: ReceiptRow): PaymentReceiptRecord {
   return {

@@ -1,11 +1,14 @@
 // Step 9.3 & 9.4: Quotes domain exports.
 export {
   getQuoteDraftForOrder,
+  issueQuoteFromSalamEvaluation,
   issueQuoteVersion,
   listQuoteVersionsForOrder,
   saveQuoteDraft,
   type IssueQuoteVersionInput,
   type IssueQuoteVersionResult,
+  type IssueSalamEvaluatedQuoteInput,
+  type IssueSalamEvaluatedQuoteResult,
   type QuoteChannel,
   type QuoteContractModel,
   type QuoteDraftRecord,

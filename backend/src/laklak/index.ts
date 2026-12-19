@@ -287,6 +287,24 @@ export interface LakLakReconciliationSummary {
   };
 }
 
+export interface LakLakProfitAndReceivable {
+  hasUnknownFee: boolean;
+  profitStatus: "reconciled" | "pending_unknown_fee";
+  receivableOutstandingMinor: number | null;
+}
+
+/** Shared reconciliation rule used by both D1 LakLak ledger and A06.1 admin summary. */
+export function computeLakLakReconciliationStatus(
+  hasUnknownFee: boolean,
+  rawNetReceivableMinor: number,
+): LakLakProfitAndReceivable {
+  return {
+    hasUnknownFee,
+    profitStatus: hasUnknownFee ? "pending_unknown_fee" : "reconciled",
+    receivableOutstandingMinor: hasUnknownFee ? null : Math.max(0, rawNetReceivableMinor),
+  };
+}
+
 /**
  * Reconciles ingested LakLak facts:
  * - Payouts (`settlement`) reduce receivable without creating a second sale.
@@ -357,13 +375,10 @@ export async function getLakLakReconciliationSummary(
     }
   }
 
-  const hasUnknownFee = salesWithMissingFee > 0 && standaloneFeeFacts === 0;
-  const receivableOutstandingMinor = hasUnknownFee
-    ? null
-    : Math.max(
-        0,
-        totalGrossSalesMinor - totalReturnsMinor - totalKnownFeesMinor - totalSettlementsMinor,
-      );
+  const status = computeLakLakReconciliationStatus(
+    salesWithMissingFee > 0 && standaloneFeeFacts === 0,
+    totalGrossSalesMinor - totalReturnsMinor - totalKnownFeesMinor - totalSettlementsMinor,
+  );
 
   return {
     saleCount,
@@ -373,9 +388,9 @@ export async function getLakLakReconciliationSummary(
     totalReturnsMinor,
     totalKnownFeesMinor,
     totalSettlementsMinor,
-    hasUnknownFee,
-    profitStatus: hasUnknownFee ? "pending_unknown_fee" : "reconciled",
-    receivableOutstandingMinor,
+    hasUnknownFee: status.hasUnknownFee,
+    profitStatus: status.profitStatus,
+    receivableOutstandingMinor: status.receivableOutstandingMinor,
     latestStockProjection: {
       qty: latestStockQty,
       eventAt: latestStockEventAt,

@@ -13,7 +13,7 @@ import {
   resumeIntakeRequestSchema,
   submitIntakeRequestSchema,
 } from "@hsk-ai-shop/shared";
-import { createOffer, type CatalogDenial } from "../catalog";
+import { createOffer } from "../catalog";
 import { getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -22,45 +22,13 @@ import {
   resumeIntake,
   searchIntakeProducts,
   submitIntake,
-  type IntakeDenial,
 } from "../intake";
-import { bindSkuMedia, listSkuMedia, type MediaDenial } from "../media";
+import { bindSkuMedia, listSkuMedia } from "../media";
 import { selectVerifiedSourceCost } from "../pricing/source";
-import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
+import { fail, jsonBody, type AppEnv } from "../http";
+import { catalogError, intakeError, mediaError } from "./errors";
 
 export const agentCatalog = new Hono<AppEnv>();
-
-function catalogError(c: AppContext, outcome: CatalogDenial) {
-  switch (outcome) {
-    case "unauthorized":
-    case "revoked":
-      return fail(c, "unauthorized");
-    case "forbidden":
-      return fail(c, "forbidden");
-    case "not_found":
-      return fail(c, "not_found");
-    case "invalid_request":
-      return fail(c, "invalid_request");
-    case "paused":
-      return fail(c, "paused");
-    case "key_reused":
-      return fail(c, "operation_key_reused");
-    case "conflict":
-      return fail(c, "revision_conflict");
-    case "duplicate":
-    case "not_publishable":
-      return fail(c, "state_conflict");
-  }
-}
-
-function intakeError(c: AppContext, outcome: IntakeDenial) {
-  if (outcome === "invalid_state") return fail(c, "state_conflict");
-  return catalogError(c, outcome);
-}
-
-function mediaError(c: AppContext, outcome: MediaDenial) {
-  return catalogError(c, outcome);
-}
 
 agentCatalog.get("/products", async (c) => {
   const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));

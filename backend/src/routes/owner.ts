@@ -23,7 +23,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { createOffer, type CatalogDenial } from "../catalog";
+import { createOffer } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -32,15 +32,14 @@ import {
   resumeIntake,
   searchIntakeProducts,
   submitIntake,
-  type IntakeDenial,
 } from "../intake";
 import {
   bindSkuMedia,
   listSkuMedia,
   readApprovedMediaWebp,
   reviewSkuMedia,
-  type MediaDenial,
 } from "../media";
+import { catalogError, intakeError, mediaError } from "./errors";
 import {
   configureSourceMonitoring,
   scheduleDueSourceChecks,
@@ -237,28 +236,6 @@ owner.post("/step-up/bridge", async (c) => {
 
 // Step 4.6. A02.1 product list and A02.2 offer editor on the same domain
 // services (usable by both Shop owner sessions and the parent admin bridge).
-function catalogError(c: AppContext, outcome: CatalogDenial) {
-  switch (outcome) {
-    case "unauthorized":
-    case "revoked":
-      return fail(c, "unauthorized");
-    case "forbidden":
-      return fail(c, "forbidden");
-    case "not_found":
-      return fail(c, "not_found");
-    case "invalid_request":
-      return fail(c, "invalid_request");
-    case "paused":
-      return fail(c, "paused");
-    case "key_reused":
-      return fail(c, "operation_key_reused");
-    case "conflict":
-      return fail(c, "revision_conflict");
-    case "duplicate":
-    case "not_publishable":
-      return fail(c, "state_conflict");
-  }
-}
 
 owner.get("/products", async (c) => {
   const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));
@@ -313,10 +290,6 @@ owner.post("/offers/:id", async (c) => {
 });
 
 // Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
-function intakeError(c: AppContext, outcome: IntakeDenial) {
-  if (outcome === "invalid_state") return fail(c, "state_conflict");
-  return catalogError(c, outcome);
-}
 
 owner.get("/intake/search", async (c) => {
   const r = await searchIntakeProducts(c.env.SHOP_DB, c.get("principal"), c.req.query("q"));
@@ -402,9 +375,6 @@ owner.post("/intake/:id/resume", async (c) => {
 });
 
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
-function mediaError(c: AppContext, outcome: MediaDenial) {
-  return catalogError(c, outcome);
-}
 
 owner.get("/skus/:skuId/media", async (c) => {
   const r = await listSkuMedia(c.env.SHOP_DB, c.get("principal"), c.req.param("skuId"));

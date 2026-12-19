@@ -7,6 +7,7 @@ import {
   type ReportPeriod,
   type VerifiedFinanceFact,
 } from "../finance/reports";
+import { computeLakLakReconciliationStatus, type LakLakFactRow } from "../laklak";
 import { OwnerActionQueue } from "./queue";
 
 export interface SellerStockLot {
@@ -282,16 +283,19 @@ export class LakLakChannelReconciler {
       channel: "laklak",
       facts: this.financeFacts,
     });
-    const hasUnknownFee = [...this.sales.values()].some((s) => s.feeAmountMinor === null);
+    const status = computeLakLakReconciliationStatus(
+      [...this.sales.values()].some((s) => s.feeAmountMinor === null),
+      report.receivablesMinor,
+    );
 
     return {
       independentOfChinaCheckout: true,
       saleCount: this.sales.size,
       returnCount: this.returns.size,
       payoutCount: this.payouts.size,
-      hasUnknownFee,
-      profitStatus: hasUnknownFee ? "pending_unknown_fee" : "reconciled",
-      outstandingPayoutMinor: hasUnknownFee ? null : Math.max(0, report.receivablesMinor),
+      hasUnknownFee: status.hasUnknownFee,
+      profitStatus: status.profitStatus,
+      outstandingPayoutMinor: status.receivableOutstandingMinor,
       returnsTrace: [...this.returns.values()].map((r) => ({
         returnKey: r.returnKey,
         saleKey: r.saleKey,
@@ -301,4 +305,85 @@ export class LakLakChannelReconciler {
       report,
     };
   }
+}
+
+/**
+ * Hydrates a `LakLakChannelReconciler` directly from D1 `laklak_facts` so the
+ * persisted LakLak ledger (Step 13.3) and the A06.1 admin finance summary
+ * (Step 14.5) share one source of truth instead of two isolated reconcilers.
+ */
+export async function reconcileLakLakFromD1(
+  db: D1Database,
+  period: ReportPeriod,
+  options: { sku?: string; defaultUnitCostMinor?: number; queue?: OwnerActionQueue } = {},
+): Promise<LakLakChannelSummary> {
+  const rows = options.sku
+    ? await db
+        .prepare("SELECT * FROM laklak_facts WHERE sku = ? OR sku IS NULL ORDER BY event_at ASC")
+        .bind(options.sku.trim())
+        .all<LakLakFactRow>()
+    : await db.prepare("SELECT * FROM laklak_facts ORDER BY event_at ASC").all<LakLakFactRow>();
+
+  const reconciler = new LakLakChannelReconciler(options.queue);
+  const unitCost = options.defaultUnitCostMinor ?? 0;
+
+  // First pass: ensure every referenced lot has enough tracked qty for D1 replay.
+  const lotDemand = new Map<string, { sku: string; qty: number; occurredAt: string }>();
+  for (const r of rows.results) {
+    const lotId = r.lot_id ?? `lot_d1_${r.sku ?? "default"}`;
+    if (r.fact_kind === "stock" && r.qty !== null) {
+      reconciler.recordSellerStock({
+        lotId,
+        sku: r.sku ?? "unknown",
+        qty: r.qty,
+        unitCostMinor: unitCost,
+        occurredAt: r.event_at,
+      });
+    } else if (r.fact_kind === "sale") {
+      const prev = lotDemand.get(lotId);
+      lotDemand.set(lotId, {
+        sku: r.sku ?? prev?.sku ?? "unknown",
+        qty: (prev?.qty ?? 0) + (r.qty ?? 1),
+        occurredAt: prev?.occurredAt ?? r.event_at,
+      });
+    }
+  }
+  for (const [lotId, demand] of lotDemand) {
+    const existing = reconciler.getLot(lotId);
+    if (!existing || existing.qtyOnHand < demand.qty) {
+      reconciler.recordSellerStock({
+        lotId,
+        sku: demand.sku,
+        qty: Math.max(demand.qty, existing?.qtyOnHand ?? 0),
+        unitCostMinor: unitCost,
+        occurredAt: demand.occurredAt,
+      });
+    }
+  }
+
+  // Second pass: replay sales, returns, and payouts in chronological order.
+  for (const r of rows.results) {
+    const lotId = r.lot_id ?? `lot_d1_${r.sku ?? "default"}`;
+    if (r.fact_kind === "sale") {
+      reconciler.recordSale({
+        saleKey: r.external_key,
+        sku: r.sku ?? "unknown",
+        lotId,
+        qty: r.qty ?? 1,
+        grossAmountMinor: r.gross_amount_minor ?? 0,
+        feeAmountMinor: r.fee_amount_minor,
+        period,
+        occurredAt: r.event_at,
+      });
+    } else if (r.fact_kind === "settlement") {
+      reconciler.recordPayout({
+        payoutKey: r.external_key,
+        netAmountMinor: r.net_amount_minor ?? r.gross_amount_minor ?? 0,
+        period,
+        occurredAt: r.event_at,
+      });
+    }
+  }
+
+  return reconciler.getSummary(period);
 }

@@ -11,6 +11,7 @@
 //   continuation without creating a new version.
 // - Late or unresolved actual funds immediately stop renewal and place the
 //   quote in `held_unresolved_funds`.
+import { prefixedHexId } from "../lib/ids";
 import type { QuoteVersionRecord, QuoteVersionStatus } from "./issue";
 
 export interface AcceptQuoteInput {
@@ -105,12 +106,7 @@ const FUNDS_HOLD_PAYMENT_STATES = new Set([
   "exception",
 ]);
 
-function randomId(prefix: "qtv" | "ome"): string {
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${prefix}_${hex}`;
-}
+const randomId = (prefix: "qtv" | "ome") => prefixedHexId(prefix, 12);
 
 function mapQuoteRow(row: QuoteVersionRow): QuoteVersionRecord {
   return {

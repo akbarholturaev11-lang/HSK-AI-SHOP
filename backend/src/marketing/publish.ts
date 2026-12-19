@@ -11,6 +11,7 @@
 // - No live network post can ever fire from tests: live adapters are refused
 //   unless `allowLiveNetwork: true` is explicitly granted by release policy.
 import type { Principal } from "../auth/policy";
+import { prefixedHexId, randomHex } from "../lib/ids";
 import { createJob } from "../jobs";
 import {
   RESOLVERS,
@@ -199,18 +200,8 @@ export type OwnerContinuationResult =
 
 const RECEIPT_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
-function randomHex(bytesLen: number): string {
-  const buf = crypto.getRandomValues(new Uint8Array(bytesLen));
-  return [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function newPubId(): string {
-  return `mpub_${randomHex(10)}`;
-}
-
-function newOpKey(prefix: string): string {
-  return `${prefix}_${randomHex(12)}`;
-}
+const newPubId = () => prefixedHexId("mpub", 10);
+const newOpKey = (prefix: string) => prefixedHexId(prefix, 12);
 
 function actorRef(principal: Principal): string {
   return `${principal.kind}:${principal.ref}`;

@@ -13,6 +13,7 @@ import {
   assertCustomerCanStartNewActivity,
   canAccessRestrictedService,
 } from "../account/deletion";
+import { prefixedHexId, randomHex } from "../lib/ids";
 import { checkNotificationReadiness } from "../notifications/channels";
 
 export type OrderKind = "china_catalog" | "custom_inquiry";
@@ -197,15 +198,7 @@ const EVIDENCE_ID_RE = /^[A-Za-z0-9_:-]{6,64}$/;
 const MAX_QUANTITY = 1000;
 const MAX_ATTACHMENTS = 5;
 
-function randomHex(byteLength: number): string {
-  const bytes = new Uint8Array(byteLength);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function newOpaqueId(prefix: "ord" | "oi" | "ome"): string {
-  return `${prefix}_${randomHex(12)}`;
-}
+const newOpaqueId = (prefix: "ord" | "oi" | "ome") => prefixedHexId(prefix, 12);
 
 function newOrderRef(now: Date): string {
   const y = now.getUTCFullYear();
