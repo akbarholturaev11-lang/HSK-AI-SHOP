@@ -9,6 +9,11 @@ import {
   registerSocialDestination,
   updateMarketingMaterial,
 } from "./materials";
+import {
+  continuePublicationByOwner,
+  listPublicationsForMaterial,
+  queueMarketingPublication,
+} from "./publish";
 
 const destinationBodySchema = z
   .object({
@@ -165,5 +170,104 @@ ownerMarketing.patch("/materials/:id", async (c) => {
   if (res.outcome === "not_found") return fail(c, "not_found");
   if (res.outcome === "conflict") return fail(c, "revision_conflict");
   if (res.outcome === "immutable_published") return fail(c, "state_conflict");
+  return fail(c, "invalid_request");
+});
+
+const queuePublicationSchema = z
+  .object({
+    material_id: z.string().min(6).max(64),
+    destination_ids: z.array(z.string().min(6).max(64)).min(1).max(10),
+    scheduled_for: z.string().datetime().nullable().optional(),
+    operation_key: z.string().min(16).max(128).optional(),
+  })
+  .strict();
+
+const continuePublicationSchema = z
+  .object({
+    action: z.enum(["reconcile_confirmed", "resume_held", "cancel"]),
+    zernio_receipt_ref: z.string().min(1).max(128).optional(),
+    external_post_id: z.string().min(1).max(128).optional(),
+    external_post_url: z.string().url().max(256).nullable().optional(),
+  })
+  .strict();
+
+ownerMarketing.post("/publications", async (c) => {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return fail(c, "invalid_request");
+  }
+  const parsed = queuePublicationSchema.safeParse(raw);
+  if (!parsed.success) return fail(c, "invalid_request");
+  const d = parsed.data;
+  const res = await queueMarketingPublication(c.env.SHOP_DB, c.get("principal"), {
+    materialId: d.material_id,
+    destinationIds: d.destination_ids,
+    ...(d.scheduled_for !== undefined ? { scheduledFor: d.scheduled_for } : {}),
+    ...(d.operation_key !== undefined ? { operationKey: d.operation_key } : {}),
+  });
+  if (res.outcome === "queued") {
+    return c.json(
+      {
+        job_id: res.jobId,
+        outbox_event_id: res.outboxEventId,
+        publications: res.publications,
+      },
+      201,
+    );
+  }
+  if (res.outcome === "blocked") {
+    return c.json(
+      {
+        error: { code: res.blockerCode, message: "Publication blocked by pre-dispatch gate." },
+        publications: res.publications,
+      },
+      409,
+    );
+  }
+  if (res.outcome === "forbidden") return fail(c, "forbidden");
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  return fail(c, "invalid_request");
+});
+
+ownerMarketing.get("/materials/:id/publications", async (c) => {
+  const p = c.get("principal");
+  if (p.kind !== "owner" && !p.scopes.includes("marketing.publish")) return fail(c, "forbidden");
+  const publications = await listPublicationsForMaterial(c.env.SHOP_DB, c.req.param("id"));
+  return c.json({ publications }, 200);
+});
+
+ownerMarketing.post("/publications/:id/continue", async (c) => {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return fail(c, "invalid_request");
+  }
+  const parsed = continuePublicationSchema.safeParse(raw);
+  if (!parsed.success) return fail(c, "invalid_request");
+  const d = parsed.data;
+  const res = await continuePublicationByOwner(c.env.SHOP_DB, c.get("principal"), {
+    publicationId: c.req.param("id"),
+    action: d.action,
+    ...(d.zernio_receipt_ref !== undefined ? { zernioReceiptRef: d.zernio_receipt_ref } : {}),
+    ...(d.external_post_id !== undefined ? { externalPostId: d.external_post_id } : {}),
+    ...(d.external_post_url !== undefined ? { externalPostUrl: d.external_post_url } : {}),
+  });
+  if (res.outcome === "updated" || res.outcome === "already_published") {
+    return c.json({ outcome: res.outcome, publication: res.publication }, 200);
+  }
+  if (res.outcome === "blocked") {
+    return c.json(
+      {
+        error: { code: res.blockerCode, message: "Publication cannot resume while blocked." },
+        publication: res.publication,
+      },
+      409,
+    );
+  }
+  if (res.outcome === "forbidden") return fail(c, "forbidden");
+  if (res.outcome === "not_found") return fail(c, "not_found");
   return fail(c, "invalid_request");
 });
