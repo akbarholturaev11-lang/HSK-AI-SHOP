@@ -884,7 +884,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       </>}
       {accountPath && accountPath !== "/addresses" && accountPath !== "/favorites" && <>
         {offline && <OfflineBanner lang={lang} />}
-        <ShopAccountView key={accountPath} path={accountPath} lang={lang} session={offline ? { kind: "unavailable" } : customerSession}
+        <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}

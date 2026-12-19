@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { CustomerHelpPanel } from "../../support/customer-help";
 import type { Lang } from "../../locales";
 import { accountVectors, type AccountIconName } from "./vectors";
 import type { AccountNavigation, AccountReturnPath, ShopAccountPath } from "./routes";
@@ -19,7 +20,6 @@ const COPY = {
     google: "Бо Google ворид шудан", telegram: "Бо Telegram ворид шудан", shop: "Бозгашт ба мағоза",
     noSubmit: "Воридшавӣ дархостро намефиристад.", language: "Забон", promo: "Паёмҳои рекламавӣ",
     privacy: "Махфият", terms: "Шартҳои харид", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
-    faq: "Саволҳои маъмул", contact: "Тамос дар Telegram", contactIntro: "Савол доред? Ба мо дар Telegram нависед.",
     all: "Ҳама", china: "Аз Чин", active: "Фаъол", history: "Таърих", payment: "Пардохт", refund: "Бозпас",
     offers: "Пешниҳодҳо", readAll: "Ҳамаро хондам", addAddress: "Илова кардани суроға", addressEdit: "Таҳрири суроға",
     iosTitle: "Хабарҳо дар iPhone", iosIntro: "Барои истифодаи мағоза аз экрани асосӣ, HSK AI SHOP-ро илова кунед.",
@@ -27,11 +27,6 @@ const COPY = {
     legal: "Харид аз LakLak дар худи он анҷом меёбад. Барои фармоиш аз Чин нарх ва муҳлатро пеш аз пардохт санҷед.",
     deleteNote: "Танҳо ҳисоби SHOP. Ҳисоби омӯзишии HSK AI ва натиҷаҳои дарсҳоятон боқӣ мемонанд.",
     requestDeletion: "Дархости несткунӣ",
-    faqItems: [
-      ["Фармоишам куҷост?", "Аз бахши «Фармоишҳо» дархостҳои худ ва ҳолати дастрасро бинед."],
-      ["Пардохтро чӣ гуна санҷам?", "Пешниҳодро дар дархости худ бинед. То тасдиқ пардохтро анҷомёфта ҳисоб накунед."],
-      ["Молро чӣ гуна баргардонам?", "Баргардонии хариди LakLak дар худи LakLak анҷом меёбад."],
-    ],
   },
   ru: {
     profile: "Профиль", orders: "Заказы", favorites: "Избранное", returns: "Возвраты",
@@ -47,7 +42,6 @@ const COPY = {
     google: "Войти через Google", telegram: "Войти через Telegram", shop: "Вернуться в магазин",
     noSubmit: "Вход не отправляет запрос.", language: "Язык", promo: "Рекламные сообщения",
     privacy: "Конфиденциальность", terms: "Условия покупки", logout: "Выйти", notConfigured: "Пока недоступно",
-    faq: "Частые вопросы", contact: "Связаться в Telegram", contactIntro: "Есть вопросы? Напишите нам в Telegram.",
     all: "Все", china: "Из Китая", active: "Активные", history: "История", payment: "Оплата", refund: "Возврат",
     offers: "Предложения", readAll: "Отметить всё прочитанным", addAddress: "Добавить адрес", addressEdit: "Редактировать адрес",
     iosTitle: "Уведомления на iPhone", iosIntro: "Добавьте HSK AI SHOP на экран «Домой», чтобы открывать магазин с экрана.",
@@ -55,11 +49,6 @@ const COPY = {
     legal: "Покупки через LakLak оформляются в LakLak. Перед оплатой заказа из Китая проверяйте цену и срок.",
     deleteNote: "Только аккаунт SHOP. Учебный аккаунт HSK AI и результаты уроков сохранятся.",
     requestDeletion: "Запросить удаление",
-    faqItems: [
-      ["Где мой заказ?", "Посмотрите запросы и их доступный статус в разделе «Заказы»."],
-      ["Как проверить оплату?", "Откройте предложение из своего запроса. До подтверждения платёж не считается завершённым."],
-      ["Как вернуть товар?", "Возврат покупки через LakLak оформляется в LakLak."],
-    ],
   },
 } as const;
 
@@ -88,6 +77,7 @@ export interface ShopAccountViewProps {
   payments?: ReactNode;
   /** Only pass a verified official Shop bot deep link. No production default. */
   telegramContactHref?: string;
+  offline?: boolean;
 }
 
 function Icon({ name, className }: { name: AccountIconName; className?: string }) {
@@ -157,7 +147,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back, inbox, returnHistory, payments,
+  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, offline, recommendations, resume, back, inbox, returnHistory, payments,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -169,8 +159,6 @@ export function ShopAccountView({
   const byPath = () => { if (back) back(resume ?? "/profile"); else navigate(resume ?? "/profile"); };
   const signIn = () => navigate("/auth", path === "/auth" ? "/profile" : path);
   const status = <StatusPanel session={session} t={t} onSignIn={signIn} onRetry={refreshSession} />;
-  const safeTelegram = telegramContactHref && /^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}\/?$/.test(telegramContactHref)
-    ? telegramContactHref : undefined;
   let content: ReactNode;
   switch (path) {
     case "/profile":
@@ -241,12 +229,8 @@ export function ShopAccountView({
     case "/notifications": content = inbox ?? <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}
       <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.readAll}</button></>; break;
     case "/support":
-      content = <><section className="rounded-md bg-card-surface p-4"><p className="mb-2 text-sm">{t.contactIntro}</p>
-        {safeTelegram ? <a href={safeTelegram} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-cinnabar-dark">{t.contact}</a>
-          : <p className="text-sm text-ink-secondary">{t.contact} · {t.notConfigured}</p>}
-      </section><h2 className="mt-6 text-lg font-semibold">{t.faq}</h2>
-      <div className="divide-y divide-divider">{t.faqItems.map(([question, answer]) => <details key={question} className="py-2">
-        <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">{question}</summary><p className="pb-3 text-sm text-ink-secondary">{answer}</p></details>)}</div></>; break;
+      content = <CustomerHelpPanel lang={lang} navigate={navigate} offline={offline ?? false}
+        {...(telegramContactHref ? { telegramBotHref: telegramContactHref } : {})} />; break;
     default: content = status;
   }
 
