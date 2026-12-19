@@ -23,6 +23,7 @@ import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
 import { customerAuth } from "./routes/customer-auth";
 import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
+import { seoRoutes } from "./seo";
 
 export const app = new Hono<AppEnv>();
 
@@ -60,6 +61,7 @@ app.use("*", async (c, next) => {
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 app.route("/api/v1/catalog", publicCatalog);
+app.route("/", seoRoutes);
 app.route("/api/v1/auth", customerAuth);
 app.route("/api/v1/operator-auth", operatorAuth);
 app.route("/api/v1/owner-bridge", ownerBridge);
