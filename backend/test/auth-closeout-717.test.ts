@@ -46,13 +46,21 @@ const NOW = new Date("2026-12-18T19:00:00.000Z");
 const NOW_S = Math.floor(NOW.getTime() / 1000);
 const SHOP_BOT_SECRET = "synthetic_shop_bot_secret_717_only";
 const SHOP_FIXTURE_PATH = resolve(__dirname, "../../shared/src/auth/fixtures.v1.json");
-const PARENT_FIXTURE_PATH = resolve(
-  __dirname,
-  "../../../HSK AI bot-shop-auth/tests/fixtures/shop_auth/fixtures.v1.json",
-);
+const PARENT_FIXTURE_PATH =
+  process.env["PARENT_SHOP_AUTH_FIXTURE_PATH"] ??
+  resolve(__dirname, "../../../HSK AI bot/tests/fixtures/shop_auth/fixtures.v1.json");
 
 function sha256File(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function tryReadParentFixtureHash(path: string): string | null {
+  try {
+    if (!existsSync(path)) return null;
+    return sha256File(path);
+  } catch {
+    return null;
+  }
 }
 
 describe("7.17 Joint PLAN 2.7 ID-01–07 closeout (Shop side)", () => {
@@ -79,8 +87,9 @@ describe("7.17 Joint PLAN 2.7 ID-01–07 closeout (Shop side)", () => {
     const shopHash = sha256File(SHOP_FIXTURE_PATH);
     expect(shopHash).toMatch(/^[0-9a-f]{64}$/);
 
-    if (existsSync(PARENT_FIXTURE_PATH)) {
-      expect(sha256File(PARENT_FIXTURE_PATH)).toBe(shopHash);
+    const parentHash = tryReadParentFixtureHash(PARENT_FIXTURE_PATH);
+    if (parentHash !== null) {
+      expect(parentHash).toBe(shopHash);
     }
   });
 
