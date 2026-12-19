@@ -21,6 +21,7 @@ import { LakLakStock } from "./marketplace/LakLakStock";
 import { ProductCodesView } from "./qr/ProductCodesView";
 import { ProductsView } from "./products/ProductsView";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
+import { ReturnCases } from "./refunds/ReturnCases";
 import { OrderEvidence } from "./OrderEvidence";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
 import { AdminOrdersWorkspace } from "./AdminOrdersWorkspace";
@@ -42,6 +43,7 @@ export type AdminSectionId =
   | "purchase"
   | "carriers"
   | "batches"
+  | "returns"
   | "refunds"
   | "finance"
   | "finance-settings"
@@ -80,6 +82,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionMeta[] = [
   { id: "purchase", path: "/admin/purchase", label: { tj: "Харид", ru: "Закупка" } },
   { id: "carriers", path: "/admin/carriers", label: { tj: "Интиқолдиҳандагон", ru: "Перевозчики" } },
   { id: "batches", path: "/admin/batches", label: { tj: "Партияҳо", ru: "Партии и посылки" } },
+  { id: "returns", path: "/admin/returns", label: { tj: "Парвандаҳои баргардонӣ", ru: "Дела по возвратам" } },
   { id: "refunds", path: "/admin/refunds", label: { tj: "Баргардонидан", ru: "Возвраты" } },
   { id: "finance", path: "/admin/finance", label: { tj: "Молия", ru: "Финансы" } },
   { id: "finance-settings", path: "/admin/finance-settings", label: { tj: "Меъёрҳои молиявӣ", ru: "Настройки финансов" } },
@@ -116,8 +119,8 @@ const NAV_ARIA_LABEL: Readonly<Record<Lang, string>> = {
 
 const GROUPS = [
   { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
-  { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "refunds"] },
-  { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "finance-settings", "receiving"] },
+  { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "returns"] },
+  { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "refunds", "finance-settings", "receiving"] },
   { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["marketing"] },
 ] as const;
 const sidebarTitles = {
@@ -360,7 +363,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
@@ -371,6 +374,7 @@ export function AdminSectionWorkspace({
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} />}
+      {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} />}
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (

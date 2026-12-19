@@ -9,7 +9,9 @@ import {
   getReturnCaseForActor,
   openReturnCase,
 } from "../src/cases";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -19,6 +21,8 @@ let customer: Principal;
 let otherCustomer: Principal;
 
 let seq = 0;
+let ownerToken: string;
+let agentToken: string;
 const key = (p: string): string => `k_${p}_${String(++seq).padStart(16, "0")}`;
 
 const T_NOW = "2026-12-10T10:00:00.000Z";
@@ -35,6 +39,8 @@ beforeEach(async () => {
   const agentCred = await issueCredential(db, { kind: "agent", ref: "codex-ops", ttlSeconds: 3600 });
   const custCred = await issueCredential(db, { kind: "customer", ref: "cust_ali_01", ttlSeconds: 3600 });
   const otherCred = await issueCredential(db, { kind: "customer", ref: "cust_other_02", ttlSeconds: 3600 });
+  ownerToken = ownerCred.token;
+  agentToken = agentCred.token;
   const o = await resolveCredential(db, ownerCred.token);
   const a = await resolveCredential(db, agentCred.token);
   const c = await resolveCredential(db, custCred.token);
@@ -214,4 +220,34 @@ describe("Step 12.1 C10.1–C10.4 & A05.1 Return/cancellation cases & support fa
     });
     expect(dup).toEqual({ outcome: "blocked", reason: "duplicate_or_excess_refund" });
   });
+});
+
+it("scopes the read-only A05.1 projection and keeps uncertain refunds active without private data", async () => {
+  const ref = "cs_read_fixture_case";
+  await db.prepare(`INSERT INTO return_cases
+    (id,order_ref,item_ref,issue_key,authorized_customer_ref,contract_kind,formed,purchased,custody_state,route,reason_code,quantity,
+    eligible_amount_minor,refunded_minor,evidence_status,status,evidence_ref,private_destination_ref,actor_ref,last_operation_key)
+    VALUES (?, 'ORD-FIXTURE-01','oi_private_ref','operation-hidden','private-customer','salam',1,1,'in_transit','in_flight_remedy_review',
+      'defect_or_damaged',1,1000,1000,'provided','refunded','private-evidence','private-card','private-actor','fixture_setup')`).bind(ref).run();
+  const path = "/api/v1/owner/return-cases";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const get = (query: string, token?: string) => app.request(path + query, { headers: token ? { Cookie: `${OWNER_COOKIE}=${token}` } : {} }, env);
+  expect((await get("")).status).toBe(401);
+  expect((await get("", agentToken)).status).toBe(403);
+  expect((await get("?offset=14", ownerToken)).status).toBe(400);
+  const active = await get("", ownerToken);
+  expect(active.status).toBe(200);
+  expect(active.headers.get("Cache-Control")).toBe("no-store");
+  const raw = await active.text();
+  expect(raw).not.toMatch(/private-|oi_private|operation-hidden/);
+  expect(JSON.parse(raw)).toMatchObject({ items: [{
+    case_ref: ref, order_ref: "ORD-FIXTURE-01", reason_code: "defect_or_damaged", status: "unknown_reconciling",
+    verified_refunded_minor: null, finance_link: 0,
+  }], next_offset: null });
+  expect(await (await get("?view=history", ownerToken)).json()).toEqual({ items: [], next_offset: null });
+  await db.prepare("UPDATE return_cases SET refund_transfer_evidence_ref = 'verified-private-proof', refunded_at = ? WHERE id = ?").bind(T_NOW, ref).run();
+  expect(await (await get("?view=active", ownerToken)).json()).toEqual({ items: [], next_offset: null });
+  const history = await (await get("?view=history", ownerToken)).text();
+  expect(history).not.toContain("verified-private-proof");
+  expect(JSON.parse(history)).toMatchObject({ items: [{ case_ref: ref, status: "refunded", verified_refunded_minor: 1000 }] });
 });

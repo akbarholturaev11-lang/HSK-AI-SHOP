@@ -75,6 +75,40 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
   return c.json({ items: rows.results }, 200);
 });
 
+ownerCommerce.get("/return-cases", async (c) => {
+  const decision = authorize(c.get("principal"), { action: "order.read", resource: { type: "order" } });
+  if (!decision.allow) return fail(c, decision.code);
+  const view = c.req.query("view") ?? "active";
+  if (view !== "active" && view !== "history") return fail(c, "invalid_request");
+  const rawOffset = c.req.query("offset") ?? "0";
+  if (!/^\d{1,3}$/.test(rawOffset)) return fail(c, "invalid_request");
+  const offset = Number(rawOffset);
+  if (offset % 20 !== 0 || offset > 980) return fail(c, "invalid_request");
+  const result = await c.env.SHOP_DB.prepare(
+    `SELECT k.id AS case_ref, k.order_ref, k.quantity, k.reason_code, k.custody_state,
+            k.route, k.evidence_status, k.support_assisted, k.contract_kind,
+            i.title_tj_snapshot AS title_tj, i.title_ru_snapshot AS title_ru, i.line_no,
+            CASE WHEN k.status = 'refunded' AND (k.refund_transfer_evidence_ref IS NULL OR k.refunded_at IS NULL)
+              THEN 'unknown_reconciling' ELSE k.status END AS status,
+            CASE WHEN k.status = 'refunded' AND k.refund_transfer_evidence_ref IS NOT NULL
+              AND k.refunded_at IS NOT NULL AND k.currency = 'TJS' THEN k.refunded_minor END AS verified_refunded_minor,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM refund_intents r
+               WHERE r.case_id = k.id AND r.customer_id = k.authorized_customer_ref AND r.contract_kind = 'custom_agency'
+                AND r.entitlement_source = 'agency_12_3' AND k.contract_kind = 'custom_agency'
+                AND o.order_kind = 'custom_inquiry'
+            ) THEN 1 ELSE 0 END AS finance_link
+     FROM return_cases k
+     LEFT JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = k.authorized_customer_ref
+     LEFT JOIN order_items i ON i.id = k.item_ref AND i.order_id = o.id AND i.customer_id = o.customer_id
+     WHERE CASE WHEN ? = 'active' THEN k.status = 'active'
+         OR (k.status = 'refunded' AND (k.refund_transfer_evidence_ref IS NULL OR k.refunded_at IS NULL))
+       ELSE k.status = 'closed' OR (k.status = 'refunded' AND k.refund_transfer_evidence_ref IS NOT NULL AND k.refunded_at IS NOT NULL) END
+     ORDER BY k.updated_at DESC, k.id DESC LIMIT 21 OFFSET ?`,
+  ).bind(view, offset).all();
+  return c.json({ items: result.results.slice(0, 20), next_offset: result.results.length > 20 && offset < 980 ? offset + 20 : null }, 200);
+});
+
 ownerCommerce.get("/custom-commerce/refunds", async (c) => {
   // Refund approval alone is not a bank payout. An inconsistent terminal
   // record is presented as unknown until authoritative evidence is reconciled.
