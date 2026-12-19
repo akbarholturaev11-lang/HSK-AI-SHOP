@@ -8,10 +8,10 @@ import {
   type PublicProductDetailResponse,
   type PublicSearchResponse,
 } from "@hsk-ai-shop/shared";
-import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminApp, ENROLL_PATH } from "./admin/AdminApp";
-import { ApiError, createClient, newOperationKey } from "./admin/access/api";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError } from "./admin/access/api";
+import { AdminRouteSkeleton } from "./admin/access/entry";
+export { takeGrant } from "./admin/access/entry";
 import { createHomeClient, HomeView, toProductCardItem } from "./catalog/home";
 import {
   applyNoMatchPrefill,
@@ -37,6 +37,8 @@ import { CatalogSelectionReview } from "./catalog/product/CatalogSelectionReview
 import { ProductRouteState, type ProductRouteAvailability } from "./catalog/product/ProductRouteState";
 import { readCatalogDraft, rememberCatalogDraft, selectCatalogDraft } from "./catalog/product/catalog-draft";
 import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalog/search";
+import { InboxRoutePanel } from "./inbox";
+import { ShopAddressBookRoute } from "./account/address-book/ShopAddressBookRoute";
 import { C052InquirySubmitted } from "./inquiry";
 import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
@@ -74,6 +76,7 @@ import {
 } from "./ui";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
+const BrowserAdmin = lazy(() => import("./admin/BrowserAdmin"));
 
 type HskLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -145,54 +148,6 @@ export function buildStorefrontPath(basePath: string, lang: Lang): string {
   return clean;
 }
 
-// Reads the enrollment grant from the fragment once and removes it from the
-// address bar, so the single-use link does not stay in history.
-export function takeGrant(loc: { hash: string }, replace: (url: string) => void, path: string): string | null {
-  const m = /^#grant=([A-Za-z0-9_-]{10,200})$/.exec(loc.hash);
-  if (loc.hash !== "") replace(path);
-  return m?.[1] ?? null;
-}
-
-function BrowserAdmin({ initialPath }: { initialPath: string }) {
-  const [path, setPath] = useState(initialPath);
-  const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
-  const adminSeo = useMemo(() => buildPrivateRouteSeo(origin, path, "tj"), [origin, path]);
-  useSeoHead(adminSeo);
-
-  const [grant] = useState(() =>
-    initialPath === ENROLL_PATH ? takeGrant(window.location, (u) => window.history.replaceState(null, "", u), initialPath) : null,
-  );
-  const client = useMemo(
-    () =>
-      createClient({
-        fetch: window.fetch.bind(window),
-        newKey: newOperationKey,
-        ceremonies: {
-          authenticate: (optionsJSON) => startAuthentication({ optionsJSON }),
-          register: (optionsJSON) => startRegistration({ optionsJSON }),
-        },
-      }),
-    [],
-  );
-  const navigate = useMemo(
-    () => (p: string) => {
-      window.history.replaceState(null, "", p);
-      setPath(p);
-    },
-    [],
-  );
-  return (
-    <AdminApp
-      client={client}
-      path={path}
-      grant={grant}
-      supported={browserSupportsWebAuthn()}
-      storage={window.localStorage}
-      navigate={navigate}
-    />
-  );
-}
-
 function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [path, setPath] = useState(initialPath);
   const route = useMemo(() => parseStorefrontRoute(path), [path]);
@@ -205,7 +160,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
 
   const [offline, setOffline] = useState(() => typeof window !== "undefined" && navigator.onLine === false);
-  const accountPath = route.kind === "profile" || route.kind === "support" ? parseShopAccountPath(route.basePath) : null;
+  const addressDetail = route.kind === "profile" ? /^\/addresses\/([A-Za-z0-9_-]{10,64})$/.exec(route.basePath)?.[1] ?? null : null;
+  const accountPath = route.kind === "profile" || route.kind === "support"
+    ? addressDetail ? "/addresses" : parseShopAccountPath(route.basePath) : null;
   const [resumeAccountPath, setResumeAccountPath] = useState<AccountReturnPath>();
   const [sessionStarted, setSessionStarted] = useState(false);
   const sessionWasOpened = useRef(false);
@@ -879,12 +836,24 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           support={() => navigate(buildStorefrontPath("/support", lang))} />
       )}
 
-      {accountPath && <>
+      {accountPath === "/addresses" && <>
+        {offline && <OfflineBanner lang={lang} />}
+        <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession}
+          onBack={() => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"])}
+          onOpenAddress={(id) => navigate(buildStorefrontPath(`/addresses/${encodeURIComponent(id)}`, lang))}
+          onSignIn={() => navigateAccount("/auth", "/addresses")} onRetrySession={refreshCustomerSession}
+          recommendations={customerCatalogRecommendations}
+          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
+        />
+      </>}
+      {accountPath && accountPath !== "/addresses" && <>
         {offline && <OfflineBanner lang={lang} />}
         <ShopAccountView key={accountPath} path={accountPath} lang={lang} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
+          inbox={accountPath === "/notifications" && ownerKey && customerSession.kind === "customer"
+            ? <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} /> : undefined}
           recommendations={customerRecommendations ? customerCatalogRecommendations : undefined}
         />
         <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
@@ -895,6 +864,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
 export function App({ path = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search }: { path?: string }) {
   const route = parseStorefrontRoute(path);
-  if (route.kind === "admin") return <BrowserAdmin initialPath={route.path} />;
+  if (route.kind === "admin") return <Suspense fallback={<AdminRouteSkeleton />}><BrowserAdmin initialPath={route.path} /></Suspense>;
   return <CustomerStorefront initialPath={path} />;
 }

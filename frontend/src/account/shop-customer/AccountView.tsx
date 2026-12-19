@@ -83,6 +83,7 @@ export interface ShopAccountViewProps {
   back?: (fallback: AccountReturnPath | "/") => void;
   resume?: AccountReturnPath;
   recommendations?: ReactNode;
+  inbox?: ReactNode;
   /** Only pass a verified official Shop bot deep link. No production default. */
   telegramContactHref?: string;
 }
@@ -154,7 +155,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back,
+  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back, inbox,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -235,7 +236,7 @@ export function ShopAccountView({
     case "/returns": content = <><AccountFilters labels={[t.active, t.history]} />{status}</>; break;
     case "/payments": content = <><AccountFilters labels={[t.all, t.payment, t.refund]} />{status}</>; break;
     case "/addresses": content = <>{status}<button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.addAddress}</button></>; break;
-    case "/notifications": content = <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}
+    case "/notifications": content = inbox ?? <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}
       <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.readAll}</button></>; break;
     case "/support":
       content = <><section className="rounded-md bg-card-surface p-4"><p className="mb-2 text-sm">{t.contactIntro}</p>

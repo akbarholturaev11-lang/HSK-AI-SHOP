@@ -255,7 +255,9 @@ function mapAddressRow(row: RawAddressRow): SavedAddress {
 export async function listSavedAddresses(
   db: D1Database,
   customerId: string,
+  pageLimit?: number,
 ): Promise<SavedAddress[]> {
+  const cap = pageLimit === undefined ? -1 : Math.max(1, Math.min(Math.trunc(pageLimit), 100));
   const res = await db
     .prepare(
       `SELECT
@@ -276,9 +278,9 @@ export async function listSavedAddresses(
        FROM customer_addresses a
        JOIN delivery_localities l ON l.id = a.locality_id
        WHERE a.customer_id = ?
-       ORDER BY a.is_default DESC, a.updated_at DESC, a.id ASC`,
+       ORDER BY a.is_default DESC, a.updated_at DESC, a.id ASC LIMIT ?`,
     )
-    .bind(customerId.trim())
+    .bind(customerId.trim(), cap)
     .all<RawAddressRow>();
 
   return (res.results ?? []).map(mapAddressRow);

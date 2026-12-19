@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { customerInboxSchema, type CustomerInbox, type CustomerInboxFilter } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 
@@ -44,8 +44,14 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ filter: CustomerInboxFilter; revision: number; state: InboxViewState }>();
   const [restricted, setRestricted] = useState(false);
+  const readMemo = useRef(new Map<CustomerInboxFilter, { data: CustomerInbox; at: number }>());
 
   useEffect(() => {
+    const cached = readMemo.current.get(filter);
+    if (cached && Date.now() - cached.at < 30_000 && revision === 0) {
+      setResult({ filter, revision, state: { kind: "ready", data: cached.data } });
+      return;
+    }
     const controller = new AbortController();
     let alive = true;
     let timedOut = false;
@@ -54,17 +60,18 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
       controller.abort();
       if (alive) setResult({ filter, revision, state: { kind: "unavailable" } });
     }, 5000);
-    void loadCustomerInbox(filter, controller.signal, fetcher)
+    const start = setTimeout(() => { void loadCustomerInbox(filter, controller.signal, fetcher)
       .then((data) => {
         if (alive && !timedOut) {
+          readMemo.current.set(filter, { data, at: Date.now() });
           setRestricted(data.scope === "orders_only");
           setResult({ filter, revision, state: { kind: "ready", data } });
         }
       })
       .catch(() => {
         if (alive && !timedOut) setResult({ filter, revision, state: { kind: "unavailable" } });
-      }).finally(() => clearTimeout(timer));
-    return () => { alive = false; clearTimeout(timer); controller.abort(); };
+      }).finally(() => clearTimeout(timer)); }, 0);
+    return () => { alive = false; clearTimeout(start); clearTimeout(timer); controller.abort(); };
   }, [filter, revision, fetcher]);
   const state = result?.filter === filter && result.revision === revision ? result.state : { kind: "loading" as const };
   return <InboxRouteContent lang={lang} filter={filter} onFilter={select} navigate={navigate}
