@@ -51,22 +51,22 @@ export function PublicQrLanding({ slug, locale, onNavigate }: PublicQrLandingPro
 
   return (
     <main className="mx-auto flex min-h-[60vh] max-w-lg flex-col justify-center px-4 py-8">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">{t.brand}</p>
+      <section className="rounded-2xl border border-divider bg-paper-raised p-6 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wide text-jade-ink">{t.brand}</p>
 
         {state.kind === "loading" && (
-          <p className="mt-4 text-sm text-slate-600" role="status">
+          <p className="mt-4 text-sm text-ink-secondary" role="status">
             {t.loading}
           </p>
         )}
 
         {state.kind === "error" && (
           <div className="mt-4 space-y-4">
-            <p className="text-sm text-slate-700">{t.errorBody}</p>
+            <p className="text-sm text-ink-secondary">{t.errorBody}</p>
             <button
               type="button"
               onClick={() => void load()}
-              className="min-h-11 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-700"
+              className="min-h-11 rounded-xl bg-jade-ink px-5 py-2.5 text-sm font-semibold text-paper-raised hover:bg-jade-ink"
             >
               {t.retryCta}
             </button>
@@ -75,33 +75,33 @@ export function PublicQrLanding({ slug, locale, onNavigate }: PublicQrLandingPro
 
         {state.kind === "resolved" && state.data.outcome === "active" && (
           <div className="mt-4 space-y-4">
-            <span className="inline-block rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">
+            <span className="inline-block rounded-full bg-jade-soft px-3 py-1 text-xs font-semibold text-jade-ink">
               {t.activeBadge}
             </span>
-            <h1 className="text-xl font-bold text-slate-900">{t.activeTitle}</h1>
-            <p className="text-sm text-slate-600">{t.activeBody}</p>
+            <h1 className="text-xl font-bold text-ink">{t.activeTitle}</h1>
+            <p className="text-sm text-ink-secondary">{t.activeBody}</p>
             <button
               type="button"
               onClick={() => go(state.data.outcome === "active" ? state.data.destination : "/catalog")}
-              className="min-h-11 w-full rounded-xl bg-teal-600 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-700"
+              className="min-h-11 w-full rounded-xl bg-jade-ink px-5 py-3 text-sm font-semibold text-paper-raised hover:bg-jade-ink"
             >
               {t.openDestinationCta}
             </button>
-            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{t.noEntitlementNote}</p>
+            <p className="rounded-lg bg-card-surface p-3 text-xs text-ink-secondary">{t.noEntitlementNote}</p>
           </div>
         )}
 
         {state.kind === "resolved" && state.data.outcome === "paused" && (
           <div className="mt-4 space-y-4">
-            <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
+            <span className="inline-block rounded-full bg-gold-soft px-3 py-1 text-xs font-semibold text-gold-ink">
               {t.pausedBadge}
             </span>
-            <h1 className="text-xl font-bold text-slate-900">{t.pausedTitle}</h1>
-            <p className="text-sm text-slate-600">{t.pausedBody}</p>
+            <h1 className="text-xl font-bold text-ink">{t.pausedTitle}</h1>
+            <p className="text-sm text-ink-secondary">{t.pausedBody}</p>
             <button
               type="button"
               onClick={() => go(state.data.outcome === "paused" ? state.data.safeDestination : "/catalog")}
-              className="min-h-11 w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+              className="min-h-11 w-full rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-paper-raised hover:bg-ink"
             >
               {t.openCatalogCta}
             </button>
@@ -110,19 +110,19 @@ export function PublicQrLanding({ slug, locale, onNavigate }: PublicQrLandingPro
 
         {state.kind === "resolved" && state.data.outcome === "not_found" && (
           <div className="mt-4 space-y-4">
-            <h1 className="text-xl font-bold text-slate-900">{t.notFoundTitle}</h1>
-            <p className="text-sm text-slate-600">{t.notFoundBody}</p>
+            <h1 className="text-xl font-bold text-ink">{t.notFoundTitle}</h1>
+            <p className="text-sm text-ink-secondary">{t.notFoundBody}</p>
             <button
               type="button"
               onClick={() => go("/catalog")}
-              className="min-h-11 w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+              className="min-h-11 w-full rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-paper-raised hover:bg-ink"
             >
               {t.openCatalogCta}
             </button>
           </div>
         )}
 
-        <p className="mt-6 border-t border-slate-100 pt-4 text-xs text-slate-500">{t.supportLine}</p>
+        <p className="mt-6 border-t border-divider pt-4 text-xs text-ink-secondary">{t.supportLine}</p>
       </section>
     </main>
   );

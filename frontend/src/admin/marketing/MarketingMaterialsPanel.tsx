@@ -32,39 +32,39 @@ export function MarketingMaterialsPanel({ locale }: MarketingMaterialsPanelProps
   }, [load]);
 
   const stateBadge = (item: MarketingMaterialItem) => {
-    if (item.state === "READY") return { label: t.readyState, cls: "bg-teal-50 text-teal-800" };
-    if (item.state === "BLOCKED") return { label: t.blockedState, cls: "bg-amber-100 text-amber-900" };
-    if (item.state === "PUBLISHED") return { label: t.publishedState, cls: "bg-slate-900 text-white" };
-    return { label: t.draftState, cls: "bg-slate-100 text-slate-700" };
+    if (item.state === "READY") return { label: t.readyState, cls: "bg-jade-soft text-jade-ink" };
+    if (item.state === "BLOCKED") return { label: t.blockedState, cls: "bg-gold-soft text-gold-ink" };
+    if (item.state === "PUBLISHED") return { label: t.publishedState, cls: "bg-ink text-paper-raised" };
+    return { label: t.draftState, cls: "bg-card-surface text-ink-secondary" };
   };
 
   return (
     <section className="mx-auto max-w-5xl space-y-6 p-4">
       <header className="space-y-1">
-        <h1 className="text-2xl font-bold text-slate-900">{t.title}</h1>
-        <p className="text-sm text-slate-600">{t.subtitle}</p>
+        <h1 className="text-2xl font-bold text-ink">{t.title}</h1>
+        <p className="text-sm text-ink-secondary">{t.subtitle}</p>
       </header>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">{t.channelsTitle}</h2>
-        <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{t.channelSeparationNote}</p>
+      <div className="rounded-2xl border border-divider bg-paper-raised p-5 space-y-3">
+        <h2 className="text-base font-semibold text-ink">{t.channelsTitle}</h2>
+        <p className="rounded-lg bg-card-surface px-3 py-2 text-xs text-ink-secondary">{t.channelSeparationNote}</p>
         {destinations.length === 0 ? (
-          <p className="text-sm text-slate-500">{t.emptyChannels}</p>
+          <p className="text-sm text-ink-secondary">{t.emptyChannels}</p>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {destinations.map((d) => (
-              <li key={d.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
+              <li key={d.id} className="flex items-center justify-between rounded-xl border border-divider p-3">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">{d.handle}</p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm font-semibold text-ink">{d.handle}</p>
+                  <p className="text-xs text-ink-secondary">
                     {d.platform} · {d.provider}
                   </p>
                 </div>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     d.enabled && d.capabilityState === "VERIFIED"
-                      ? "bg-teal-50 text-teal-800"
-                      : "bg-amber-100 text-amber-900"
+                      ? "bg-jade-soft text-jade-ink"
+                      : "bg-gold-soft text-gold-ink"
                   }`}
                 >
                   {d.enabled && d.capabilityState === "VERIFIED" ? t.verifiedBadge : t.unverifiedBadge}
@@ -76,9 +76,9 @@ export function MarketingMaterialsPanel({ locale }: MarketingMaterialsPanelProps
       </div>
 
       <div className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">{t.materialsTitle}</h2>
+        <h2 className="text-base font-semibold text-ink">{t.materialsTitle}</h2>
         {materials.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+          <p className="rounded-xl border border-dashed border-divider p-6 text-center text-sm text-ink-secondary">
             {t.emptyMaterials}
           </p>
         ) : (
@@ -86,24 +86,24 @@ export function MarketingMaterialsPanel({ locale }: MarketingMaterialsPanelProps
             const badge = stateBadge(m);
             const blockerMsg = m.blockerCode ? (t.blockerLabels[m.blockerCode] ?? m.blockerCode) : null;
             return (
-              <article key={m.id} className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2">
+              <article key={m.id} className="rounded-2xl border border-divider bg-paper-raised p-4 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs uppercase text-slate-700">
+                    <span className="rounded bg-card-surface px-2 py-0.5 font-mono text-xs uppercase text-ink-secondary">
                       {m.locale} · v{m.version}
                     </span>
-                    <h3 className="text-sm font-bold text-slate-900">{m.headline}</h3>
+                    <h3 className="text-sm font-bold text-ink">{m.headline}</h3>
                   </div>
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}>
                     {badge.label}
                   </span>
                 </div>
-                <p className="text-sm text-slate-700">{m.bodyCopy}</p>
+                <p className="text-sm text-ink-secondary">{m.bodyCopy}</p>
                 {m.isVoluntaryShare && (
-                  <p className="text-xs font-medium text-teal-700">{t.voluntaryShareTag}</p>
+                  <p className="text-xs font-medium text-jade-ink">{t.voluntaryShareTag}</p>
                 )}
                 {blockerMsg && (
-                  <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  <p role="status" className="rounded-lg bg-gold-soft px-3 py-2 text-xs font-medium text-gold-ink">
                     {blockerMsg}
                   </p>
                 )}
