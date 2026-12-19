@@ -668,7 +668,7 @@ export async function submitCustomerReceipt(
 
   // Deduplicate identical receipt uploaded twice after timeout
   const existing = await db
-    .prepare("SELECT id FROM payment_receipt_submissions WHERE instruction_id = ? AND receipt_fingerprint = ?")
+    .prepare("SELECT id FROM payment_instruction_receipts WHERE instruction_id = ? AND receipt_fingerprint = ?")
     .bind(inst.id, input.receiptFingerprint.trim())
     .first<{ id: string }>();
   if (existing !== null) {
@@ -702,7 +702,7 @@ export async function submitCustomerReceipt(
     },
     rows: [
       {
-        table: "payment_receipt_submissions",
+        table: "payment_instruction_receipts",
         values: {
           id: subId,
           instruction_id: inst.id,

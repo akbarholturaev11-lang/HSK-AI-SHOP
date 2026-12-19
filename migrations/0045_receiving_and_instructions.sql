@@ -99,7 +99,7 @@ BEGIN
   SELECT RAISE(ABORT, 'payment_instructions cannot be deleted');
 END;
 
-CREATE TABLE IF NOT EXISTS payment_receipt_submissions (
+CREATE TABLE IF NOT EXISTS payment_instruction_receipts (
   id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB 'prs_*' AND length(id) BETWEEN 10 AND 64),
   instruction_id TEXT NOT NULL REFERENCES payment_instructions(id),
   evidence_ref TEXT NOT NULL CHECK (length(trim(evidence_ref)) > 0),

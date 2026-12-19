@@ -97,8 +97,8 @@ export function A065ReceivingMethods({
     <section className="space-y-4" aria-label={c.title}>
       <header className="space-y-1">
         <h2 className="text-lg font-semibold">{c.title}</h2>
-        <p className="text-sm text-neutral-600">{c.subtitle}</p>
-        <p className="text-xs text-neutral-500">{c.securityNote}</p>
+        <p className="text-sm text-muted">{c.subtitle}</p>
+        <p className="text-xs text-muted">{c.securityNote}</p>
       </header>
 
       {!hasActiveVerified && <BlockMessage text={c.noActiveWarning} />}
@@ -111,7 +111,7 @@ export function A065ReceivingMethods({
                 {m.bank_name} · {m.recipient_name}
               </div>
               <div className="font-mono text-xs">{m.account_or_card}</div>
-              <div className="text-xs text-neutral-500">
+              <div className="text-xs text-muted">
                 {`${c.versionPrefix} v${m.version} · ${m.active ? c.statusActive : c.statusInactive}`}
               </div>
             </div>

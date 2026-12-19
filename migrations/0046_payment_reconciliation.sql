@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS bank_reconciliation_transactions (
   id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB 'brt_*' AND length(id) BETWEEN 10 AND 64),
   bank_reference TEXT NOT NULL UNIQUE CHECK (length(trim(bank_reference)) BETWEEN 4 AND 120),
   instruction_id TEXT NOT NULL REFERENCES payment_instructions(id),
-  receipt_submission_id TEXT REFERENCES payment_receipt_submissions(id),
+  receipt_submission_id TEXT REFERENCES payment_instruction_receipts(id),
   currency TEXT NOT NULL CHECK (currency IN ('TJS', 'CNY', 'USD')),
   amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
   applied_to_intent_minor INTEGER NOT NULL CHECK (applied_to_intent_minor >= 0),
@@ -66,7 +66,7 @@ END;
 
 CREATE TABLE IF NOT EXISTS receipt_rejections (
   id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB 'rrj_*' AND length(id) BETWEEN 10 AND 64),
-  receipt_submission_id TEXT NOT NULL REFERENCES payment_receipt_submissions(id),
+  receipt_submission_id TEXT NOT NULL REFERENCES payment_instruction_receipts(id),
   instruction_id TEXT NOT NULL REFERENCES payment_instructions(id),
   reason_code TEXT NOT NULL CHECK (
     reason_code IN (

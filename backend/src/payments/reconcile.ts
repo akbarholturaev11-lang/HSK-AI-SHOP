@@ -381,7 +381,7 @@ export async function reconcileActualBankReceipt(
   let submissionId: string | null = null;
   if (input.receiptSubmissionId) {
     const sub = await db
-      .prepare("SELECT id, instruction_id FROM payment_receipt_submissions WHERE id = ?")
+      .prepare("SELECT id, instruction_id FROM payment_instruction_receipts WHERE id = ?")
       .bind(input.receiptSubmissionId)
       .first<{ id: string; instruction_id: string }>();
     if (!sub || sub.instruction_id !== input.instructionId) {
@@ -544,7 +544,7 @@ export async function reconcileActualBankReceipt(
 
     if (submissionId) {
       await db
-        .prepare("UPDATE payment_receipt_submissions SET status = 'verified_credited' WHERE id = ?")
+        .prepare("UPDATE payment_instruction_receipts SET status = 'verified_credited' WHERE id = ?")
         .bind(submissionId)
         .run();
     }
@@ -620,7 +620,7 @@ export async function rejectReceiptSubmission(
   }
 
   const sub = await db
-    .prepare("SELECT id, instruction_id FROM payment_receipt_submissions WHERE id = ?")
+    .prepare("SELECT id, instruction_id FROM payment_instruction_receipts WHERE id = ?")
     .bind(input.receiptSubmissionId)
     .first<{ id: string; instruction_id: string }>();
   if (!sub) return { outcome: "not_found" };
@@ -669,7 +669,7 @@ export async function rejectReceiptSubmission(
 
   if (res.outcome === "applied") {
     await db
-      .prepare("UPDATE payment_receipt_submissions SET status = 'rejected' WHERE id = ?")
+      .prepare("UPDATE payment_instruction_receipts SET status = 'rejected' WHERE id = ?")
       .bind(sub.id)
       .run();
 
