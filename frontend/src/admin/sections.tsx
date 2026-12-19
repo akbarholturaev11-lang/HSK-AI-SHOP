@@ -23,7 +23,7 @@ import { ProductsView } from "./products/ProductsView";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { OrderEvidence } from "./OrderEvidence";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
-import { AdminOrdersWorkspace, UnavailableAdminOperations } from "./AdminOrdersWorkspace";
+import { AdminOrdersWorkspace } from "./AdminOrdersWorkspace";
 import { LogisticsEvidence } from "./batches/LogisticsEvidence";
 import { CarrierDirectory } from "./carriers/CarrierDirectory";
 import { CatalogJobs } from "./jobs/CatalogJobs";

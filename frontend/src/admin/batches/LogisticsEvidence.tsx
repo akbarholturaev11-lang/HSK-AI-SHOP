@@ -141,7 +141,7 @@ function HandoverView({ lang, batch, parcel }: { lang: Lang; batch: SelectedBatc
   const state = useOwnerRead(`${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`, ownerLogisticsHandoverSchema, 5_000);
   const tabs = <div className="mb-6 flex flex-wrap gap-2">
     {t.handoverTabs.map((label, i) => <button key={label} type="button" aria-pressed={tab === i}
-      className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-white" : "bg-paper-raised text-ink-secondary"}`}
+      className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}
       onClick={() => setTab(i)}>{label}</button>)}
   </div>;
   if (state.status !== "ready") return <>{tabs}<section className={panel}><OwnerReadMessage lang={lang} state={state} rows={4} /></section></>;

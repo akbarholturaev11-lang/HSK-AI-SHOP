@@ -1445,6 +1445,72 @@ paths:
         "200": {description: Stored quote or partial draft states; private evidence is not returned.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/purchases:
+    get:
+      summary: Read bounded owner procurement preparation and recorded purchase evidence
+      responses:
+        "200":
+          description: Current tasks and evidence; unknown spend is not represented as a purchase
+        "403":
+          description: Owner authority required
+  /api/v1/owner/logistics/batches:
+    get:
+      summary: Read a page of recorded owner cargo batches
+      parameters:
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 20000
+      responses:
+        "200":
+          description: Up to 20 batches and page continuation without private recipient data
+        "403":
+          description: Owner authority required
+  /api/v1/owner/logistics/batches/{batch}:
+    get:
+      summary: Read a recorded batch and bounded parcel list
+      parameters:
+        - in: path
+          name: batch
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 20000
+      responses:
+        "200":
+          description: Existing batch facts, cost only with matching carrier evidence, up to 30 parcel summaries
+        "403":
+          description: Owner authority required
+        "404":
+          description: Batch not available
+  /api/v1/owner/logistics/batches/{batch}/parcels/{parcel}:
+    get:
+      summary: Read matching warehouse handover and receipt evidence without changing custody
+      parameters:
+        - in: path
+          name: batch
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: parcel
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Parcel evidence and verified custody facts, no raw recipient details or credentials
+        "403":
+          description: Owner authority required
+        "404":
+          description: No matching parcel in this batch
   /api/v1/owner/custom-commerce/payments:
     get:
       operationId: ownerReadCustomPaymentEvidence
