@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { z } from "zod";
+import type { Lang } from "../access/copy";
+import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
+
+const registrySchema = z.object({
+  links: z.array(z.object({
+    id: z.string(), slug: z.string().regex(/^[a-z0-9-]{3,48}$/),
+    targetKind: z.enum(["product", "batch", "catalog", "hsk_level", "order_entry"]),
+    printGroupRef: z.string().nullable(), productId: z.string().nullable(),
+    destination: z.string(), source: z.string().nullable(),
+    packagingRightsVerified: z.boolean(), state: z.enum(["ACTIVE", "PAUSED"]),
+  })).max(200),
+});
+
+const copy = {
+  tj: {
+    crumbs: "Маҳсулот / Рамзҳои оммавӣ", back: "Маҳсулот", title: "Рамзи маҳсулот",
+    product: "Маҳсулот", batch: "Силсила", destination: "Самти гузариш", target: "Саҳифаи танзимшуда",
+    code: "Истиноди оммавӣ", source: "Манбаъ", rights: "Тасдиқи ҷойгиркунӣ дар баста",
+    yes: "Тасдиқшуда", no: "Тасдиқ нашудааст", active: "Фаъол", paused: "Таваққуф",
+    card: "Корти дутарафа", blocked: "Чоп ва пешнамоиши рамз дар ин ҷо дастрас нест.",
+    noLinks: "Ягон рамзи маҳсулот сабт нашудааст.", noKind: "Дар ин бахш рамз нест.",
+    limit: "То 200 пайванди охир аз феҳрист хонда мешавад.", select: "Интихоби рамз",
+  },
+  ru: {
+    crumbs: "Товары / Публичные коды", back: "Товары", title: "Код товара",
+    product: "Товар", batch: "Партия", destination: "Направление перехода", target: "Настроенная страница",
+    code: "Публичная ссылка", source: "Источник", rights: "Разрешение вкладывать карточку в упаковку",
+    yes: "Подтверждено", no: "Не подтверждено", active: "Активен", paused: "На паузе",
+    card: "Двусторонняя карточка", blocked: "Печать и просмотр QR здесь недоступны.",
+    noLinks: "Коды товаров пока не зарегистрированы.", noKind: "В этом разделе нет кодов.",
+    limit: "Из реестра считываются до 200 последних ссылок.", select: "Выбор кода",
+  },
+} as const;
+
+const card = "min-w-0 rounded-2xl bg-white p-6 shadow-sm";
+const selectors = ["product", "batch"] as const;
+type Filter = (typeof selectors)[number];
+
+export function ProductCodesView({ lang, navigate }: { lang: Lang; navigate?: ((path: string) => void) | undefined }) {
+  const t = copy[lang];
+  const state = useOwnerRead("/api/v1/owner/links", registrySchema, 5_000);
+  const [filter, setFilter] = useState<Filter>("product");
+  const [selected, setSelected] = useState<Partial<Record<Filter, string>>>({});
+  const eligible = state.status === "ready" ? state.data.links.filter((v) => v.targetKind === filter) : [];
+  const item = eligible.find((v) => v.id === selected[filter]) ?? eligible[0];
+  return <div data-testid="product-codes" className="text-ink">
+    <a href="/admin/products" onClick={navigate ? (e) => { e.preventDefault(); navigate("/admin/products"); } : undefined}
+      className="inline-flex min-h-11 items-center text-sm leading-5 text-ink-secondary hover:underline">{t.crumbs}</a>
+    <h1 className="text-[29px] font-bold leading-[42px]">{t.title}</h1>
+    <div className="mb-5 mt-6 flex gap-2">
+      {selectors.map((value) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
+        className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${filter === value ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-white text-ink-secondary"}`}>{t[value]}</button>)}
+    </div>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section className={card}>
+        <h2 className="text-[19px] font-bold">{t.destination}</h2>
+        {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={3} /> : !item
+          ? <p role="status" className="mt-5 min-h-20 text-sm text-ink-secondary">
+            {state.data.links.some((v) => v.targetKind === "product" || v.targetKind === "batch") ? t.noKind : t.noLinks}
+          </p>
+          : <>
+            <label className="mt-5 block text-sm font-semibold">{t.select}
+              <select value={item.id} onChange={(event) => setSelected({ ...selected, [filter]: event.target.value })}
+                className="mt-2 block min-h-11 w-full rounded-xl border border-divider bg-white px-3 text-base">
+                {eligible.map((entry) => <option value={entry.id} key={entry.id}>{entry.slug}</option>)}
+              </select>
+            </label>
+            <dl className="mt-6 divide-y divide-divider">
+              {([
+                [t.code, `/q/${item.slug}`],
+                [t.target, item.destination],
+                [t.product, item.productId],
+                [t.batch, item.printGroupRef],
+                [t.source, item.source],
+                [t.rights, item.packagingRightsVerified ? t.yes : t.no],
+              ] as const).map(([label, value]) => value && <div className="space-y-1 py-3" key={label}>
+                <dt className="text-xs text-ink-secondary">{label}</dt>
+                <dd className="break-all font-semibold">{value}</dd>
+              </div>)}
+            </dl>
+            <p className="mt-4 inline-flex rounded-full bg-paper-raised px-3 py-1 text-sm font-semibold">{item.state === "ACTIVE" ? t.active : t.paused}</p>
+          </>}
+        {state.status === "ready" && state.data.links.length === 200 && <p className="mt-3 text-xs text-ink-secondary">{t.limit}</p>}
+      </section>
+      <section className={card}>
+        <h2 className="text-[19px] font-bold">{t.card}</h2>
+        <p className="mt-5 rounded-xl bg-paper-raised p-5 text-sm text-ink-secondary">{t.blocked}</p>
+      </section>
+    </div>
+  </div>;
+}

@@ -18,6 +18,7 @@ import { createMediaClient } from "./media/api";
 import { MediaView } from "./media/MediaView";
 import { createProductsClient } from "./products/api";
 import { LakLakStock } from "./marketplace/LakLakStock";
+import { ProductCodesView } from "./qr/ProductCodesView";
 import { ProductsView } from "./products/ProductsView";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
@@ -30,6 +31,7 @@ export type AdminSectionId =
   | "settings"
   | "queue"
   | "products"
+  | "product-codes"
   | "intake"
   | "catalog-jobs"
   | "media"
@@ -67,6 +69,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionMeta[] = [
   DEFAULT_ADMIN_SECTION,
   { id: "queue", path: "/admin/queue", label: { tj: "Навбати амалҳо", ru: "Очередь действий" } },
   { id: "products", path: "/admin/products", label: { tj: "Молҳо ва пешниҳодҳо", ru: "Товары и предложения" } },
+  { id: "product-codes", path: "/admin/product-codes", label: { tj: "Рамзҳои оммавӣ", ru: "Публичные коды" } },
   { id: "catalog-jobs", path: "/admin/catalog-jobs", label: { tj: "Вазифаҳои агент", ru: "Задачи агента" } },
   { id: "intake", path: "/admin/intake", label: { tj: "Қабули мол", ru: "Приёмка товара" } },
   { id: "media", path: "/admin/media", label: { tj: "Медиаи SKU", ru: "Медиа SKU" } },
@@ -110,7 +113,7 @@ const NAV_ARIA_LABEL: Readonly<Record<Lang, string>> = {
 };
 
 const GROUPS = [
-  { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["intake", "catalog-jobs", "media", "marketplace"] },
+  { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
   { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "refunds"] },
   { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "finance-settings", "receiving"] },
   { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["marketing"] },
@@ -357,6 +360,7 @@ export function AdminSectionWorkspace({
   return (
     <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "marketplace" || sectionId === "products" || sectionId === "finance" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
+      {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
