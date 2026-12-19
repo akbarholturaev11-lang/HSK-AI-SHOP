@@ -56,6 +56,10 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 10.1. Append-only financial ledger.
   "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
   "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
+  // Step 10.2. Finance settings versions and atomic capacity reservations.
+  "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
+  "capacity.reserve": { purpose: "enum", funding_source: "enum", amount_minor: "int" },
+  "capacity.release": { to_state: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

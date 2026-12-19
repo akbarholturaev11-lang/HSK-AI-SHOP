@@ -1,0 +1,338 @@
+// Step 10.2. Owner-only finance settings, reserve formula A=max(0,B-R-C) and
+// atomic discretionary capacity reservation tests (PLAN S08.05a, A06.5).
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import {
+  computeAvailableCapacity,
+  evaluateExposureCapacity,
+  getCurrentFinanceSettings,
+  releaseCapacityReservation,
+  reserveCapacityAtomically,
+  runLiquidityStressTest,
+  updateFinanceSettings,
+} from "../src/finance/capacity";
+import { postAgencyPrincipalReceipt, postCustomerAdvance, postLedgerEntry } from "../src/finance/ledger";
+import { applyMigrations, localD1, seedOperators } from "./helpers";
+
+const T1 = "2026-12-18T10:00:00.000Z";
+const T2 = "2026-12-18T11:00:00.000Z";
+const T3 = "2026-12-18T12:00:00.000Z";
+
+let mf: Miniflare;
+let db: D1Database;
+let owner: Principal;
+let agent: Principal;
+let seq = 0;
+const key = (tag: string) => `k_${tag}_${String(++seq).padStart(16, "0")}`;
+
+async function seedEvidence(tag: string): Promise<string> {
+  const id = `ev_${tag.padEnd(22, "0").slice(0, 22)}`;
+  await db
+    .prepare(
+      "INSERT INTO evidence_objects (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, last_operation_key) VALUES (?, 'payment_receipt', 'owner', 'akbarshoh', 'image/png', 100, ?, ?, 'seed')",
+    )
+    .bind(id, "c".repeat(64), `evidence/${id}`)
+    .run();
+  return id;
+}
+
+async function seedDiscretionaryCash(amountMinor: number, tag = "cash") {
+  const ev = await seedEvidence(tag);
+  const res = await postLedgerEntry(db, owner, {
+    key: key(tag),
+    direction: "shared_unallocated",
+    sourceKind: "bank_receipt",
+    sourceRef: `owner_fund_${tag}`,
+    category: "cash",
+    signedAmountMinor: amountMinor,
+    currency: "TJS",
+    isCashMovement: true,
+    evidenceRef: ev,
+    effectiveAt: T1,
+  });
+  expect(res.outcome).toBe("applied");
+}
+
+beforeEach(async () => {
+  seq = 0;
+  ({ mf, db } = await localD1());
+  await applyMigrations(db);
+  await seedOperators(db, ["akbarshoh"]);
+  const ownerTok = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 * 24, scopes: [] });
+  const agentTok = await issueCredential(db, { kind: "agent", ref: "ops_bot", ttlSeconds: 3600 * 24, scopes: ["catalog.write"] });
+  const o = await resolveCredential(db, ownerTok.token);
+  const a = await resolveCredential(db, agentTok.token);
+  if (o === null || a === null) throw new Error("failed to issue test credentials");
+  owner = o;
+  agent = a;
+});
+
+afterEach(async () => {
+  await mf.dispose();
+});
+
+describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
+  it("defaults to 20%/30% margin with unset budget/reserve and holds new owner exposure until configured", async () => {
+    await seedDiscretionaryCash(1000_00);
+    const defaults = await getCurrentFinanceSettings(db);
+    expect(defaults.version).toBe(0);
+    expect(defaults.budget_tjs_minor).toBeNull();
+    expect(defaults.protected_reserve_tjs_minor).toBeNull();
+    expect(defaults.min_margin_bps).toBe(2000);
+    expect(defaults.target_margin_bps).toBe(3000);
+
+    const snap = await computeAvailableCapacity(db);
+    expect(snap.funding_ready).toBe(false);
+    expect(snap.available_tjs_minor).toBe(0);
+    expect(snap.hold_reason).toBe("missing_funding_or_reserve");
+
+    const blocked = await reserveCapacityAtomically(db, owner, {
+      key: key("res_unset"),
+      expectedPoolRevision: snap.pool_revision,
+      purpose: "china_catalog_exposure",
+      fundingSource: "owner_discretionary",
+      referenceId: "prop_unset_1",
+      amountTjsMinor: 100_00,
+    });
+    expect(blocked.outcome).toBe("missing_funding_config");
+  });
+
+  it("computes A=max(0,B-R-C) accurately as R moves 200 -> 400 -> 800 with B=1000, C=300", async () => {
+    await seedDiscretionaryCash(1000_00, "b1000");
+
+    const ev = await seedEvidence("excl");
+    await postCustomerAdvance(db, owner, {
+      key: key("adv"),
+      direction: "china_catalog",
+      sourceRef: "adv_1",
+      amountMinor: 500_00,
+      currency: "TJS",
+      evidenceRef: ev,
+      effectiveAt: T1,
+    });
+    await postAgencyPrincipalReceipt(db, owner, {
+      key: key("agp"),
+      sourceRef: "agp_1",
+      amountMinor: 700_00,
+      currency: "TJS",
+      evidenceRef: ev,
+      effectiveAt: T1,
+    });
+    await postLedgerEntry(db, owner, {
+      key: key("rec"),
+      direction: "laklak",
+      sourceKind: "laklak_sale",
+      sourceRef: "ll_rec_1",
+      category: "receivable",
+      signedAmountMinor: 400_00,
+      currency: "TJS",
+      evidenceRef: ev,
+      effectiveAt: T1,
+    });
+    await postLedgerEntry(db, owner, {
+      key: key("inv"),
+      direction: "china_catalog",
+      sourceKind: "supplier_purchase",
+      sourceRef: "lot_1",
+      category: "inventory",
+      signedAmountMinor: 600_00,
+      currency: "TJS",
+      evidenceRef: ev,
+      effectiveAt: T1,
+    });
+
+    const s1 = await updateFinanceSettings(db, owner, {
+      key: key("set1"),
+      expectedVersion: 0,
+      budgetTjsMinor: 1000_00,
+      protectedReserveTjsMinor: 200_00,
+      minMarginBps: 2000,
+      targetMarginBps: 3000,
+      effectiveAt: T1,
+    });
+    expect(s1.outcome).toBe("applied");
+
+    const snap0 = await computeAvailableCapacity(db);
+    expect(snap0.verified_discretionary_liquidity_minor).toBe(1000_00);
+    expect(snap0.excluded_receivables_minor).toBe(400_00);
+    expect(snap0.excluded_inventory_minor).toBe(600_00);
+    expect(snap0.protected_customer_funds_minor).toBe(1200_00);
+
+    const r300 = await reserveCapacityAtomically(db, owner, {
+      key: key("c300"),
+      expectedPoolRevision: snap0.pool_revision,
+      purpose: "owner_procurement",
+      fundingSource: "owner_discretionary",
+      referenceId: "batch_300",
+      amountTjsMinor: 300_00,
+    });
+    expect(r300.outcome).toBe("applied");
+
+    const snapR200 = await computeAvailableCapacity(db);
+    expect(snapR200.available_tjs_minor).toBe(500_00);
+    expect(snapR200.shortage_alert).toBe(false);
+
+    expect(
+      (
+        await updateFinanceSettings(db, owner, {
+          key: key("set2"),
+          expectedVersion: 1,
+          budgetTjsMinor: 1000_00,
+          protectedReserveTjsMinor: 400_00,
+          minMarginBps: 2000,
+          targetMarginBps: 3000,
+          effectiveAt: T2,
+        })
+      ).outcome,
+    ).toBe("applied");
+    const snapR400 = await computeAvailableCapacity(db);
+    expect(snapR400.outstanding_commitments_minor).toBe(300_00);
+    expect(snapR400.available_tjs_minor).toBe(300_00);
+    expect(snapR400.shortage_alert).toBe(false);
+
+    expect(
+      (
+        await updateFinanceSettings(db, owner, {
+          key: key("set3"),
+          expectedVersion: 2,
+          budgetTjsMinor: 1000_00,
+          protectedReserveTjsMinor: 800_00,
+          minMarginBps: 2000,
+          targetMarginBps: 3000,
+          effectiveAt: T3,
+        })
+      ).outcome,
+    ).toBe("applied");
+    const snapR800 = await computeAvailableCapacity(db);
+    expect(snapR800.outstanding_commitments_minor).toBe(300_00);
+    expect(snapR800.available_tjs_minor).toBe(0);
+    expect(snapR800.shortage_alert).toBe(true);
+  });
+
+  it("allows a fully funded eligible Custom agency expense even when owner available capacity is 0", async () => {
+    const snap = await computeAvailableCapacity(db);
+    expect(snap.available_tjs_minor).toBe(0);
+
+    const check = evaluateExposureCapacity(snap, {
+      fundingSource: "customer_agency_principal",
+      amountTjsMinor: 450_00,
+      verifiedAgencyFundsMinor: 450_00,
+    });
+    expect(check).toEqual({ allowed: true, usesOwnerPool: false });
+
+    const res = await reserveCapacityAtomically(db, owner, {
+      key: key("ag_funded"),
+      expectedPoolRevision: snap.pool_revision,
+      purpose: "agency_funded_expense",
+      fundingSource: "customer_agency_principal",
+      referenceId: "custom_ord_9",
+      amountTjsMinor: 450_00,
+      verifiedAgencyFundsMinor: 450_00,
+    });
+    expect(res.outcome).toBe("applied");
+
+    const after = await computeAvailableCapacity(db);
+    expect(after.outstanding_commitments_minor).toBe(0);
+  });
+
+  it("prevents two competing proposals from double-allocating the same discretionary funds", async () => {
+    await seedDiscretionaryCash(1000_00, "race");
+    await updateFinanceSettings(db, owner, {
+      key: key("set_race"),
+      expectedVersion: 0,
+      budgetTjsMinor: 1000_00,
+      protectedReserveTjsMinor: 700_00,
+      minMarginBps: 2000,
+      targetMarginBps: 3000,
+      effectiveAt: T1,
+    });
+
+    const snap = await computeAvailableCapacity(db);
+    expect(snap.available_tjs_minor).toBe(300_00);
+
+    const first = await reserveCapacityAtomically(db, owner, {
+      key: key("prop_a"),
+      expectedPoolRevision: snap.pool_revision,
+      purpose: "china_catalog_exposure",
+      fundingSource: "owner_discretionary",
+      referenceId: "prop_A",
+      amountTjsMinor: 250_00,
+    });
+    expect(first.outcome).toBe("applied");
+
+    const secondStale = await reserveCapacityAtomically(db, owner, {
+      key: key("prop_b_stale"),
+      expectedPoolRevision: snap.pool_revision,
+      purpose: "china_catalog_exposure",
+      fundingSource: "owner_discretionary",
+      referenceId: "prop_B",
+      amountTjsMinor: 250_00,
+    });
+    expect(secondStale.outcome).toBe("conflict");
+
+    const freshSnap = await computeAvailableCapacity(db);
+    expect(freshSnap.available_tjs_minor).toBe(50_00);
+    const secondFresh = await reserveCapacityAtomically(db, owner, {
+      key: key("prop_b_fresh"),
+      expectedPoolRevision: freshSnap.pool_revision,
+      purpose: "china_catalog_exposure",
+      fundingSource: "owner_discretionary",
+      referenceId: "prop_B",
+      amountTjsMinor: 250_00,
+    });
+    expect(secondFresh).toEqual({ outcome: "insufficient_capacity", availableTjsMinor: 50_00 });
+
+    if (first.outcome !== "applied") throw new Error("expected applied");
+    const rel = await releaseCapacityReservation(db, owner, {
+      key: key("rel_a"),
+      reservationId: first.reservationId,
+      expectedRevision: 1,
+      toState: "released",
+      resolvedAt: T2,
+    });
+    expect(rel.outcome).toBe("applied");
+    expect((await computeAvailableCapacity(db)).available_tjs_minor).toBe(300_00);
+  });
+
+  it("enforces owner-only settings updates, valid margin bounds and stress test", async () => {
+    const denied = await updateFinanceSettings(db, agent, {
+      key: key("agent_set"),
+      expectedVersion: 0,
+      budgetTjsMinor: 1000_00,
+      protectedReserveTjsMinor: 200_00,
+      minMarginBps: 2000,
+      targetMarginBps: 3000,
+      effectiveAt: T1,
+    });
+    expect(denied.outcome).toBe("forbidden");
+
+    const badMargin = await updateFinanceSettings(db, owner, {
+      key: key("bad_m"),
+      expectedVersion: 0,
+      budgetTjsMinor: 1000_00,
+      protectedReserveTjsMinor: 200_00,
+      minMarginBps: 3500,
+      targetMarginBps: 3000,
+      effectiveAt: T1,
+    });
+    expect(badMargin).toEqual({ outcome: "invalid", reason: "target_margin_out_of_range" });
+
+    const stress = runLiquidityStressTest({
+      verifiedLiquidityMinor: 1000_00,
+      protectedReserveMinor: 400_00,
+      outstandingCommitmentsMinor: 300_00,
+      dueRefundsMinor: 200_00,
+      fxShockMinor: 100_00,
+      supplierAndFreightShockMinor: 150_00,
+      expectedLossMinor: 50_00,
+    });
+    expect(stress.baseline_available_minor).toBe(300_00);
+    expect(stress.stressed_liquidity_minor).toBe(500_00);
+    expect(stress.stressed_available_minor).toBe(0);
+    expect(stress.refunds_fully_covered).toBe(true);
+    expect(stress.reserve_breached).toBe(true);
+    expect(stress.shortfall_minor).toBe(200_00);
+  });
+});
