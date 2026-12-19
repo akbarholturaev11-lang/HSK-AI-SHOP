@@ -53,3 +53,21 @@ export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent |
     // Private mode or unavailable browser storage must not block local form use.
   }
 }
+
+// Marker only: sanitized /order is the sole auth return path. Draft data and
+// the operation key stay in their existing dedicated tab-local slot.
+const RESUME_SLOT = "hsk_shop_custom_resume_v1";
+const RESUME_MS = 30 * 60_000;
+export function markRequestDraftResume(storage = draftStorage(), now = Date.now()): void {
+  try { storage?.setItem(RESUME_SLOT, String(now + RESUME_MS)); } catch { /* tab-local handoff only */ }
+}
+
+export function consumeRequestDraftResume(storage = draftStorage(), now = Date.now()): boolean {
+  try {
+    const until = Number(storage?.getItem(RESUME_SLOT));
+    storage?.removeItem(RESUME_SLOT);
+    return Number.isFinite(until) && until > now && until <= now + RESUME_MS;
+  } catch {
+    return false;
+  }
+}

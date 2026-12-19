@@ -42,7 +42,7 @@ import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./order
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
 import { CustomerCheckout } from "./inquiry/CustomerCustomCheckout";
 import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
-import { customDraftFingerprint, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
+import { consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, saveLang, type Lang } from "./locales";
 import {
   parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
@@ -334,11 +334,14 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null,
   }));
   const emptyFavorites = useMemo(() => new Set<string>(), []);
-  const canSubmitDraft = customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted;
+  const canSubmitDraft = ownerKey !== null && customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted && !offline;
   const guestSignIn = customerSession.kind === "guest";
   const [submittingDraft, setSubmittingDraft] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
-  const [requestReceipt, setRequestReceipt] = useState<CustomerRequestReceipt>();
+  const [receivedRequest, setRequestReceipt] = useState<{ ownerKey: string; receipt: CustomerRequestReceipt }>();
+  const requestReceipt = ownerKey !== null && receivedRequest?.ownerKey === ownerKey ? receivedRequest.receipt : undefined;
+  const activeDraftOwner = useRef(ownerKey);
+  activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedRequest?.intent ?? null);
   const isSending = useRef(false);
   useEffect(() => { saveRequestDraft(orderEntryState.draft, nextIntent.current); }, [orderEntryState.draft]);
@@ -346,9 +349,16 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   useEffect(() => {
     if (route.kind === "order" && orderEntryState.draftOpen) setSessionStarted(true);
   }, [route.kind, orderEntryState.draftOpen]);
+  useEffect(() => {
+    if (route.kind !== "order" || !consumeRequestDraftResume()) return;
+    const stored = readRequestDraft();
+    if (!stored) return;
+    setOrderEntryState((previous) => openCustomRequestDraft({ ...previous, draft: stored.draft }));
+    nextIntent.current = stored.intent;
+  }, [route.kind]);
 
   const submitDraft = useCallback(async (draft: OrderDraft) => {
-    if (isSending.current || !canSubmitDraft) return;
+    if (isSending.current || !canSubmitDraft || ownerKey === null) return;
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
@@ -359,16 +369,19 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       }
       saveRequestDraft(draft, nextIntent.current);
       const receipt = await sendCustomerRequest(draft, nextIntent.current.key);
-      setRequestReceipt(receipt);
-      setOrderEntryState(createOrderEntryState(createInitialSessionState()));
+      if (activeDraftOwner.current !== ownerKey) return;
+      setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
+      const cleared = createOrderEntryState(createInitialSessionState());
+      saveRequestDraft(cleared.draft, null);
+      setOrderEntryState(cleared);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "request_unavailable");
     } finally {
       isSending.current = false;
       setSubmittingDraft(false);
     }
-  }, [canSubmitDraft]);
+  }, [canSubmitDraft, ownerKey]);
 
   // Use one bounded, storefront-scoped public cache, shared by Home/Order and
   // direct Search for category metadata. It never reads or caches an account API.
@@ -772,7 +785,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       )}
 
       {route.kind === "order" && (requestReceipt ? (
-        <main className="mx-auto max-w-[560px] px-4 py-6">
+        <main className="bg-paper-raised">
           <C052InquirySubmitted
             locale={lang}
             orderRef={requestReceipt.public_ref}
@@ -782,10 +795,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             onOpenRequests={(to) => {
               setRequestReceipt(undefined);
               navigate(buildStorefrontPath(to, lang));
-            }}
-            onNewInquiry={() => {
-              setRequestReceipt(undefined);
-              setOrderEntryState((prev) => openCustomRequestDraft(prev));
             }}
           />
         </main>
@@ -812,11 +821,23 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           onChangeDraft={(patch) => setOrderEntryState((prev) => updateCustomDraft(prev, patch))}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
-          {...(guestSignIn ? { onRequireAuthForDraft: () => navigateAccount("/auth", "/order") } : {})}
+          {...(guestSignIn && !offline ? { onRequireAuthForDraft: (draft: OrderDraft) => {
+            saveRequestDraft(draft, nextIntent.current);
+            markRequestDraftResume();
+            navigateAccount("/auth", "/order");
+          } } : {})}
+          checkingSession={!offline && (customerSession.kind === "idle" || customerSession.kind === "loading")}
+          {...(customerSession.kind === "unavailable" && !offline ? { onRetrySession: refreshCustomerSession,
+            submissionBlocked: lang === "ru" ? "Не удалось проверить аккаунт. Черновик сохранён." : "Ҳисоб санҷида нашуд. Пешнавис нигоҳ дошта шуд.",
+          } : {})}
+          {...(customerSession.kind === "customer" && !canSubmitDraft && !offline ? { submissionBlocked: lang === "ru"
+            ? "С этого аккаунта пока нельзя отправить запрос. Черновик сохранён." : "Аз ин ҳисоб ҳоло дархост фиристода намешавад. Пешнавис нигоҳ дошта шуд." } : {})}
           submitting={submittingDraft}
           {...(submitError ? { submissionNotice: submitError === "reachability_required"
-            ? (lang === "ru" ? "Подключите проверенный канал уведомлений." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед.")
-            : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
+            ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
+            : submitError === "submission_timeout" || submitError === "receipt_unconfirmed"
+              ? (lang === "ru" ? "Отправка не подтверждена. Проверьте «Мои запросы» или повторите отправку без изменения черновика." : "Фиристодан тасдиқ нашуд. «Дархостҳои ман»-ро санҷед ё пешнависи бетағйирро дубора фиристед.")
+              : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
           onRetryRecommendations={retryHome}
           onOpenProduct={openProductByIdOrSlug}
           onToggleFavorite={() => navigate(buildStorefrontPath("/notifications", lang))}

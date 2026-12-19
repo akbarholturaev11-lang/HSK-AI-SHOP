@@ -66,6 +66,9 @@ export interface OrderEntryViewProps {
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
   submissionNotice?: string;
+  submissionBlocked?: string;
+  checkingSession?: boolean;
+  onRetrySession?: () => void;
   onRequireAuthForDraft?: (draft: OrderDraft) => void;
   onRetryRecommendations: () => void;
   onOpenProduct: (productId: string) => void;
@@ -91,6 +94,9 @@ export function OrderEntryView({
   onSubmitDraft,
   submitting = false,
   submissionNotice,
+  submissionBlocked,
+  checkingSession,
+  onRetrySession,
   onRequireAuthForDraft,
   onRetryRecommendations,
   onOpenProduct,
@@ -109,6 +115,9 @@ export function OrderEntryView({
         onBack={onCloseCustomDraft}
         submitting={submitting}
         {...(submissionNotice ? { submissionNotice } : {})}
+        {...(submissionBlocked ? { submissionBlocked } : {})}
+        {...(checkingSession === undefined ? {} : { checkingSession })}
+        {...(onRetrySession ? { onRetrySession } : {})}
         {...(onSubmitDraft ? { onSubmitDraft } : {})}
         {...(onRequireAuthForDraft ? { onRequireAuth: onRequireAuthForDraft } : {})}
       />
