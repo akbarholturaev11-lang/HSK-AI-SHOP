@@ -34,7 +34,7 @@ const copy = {
   },
 } as const;
 
-const card = "min-w-0 rounded-2xl bg-white p-6 shadow-sm";
+const card = "min-w-0 rounded-2xl bg-paper-raised p-6 shadow-sm";
 const selectors = ["product", "batch"] as const;
 type Filter = (typeof selectors)[number];
 
@@ -51,7 +51,7 @@ export function ProductCodesView({ lang, navigate }: { lang: Lang; navigate?: ((
     <h1 className="text-[29px] font-bold leading-[42px]">{t.title}</h1>
     <div className="mb-5 mt-6 flex gap-2">
       {selectors.map((value) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
-        className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${filter === value ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-white text-ink-secondary"}`}>{t[value]}</button>)}
+        className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${filter === value ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-paper-raised text-ink-secondary"}`}>{t[value]}</button>)}
     </div>
     <div className="grid gap-4 lg:grid-cols-2">
       <section className={card}>
@@ -63,7 +63,7 @@ export function ProductCodesView({ lang, navigate }: { lang: Lang; navigate?: ((
           : <>
             <label className="mt-5 block text-sm font-semibold">{t.select}
               <select value={item.id} onChange={(event) => setSelected({ ...selected, [filter]: event.target.value })}
-                className="mt-2 block min-h-11 w-full rounded-xl border border-divider bg-white px-3 text-base">
+                className="mt-2 block min-h-11 w-full rounded-xl border border-divider bg-paper-raised px-3 text-base">
                 {eligible.map((entry) => <option value={entry.id} key={entry.id}>{entry.slug}</option>)}
               </select>
             </label>
