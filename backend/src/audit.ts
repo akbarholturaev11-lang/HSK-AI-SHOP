@@ -108,6 +108,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.release_mode": { mode: "enum", status: "enum" },
   "logistics.release_reminder": { status: "enum" },
   "logistics.release_handover": { mode: "enum" },
+  // Step 11.4. Single handover intent, optional carrier delivery & direct fee consent (C09.2).
+  "logistics.intent_open": { mode: "enum", state: "enum", fee_minor: "int" },
+  "logistics.intent_consent": { state: "enum", fee_minor: "int" },
+  "logistics.intent_dispatch": { state: "enum" },
+  "logistics.intent_withdraw": { state: "enum" },
+  "logistics.intent_switch": { mode: "enum", state: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
