@@ -16,7 +16,6 @@ import { createProductsClient } from "./products/api";
 import { LakLakStock } from "./marketplace/LakLakStock";
 import { ProductCodesView } from "./qr/ProductCodesView";
 import { ProductsView } from "./products/ProductsView";
-import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { ReturnCases } from "./refunds/ReturnCases";
 import { OrderEvidence } from "./OrderEvidence";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
@@ -233,8 +232,6 @@ export function AdminSectionSubNav({ lang, activeId, navigate }: {
   );
 }
 
-const NOOP_ASYNC = async () => {};
-
 function LiveIntakeSection({ lang }: { lang: Lang }) {
   const intakeClient = useMemo(() => createIntakeClient(), []);
   const [searchQuery, setSearchQuery] = useState("");
@@ -321,14 +318,16 @@ export function AdminSectionWorkspace({
       {sectionId === "finance-settings" && (
         <FinanceSettingsEvidence lang={lang} navigate={navigate} />
       )}
-      {sectionId === "receiving" && (
-        <A065ReceivingMethods
-          lang={lang}
-          methods={[]}
-          onCreate={NOOP_ASYNC}
-          onToggleActive={NOOP_ASYNC}
-        />
-      )}
+      {sectionId === "receiving" && <section data-testid="receiving-unavailable" className="mx-auto max-w-[720px] rounded-2xl bg-paper-raised p-6">
+        <h1 className="text-[23px] font-bold">{lang === "ru" ? "Реквизиты приёма" : "Усулҳои қабули маблағ"}</h1>
+        <p className="mt-3 text-sm text-ink-secondary">{lang === "ru"
+          ? "Просмотр и изменение платёжных реквизитов в этом кабинете недоступны."
+          : "Дидан ва иваз кардани реквизитҳои пардохт дар ин кабинет дастрас нест."}</p>
+        <a href="/admin/finance" className="mt-3 inline-flex min-h-11 items-center font-semibold text-cinnabar-dark" onClick={(e) => {
+          if (!navigate || e.button || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+          e.preventDefault(); navigate("/admin/finance");
+        }}>{lang === "ru" ? "Назад к финансам" : "Бозгашт ба молия"}</a>
+      </section>}
       {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}
       {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} />}

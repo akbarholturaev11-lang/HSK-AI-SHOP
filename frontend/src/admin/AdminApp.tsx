@@ -268,6 +268,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
                 busy={busy}
                 message={message}
                 signingOut={signingOut}
+                navigate={navigate}
                 onPause={(s) => startChange(s, true)}
                 onResume={(s) => startChange(s, false)}
                 onRetry={retry}

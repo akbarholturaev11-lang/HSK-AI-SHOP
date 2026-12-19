@@ -154,6 +154,15 @@ describe("3.2 operator views", () => {
     expect(html).toContain(COPY.ru.agentScope);
   });
 
+  it("does not claim the shop is active when one pause scope is missing", () => {
+    const html = renderToString(<AccessView copy={COPY.ru} me={me} pauses={[running]} busy={null} message={null}
+      signingOut={false} onPause={noop} onResume={noop} onRetry={noop} onSignOut={noop} />);
+    expect(html).toContain(COPY.ru.statusUnknown);
+    expect(html).not.toContain(COPY.ru.shopActive);
+    expect(html).toContain('href="/admin/finance-settings"');
+    expect(html).toContain('href="/admin/alerts"');
+  });
+
   it("a pending change blocks both pause buttons and keeps the label", () => {
     const html = renderToString(
       <AccessView copy={COPY.tj} me={me} pauses={[running, paused]} busy="automation" message={null} signingOut={false}
