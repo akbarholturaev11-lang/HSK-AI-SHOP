@@ -16,6 +16,7 @@ import { ownerLinks, publicLinks } from "./links";
 import { ownerAnalytics } from "./analytics";
 import { ownerFeedback } from "./feedback";
 import { ownerRecommendations } from "./recommendations";
+import { ownerReports } from "./reports";
 import { ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
@@ -141,6 +142,7 @@ app.route("/api/v1/owner/marketing", ownerMarketing);
 app.route("/api/v1/owner/analytics", ownerAnalytics);
 app.route("/api/v1/owner/feedback", ownerFeedback);
 app.route("/api/v1/owner/recommendations", ownerRecommendations);
+app.route("/api/v1/owner/reports", ownerReports);
 // Step 3.3. Private evidence, one router under each group that may use it.
 // The webhook (service) group has no evidence route.
 for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
