@@ -66,6 +66,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
   "carrier.update": { status: "enum", version: "int" },
   "carrier.coverage_set": { active: "int" },
+  // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
+  "fx.record": { base_currency: "enum", rate_micros: "int" },
+  "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
