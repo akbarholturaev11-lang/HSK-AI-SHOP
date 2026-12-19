@@ -92,6 +92,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "payment.settle_excess_refund": { amount_minor: "int" },
   // Step 10.8. Atomic matched-receipt commit to ledger, outbox & procurement task guard.
   "payment.commit_receipt": { status: "enum", amount_minor: "int", task_created: "int", ready: "int" },
+  // Step 11.1. A03.3 exact source preparation & owner-only manual purchase.
+  "procurement.prepare_source": { is_primary: "int", unit_cost_minor: "int" },
+  "procurement.start_purchase": { ceiling_minor: "int" },
+  "procurement.mark_unknown": { status: "enum" },
+  "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
+  "procurement.cancel_purchase": { refund_owed_minor: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
