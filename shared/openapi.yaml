@@ -1436,6 +1436,46 @@ paths:
         "403": {description: Not an authorized same-origin owner.}
         "404": {description: No eligible recorded request and outbox pair.}
         "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/operations/history:
+    get:
+      summary: Read stored operator alerts, report metadata, or latest quota measurements
+      parameters:
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [important, all, telegram, agent, reports, quotas]
+      responses:
+        "200":
+          description: Bounded selected record type, separate delivery/acknowledgment/resolve state; no raw external identifiers
+        "403":
+          description: Owner authority required
+  /api/v1/owner/recommendations/demand:
+    get:
+      summary: Read actual bounded demand evidence for a selected period
+      parameters:
+        - in: query
+          name: periodStart
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: periodEnd
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: searchSourceStatus
+          schema:
+            type: string
+            enum: [ok, unavailable]
+      responses:
+        "200":
+          description: Supported demand evidence with explicit unavailable sources, not unique-person conversion
+        "403":
+          description: Owner authority required
   /api/v1/owner/custom-commerce/quotes:
     get:
       operationId: ownerReadCustomQuoteEvidence
