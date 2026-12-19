@@ -1,7 +1,7 @@
 // Step 4.6. A02.1 product list and A02.2 independent channel offer editor.
 // Preserves pending supplier sources and open jobs; sends expected_revision
 // and Idempotency-Key on every offer save so stale edits surface a conflict.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   AdminOffer,
   AdminProductDetail,
@@ -17,6 +17,7 @@ import { ApiError } from "../access/api";
 import type { Lang } from "../access/copy";
 import type { ProductsClient } from "./api";
 import { PRODUCTS_COPY, type ProductsCopy } from "./copy";
+import { reviewCopy } from "./reviewCopy";
 
 export interface OfferEditorProps {
   offer: AdminOffer;
@@ -198,84 +199,156 @@ export interface ProductDetailViewProps {
   onBack: () => void;
   onReload: () => void;
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
+  navigate?: ((path: string) => void) | undefined;
 }
 
-export function ProductDetailView({
-  product,
-  lang,
-  busyOffer,
-  notices,
-  onBack,
-  onReload,
-  onSaveOffer,
-}: ProductDetailViewProps) {
+const reviewTabs = ["product", "sku", "laklak", "china", "draft"] as const;
+type ReviewTab = typeof reviewTabs[number];
+const reviewControl = "inline-flex min-h-11 items-center justify-center rounded-xl bg-paper-raised px-4 text-sm font-semibold text-ink";
+const reviewPanel = "min-w-0 rounded-2xl bg-paper-raised p-6";
+
+function ReviewHeader({ lang, product, onBack, preview, changePreview }: {
+  lang: Lang; product?: AdminProductDetail; onBack: () => void; preview?: boolean; changePreview?: () => void;
+}) {
+  const t = reviewCopy[lang];
+  return <>
+    <div className="min-h-5 text-sm leading-5 text-ink-secondary">
+      <button type="button" aria-label={PRODUCTS_COPY[lang].backToList} className="relative -my-3 inline-flex min-h-11 items-center underline-offset-4 hover:underline" onClick={onBack}>{t.section}</button>
+      {product && <span className="break-words"> / {product.slug} / {t.version} {product.revision}</span>}
+    </div>
+    <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
+      {changePreview ? <Button className="min-h-12 w-full sm:w-[264px]" onClick={changePreview} aria-pressed={preview}>
+        {preview ? t.closePreview : t.preview}
+      </Button> : <span aria-hidden="true" className="h-12 w-full rounded-xl bg-paper-raised sm:w-[264px]" />}
+    </header>
+  </>;
+}
+
+function ProductFacts({ fields }: { fields: readonly (readonly [string, ReactNode])[] }) {
+  return <dl className="mt-5 divide-y divide-divider">
+    {fields.map(([label, value]) => <div key={label} className="grid min-h-[77px] content-center gap-2 py-3 md:grid-cols-[1fr_1.7fr] md:items-center">
+      <dt className="text-sm font-medium text-ink-secondary">{label}</dt>
+      <dd className="min-w-0 rounded-[10px] bg-paper px-3 py-3 text-sm font-semibold [overflow-wrap:anywhere]">{value}</dd>
+    </div>)}
+  </dl>;
+}
+
+function sourceProvider(provider: string, fallback: string) {
+  const known = { "1688": "1688", taobao: "Taobao", tmall: "Tmall", alibaba: "Alibaba", laklak: "LakLak", pinduoduo: "Pinduoduo", jd: "JD" } as const;
+  return known[provider.trim().toLowerCase() as keyof typeof known] ?? fallback;
+}
+function money(value: number, currency: string) {
+  return `${(value / 100).toFixed(2)} ${currency}`;
+}
+
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, navigate }: ProductDetailViewProps) {
   const copy = PRODUCTS_COPY[lang];
-  return (
-    <section className="space-y-6" data-testid="admin-product-detail">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <Button variant="secondary" onClick={onBack}>
-            {copy.backToList}
-          </Button>
-          <h2 className="mt-2 text-xl font-semibold text-ink">
-            {lang === "tj" ? product.title_tj : product.title_ru}
-          </h2>
-        </div>
-        <Button variant="secondary" onClick={onReload}>
-          {copy.reload}
-        </Button>
-      </div>
-
-      {product.pending_jobs.length > 0 && (
-        <div className="rounded-lg border border-divider bg-card-surface p-4" data-testid="pending-jobs">
-          <h3 className="text-sm font-semibold text-ink">{copy.pendingJobsHeading}</h3>
-          <ul className="mt-2 space-y-1 text-sm text-muted">
-            {product.pending_jobs.map((j) => (
-              <li key={j.id}>
-                {j.kind} · {j.state}
-                {j.blocker_code ? ` (${j.blocker_code})` : ""}
-              </li>
-            ))}
+  const t = reviewCopy[lang];
+  const [tab, setTab] = useState<ReviewTab>("product");
+  const [preview, setPreview] = useState(false);
+  const [selected, setSelected] = useState(product.skus[0]?.id ?? "");
+  const sku = product.skus.find((variant) => variant.id === selected) ?? product.skus[0];
+  const title = lang === "tj" ? product.title_tj : product.title_ru;
+  const description = (lang === "tj" ? product.description_tj : product.description_ru) || "—";
+  const variant = sku ? `${sku.variant_key} · ${sku.pack_qty} ${t.units}` : "—";
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    if (!sku) return;
+    const deadlines = [...sku.offers, ...sku.sources]
+      .map((row) => row.expires_at ? Date.parse(row.expires_at) : NaN)
+      .filter((value) => value > clock);
+    const nearest = Math.min(...deadlines);
+    const timer = Number.isFinite(nearest)
+      ? setTimeout(() => setClock(Date.now()), Math.max(1, Math.min(2_147_483_647, nearest - Date.now()))) : undefined;
+    const sync = () => setClock(Date.now());
+    document.addEventListener("visibilitychange", sync);
+    return () => { if (timer !== undefined) clearTimeout(timer); document.removeEventListener("visibilitychange", sync); };
+  }, [clock, sku]);
+  const now = Math.max(clock, Date.now());
+  const valid = (date: string | null) => date !== null && Date.parse(date) > now;
+  const source = sku?.sources.find((value) => value.usable && valid(value.expires_at));
+  const candidateSource = source ?? sku?.sources[0];
+  const sourcePrice = source && source.price_minor !== null && source.price_minor > 0 &&
+    source.currency && ["TJS", "CNY", "USD"].includes(source.currency) ? money(source.price_minor, source.currency) : t.pending;
+  const channelState = (name: "laklak" | "china") => {
+    const offer = sku?.offers.find((value) => value.channel === name);
+    if (!offer) return t.noOffer;
+    const status = t.state[offer.status];
+    const validPrice = offer.fresh && valid(offer.expires_at) && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0;
+    if (!validPrice || offer.price_tjs_minor === null) return `${status} · ${t.pending}`;
+    const stock = offer.availability_state === "in_stock" && offer.available_qty !== null ? ` · ${offer.available_qty} ${t.units}` : "";
+    return `${status} · ${money(offer.price_tjs_minor, "TJS")}${stock}`;
+  };
+  const panelTitle = t.tabs[reviewTabs.indexOf(tab)];
+  return <section data-testid="admin-product-detail">
+    <ReviewHeader lang={lang} product={product} onBack={onBack} preview={preview} changePreview={() => setPreview((value) => !value)} />
+    {!preview && <nav aria-label={t.title} className="mt-8 flex flex-wrap items-center gap-2.5">
+      {reviewTabs.map((id, index) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
+        className={`${reviewControl} min-w-[99px] ${tab === id ? "!bg-ink !text-paper-raised" : ""}`}>{t.tabs[index]}</button>)}
+    </nav>}
+    <div className="mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]">
+      <section className={reviewPanel}>
+        <h2 className="text-[19px] font-bold leading-[27px]">{preview ? t.preview : tab === "product" ? t.main : panelTitle}</h2>
+        {preview || tab === "product" ? <>
+          <div className="mt-5 flex min-h-20 items-center gap-4">
+            <span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-card-surface text-ink-secondary">
+              <svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth={1.5}><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/></svg>
+            </span>
+            <div className="min-w-0"><p className="break-words text-xl font-bold">{title}</p><p className="mt-2 break-words text-sm text-ink-secondary">{variant}</p></div>
+          </div>
+          {preview && <p className="mt-4 rounded-xl bg-card-surface p-3 text-sm text-ink-secondary">{t.editable}</p>}
+          <ProductFacts fields={[
+            [t.name, title], [t.description, description], [t.group, [...product.categories, ...product.tags.map((tag) => `#${tag}`)].join(" · ") || "—"], [t.variants, variant], [copy.status, t.state[product.status]],
+            ...(!preview ? [
+              [t.media, <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
+              [t.qr, <ProductNav go={navigate} path="/admin/product-codes" name={t.codesLink} className="text-cinnabar-dark underline" />],
+            ] as const : []),
+          ]} />
+        </> : tab === "draft" ? <div className="mt-5 space-y-3">
+          <p className="text-sm text-ink-secondary">{t.draft}</p>
+          <ProductNav go={navigate} path="/admin/intake" name={t.intake} className={`${reviewControl} border border-divider text-cinnabar-dark`} />
+        </div> : !sku ? <p className="mt-5 text-sm text-ink-secondary">{t.noSku}</p> : <>
+          {tab === "sku" ? <>
+            <ProductFacts fields={[[t.variants, variant], [copy.status, sku.status === "ACTIVE" ? t.active : t.retired], [t.version, sku.revision],
+              ...Object.entries(sku.attributes).map(([field, value]) => [field, value] as const),
+            ]} />
+            {sku.sources.length > 0 && <div className="mt-4" data-testid={`sku-sources-${sku.id}`}><h3 className="font-semibold">{copy.sourcesHeading}</h3>
+              <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
+                {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
+              </li>)}</ul></div>}
+          </> : sku.offers.some((offer) => offer.channel === tab) ? null : <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>}
+        </>}
+        {/* Existing authorized editors remain mounted for the selected SKU so
+            a tab switch does not clear an unfinished form. Only one is visible. */}
+        {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
+          <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
+            busy={busyOffer === offer.id} onSave={onSaveOffer} />
+        </div>)}
+        {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
+          aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
+          className="mt-5 min-h-11 w-full rounded-xl border border-divider px-3 text-base">
+          {product.skus.map((value) => <option key={value.id} value={value.id}>{value.variant_key} · {value.pack_qty}</option>)}
+        </select>}
+        {product.pending_jobs.length > 0 && !preview && <div data-testid="pending-jobs" className="mt-6 border-t border-divider pt-3">
+          <h3 className="font-semibold">{copy.pendingJobsHeading}</h3><ul className="mt-2 space-y-1 text-sm text-ink-secondary">
+            {product.pending_jobs.map((job) => <li className="break-words" key={job.id}>{job.kind} · {job.state}{job.blocker_code && ` (${job.blocker_code})`}</li>)}
           </ul>
-        </div>
-      )}
-
-      {product.skus.map((sku) => (
-        <div key={sku.id} className="space-y-4 rounded-lg border border-divider p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-semibold text-ink">{sku.variant_key}</h3>
-            <span className="text-xs text-muted">{sku.status}</span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {sku.offers.map((offer) => (
-              <OfferEditorCard
-                key={offer.id}
-                offer={offer}
-                copy={copy}
-                busy={busyOffer === offer.id}
-                notice={notices[offer.id] ?? null}
-                onSave={onSaveOffer}
-              />
-            ))}
-          </div>
-
-          {sku.sources.length > 0 && (
-            <div className="border-t border-divider pt-3" data-testid={`sku-sources-${sku.id}`}>
-              <h4 className="text-sm font-semibold text-ink">{copy.sourcesHeading}</h4>
-              <ul className="mt-2 space-y-1 text-xs text-muted">
-                {sku.sources.map((src) => (
-                  <li key={src.id}>
-                    {`${src.provider}:${src.listing_ref} · ${src.usable ? copy.verified : copy.unverified}`}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      ))}
-    </section>
-  );
+        </div>}
+      </section>
+      <aside className={`${reviewPanel} flex flex-col`} aria-label={t.facts} data-testid="admin-product-price-review">
+        <h2 className="text-[19px] font-bold leading-[27px]">{t.facts}</h2>
+        <dl className="mt-3 divide-y divide-divider">
+          {([[t.source, candidateSource ? `${sourceProvider(candidateSource.provider, t.recorded)}${source ? "" : ` · ${t.pending}`}` : t.pending], [t.sourcePrice, sourcePrice], [t.basis, t.pending],
+            ["LakLak", channelState("laklak")], [t.china, channelState("china")]] as const).map(([label, value]) => <div key={label} className="min-h-[72px] py-3">
+            <dt className="text-sm text-ink-secondary">{label}</dt><dd className="mt-1 break-words font-semibold">{value}</dd>
+          </div>)}
+        </dl>
+        <p className="mt-auto rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{t.guards}</p>
+        <Button className="mt-3" onClick={onReload}>{copy.reload}</Button>
+      </aside>
+    </div>
+  </section>;
 }
 
 const listSchema = z.object({ products: z.array(adminProductSummarySchema) });
@@ -292,9 +365,8 @@ function ProductNav({ go, path, name, className }: { go?: ((path: string) => voi
   }}>{name}</a>;
 }
 
-function ProductReview({ id, client, lang, back }: { id: string; client: ProductsClient; lang: Lang; back: () => void }) {
-  const copy = PRODUCTS_COPY[lang];
-  const initial = useOwnerRead(`/api/v1/owner/products/${encodeURIComponent(id)}`, detailSchema, 12_000);
+function ProductReview({ id, client, lang, back, navigate }: { id: string; client: ProductsClient; lang: Lang; back: () => void; navigate?: ((path: string) => void) | undefined }) {
+  const initial = useOwnerRead(`/api/v1/owner/products/${encodeURIComponent(id)}`, detailSchema, 5_000);
   const [edited, setEdited] = useState<Record<string, AdminOffer>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, "saved" | "conflict" | "error">>({});
@@ -312,14 +384,20 @@ function ProductReview({ id, client, lang, back }: { id: string; client: Product
       if (conflict) reload();
     } finally { setBusy(null); }
   };
-  if (initial.status !== "ready") return <section className="rounded-2xl bg-paper-raised p-4">
-    <Button variant="secondary" onClick={back}>{copy.backToList}</Button>
-    <OwnerReadMessage lang={lang} state={initial} rows={4} />
+  if (initial.status !== "ready") return <section data-testid="admin-product-detail">
+    <ReviewHeader lang={lang} onBack={back} />
+    <div className="mt-8 flex min-h-11 flex-wrap gap-2.5" aria-hidden="true">
+      {reviewTabs.map((tab) => <span key={tab} className="h-11 w-[99px] rounded-xl bg-paper-raised" />)}
+    </div>
+    <div className="mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]">
+      <div className={reviewPanel}><OwnerReadMessage lang={lang} state={initial} rows={4} /></div>
+      <div className={`${reviewPanel} hidden lg:block`} aria-hidden="true"><div className="h-5 w-1/2 rounded bg-card-surface" /></div>
+    </div>
   </section>;
   const product = initial.data.product;
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
-  })) }} lang={lang} busyOffer={busy} notices={notices} onBack={back} onReload={reload} onSaveOffer={save} />;
+  })) }} lang={lang} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save} />;
 }
 
 export interface ProductsViewProps { client: ProductsClient; lang: Lang; navigate?: ((path: string) => void) | undefined }
@@ -328,6 +406,21 @@ export function ProductsView({ client, lang, navigate }: ProductsViewProps) {
   const copy = PRODUCTS_COPY[lang];
   const state = useOwnerRead("/api/v1/owner/products", listSchema, 12_000);
   const [selected, setSelected] = useState<string | null>(null);
+  const listScroll = useRef(0);
+  const selectedButton = useRef<HTMLButtonElement | null>(null);
+  const open = (id: string, button?: HTMLButtonElement) => {
+    listScroll.current = window.scrollY;
+    selectedButton.current = button ?? null;
+    setSelected(id);
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  };
+  const back = () => {
+    setSelected(null);
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: listScroll.current, behavior: "instant" });
+      selectedButton.current?.focus({ preventScroll: true });
+    });
+  };
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState("");
@@ -337,9 +430,9 @@ export function ProductsView({ client, lang, navigate }: ProductsViewProps) {
   const shown = products.filter((p) => (!category || p.categories.includes(category)) &&
     (!status || status === p.status) && (!term ||
     [p.title_ru, p.title_tj, ...(p.variant_keys ?? [])].some((value) => value.toLowerCase().includes(term))));
-  if (selected !== null) return <ProductReview key={selected} id={selected} client={client} lang={lang} back={() => setSelected(null)} />;
   const chip = "inline-flex min-h-10 min-w-[99px] items-center justify-center rounded-[10px] bg-paper-raised px-3 text-sm font-medium text-ink";
-  return <section data-testid="admin-product-list">
+  return <>{selected !== null && <ProductReview key={selected} id={selected} client={client} lang={lang} back={back} navigate={navigate} />}
+    <section hidden={selected !== null} data-testid="admin-product-list">
     <p className="min-h-5 text-sm leading-5 text-ink-secondary">{t.crumb}</p>
     <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
@@ -371,8 +464,8 @@ export function ProductsView({ client, lang, navigate }: ProductsViewProps) {
           <thead><tr>{[t.title, `SKU / ${t.source}`, t.price, t.availability, t.action].map((label, index) => <th key={label} scope="col"
             style={{ width: ["28%", "20.5%", "17.5%", "17.5%", "16.5%"][index] }}
             className="h-[42px] bg-card-surface px-2.5 text-[13px] font-semibold first:rounded-l-lg last:rounded-r-lg">{label}</th>)}</tr></thead>
-          <tbody>{shown.map((p) => <tr key={p.id} className="border-b border-divider text-sm" onClick={() => setSelected(p.id)}>
-            <td className="h-[86px] px-2.5 break-words"><button type="button" className="min-h-11 text-left font-semibold" onClick={(e) => { e.stopPropagation(); setSelected(p.id); }}>{lang === "ru" ? p.title_ru : p.title_tj}</button></td>
+          <tbody>{shown.map((p) => <tr key={p.id} className="border-b border-divider text-sm" onClick={() => open(p.id)}>
+            <td className="h-[86px] px-2.5 break-words"><button type="button" className="min-h-11 text-left font-semibold" onClick={(e) => { e.stopPropagation(); open(p.id, e.currentTarget); }}>{lang === "ru" ? p.title_ru : p.title_tj}</button></td>
             <td className="px-2.5 break-words">{p.variant_keys?.length ? <>{p.variant_keys.slice(0, 2).join(" · ")}{p.variant_keys.length > 2 ? ` +${p.variant_keys.length - 2}` : ""}</> : "—"}</td>
             <td className="px-2.5 text-ink-secondary" title={t.held}>—</td>
             <td className="px-2.5 text-xs text-ink-secondary">{p.stale_offer_count || p.pending_evidence_count ? t.stale : t.held}</td>
@@ -383,5 +476,5 @@ export function ProductsView({ client, lang, navigate }: ProductsViewProps) {
       {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} />
         : shown.length === 0 && <p className="px-2 py-5 text-sm text-ink-secondary">{products.length ? t.noMatch : copy.empty}</p>}
     </section>
-  </section>;
+  </section></>;
 }
