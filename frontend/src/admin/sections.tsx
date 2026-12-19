@@ -304,19 +304,19 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings", "payments", "refunds"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
-      {sectionId === "payments" && <CustomCommerceEvidence lang={lang} area="payments" />}
+      {sectionId === "payments" && <CustomCommerceEvidence lang={lang} area="payments" navigate={navigate} />}
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} />}
       {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} />}
-      {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
+      {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" navigate={navigate} />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (
         <FinanceSettingsEvidence lang={lang} navigate={navigate} />

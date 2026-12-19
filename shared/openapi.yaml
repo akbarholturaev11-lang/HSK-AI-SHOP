@@ -1436,6 +1436,17 @@ paths:
         "403": {description: Not an authorized same-origin owner.}
         "404": {description: No eligible recorded request and outbox pair.}
         "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/finance/settings:
+    get:
+      summary: Read the saved owner finance policy values without exposing internal evidence or changing them
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Saved settings version, budget, reserve, min and target margins and effective time, or null when no version is saved
+        "401":
+          description: No owner session
+        "403":
+          description: Owner authority required
   /api/v1/owner/operations/history:
     get:
       summary: Read stored operator alerts, report metadata, or latest quota measurements
@@ -1557,7 +1568,7 @@ paths:
       summary: Read up to 50 Custom instructions and amounts verified from bank records, not screenshots.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       responses:
-        "200": {description: Redacted instruction and bank match amounts; no receiving credentials or original receipts.}
+        "200": {description: Redacted instruction amount and expiry, same-currency bank match total and latest received timestamp, null when not verified; no receiving credentials or original receipts.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
   /api/v1/owner/return-cases:
@@ -1587,7 +1598,7 @@ paths:
       summary: Read up to 50 Custom refund statuses; authorization is not a verified payout.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       responses:
-        "200": {description: Redacted authorized amount and transfer state; no recipient, destination, or bank evidence.}
+        "200": {description: Redacted requested amount and transfer state; confirmation time only with matching verified evidence. No internal refund ID, recipient, destination, or bank evidence.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
   /api/v1/customer/orders/records:

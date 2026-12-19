@@ -65,9 +65,11 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
   // Only authoritative matched bank transactions contribute, never receipt
   // screenshots. Snapshot account/card, bank references and evidence are private.
   const rows = await c.env.SHOP_DB.prepare(
-    `SELECT p.order_ref, p.currency, p.exact_amount_tjs_minor AS due_minor, p.payment_state,
+    `SELECT p.order_ref, p.currency, p.exact_amount_tjs_minor AS due_minor, p.payment_state, p.expires_at,
             (SELECT SUM(t.amount_minor) FROM bank_reconciliation_transactions t
-             WHERE t.instruction_id = p.id AND t.currency = p.currency) AS verified_minor
+             WHERE t.instruction_id = p.id AND t.currency = p.currency) AS verified_minor,
+            (SELECT MAX(t.received_at) FROM bank_reconciliation_transactions t
+             WHERE t.instruction_id = p.id AND t.currency = p.currency) AS received_at
      FROM payment_instructions p JOIN orders o ON o.order_ref = p.order_ref
      WHERE o.order_kind = 'custom_inquiry' AND p.screen_code = 'C07'
      ORDER BY p.issued_at DESC, p.id DESC LIMIT 50`,
@@ -113,7 +115,9 @@ ownerCommerce.get("/custom-commerce/refunds", async (c) => {
   // Refund approval alone is not a bank payout. An inconsistent terminal
   // record is presented as unknown until authoritative evidence is reconciled.
   const rows = await c.env.SHOP_DB.prepare(
-    `SELECT r.id AS row_ref, o.order_ref, r.currency, r.amount_minor,
+    `SELECT o.order_ref, r.currency, r.amount_minor,
+            CASE WHEN r.status = 'verified_refund' AND r.transfer_evidence_ref IS NOT NULL
+              THEN r.verified_at END AS verified_at,
             CASE WHEN r.status = 'verified_refund' AND (r.transfer_evidence_ref IS NULL OR r.verified_at IS NULL)
               THEN 'unknown_reconciling' ELSE r.status END AS status
      FROM refund_intents r JOIN return_cases k ON k.id = r.case_id AND k.authorized_customer_ref = r.customer_id
