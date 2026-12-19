@@ -133,6 +133,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 13.1. Shop-owned stock lots & FIFO movements (A02.4).
   "stock.lot_post": { qty: "int", unit_cost_minor: "int", custody: "enum" },
   "stock.lot_freeze": { status: "enum" },
+  // Step 13.3. Manual LakLak marketplace facts & commission profiles.
+  "laklak.fact_ingest": { kind: "enum", channel: "enum" },
+  "laklak.commission_profile": { rate_bps: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
