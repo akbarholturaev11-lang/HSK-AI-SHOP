@@ -2,11 +2,6 @@ import { z } from "zod";
 import type { Lang } from "./access/copy";
 import { useOwnerRead } from "./OwnerReadSections";
 
-const quoteSchema = z.object({ items: z.array(z.object({
-  order_ref: z.string(), label: z.string(), quantity: z.number().int(), quote_revision: z.number().int(),
-  quote_status: z.string().nullable(), currency: z.string().nullable(), total_minor: z.number().nullable(),
-  expires_at: z.string().nullable(), draft_status: z.string().nullable(), cost_verified: z.number().nullable(),
-}).strict()).max(50) }).strict();
 const paymentSchema = z.object({ items: z.array(z.object({
   order_ref: z.string(), currency: z.string(), due_minor: z.number(), payment_state: z.string(),
   verified_minor: z.number().nullable(),
@@ -15,7 +10,7 @@ const refundSchema = z.object({ items: z.array(z.object({
   row_ref: z.string(), order_ref: z.string(), currency: z.string(), amount_minor: z.number(), status: z.string(),
 }).strict()).max(50) }).strict();
 
-type Area = "quotes" | "payments" | "refunds";
+type Area = "payments" | "refunds";
 const copy = {
   ru: {
     quotes: "Предложения по запросам",
@@ -54,25 +49,6 @@ const copy = {
 } as const;
 const amount = (value: number, currency: string) => `${(value / 100).toFixed(2)} ${currency}`;
 
-function Quotes({ lang }: { lang: Lang }) {
-  const state = useOwnerRead("/api/v1/owner/custom-commerce/quotes", quoteSchema);
-  const t = copy[lang];
-  return <ReadSection lang={lang} area="quotes" state={state.status} count={state.status === "ready" ? state.data.items.length : 0}>
-    {state.status === "ready" && state.data.items.map((row) => {
-      const expiry = row.expires_at === null ? NaN : Date.parse(row.expires_at);
-      const expired = row.quote_status === "expired" || (Number.isFinite(expiry) && expiry <= Date.now());
-      const valid = (row.quote_status === "issued" || row.quote_status === "accepted") &&
-        !expired && row.currency === "TJS" && row.total_minor !== null && Number.isFinite(expiry);
-      return <li key={row.order_ref} className="rounded-lg border border-divider p-4">
-        <strong>{row.label}</strong><p>{row.order_ref} · {row.quantity}</p>
-        {valid && row.currency !== null && row.total_minor !== null
-          ? <p>{amount(row.total_minor, row.currency)} · v{row.quote_revision} · {row.expires_at}</p>
-          : <p>{expired ? t.expired : row.draft_status ? t.draft : t.pending}</p>}
-      </li>;
-    })}
-  </ReadSection>;
-}
-
 function Payments({ lang }: { lang: Lang }) {
   const state = useOwnerRead("/api/v1/owner/custom-commerce/payments", paymentSchema);
   const t = copy[lang];
@@ -110,5 +86,5 @@ function ReadSection({ lang, area, state, count, children }: {
 }
 
 export function CustomCommerceEvidence({ lang, area }: { lang: Lang; area: Area }) {
-  return area === "quotes" ? <Quotes lang={lang} /> : area === "payments" ? <Payments lang={lang} /> : <Refunds lang={lang} />;
+  return area === "payments" ? <Payments lang={lang} /> : <Refunds lang={lang} />;
 }
