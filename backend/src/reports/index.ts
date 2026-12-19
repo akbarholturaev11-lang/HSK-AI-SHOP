@@ -34,3 +34,12 @@ export {
   type TelegramSendResult,
 } from "./alerts";
 export { ownerReports } from "./routes";
+export {
+  evaluateApprovedRevisionExperiment,
+  type AllowedExperimentKind,
+  type EvaluateExperimentInput,
+  type EvaluateExperimentResult,
+  type ExperimentEvaluationRecord,
+  type ExperimentOutcomeStatus,
+  type WindowAttributionMetrics,
+} from "./experiments";

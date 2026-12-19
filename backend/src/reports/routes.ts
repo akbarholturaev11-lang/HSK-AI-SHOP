@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
+import { evaluateApprovedRevisionExperiment } from "./experiments";
 import {
   acknowledgeOwnerAlert,
   listOwnerAlerts,
@@ -145,4 +146,49 @@ ownerReports.post("/alerts/:id/resolve", async (c) => {
   const alert = await resolveOwnerAlert(c.env.SHOP_DB, c.req.param("id"), principal.ref);
   if (!alert) return fail(c, "not_found");
   return c.json({ alert }, 200);
+});
+
+const ExperimentEvaluateSchema = z.object({
+  experimentKind: z.string().min(3).max(64),
+  materialId: z.string().min(6).max(64),
+  baselineRevision: z.number().int().min(1),
+  variantRevision: z.number().int().min(2),
+  hypothesis: z.string().min(10).max(500),
+  baselineStart: z.string().datetime(),
+  baselineEnd: z.string().datetime(),
+  variantStart: z.string().datetime(),
+  variantEnd: z.string().datetime(),
+  baselineCostTjsMinor: z.number().int().min(0).optional(),
+  variantCostTjsMinor: z.number().int().min(0).optional(),
+  ownerApprovalRef: z.string().max(128).nullable().optional(),
+  autoSpendRequested: z.boolean().optional(),
+  minSampleViews: z.number().int().min(1).optional(),
+});
+
+ownerReports.post("/experiments/evaluate", async (c) => {
+  const principal = c.get("principal");
+  const body = await c.req.json().catch(() => null);
+  const parsed = ExperimentEvaluateSchema.safeParse(body);
+  if (!parsed.success) return fail(c, "invalid_request");
+
+  const d = parsed.data;
+  const result = await evaluateApprovedRevisionExperiment(c.env.SHOP_DB, {
+    experimentKind: d.experimentKind,
+    materialId: d.materialId,
+    baselineRevision: d.baselineRevision,
+    variantRevision: d.variantRevision,
+    hypothesis: d.hypothesis,
+    baselineStart: d.baselineStart,
+    baselineEnd: d.baselineEnd,
+    variantStart: d.variantStart,
+    variantEnd: d.variantEnd,
+    actor: principal.ref,
+    ...(d.baselineCostTjsMinor !== undefined ? { baselineCostTjsMinor: d.baselineCostTjsMinor } : {}),
+    ...(d.variantCostTjsMinor !== undefined ? { variantCostTjsMinor: d.variantCostTjsMinor } : {}),
+    ...(d.ownerApprovalRef !== undefined ? { ownerApprovalRef: d.ownerApprovalRef } : {}),
+    ...(d.autoSpendRequested !== undefined ? { autoSpendRequested: d.autoSpendRequested } : {}),
+    ...(d.minSampleViews !== undefined ? { minSampleViews: d.minSampleViews } : {}),
+  });
+  if (!result.ok) return c.json(result, 422);
+  return c.json(result, 201);
 });
