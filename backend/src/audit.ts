@@ -98,6 +98,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "procurement.mark_unknown": { status: "enum" },
   "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
   "procurement.cancel_purchase": { refund_owed_minor: "int" },
+  // Step 11.2. Cargo batches, parcel custody & verified vs schematic tracking (A04.2).
+  "logistics.batch_create": { mode: "enum" },
+  "logistics.kit_define": { components: "int" },
+  "logistics.parcel_attach": { affected_qty: "int", cost_minor: "int" },
+  "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
