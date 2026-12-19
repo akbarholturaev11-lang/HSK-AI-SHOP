@@ -4,3 +4,4 @@ export {
   type InboxTabFilter,
   type InboxViewItem,
 } from "./C144Inbox";
+export { InboxRoutePanel, InboxRouteContent, loadCustomerInbox } from "./InboxRoutePanel";

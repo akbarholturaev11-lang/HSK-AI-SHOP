@@ -32,7 +32,7 @@ export interface Principal {
   via?: "bridge";
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox";
 
 export interface Resource {
   type: ResourceType;
@@ -119,6 +119,13 @@ export const POLICY = {
     write: "create",
     ownership: true,
     pauseScope: "new_orders",
+  },
+  "inbox.read": {
+    resource: "inbox",
+    actors: ["customer"],
+    fields: [],
+    write: false,
+    ownership: true,
   },
   "order.read": {
     resource: "order",

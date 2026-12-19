@@ -1144,6 +1144,50 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox:
+    get:
+      operationId: readCustomerInbox
+      summary: View 50 recent owner-scoped website Inbox notifications without changing read state.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: filter
+          in: query
+          schema: {type: string, enum: [all, orders, offers], default: all}
+      responses:
+        "200":
+          description: Private website Inbox. No provider data, and restricted accounts see only order obligations.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, unread_count, has_more, scope]
+                properties:
+                  unread_count: {type: integer, minimum: 0}
+                  has_more: {type: boolean}
+                  scope: {type: string, enum: [complete, orders_only]}
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, category, title_tj, body_tj, title_ru, body_ru, created_at, unread, destination]
+                      properties:
+                        id: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+                        category: {type: string, enum: [orders, offers]}
+                        title_tj: {type: string, minLength: 1, maxLength: 160}
+                        body_tj: {type: string, minLength: 1, maxLength: 400}
+                        title_ru: {type: string, minLength: 1, maxLength: 160}
+                        body_ru: {type: string, minLength: 1, maxLength: 400}
+                        created_at: {type: string, format: date-time}
+                        unread: {type: boolean}
+                        destination: {type: string, enum: ["/orders", "/"]}
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   /api/v1/customer/orders/custom-requests:
     get:
       operationId: listCustomerCustomRequests

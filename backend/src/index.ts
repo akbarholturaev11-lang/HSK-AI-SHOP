@@ -24,6 +24,7 @@ import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
+import { customerInbox } from "./routes/customer-inbox";
 import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
 import { seoRoutes } from "./seo";
 
@@ -142,6 +143,7 @@ for (const [group, kind] of Object.entries(GROUP_KIND)) {
 app.route("/", publicLinks);
 app.route("/api/v1/owner", owner);
 app.route("/api/v1/customer/orders", customerRequests);
+app.route("/api/v1/customer/inbox", customerInbox);
 app.route("/api/v1/owner/links", ownerLinks);
 app.route("/api/v1/owner/marketing", ownerMarketing);
 app.route("/api/v1/owner/analytics", ownerAnalytics);
