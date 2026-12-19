@@ -12,10 +12,10 @@ import { AdminSectionNav, AdminSectionSubNav, AdminSectionWorkspace } from "../s
 const UZBEK_FORBIDDEN_RE = /[ўЎʻʼ]/;
 
 describe("admin operator routes and section registry", () => {
-  it("registers all 21 operator sections with unique /admin/* paths and TJ/RU labels", () => {
-    expect(ADMIN_SECTIONS).toHaveLength(21);
+  it("registers all 22 operator sections with unique /admin/* paths and TJ/RU labels", () => {
+    expect(ADMIN_SECTIONS).toHaveLength(22);
     const paths = new Set(ADMIN_SECTIONS.map((s) => s.path));
-    expect(paths.size).toBe(21);
+    expect(paths.size).toBe(22);
 
     for (const section of ADMIN_SECTIONS) {
       expect(section.path.startsWith("/admin/")).toBe(true);
@@ -61,6 +61,16 @@ describe("admin operator routes and section registry", () => {
     expect(html).not.toContain("download=");
   });
 
+  it("keeps logistics and customer cases distinct from Finance refunds", () => {
+    const orderSubnav = renderToStaticMarkup(<AdminSectionSubNav lang="ru" activeId="returns" navigate={() => {}} />);
+    expect(orderSubnav).toContain('href="/admin/returns" aria-current="page"');
+    expect(orderSubnav).toContain('href="/admin/batches"');
+    expect(orderSubnav).not.toContain('href="/admin/refunds"');
+    const financeSubnav = renderToStaticMarkup(<AdminSectionSubNav lang="ru" activeId="refunds" navigate={() => {}} />);
+    expect(financeSubnav).toContain('href="/admin/refunds" aria-current="page"');
+    expect(financeSubnav).not.toContain('href="/admin/returns"');
+  });
+
   it("keeps the overview skeleton semantic and unknown distinct from a verified zero", () => {
     const html = renderToStaticMarkup(
       <AdminOverviewScreen lang="ru" client={{ overview: async () => { throw new Error("SSR must not dispatch"); } }} navigate={() => {}} onSessionEnded={() => {}} />,
@@ -76,7 +86,7 @@ describe("admin operator routes and section registry", () => {
 
   it("renders every wired operator panel cleanly in both tj and ru", () => {
     const panels = ADMIN_SECTIONS.filter((s) => s.id !== "settings" && s.id !== "overview");
-    expect(panels).toHaveLength(19);
+    expect(panels).toHaveLength(20);
 
     for (const section of panels) {
       for (const lang of ["tj", "ru"] as const) {
