@@ -1,11 +1,12 @@
 // Step 3.2. Operator area. /admin/enroll#grant=… adds a passkey from a
 // single-use link made by `npm run operator:grant`; every other /admin path
-// needs a signed-in owner session and shows A01.2 (shop settings) until the
-// other operator screens arrive in their own tasks.
+// needs a signed-in owner session. A01.1 is the overview; A01.2 retains the
+// existing protected access and step-up settings.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../ui/Button";
 import { BlockMessage } from "../ui/Card";
+import { AdminOverviewScreen } from "./AdminOverview";
 import { ApiError, type AccessClient } from "./access/api";
 import { COPY, initialLang, saveLang, type Lang } from "./access/copy";
 import {
@@ -19,6 +20,7 @@ import {
 } from "./access/views";
 import {
   AdminSectionNav,
+  AdminSectionSubNav,
   AdminSectionWorkspace,
   isKnownAdminSectionPath,
   resolveAdminSection,
@@ -126,13 +128,12 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
     try {
       const me = await client.me();
       setScreen({ kind: "access", me });
-      await loadPauses();
     } catch (e) {
       const code = codeOf(e);
       if (code === "unauthorized" || code === "forbidden") setScreen({ kind: "signin", notice: null, pending: false });
       else setScreen({ kind: "load_error" });
     }
-  }, [client, loadPauses]);
+  }, [client]);
 
   const activeSection = resolveAdminSection(path);
   const sessionLoaded = useRef(false);
@@ -153,6 +154,10 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
     sessionLoaded.current = true;
     void loadSession();
   }, [enrolling, loadSession]);
+
+  useEffect(() => {
+    if (screen.kind === "access" && activeSection.id === "settings") void loadPauses();
+  }, [activeSection.id, loadPauses, screen.kind]);
 
   const signIn = async () => {
     setScreen({ kind: "signin", notice: null, pending: true });
@@ -225,7 +230,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
 
   return (
     <div className="min-h-dvh bg-paper font-sans text-ink" data-testid="admin">
-      <AdminHeader lang={lang} onLang={changeLang} />
+      {screen.kind !== "access" && <AdminHeader lang={lang} onLang={changeLang} />}
       {screen.kind === "loading" && (
         <main aria-busy="true" aria-label={copy.loading} className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8">
           <div className="h-8 w-64 rounded-md bg-card-surface" />
@@ -249,25 +254,30 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
         <EnrollView copy={copy} state={screen.state} supported={supported} onEnroll={() => void enroll()} />
       )}
       {screen.kind === "access" && (
-        <>
-          <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} />
-          {activeSection.id === "settings" ? (
-            <AccessView
-              copy={copy}
-              me={screen.me}
-              pauses={pauses}
-              busy={busy}
-              message={message}
-              signingOut={signingOut}
-              onPause={(s) => startChange(s, true)}
-              onResume={(s) => startChange(s, false)}
-              onRetry={retry}
-              onSignOut={() => void signOut()}
-            />
-          ) : (
-            <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} />
-          )}
-        </>
+        <div className="mx-auto min-h-dvh max-w-[1600px] bg-paper lg:grid lg:grid-cols-[222px_minmax(0,1fr)]">
+          <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} displayName={screen.me.display_name} onLang={changeLang} />
+          <div className="min-w-0">
+            <AdminSectionSubNav lang={lang} activeId={activeSection.id} navigate={navigate} />
+            {activeSection.id === "overview" ? (
+              <AdminOverviewScreen lang={lang} client={client} navigate={navigate} onSessionEnded={sessionEnded} />
+            ) : activeSection.id === "settings" ? (
+              <AccessView
+                copy={copy}
+                me={screen.me}
+                pauses={pauses}
+                busy={busy}
+                message={message}
+                signingOut={signingOut}
+                onPause={(s) => startChange(s, true)}
+                onResume={(s) => startChange(s, false)}
+                onRetry={retry}
+                onSignOut={() => void signOut()}
+              />
+            ) : (
+              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} />
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
