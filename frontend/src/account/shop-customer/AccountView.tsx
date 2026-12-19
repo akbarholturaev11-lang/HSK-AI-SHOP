@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { lazy, useState, type ReactNode } from "react";
+import { RouteLoadBoundary } from "../../ui/RouteLoadBoundary";
 import { CustomerHelpPanel } from "../../support/customer-help";
 import type { Lang } from "../../locales";
 import { accountVectors, type AccountIconName } from "./vectors";
 import type { AccountNavigation, AccountReturnPath, ShopAccountPath } from "./routes";
 import { signOutShopCustomer, type ShopCustomerSession } from "./session";
 import { AccountChannelDetails, AccountSettingsDetails, ShopSettingsSnapshot, settingsChannelLabel, useSettingsPreview } from "./settingsPreview";
+
+const DeletionStatus = lazy(() => import("./DeletionStatus").then((module) => ({ default: module.DeletionStatus })));
 
 const COPY = {
   tj: {
@@ -27,7 +30,7 @@ const COPY = {
     iosSteps: ["Дар Safari тугмаи «Мубодила»-ро пахш кунед.", "«Ба экрани асосӣ»-ро интихоб кунед.", "Мағозаро аз экрани асосӣ кушоед."],
     legal: "Харид аз LakLak дар худи он анҷом меёбад. Барои фармоиш аз Чин нарх ва муҳлатро пеш аз пардохт санҷед.",
     deleteNote: "Танҳо ҳисоби SHOP. Ҳисоби омӯзишии HSK AI ва натиҷаҳои дарсҳоятон боқӣ мемонанд.",
-    requestDeletion: "Дархости несткунӣ",
+    deletionOffline: "Пайвасти интернет нест.", deletionAssetFailed: "Саҳифаи ҳолати дархост бор нашуд.",
   },
   ru: {
     profile: "Профиль", orders: "Заказы", favorites: "Избранное", returns: "Возвраты",
@@ -49,7 +52,7 @@ const COPY = {
     iosSteps: ["В Safari нажмите «Поделиться».", "Выберите «На экран Домой».", "Откройте магазин с экрана «Домой»."],
     legal: "Покупки через LakLak оформляются в LakLak. Перед оплатой заказа из Китая проверяйте цену и срок.",
     deleteNote: "Только аккаунт SHOP. Учебный аккаунт HSK AI и результаты уроков сохранятся.",
-    requestDeletion: "Запросить удаление",
+    deletionOffline: "Нет подключения к интернету.", deletionAssetFailed: "Не удалось загрузить страницу статуса.",
   },
 } as const;
 
@@ -227,8 +230,16 @@ export function ShopAccountView({
     case "/settings/about":
       content = <article className="rounded-md bg-card-surface p-4"><h2 className="text-lg font-semibold">HSK AI SHOP</h2><p className="mt-2 text-sm leading-5">{t.legal}</p></article>; break;
     case "/settings/delete":
-      content = <><p className="mb-4 rounded-md bg-card-surface p-4 text-sm leading-5">{t.deleteNote}</p>{status}
-        <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.requestDeletion}</button></>; break;
+      content = <><p className="mb-4 rounded-md bg-card-surface p-4 text-sm leading-5">{t.deleteNote}</p>
+        {offline ? <p role="status" className="min-h-28 rounded-md bg-card-surface p-4">{t.deletionOffline}</p>
+          : session.kind === "customer" && session.ownerKey ? <RouteLoadBoundary
+            loading={<div role="status" aria-busy="true" className="min-h-40 rounded-md bg-card-surface p-4 motion-safe:animate-pulse"><span className="sr-only">{t.loading}</span></div>}
+            failed={<div role="alert" className="min-h-28 rounded-md bg-card-surface p-4">
+              <p>{t.deletionAssetFailed}</p><button type="button" onClick={() => window.location.reload()} className="min-h-11 text-cinnabar-dark">{t.retry}</button>
+            </div>}>
+            <DeletionStatus key={session.ownerKey} owner={session.ownerKey} lang={lang} navigate={navigate} />
+          </RouteLoadBoundary> : status}
+      </>; break;
     case "/settings/notifications":
       content = <>{!customer && status}{offline && <p role="status" className="mt-2 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета." : "Интернет нест."}</p>}<AccountChannelDetails lang={lang} state={settings.state} retry={settings.retry} />
         <ActionRow icon="bell" label={t.install} run={() => future("/settings/install")} /></>; break;

@@ -1719,6 +1719,16 @@ paths:
           description: Whether this owning customer had that exact favorite removed
         "403":
           description: Customer role and same-origin Shop request required
+  /api/v1/customer/settings/deletion-status:
+    get:
+      summary: Read the current account's actual recorded Shop deletion state
+      responses:
+        "200":
+          description: Own registered pending request facts or no recorded request; never performs deletion
+        "401":
+          description: Verified customer session required
+        "404":
+          description: No eligible active or restricted Shop account
   /api/v1/customer/payment-history:
     get:
       summary: Read verified Shop payments and refunds for the owning customer
