@@ -114,6 +114,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.intent_dispatch": { state: "enum" },
   "logistics.intent_withdraw": { state: "enum" },
   "logistics.intent_switch": { mode: "enum", state: "enum" },
+  // Step 11.5. Common per-unit receipt authority & 24h/72h/storage notices (C09.3).
+  "logistics.receipt_open": { total_units: "int" },
+  "logistics.receipt_confirm": { source: "enum", qty_received: "int", qty_disputed: "int", status: "enum" },
+  "logistics.receipt_notice": { count: "int" },
+  "logistics.storage_exception": { status: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
