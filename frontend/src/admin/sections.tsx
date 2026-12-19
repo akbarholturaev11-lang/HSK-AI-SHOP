@@ -4,8 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
 import { ReportsAndAlertsPanel } from "./alerts/ReportsAndAlertsPanel";
-import { DemandAndRecommendationsPanel } from "./demand/DemandAndRecommendationsPanel";
-import type { DemandDashboardViewModel, RecommendationPreviewModel } from "./demand/types";
+import { DemandOverview, RecommendationRules } from "./demand/DemandOverview";
 import {
   A065FinanceSettings,
   type FinanceSettingsSnapshot,
@@ -50,6 +49,7 @@ export type AdminSectionId =
   | "receiving"
   | "marketplace"
   | "marketing"
+  | "recommendation-rules"
   | "demand"
   | "alerts";
 
@@ -90,6 +90,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionMeta[] = [
   { id: "marketplace", path: "/admin/marketplace", label: { tj: "LakLak", ru: "LakLak" } },
   { id: "marketing", path: "/admin/marketing", label: { tj: "Маркетинг", ru: "Маркетинг" } },
   { id: "demand", path: "/admin/demand", label: { tj: "Талабот", ru: "Спрос" } },
+  { id: "recommendation-rules", path: "/admin/demand/rules", label: { tj: "Қоидаҳои тавсия", ru: "Правила рекомендаций" } },
   { id: "alerts", path: "/admin/alerts", label: { tj: "Ҳисобот ва огоҳиҳо", ru: "Отчёты и сигналы" } },
 ] as const;
 
@@ -121,7 +122,7 @@ const GROUPS = [
   { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
   { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "returns"] },
   { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "refunds", "finance-settings", "receiving"] },
-  { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["marketing"] },
+  { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["recommendation-rules", "marketing"] },
 ] as const;
 const sidebarTitles = {
   tj: { management: "ИДОРАКУНӢ", alerts: "Огоҳиномаҳо", settings: "Танзимот", owner: "Соҳиб", nested: "Зербахшҳо" },
@@ -235,49 +236,6 @@ export function AdminSectionSubNav({ lang, activeId, navigate }: {
   );
 }
 
-const EMPTY_DEMAND_EVIDENCE: DemandDashboardViewModel = {
-  periodStart: "",
-  periodEnd: "",
-  sourceRef: null,
-  funnel: {
-    visits: 0,
-    productViews: 0,
-    qrScans: 0,
-    externalClicks: 0,
-    requestsCreated: 0,
-    quotesIssued: 0,
-    checkoutStarted: 0,
-    fundsReceived: 0,
-    verifiedSales: 0,
-    fulfilled: 0,
-    refunded: 0,
-  },
-  unmetDemand: {
-    status: "unknown",
-    stockoutRequestsCount: null,
-    note: "",
-  },
-  abandonmentReasons: {
-    reportedVoluntary: {},
-    verifiedOperational: {},
-  },
-  customerInsights: {
-    observedBehaviorCount: 0,
-    voluntaryMotivationCount: 0,
-    hypothesisCount: 0,
-    smallSampleCount: 0,
-  },
-  products: [],
-  secondaryPersonalizationControl: "not_applicable",
-};
-
-const EMPTY_RECOMMENDATIONS: RecommendationPreviewModel = {
-  decision: "NO_SHOW",
-  reason: "no_verified_items",
-  items: [],
-  secondaryPersonalizationControl: "not_applicable",
-};
-
 const EMPTY_FINANCE_SETTINGS: FinanceSettingsSnapshot = {
   version: 0,
   budget_tjs_minor: null,
@@ -390,13 +348,8 @@ export function AdminSectionWorkspace({
       )}
       {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}
-      {sectionId === "demand" && (
-        <DemandAndRecommendationsPanel
-          locale={shopLocale}
-          evidence={EMPTY_DEMAND_EVIDENCE}
-          recommendations={EMPTY_RECOMMENDATIONS}
-        />
-      )}
+      {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} />}
+      {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} />}
       {sectionId === "alerts" && (
         <ReportsAndAlertsPanel locale={shopLocale} reports={[]} quotas={[]} alerts={[]} />
       )}
