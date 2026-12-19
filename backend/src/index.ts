@@ -12,6 +12,12 @@ import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
 import { evidence } from "./routes/evidence";
 import { jobs } from "./routes/jobs";
+import { ownerLinks, publicLinks } from "./links";
+import { ownerAnalytics } from "./analytics";
+import { ownerFeedback } from "./feedback";
+import { ownerRecommendations } from "./recommendations";
+import { ownerReports } from "./reports";
+import { ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
@@ -129,7 +135,14 @@ for (const [group, kind] of Object.entries(GROUP_KIND)) {
   app.use(`/api/v1/${group}`, requireKind(kind));
   app.use(`/api/v1/${group}/*`, requireKind(kind));
 }
+app.route("/", publicLinks);
 app.route("/api/v1/owner", owner);
+app.route("/api/v1/owner/links", ownerLinks);
+app.route("/api/v1/owner/marketing", ownerMarketing);
+app.route("/api/v1/owner/analytics", ownerAnalytics);
+app.route("/api/v1/owner/feedback", ownerFeedback);
+app.route("/api/v1/owner/recommendations", ownerRecommendations);
+app.route("/api/v1/owner/reports", ownerReports);
 // Step 3.3. Private evidence, one router under each group that may use it.
 // The webhook (service) group has no evidence route.
 for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
