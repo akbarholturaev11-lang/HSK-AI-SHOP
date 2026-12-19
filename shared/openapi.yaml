@@ -1494,6 +1494,61 @@ paths:
           description: Customer session required
         "404":
           description: Favorite access unavailable
+  /api/v1/customer/favorites/marks:
+    get:
+      summary: Read favorite markers for at most 48 requested public product slugs
+      parameters:
+        - in: query
+          name: slug
+          schema:
+            type: array
+            maxItems: 48
+            items:
+              type: string
+      responses:
+        "200":
+          description: Only the owning customer's saved markers and public slugs
+        "401":
+          description: Customer session required
+        "404":
+          description: Favorites unavailable for this account
+  /api/v1/customer/favorites/products/{slug}:
+    parameters:
+      - in: path
+        name: slug
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Idempotently save the currently public product for the verified current account
+      responses:
+        "200":
+          description: Saved marker with stable favorite ID
+        "403":
+          description: Customer role and same-origin Shop request required
+        "404":
+          description: Product not published or Favorites unavailable for the account
+    delete:
+      summary: Idempotently remove this account's favorite by product slug
+      responses:
+        "200":
+          description: Whether an owned favorite was removed
+        "403":
+          description: Customer role and same-origin Shop request required
+  /api/v1/customer/favorites/{favoriteId}:
+    delete:
+      summary: Remove this account's exact favorite record even when no longer in the catalog
+      parameters:
+        - in: path
+          name: favoriteId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Whether this owning customer had that exact favorite removed
+        "403":
+          description: Customer role and same-origin Shop request required
   /api/v1/customer/payment-history:
     get:
       summary: Read verified Shop payments and refunds for the owning customer

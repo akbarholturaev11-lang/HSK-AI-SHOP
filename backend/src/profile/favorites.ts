@@ -48,6 +48,7 @@ export async function saveFavorite(
   customerId: string,
   productId: string,
   now = new Date().toISOString(),
+  publicActiveAccount = false,
 ): Promise<SaveFavoriteResult> {
   const trimmedCustomer = customerId.trim();
   const trimmedProduct = productId.trim();
@@ -55,39 +56,38 @@ export async function saveFavorite(
     throw new Error("customer_id_and_product_id_required");
   }
 
-  const product = await db
-    .prepare("SELECT id FROM products WHERE id = ?")
-    .bind(trimmedProduct)
-    .first<{ id: string }>();
-  if (!product) {
-    throw new Error("product_not_found");
+  if (!publicActiveAccount) {
+    const product = await db
+      .prepare("SELECT id FROM products WHERE id = ?")
+      .bind(trimmedProduct)
+      .first<{ id: string }>();
+    if (!product) {
+      throw new Error("product_not_found");
+    }
   }
 
   const candidateId = makeFavoriteId();
-  const insertResult = await db
-    .prepare(
-      `INSERT OR IGNORE INTO customer_favorites (id, customer_id, product_id, created_at)
-       VALUES (?, ?, ?, ?)`,
-    )
-    .bind(candidateId, trimmedCustomer, trimmedProduct, now)
-    .run();
+  // The mounted web route revalidates authorization and publication in
+  // the same write, so a disappearing account/product cannot gain a favorite.
+  const insertResult = publicActiveAccount ? await db.prepare(
+    `INSERT OR IGNORE INTO customer_favorites (id,customer_id,product_id,created_at)
+     SELECT ?1,c.id,p.id,?4 FROM customers c JOIN products p ON p.id=?3
+     WHERE c.id=?2 AND c.status='active' AND p.status='PUBLISHED' AND p.scope='educational'`,
+  ).bind(candidateId, trimmedCustomer, trimmedProduct, now).run()
+    : await db.prepare(`INSERT OR IGNORE INTO customer_favorites (id,customer_id,product_id,created_at) VALUES (?,?,?,?)`)
+      .bind(candidateId, trimmedCustomer, trimmedProduct, now).run();
 
-  const row = await db
-    .prepare(
-      `SELECT id, customer_id, product_id, created_at
-       FROM customer_favorites
-       WHERE customer_id = ? AND product_id = ?`,
-    )
-    .bind(trimmedCustomer, trimmedProduct)
-    .first<{
-      id: string;
-      customer_id: string;
-      product_id: string;
-      created_at: string;
-    }>();
+  const row = await db.prepare(
+    `SELECT f.id,f.customer_id,f.product_id,f.created_at
+     FROM customer_favorites f JOIN customers c ON c.id=f.customer_id JOIN products p ON p.id=f.product_id
+     WHERE f.customer_id=?1 AND f.product_id=?2
+       AND (?3=0 OR (c.status='active' AND p.status='PUBLISHED' AND p.scope='educational'))`,
+  ).bind(trimmedCustomer, trimmedProduct, publicActiveAccount ? 1 : 0).first<{
+    id: string; customer_id: string; product_id: string; created_at: string;
+  }>();
 
   if (!row) {
-    throw new Error("favorite_persist_failed");
+    throw new Error(publicActiveAccount ? "favorite_unavailable" : "favorite_persist_failed");
   }
 
   return {
@@ -105,13 +105,16 @@ export async function removeFavorite(
   db: D1Database,
   customerId: string,
   productId: string,
+  activeAccountOnly = false,
+  expectedFavoriteId: string | null = null,
 ): Promise<{ removed: boolean }> {
   const res = await db
     .prepare(
       `DELETE FROM customer_favorites
-       WHERE customer_id = ? AND product_id = ?`,
+       WHERE customer_id=?1 AND product_id=?2 AND (?4 IS NULL OR id=?4)
+         AND (?3=0 OR EXISTS (SELECT 1 FROM customers c WHERE c.id=?1 AND c.status='active'))`,
     )
-    .bind(customerId.trim(), productId.trim())
+    .bind(customerId.trim(), productId.trim(), activeAccountOnly ? 1 : 0, expectedFavoriteId)
     .run();
 
   return { removed: (res.meta.changes ?? 0) > 0 };

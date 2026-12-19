@@ -1,9 +1,9 @@
-// C12 read-only. No write route is provided until favorite mutations have
-// the Shop's guarded protocol. Never use listFavorites' unverified price hint.
+// C12: bounded own read and explicit desired-state gestures only. Never use listFavorites' unverified price hint.
 import { Hono } from "hono";
-import { canAccessRestrictedService } from "../account/deletion";
+import { assertCustomerCanStartNewActivity, canAccessRestrictedService } from "../account/deletion";
 import { enabledChannels, projectSku, type PublicOffer } from "../catalog/offers";
-import { fail, type AppEnv } from "../http";
+import { removeFavorite, saveFavorite } from "../profile/favorites";
+import { fail, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
 type OfferRow = Parameters<typeof projectSku>[0][number];
 type FreshOffer = { offer: PublicOffer; skuId: string; validForMs: number };
@@ -128,4 +128,77 @@ customerFavorites.get("/", async (c) => {
       };
     }),
   }, 200, { "Cache-Control": "private, no-store" });
+});
+
+
+const PRODUCT_SLUG = /^[a-z0-9][a-z0-9-]{1,79}$/;
+const FAVORITE_ID = /^fav_[A-Za-z0-9_-]{1,96}$/;
+const PRIVATE = { "Cache-Control": "private, no-store" };
+const MAX_MARKS = 48;
+
+async function activeCustomer(c: AppContext, writing: boolean) {
+  const principal = c.get("principal");
+  if (!principal) return { failure: fail(c, "unauthorized") } as const;
+  if (principal.kind !== "customer" || (writing && !sameOriginWrite(c))) {
+    return { failure: fail(c, "forbidden") } as const;
+  }
+  const guard = await assertCustomerCanStartNewActivity(c.env.SHOP_DB, principal.ref);
+  return guard.allowed ? { owner: principal.ref } as const : { failure: fail(c, "not_found") } as const;
+}
+
+customerFavorites.get("/marks", async (c) => {
+  const guard = await activeCustomer(c, false);
+  if ("failure" in guard) return guard.failure;
+  const supplied = c.req.queries("slug") ?? [];
+  if (supplied.length > MAX_MARKS || supplied.some((slug) => !PRODUCT_SLUG.test(slug))) return fail(c, "invalid_request");
+  const slugs = [...new Set(supplied)];
+  if (slugs.length === 0) return c.json({ saved: [] }, 200, PRIVATE);
+  const slots = slugs.map(() => "?").join(",");
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT p.slug,f.id FROM products p JOIN customer_favorites f ON f.product_id=p.id
+     WHERE f.customer_id=? AND p.status='PUBLISHED' AND p.scope='educational' AND p.slug IN (${slots})`,
+  ).bind(guard.owner, ...slugs).all<{ slug: string; id: string }>();
+  return c.json({ saved: rows.results }, 200, PRIVATE);
+});
+
+customerFavorites.put("/products/:slug", async (c) => {
+  const guard = await activeCustomer(c, true);
+  if ("failure" in guard) return guard.failure;
+  const slug = c.req.param("slug");
+  if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
+  // Same visibility predicate as the public product detail, but no price/media
+  // projection on a favorite gesture. Inactive stock is still a valid favorite.
+  const product = await c.env.SHOP_DB.prepare(
+    "SELECT id FROM products WHERE slug=? AND status='PUBLISHED' AND scope='educational'",
+  ).bind(slug).first<{ id: string }>();
+  if (!product) return fail(c, "not_found");
+  try {
+    const result = await saveFavorite(c.env.SHOP_DB, guard.owner, product.id, new Date().toISOString(), true);
+    return c.json({ saved: true, id: result.favorite.id }, 200, PRIVATE);
+  } catch (error) {
+    if (error instanceof Error && ["favorite_unavailable", "product_not_found"].includes(error.message)) return fail(c, "not_found");
+    throw error;
+  }
+});
+
+customerFavorites.delete("/products/:slug", async (c) => {
+  const guard = await activeCustomer(c, true);
+  if ("failure" in guard) return guard.failure;
+  const slug = c.req.param("slug");
+  if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
+  const own = await c.env.SHOP_DB.prepare(
+    "SELECT p.id FROM products p JOIN customer_favorites f ON f.product_id=p.id WHERE p.slug=? AND f.customer_id=?",
+  ).bind(slug, guard.owner).first<{ id: string }>();
+  return c.json(own ? await removeFavorite(c.env.SHOP_DB, guard.owner, own.id, true) : { removed: false }, 200, PRIVATE);
+});
+
+customerFavorites.delete("/:favoriteId", async (c) => {
+  const guard = await activeCustomer(c, true);
+  if ("failure" in guard) return guard.failure;
+  const id = c.req.param("favoriteId");
+  if (!FAVORITE_ID.test(id)) return fail(c, "invalid_request");
+  const own = await c.env.SHOP_DB.prepare(
+    "SELECT product_id FROM customer_favorites WHERE id=? AND customer_id=?",
+  ).bind(id, guard.owner).first<{ product_id: string }>();
+  return c.json(own ? await removeFavorite(c.env.SHOP_DB, guard.owner, own.product_id, true, id) : { removed: false }, 200, PRIVATE);
 });
