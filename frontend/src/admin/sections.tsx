@@ -354,9 +354,9 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "products" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
-      {sectionId === "products" && <ProductsView client={productsClient} lang={lang} />}
+      {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}

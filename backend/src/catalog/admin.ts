@@ -159,7 +159,7 @@ export async function listAdminProducts(
     ).results.map((r) => r.slug);
 
     const skus = (
-      await db.prepare("SELECT id FROM skus WHERE product_id = ?").bind(p.id).all<{ id: string }>()
+      await db.prepare("SELECT id, variant_key FROM skus WHERE product_id = ? ORDER BY id").bind(p.id).all<{ id: string; variant_key: string }>()
     ).results;
     const skuIds = skus.map((s) => s.id);
 
@@ -211,6 +211,7 @@ export async function listAdminProducts(
       revision: p.revision,
       updated_at: p.updated_at,
       sku_count: skuIds.length,
+      variant_keys: skus.map((sku) => sku.variant_key),
       offer_count: offerCount,
       published_offer_count: publishedOfferCount,
       stale_offer_count: staleOfferCount,

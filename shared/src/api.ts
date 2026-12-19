@@ -338,6 +338,7 @@ export const adminProductSummarySchema = z
     revision: z.number().int().min(1),
     updated_at: z.string(),
     sku_count: z.number().int().min(0),
+    variant_keys: z.array(z.string()).optional(),
     offer_count: z.number().int().min(0),
     published_offer_count: z.number().int().min(0),
     stale_offer_count: z.number().int().min(0),
