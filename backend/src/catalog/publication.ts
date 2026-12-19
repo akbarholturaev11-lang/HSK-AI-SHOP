@@ -25,10 +25,18 @@ import { journalEntry } from "../db";
 import { createJob } from "../jobs";
 import { listPublicSkuMedia } from "../media";
 import { runUpdate, storedResult } from "../operations";
+import { getCurrentFinanceSettings } from "../finance/capacity";
+import {
+  computeMarginBps,
+  convertToTjsMinor,
+  getLatestVerifiedFxRate,
+  type QuoteCurrency,
+} from "../pricing/quote";
 import { selectVerifiedSourceCost } from "../pricing/source";
 import type { CatalogDenial, Channel } from "./index";
 
 const OFFER_ID = /^ofr_[A-Za-z0-9_-]{22}$/;
+const SUPPORTED_FX_CURRENCIES = new Set<string>(["TJS", "CNY", "USD"]);
 
 // ------------------------------------------------------------------ fail-closed price policy
 
@@ -56,11 +64,55 @@ export type PricePolicyChecker = (
   input: PricePolicyInput,
 ) => PricePolicyDecision | Promise<PricePolicyDecision>;
 
-// Default fail-closed price check until step 6.1 wires the real margin policy.
+// Default fail-closed price check when no reviewed D1 policy checker is injected.
 export const FAIL_CLOSED_PRICE_POLICY: PricePolicyChecker = () => ({
   ok: false,
   reason: "price_policy_unwired",
 });
+
+// Real D1-backed margin policy checker wired into owner HTTP publish routes.
+// Fails closed when no reviewed finance_settings_versions row exists, when
+// China source cost or verified FX is missing/expired, or when contribution
+// margin falls below min_margin_bps.
+export function createD1PricePolicy(db: D1Database): PricePolicyChecker {
+  return async (input: PricePolicyInput): Promise<PricePolicyDecision> => {
+    const settings = await getCurrentFinanceSettings(db);
+    if (settings.version < 1) {
+      return { ok: false, reason: "missing_margin_policy" };
+    }
+    if (!Number.isSafeInteger(input.priceTjsMinor) || input.priceTjsMinor < 1) {
+      return { ok: false, reason: "invalid_price" };
+    }
+
+    if (input.verifiedSourceCost !== null) {
+      const currency = input.verifiedSourceCost.currency;
+      if (!SUPPORTED_FX_CURRENCIES.has(currency)) {
+        return { ok: false, reason: "missing_source_cost" };
+      }
+      const fx = await getLatestVerifiedFxRate(db, currency as QuoteCurrency, input.now);
+      if (fx === null) {
+        return { ok: false, reason: "missing_source_cost" };
+      }
+      const costTjsMinor = convertToTjsMinor(input.verifiedSourceCost.total_cost_minor, fx.rate_micros);
+      const contributionMarginBps = computeMarginBps(input.priceTjsMinor, costTjsMinor);
+      if (contributionMarginBps < settings.min_margin_bps) {
+        return { ok: false, reason: "below_min_margin" };
+      }
+      return { ok: true, policyRevision: settings.version, contributionMarginBps };
+    }
+
+    if (input.channel === "china") {
+      return { ok: false, reason: "missing_source_cost" };
+    }
+
+    // Read-only LakLak listing projection with reviewed margin policy active.
+    return {
+      ok: true,
+      policyRevision: settings.version,
+      contributionMarginBps: settings.target_margin_bps,
+    };
+  };
+}
 
 // ------------------------------------------------------------------ deterministic claim & halal checks
 

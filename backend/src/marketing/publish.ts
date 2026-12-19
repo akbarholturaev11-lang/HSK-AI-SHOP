@@ -363,10 +363,10 @@ export async function revalidatePublicationGate(
   // Tracked public link revalidation
   if (material.public_link_id !== null) {
     const link = await db
-      .prepare("SELECT status FROM public_links WHERE id = ?")
+      .prepare("SELECT state FROM public_links WHERE id = ?")
       .bind(material.public_link_id)
-      .first<{ status: string }>();
-    if (!link || link.status !== "ACTIVE") {
+      .first<{ state: string }>();
+    if (!link || link.state !== "ACTIVE") {
       return { allowed: false, blockerCode: "public_link_paused", activeOfferId: null, adaptedFromOfferId: null };
     }
   }

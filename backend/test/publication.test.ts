@@ -7,11 +7,14 @@ import type { Principal } from "../src/auth/policy";
 import { createOffer, createProduct, resolveSku } from "../src/catalog";
 import { editOffer } from "../src/catalog/admin";
 import {
+  createD1PricePolicy,
   evaluateWebsitePublication,
   FAIL_CLOSED_PRICE_POLICY,
   publishWebsiteOffer,
   type PricePolicyChecker,
 } from "../src/catalog/publication";
+import { updateFinanceSettings } from "../src/finance/capacity";
+import { recordVerifiedFxRate } from "../src/pricing/quote";
 import { attachSource } from "../src/catalog/sources";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
 
@@ -358,5 +361,61 @@ describe("step 5.4 — scoped autonomous website publication", () => {
       verifiedSourceCost: null,
       now: NOW,
     })).toEqual({ ok: false, reason: "price_policy_unwired" });
+  });
+
+  it("createD1PricePolicy enforces reviewed finance settings, verified FX, and min_margin_bps before publishing", async () => {
+    const seeded = await seedOffer({ slug: "d1-policy-check" });
+    const d1Policy = createD1PricePolicy(db);
+
+    // 1. No reviewed finance_settings_versions row -> fail closed with missing_margin_policy
+    const noPolicy = await publishWebsiteOffer(db, owner, {
+      key: key("d1-no-policy"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: d1Policy,
+      now: NOW,
+    });
+    expect(noPolicy.outcome).toBe("blocked");
+    if (noPolicy.outcome === "blocked") {
+      expect(noPolicy.evaluation.blockers).toContain("missing_margin_policy");
+    }
+
+    // 2. Seed reviewed finance settings (min 20%, target 35%) + verified CNY->TJS FX (1.50 TJS/CNY)
+    const settingsRes = await updateFinanceSettings(db, owner, {
+      key: key("fin-set"),
+      expectedVersion: 0,
+      budgetTjsMinor: 500_000,
+      protectedReserveTjsMinor: 100_000,
+      minMarginBps: 2000,
+      targetMarginBps: 3500,
+      note: "audit policy",
+      effectiveAt: NOW.toISOString(),
+    });
+    expect(settingsRes.outcome).toBe("applied");
+
+    const fxRes = await recordVerifiedFxRate(db, owner, {
+      requestId: key("fx-cny"),
+      baseCurrency: "CNY",
+      rateMicros: 1_500_000,
+      sourceName: "nbt",
+      evidenceRef: "ev_fx_000000000000000001",
+      observedAt: NOW.toISOString(),
+      expiresAt: later(48).toISOString(),
+    });
+    expect(fxRes.outcome).toBe("ok");
+
+    // 3. Seeded source cost is 1200 CNY minor * 1.5 = 1800 TJS minor vs offer price 4500 -> 60% margin -> publishes
+    const okPub = await publishWebsiteOffer(db, owner, {
+      key: key("d1-ok-pub"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision,
+      pricePolicy: d1Policy,
+      now: NOW,
+    });
+    expect(okPub.outcome).toBe("published");
+    if (okPub.outcome === "published") {
+      expect(okPub.receipt.policy_revision).toBe(1);
+      expect(okPub.receipt.contribution_margin_bps).toBe(6000);
+    }
   });
 });

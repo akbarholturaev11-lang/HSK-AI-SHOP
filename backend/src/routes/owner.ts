@@ -25,7 +25,7 @@ import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
 import { createOffer, type CatalogDenial } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
-import { publishWebsiteOffer } from "../catalog/publication";
+import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
   getIntakeDraft,
   listIntakeDrafts,
@@ -549,7 +549,7 @@ owner.post("/sources/schedule-checks", async (c) => {
   );
 });
 
-// Step 5.4. Scoped autonomous website publication (fail-closed until step 6.1 wires margin policy).
+// Step 5.4 + 10.4. Scoped autonomous website publication wired to D1 margin policy.
 owner.post("/offers/:id/publish", async (c) => {
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!key.success) return fail(c, "invalid_request");
@@ -560,6 +560,7 @@ owner.post("/offers/:id/publish", async (c) => {
     key: key.data,
     offerId: c.req.param("id"),
     expectedRevision: d.expected_revision,
+    pricePolicy: createD1PricePolicy(c.env.SHOP_DB),
     ...(d.dry_run === undefined ? {} : { dryRun: d.dry_run }),
     ...(d.dispatch_social === undefined ? {} : { dispatchSocial: d.dispatch_social }),
     ...(d.enhancer === undefined ? {} : { enhancer: d.enhancer }),

@@ -462,4 +462,66 @@ describe("16.3 Automatic gated publishing via existing jobs, outbox, and Zernio 
     });
     expect(dupAttempt.outcome).toBe("already_published");
   });
+
+  it("revalidates tracked public_links.state (allows ACTIVE, blocks PAUSED with public_link_paused)", async () => {
+    const owner = await makeOwner();
+    const { productId, skuId, primaryOfferId, mediaId, igDestId } = await seedCatalogAndChannels(owner);
+    const now = T0.toISOString();
+    const linkId = "lnk_hsk3_track_0000000001";
+
+    await db
+      .prepare(
+        `INSERT INTO public_links (
+          id, slug, target_kind, product_id, destination, state, revision, created_by, created_at, updated_at
+        ) VALUES (?, 'hsk3-promo', 'product', ?, '/p/hsk-3-kitob', 'ACTIVE', 1, 'owner:op_owner', ?, ?)`,
+      )
+      .bind(linkId, productId, now, now)
+      .run();
+
+    const mat = await createMarketingMaterial(db, owner, {
+      creativeKey: "hsk3_with_public_link",
+      locale: "tg",
+      headline: "Китоби HSK 3",
+      bodyCopy: "Тафсилот дар shop.hskai.app/go/hsk3-promo",
+      mediaRefs: [mediaId],
+      products: [{ productId, skuId, offerId: primaryOfferId }],
+      publicLinkId: linkId,
+      destinationId: igDestId,
+      now: T0,
+    });
+    expect(mat.outcome).toBe("created");
+    if (mat.outcome !== "created") return;
+
+    // ACTIVE link -> queues cleanly (verifies SELECT state FROM public_links works)
+    const queued = await queueMarketingPublication(db, owner, {
+      materialId: mat.material.id,
+      destinationIds: [igDestId],
+      now: T0,
+    });
+    expect(queued.outcome).toBe("queued");
+
+    // Pause public link before dispatch -> holds with public_link_paused
+    await db
+      .prepare("UPDATE public_links SET state = 'PAUSED', updated_at = ? WHERE id = ?")
+      .bind(now, linkId)
+      .run();
+
+    let calls = 0;
+    const adapter: ZernioPublishAdapter = {
+      isLiveNetwork: false,
+      async publish(): Promise<ZernioPublishResult> {
+        calls += 1;
+        return { status: "confirmed", receiptRef: "rcpt_should_not_send", externalPostId: "post_1" };
+      },
+      async lookupByOperationKey(): Promise<ZernioLookupResult> {
+        return { status: "not_found" };
+      },
+    };
+    await dispatchMarketingPublications(db, owner, { adapter, now: T0 });
+    expect(calls).toBe(0);
+
+    const pubs = await listPublicationsForMaterial(db, mat.material.id);
+    expect(pubs[0]?.state).toBe("HELD");
+    expect(pubs[0]?.blockerCode).toBe("public_link_paused");
+  });
 });

@@ -1,9 +1,15 @@
 // Step 2.5: migration runner and guarded-write race against real local D1
 // (Miniflare's D1, the same SQLite engine wrangler uses locally).
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { guardedWrite, type GuardedWrite } from "../src/db";
 import { applyMigrations, journalLookupBarrier, localD1 } from "./helpers";
+
+const EXPECTED_MIGRATIONS = readdirSync(resolve(import.meta.dirname, "../../migrations"))
+  .filter((name) => name.endsWith(".sql"))
+  .sort();
 
 let mf: Miniflare;
 let db: D1Database;
@@ -59,7 +65,11 @@ afterEach(async () => {
 describe("2.5 migrations", () => {
   it("applies on a fresh database and is a no-op on rerun", async () => {
     const { db: fresh, mf: m } = await localD1();
-    expect(await applyMigrations(fresh)).toEqual(["0001_operation_journal.sql", "0002_auth_credentials.sql", "0003_operator_auth.sql", "0004_evidence_audit.sql", "0005_operation_results_outbox.sql", "0006_dispatch_queue.sql", "0007_agent_jobs.sql", "0008_recovery.sql", "0009_catalog.sql", "0010_catalog_sources.sql", "0011_catalog_bundles.sql", "0012_offer_destination.sql", "0013_owner_bridge.sql", "0014_sku_media.sql", "0015_source_costing.sql", "0016_customer_auth.sql", "0017_customer_auth_reconcile.sql", "0018_miniapp_launch_replay.sql", "0019_notification_channels.sql", "0020_bot_chat_pairing.sql", "0021_web_push_subscriptions.sql", "0022_customer_profile_favorites_addresses.sql", "0023_account_deletion_lifecycle.sql", "0024_notification_inbox.sql", "0025_bot_menu_support.sql", "0026_order_intents.sql", "0027_quotes.sql", "0028_payment_receipts.sql", "0040_finance_ledger.sql", "0041_finance_capacity.sql", "0042_carriers.sql", "0043_fx_and_quotes.sql", "0044_atomic_reserve_intentions.sql", "0045_receiving_and_instructions.sql", "0046_payment_reconciliation.sql", "0047_payment_commit_and_procurement_guard.sql", "0048_procurement_purchases.sql", "0049_logistics_batches.sql", "0050_logistics_release.sql", "0051_logistics_delivery.sql", "0052_logistics_receipt.sql", "0053_return_cases.sql", "0054_refund_payouts.sql", "0055_stock_lots.sql", "0056_laklak_facts.sql"]);
+    const applied = await applyMigrations(fresh);
+    expect(applied).toEqual(EXPECTED_MIGRATIONS);
+    expect(applied.length).toBeGreaterThanOrEqual(53);
+    expect(applied).toContain("0001_operation_journal.sql");
+    expect(applied).toContain("0077_marketing_experiments.sql");
     expect(await applyMigrations(fresh)).toEqual([]);
     const t = await fresh
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'operation_journal'")
