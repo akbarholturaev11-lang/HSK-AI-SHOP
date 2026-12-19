@@ -60,6 +60,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
   "capacity.reserve": { purpose: "enum", funding_source: "enum", amount_minor: "int" },
   "capacity.release": { to_state: "enum" },
+  // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
+  "locality.create": { region_type: "enum" },
+  "locality.toggle": { active: "int" },
+  "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
+  "carrier.update": { status: "enum", version: "int" },
+  "carrier.coverage_set": { active: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
