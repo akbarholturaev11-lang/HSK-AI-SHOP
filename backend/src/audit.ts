@@ -122,6 +122,14 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 12.1. Return/cancellation cases & support fallback (C10.1-C10.4, A05.1).
   "cases.open": { route: "enum", reason: "enum", support_assisted: "int" },
   "cases.refund_complete": { amount_minor: "int", status: "enum" },
+  // Step 12.4. Refund payout execution & destination versioning (A06.3).
+  "refunds.destination_register": { version: "int" },
+  "refunds.destination_review": { version: "int", status: "enum" },
+  "refunds.approve": { amount_minor: "int", source: "enum", destination_version: "int" },
+  "refunds.transfer_initiate": { attempt: "int", destination_version: "int" },
+  "refunds.transfer_unknown": { attempt: "int" },
+  "refunds.transfer_failed": { attempt: "int" },
+  "refunds.transfer_confirm": { amount_minor: "int", obligations_ended: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
