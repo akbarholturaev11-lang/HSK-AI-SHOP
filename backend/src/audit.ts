@@ -79,6 +79,17 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "receiving.update": { active: "int", verified: "int", version: "int" },
   "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
   "payment.submit_receipt": { status: "enum" },
+  // Step 10.7. Owner-only A06.2 actual bank evidence reconciliation.
+  "payment.reconcile_bank": {
+    status: "enum",
+    amount_minor: "int",
+    shortfall_minor: "int",
+    excess_minor: "int",
+    is_late: "int",
+  },
+  "payment.reject_receipt": { reason: "enum" },
+  "payment.flag_ambiguous": { count: "int" },
+  "payment.settle_excess_refund": { amount_minor: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
