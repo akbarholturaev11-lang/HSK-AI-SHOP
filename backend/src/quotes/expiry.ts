@@ -181,49 +181,37 @@ export async function acceptQuoteVersion(
 
   const eventId = randomId("ome");
 
-  // Acceptance records accepted_at and moves order to awaiting_payment,
-  // strictly WITHOUT modifying quote_versions.expires_at.
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE quote_versions
-         SET status = 'accepted', accepted_at = ?
-         WHERE id = ? AND status = 'issued'`,
-      )
-      .bind(nowIso, quote.id),
-    db
-      .prepare(
-        `UPDATE orders
-         SET order_status = 'awaiting_payment',
-             payment_state = 'awaiting_payment',
-             consent_revision = consent_revision + 1,
-             updated_at = ?,
-             revision = revision + 1,
-             last_operation_key = ?
-         WHERE id = ?`,
-      )
-      .bind(nowIso, input.operationKey, order.id),
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO order_material_events (
-           id, order_id, event_type, actor_type, actor_id, reason,
-           after_json, evidence_ref, operation_key, created_at
-         ) VALUES (?, ?, 'quote_accepted', 'customer', ?, 'Customer accepted quote', ?, ?, ?, ?)`,
-      )
-      .bind(
-        eventId,
-        order.id,
-        input.customerId,
-        JSON.stringify({
-          quote_id: quote.id,
-          quote_revision: quote.quote_revision,
-          accepted_at: nowIso,
-          expires_at: quote.expires_at,
-        }),
-        quote.source_evidence_ref,
-        input.operationKey,
-        nowIso,
-      ),
+  // One compare-and-set changes consent. Every dependent follows its
+  // winning journal marker, so retries cannot advance consent after another
+  // acceptance or a concurrent quote supersession. The deadline never moves.
+  const updates = await db.batch([
+    db.prepare(
+      `UPDATE orders
+       SET order_status = 'awaiting_payment', payment_state = 'awaiting_payment',
+           consent_revision = consent_revision + 1, updated_at = ?,
+           revision = revision + 1, last_operation_key = ?
+       WHERE id = ? AND customer_id = ? AND active_quote_revision = ?
+         AND order_status = 'quote_ready' AND payment_state = 'not_started'
+         AND EXISTS (SELECT 1 FROM quote_versions
+           WHERE id = ? AND order_id = orders.id AND status = 'issued' AND expires_at > ?)`,
+    ).bind(nowIso, input.operationKey, order.id, input.customerId, quote.quote_revision, quote.id, nowIso),
+    db.prepare(
+      `UPDATE quote_versions SET status = 'accepted', accepted_at = ?
+       WHERE id = ? AND status = 'issued'
+         AND EXISTS (SELECT 1 FROM orders WHERE id = ? AND customer_id = ?
+           AND active_quote_revision = ? AND last_operation_key = ? AND order_status = 'awaiting_payment')`,
+    ).bind(nowIso, quote.id, order.id, input.customerId, quote.quote_revision, input.operationKey),
+    db.prepare(
+      `INSERT OR IGNORE INTO order_material_events (
+         id, order_id, event_type, actor_type, actor_id, reason, after_json, evidence_ref, operation_key, created_at
+       ) SELECT ?, ?, 'quote_accepted', 'customer', ?, 'Customer accepted quote', ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM orders o JOIN quote_versions q ON q.order_id = o.id
+         WHERE o.id = ? AND o.customer_id = ? AND o.active_quote_revision = ? AND o.last_operation_key = ?
+           AND q.id = ? AND q.status = 'accepted')`,
+    ).bind(eventId, order.id, input.customerId, JSON.stringify({
+      quote_id: quote.id, quote_revision: quote.quote_revision, accepted_at: nowIso, expires_at: quote.expires_at,
+    }), quote.source_evidence_ref, input.operationKey, nowIso,
+      order.id, input.customerId, quote.quote_revision, input.operationKey, quote.id),
   ]);
 
   const updated = await db
@@ -233,7 +221,10 @@ export async function acceptQuoteVersion(
   if (updated === null) {
     return { ok: false, outcome: "not_found", error: "Accepted quote missing" };
   }
-  return { ok: true, outcome: "accepted", quote: mapQuoteRow(updated) };
+  if (updated.status !== "accepted") {
+    return { ok: false, outcome: "invalid_state", error: "Quote is no longer available for acceptance" };
+  }
+  return { ok: true, outcome: updates[0]?.meta.changes === 1 ? "accepted" : "replayed", quote: mapQuoteRow(updated) };
 }
 
 export async function setQuoteAutoRenew(
@@ -343,8 +334,12 @@ export async function processExpiredQuote(
   }
 
   // Late or unresolved actual funds MUST stop renewal and hold the quote.
+  const customFunds = quote.channel === "custom_inquiry" && await db.prepare(`
+    SELECT 1 AS ok FROM payment_instructions i JOIN payable_intentions p ON p.id = i.intention_id
+    WHERE i.custom_quote_id = ? AND p.funds_certainty IN ('uncertain', 'actual_received')
+  `).bind(quote.id).first();
   const unresolvedFunds =
-    input.hasUnresolvedFunds === true || FUNDS_HOLD_PAYMENT_STATES.has(order.payment_state);
+    input.hasUnresolvedFunds === true || FUNDS_HOLD_PAYMENT_STATES.has(order.payment_state) || Boolean(customFunds);
 
   if (unresolvedFunds) {
     const holdOpKey = `hold_expired_${quote.id}`;
@@ -397,7 +392,8 @@ export async function processExpiredQuote(
   // Auto-renew OFF -> mark expired and wait for manual continuation.
   if (quote.auto_renew === 0) {
     const expireOpKey = `expire_manual_${quote.id}`;
-    await db.batch([
+    try {
+      await db.batch([
       db
         .prepare(
           `UPDATE quote_versions
@@ -431,7 +427,13 @@ export async function processExpiredQuote(
           expireOpKey,
           nowIso,
         ),
-    ]);
+      ]);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("custom_quote_funds_hold")) {
+        return processExpiredQuote(db, { ...input, hasUnresolvedFunds: true });
+      }
+      throw error;
+    }
 
     const expired = await db
       .prepare("SELECT * FROM quote_versions WHERE id = ?")
@@ -543,7 +545,10 @@ export async function processExpiredQuote(
       expiredQuoteId: quote.id,
       renewedQuote: mapQuoteRow(renewed),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("custom_quote_funds_hold")) {
+      return processExpiredQuote(db, { ...input, hasUnresolvedFunds: true });
+    }
     // Concurrent worker won the UNIQUE(order_id, quote_revision) / operation_key race.
     const winner = await db
       .prepare("SELECT * FROM quote_versions WHERE order_id = ? AND operation_key = ?")

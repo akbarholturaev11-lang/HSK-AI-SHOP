@@ -1,0 +1,138 @@
+// S04.01e: an owning customer may submit an inquiry, never authorize payment.
+// Real issuer and notification activation remain separately gated.
+import { Hono } from "hono";
+import { z } from "zod";
+import { OPERATION_KEY_HEADER, operationKeySchema, type CustomerCustomCheckout } from "@hsk-ai-shop/shared";
+import { canAccessRestrictedService } from "../account/deletion";
+import { authorize } from "../auth/policy";
+import { fail, jsonBody, type AppEnv } from "../http";
+import { submitCustomInquiry } from "../inquiry/submit";
+
+const inquirySchema = z.object({
+  intent_key: operationKeySchema,
+  request_text: z.string().trim().min(1).max(2000),
+  request_quantity: z.number().int().min(1).max(99).optional(),
+  request_preferences: z.string().trim().max(1000).optional(),
+  request_source_url: z.string().trim().max(1000).url().refine((value) => /^https:\/\//i.test(value)).optional(),
+  request_media_refs: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(8).optional(),
+}).strict();
+
+export const customerRequests = new Hono<AppEnv>();
+
+customerRequests.post("/custom-requests", async (c) => {
+  const customer = c.get("principal");
+  const parsed = inquirySchema.safeParse(await jsonBody(c, 8192));
+  if (!parsed.success) return fail(c, "invalid_request");
+  const { intent_key, ...body } = parsed.data;
+  const operationKey = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!operationKey.success || operationKey.data !== intent_key) return fail(c, "invalid_request");
+  const decision = authorize(customer, {
+    action: "order.submit_custom_request",
+    resource: { type: "order" },
+    operationKey: intent_key,
+    fields: Object.keys(body),
+  });
+  if (!decision.allow) return fail(c, decision.code);
+
+  const result = await submitCustomInquiry(c.env.SHOP_DB, {
+    customerId: customer.ref,
+    credentialId: customer.credentialId,
+    intentKey: intent_key,
+    originHost: "browser",
+    description: body.request_text,
+    ...(body.request_quantity === undefined ? {} : { quantity: body.request_quantity }),
+    ...(body.request_preferences === undefined ? {} : { preferences: body.request_preferences }),
+    ...(body.request_source_url === undefined ? {} : { sourceUrl: body.request_source_url }),
+    ...(body.request_media_refs === undefined ? {} : { attachmentEvidenceIds: body.request_media_refs }),
+  });
+  if (!result.ok) {
+    switch (result.errorCode) {
+      case "paused":
+        return fail(c, "paused");
+      case "intent_conflict":
+        return fail(c, "operation_key_reused");
+      case "stale_notification_channel":
+      case "session_changed":
+        return fail(c, "state_conflict");
+      case "account_deleted":
+      case "account_deletion_pending":
+      case "reachability_required":
+      case "customer_not_found":
+        return c.json({ error_code: result.errorCode }, 403);
+      default:
+        return fail(c, "invalid_request");
+    }
+  }
+  return c.json({
+    public_ref: result.order.orderRef,
+    // Stable submission receipt. For current state the client reads the list.
+    order_status: "inquiry_submitted",
+    revision: 1,
+    request_text: result.item.inquiryDescription,
+    request_quantity: result.item.quantity,
+  }, result.outcome === "created" ? 201 : 200);
+});
+
+customerRequests.get("/custom-requests", async (c) => {
+  const customer = c.get("principal");
+  const decision = authorize(customer, {
+    action: "order.read",
+    resource: { type: "order", ownerRef: customer.ref },
+  });
+  if (!decision.allow) return fail(c, decision.code);
+  if (!(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
+
+  // Bounded recent requests, one tenant-scoped read; no address/receipt data.
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT o.order_ref AS public_ref, o.order_status, o.revision,
+            i.inquiry_description AS request_text, i.quantity AS request_quantity
+     FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
+     WHERE o.customer_id = ? AND o.order_kind = 'custom_inquiry' AND i.line_no = 1
+     ORDER BY o.created_at DESC, o.id DESC LIMIT 51`,
+  ).bind(customer.ref).all();
+  return c.json({ requests: rows.results.slice(0, 50), has_more: rows.results.length > 50 });
+});
+
+customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
+  const customer = c.get("principal");
+  const ref = c.req.param("ref");
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  const decision = authorize(customer, { action: "order.read", resource: { type: "order", ownerRef: customer.ref } });
+  if (!decision.allow) return fail(c, decision.code);
+  if (!(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
+  const row = await c.env.SHOP_DB.prepare(
+    `SELECT o.order_ref, o.order_status, i.inquiry_description, i.quantity, q.quote_revision,
+            q.status AS quote_status, q.expires_at, q.quoted_total_tjs_minor, q.currency
+     FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
+     LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
+        AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency'
+     WHERE o.customer_id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry'
+       AND o.contract_model = 'wakalah_agency' AND i.line_no = 1 AND i.inquiry_description IS NOT NULL`,
+  ).bind(customer.ref, ref).first<{
+    order_ref: string; order_status: string; inquiry_description: string; quantity: number;
+    quote_revision: number | null; quote_status: string | null; expires_at: string | null;
+    quoted_total_tjs_minor: number | null; currency: string | null;
+  }>();
+  if (row === null) return fail(c, "not_found");
+  if (!["inquiry_submitted", "quote_pending", "quote_ready", "awaiting_payment", "expired"].includes(row.order_status)) {
+    return fail(c, "state_conflict");
+  }
+  const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
+  const deadline = row.expires_at === null ? NaN : Date.parse(row.expires_at);
+  let result: CustomerCustomCheckout;
+  if (row.order_status === "expired" || row.quote_status === "expired" ||
+      (Number.isFinite(deadline) && deadline <= Date.now() && ["issued", "accepted"].includes(row.quote_status ?? ""))) {
+    result = { ...identity, status: "expired" };
+  } else if ((row.order_status === "quote_ready" || row.order_status === "awaiting_payment") &&
+      (row.quote_status === "issued" || row.quote_status === "accepted") && row.currency === "TJS" &&
+      typeof row.quote_revision === "number" && Number.isSafeInteger(row.quoted_total_tjs_minor) &&
+      (row.quoted_total_tjs_minor ?? 0) > 0 && Number.isFinite(deadline) && row.expires_at !== null) {
+    result = {
+      ...identity, status: "review", currency: "TJS", quote_revision: row.quote_revision,
+      exact_total_minor: row.quoted_total_tjs_minor as number, deadline: row.expires_at,
+    };
+  } else {
+    result = { ...identity, status: "pending" };
+  }
+  return c.json(result, 200);
+});

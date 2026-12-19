@@ -17,6 +17,7 @@
 //   asserts formed Salam, and NEVER authorizes procurement before owner
 //   verifies actual bank credit.
 
+import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import {
@@ -25,6 +26,7 @@ import {
   type IntentionKind,
   type OrderCapitalInput,
 } from "../finance/reserve";
+import { computeAvailableCapacity } from "../finance/capacity";
 import { runCreate, runUpdate, storedResult } from "../operations";
 
 export type PaymentScreenCode = "C06" | "C07";
@@ -115,6 +117,10 @@ export interface PaymentInstructionRow {
   destination_locality_id: string;
   delivery_deadline_at: string;
   expires_at: string;
+  custom_quote_id: string | null;
+  custom_carrier_id: string | null;
+  custom_carrier_version: number | null;
+  custom_terms_evidence_ref: string | null;
   payment_state: PaymentInstructionState;
   salam_formed: number;
   procurement_authorized: number;
@@ -140,6 +146,8 @@ export interface IssuePaymentInstructionInput {
   /** Reserve / funding parameters passed to Step 10.5 atomic reserve. */
   totalExposureTjsMinor: number;
   orderCapital?: OrderCapitalInput;
+  /** Trusted owner-only reviewed C07 contract evidence; not an HTTP payload. */
+  customAgreement?: { quoteId: string; carrierId: string; carrierVersion: number; termsEvidenceRef: string };
   expiresAt: string;
   /** Optional explicit receiving method id; defaults to latest active verified method. */
   receivingMethodId?: string;
@@ -153,7 +161,8 @@ export type IssueBlockReason =
   | "missing_destination_or_deadline"
   | "missing_active_channel"
   | "no_active_verified_receiving_method"
-  | "reserve_failed";
+  | "reserve_failed"
+  | "custom_terms_unavailable";
 
 export type IssuePaymentInstructionResult =
   | {
@@ -532,9 +541,10 @@ export async function issuePaymentInstruction(
     };
   }
 
-  // Atomic conditional reserve + intention via Step 10.5 — losing reserve emits NO payable details
-  const intentionKind: IntentionKind =
-    input.screenCode === "C06" ? "salam_order_instruction" : "custom_agency_instruction";
+  if (input.screenCode === "C07") return issueCustomUnpaid(db, principal, input, rm);
+
+  // C06 still requires its existing atomic reserve.
+  const intentionKind: IntentionKind = "salam_order_instruction";
   const reserveRes = await createAtomicReserveIntention(db, principal, {
     key: `${input.key}_res`,
     expectedPoolRevision: input.expectedPoolRevision,
@@ -633,6 +643,133 @@ export async function issuePaymentInstruction(
   };
 }
 
+function customIssueBlocked(detail: string): IssuePaymentInstructionResult {
+  return { outcome: "blocked", reason: "custom_terms_unavailable", detail, payableDetailsEmitted: false };
+}
+
+async function issueCustomUnpaid(
+  db: D1Database, principal: Principal, input: IssuePaymentInstructionInput, rm: ReceivingMethodRow,
+): Promise<IssuePaymentInstructionResult> {
+  if (principal.credentialId === null) return { outcome: "forbidden" };
+  const agreement = input.customAgreement;
+  if (!agreement || input.orderCapital || !operationKeySchema.safeParse(input.key).success ||
+      !Number.isSafeInteger(input.totalExposureTjsMinor) || input.totalExposureTjsMinor <= 0 ||
+      input.totalExposureTjsMinor > input.exactAmountTjsMinor ||
+      !Number.isFinite(Date.parse(input.expiresAt)) || Date.parse(input.expiresAt) <= Date.now()) {
+    return customIssueBlocked("C07 requires current accepted terms, verified route evidence and zero pre-funded capital.");
+  }
+  const pool = await computeAvailableCapacity(db);
+  if (!pool.funding_ready) return customIssueBlocked("Owner finance limits must be configured.");
+  const intentionId = `int_${(await digestToken(`c07:int:${input.orderRef}`)).slice(0, 24)}`;
+  const instructionId = `pin_${(await digestToken(`c07:pin:${input.orderRef}`)).slice(0, 22)}`;
+  const payloadHash = await digestToken(JSON.stringify([
+    "payment.issue_custom_unpaid", input.orderRef, rm.id, rm.version, input.exactAmountTjsMinor,
+    input.totalExposureTjsMinor, input.expiresAt, input.destinationLocalityId, input.deliveryDeadlineAt,
+    agreement.quoteId, agreement.carrierId, agreement.carrierVersion, agreement.termsEvidenceRef,
+  ]));
+  try {
+    const res = await runUpdate(db, {
+      table: "finance_capacity_pools",
+      id: "owner_tjs",
+      expectedRevision: input.expectedPoolRevision,
+      credentialId: principal.credentialId,
+      resourceType: "payment",
+      pauseScopes: ["new_orders"],
+      operation: { key: input.key, action: "payment.issue_instruction", actor: principal.ref, payloadHash },
+      result: { id: instructionId },
+      audit: { screen: "c07", amount_minor: input.exactAmountTjsMinor, rm_version: rm.version },
+      rows: [{
+        table: "payable_intentions",
+        values: {
+          id: intentionId, intention_kind: "custom_agency_instruction", reference_id: input.orderRef,
+          total_exposure_tjs_minor: input.totalExposureTjsMinor, order_capital_applied_minor: 0,
+          residual_owner_reserve_minor: 0, reservation_id: null, funds_certainty: "none",
+          state: "active", expires_at: input.expiresAt, actor_ref: principal.ref, last_operation_key: input.key,
+        },
+      }, {
+        table: "payment_instructions",
+        values: {
+          id: instructionId, screen_code: "C07", order_ref: input.orderRef, intention_id: intentionId,
+          receiving_method_id: rm.id, receiving_method_version: rm.version, snap_bank_name: rm.bank_name,
+          snap_bank_logo_ref: rm.bank_logo_ref, snap_recipient_name: rm.recipient_name,
+          snap_account_or_card: rm.account_or_card, snap_qr_evidence_ref: rm.qr_evidence_ref,
+          exact_amount_tjs_minor: input.exactAmountTjsMinor, currency: "TJS",
+          destination_locality_id: input.destinationLocalityId, delivery_deadline_at: input.deliveryDeadlineAt,
+          expires_at: input.expiresAt, payment_state: "awaiting_transfer", actor_ref: principal.ref,
+          custom_quote_id: agreement.quoteId, custom_carrier_id: agreement.carrierId,
+          custom_carrier_version: agreement.carrierVersion, custom_terms_evidence_ref: agreement.termsEvidenceRef,
+          last_operation_key: input.key,
+        },
+      }],
+    });
+    if (res.outcome !== "applied" && res.outcome !== "replayed") return { outcome: "conflict", message: res.outcome };
+
+    // A restart replays the same journal entry, never offers a second transfer
+    // after the first is disputed, already received or the instruction is stale.
+    const row = await readCustomPayableRow(db, input.orderRef, principal);
+    if (!row) return customIssueBlocked("Existing instruction must be reconciled or is no longer payable.");
+    return {
+      outcome: "issued", instruction: row, poolRevision: res.revision, bankApiRequired: false,
+      copyDetails: { bankName: row.snap_bank_name, recipientName: row.snap_recipient_name,
+        accountOrCard: row.snap_account_or_card, exactAmountTjsMinor: row.exact_amount_tjs_minor, orderRef: row.order_ref },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("custom_payment_issue_guard")) return customIssueBlocked("Accepted quote, route or receiving method is no longer eligible.");
+    if (/UNIQUE constraint failed: (payable_intentions|payment_instructions)\./.test(message)) {
+      return { outcome: "conflict", message: "existing_instruction" };
+    }
+    throw error;
+  }
+}
+
+async function readCustomPayableRow(db: D1Database, orderRef: string, principal: Principal) {
+  return db.prepare(`
+    SELECT i.* FROM payment_instructions i
+    JOIN payable_intentions p ON p.id = i.intention_id AND p.state = 'active' AND p.funds_certainty = 'none'
+    JOIN orders o ON o.order_ref = i.order_ref AND o.order_status = 'awaiting_payment'
+    JOIN customers c ON c.id = o.customer_id AND c.status = 'active'
+    JOIN customer_notification_guard g ON g.customer_id = c.id
+    JOIN customer_notification_bindings b ON b.id = g.active_binding_id AND b.customer_id = c.id
+      AND b.binding_revision = g.binding_revision AND b.status = 'active' AND b.verified_at IS NOT NULL
+    JOIN quote_versions q ON q.id = i.custom_quote_id AND q.order_id = o.id
+      AND q.quote_revision = o.active_quote_revision AND q.status = 'accepted'
+    JOIN receiving_methods rm ON rm.id = i.receiving_method_id AND rm.version = i.receiving_method_version
+      AND rm.active = 1 AND rm.verified = 1
+    JOIN carrier_services s ON s.id = i.custom_carrier_id AND s.version = i.custom_carrier_version
+      AND s.status = 'active' AND s.evidence_ref IS NOT NULL
+    JOIN carrier_locality_coverage cv ON cv.carrier_service_id = s.id
+      AND cv.locality_id = i.destination_locality_id AND cv.active = 1
+    JOIN localities l ON l.id = cv.locality_id AND l.active = 1
+    WHERE i.order_ref = ? AND i.payment_state = 'awaiting_transfer'
+      AND EXISTS (
+        SELECT 1 FROM auth_credentials a WHERE a.id = ? AND a.principal_kind = ?
+          AND a.principal_ref = ? AND a.revoked_at IS NULL
+          AND a.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          AND ((a.principal_kind = 'customer' AND a.principal_ref = o.customer_id)
+            OR (a.principal_kind = 'owner' AND EXISTS (SELECT 1 FROM operators op
+              WHERE op.id = a.principal_ref AND op.status = 'active')))
+      )
+      AND i.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE active = 1 AND id = 'new_orders')
+      AND EXISTS (SELECT 1 FROM finance_settings_versions fm
+        WHERE fm.version = (SELECT MAX(version) FROM finance_settings_versions)
+          AND fm.budget_tjs_minor IS NOT NULL AND fm.protected_reserve_tjs_minor IS NOT NULL)
+  `).bind(orderRef, principal.credentialId, principal.kind, principal.ref)
+    .first<PaymentInstructionRow>();
+}
+
+/** Private customer read primitive. The live C07 HTTP/UI stays disabled. */
+export async function readCustomerCustomPaymentInstruction(db: D1Database, principal: Principal, orderRef: string) {
+  if (principal.kind !== "customer" || principal.credentialId === null) return null;
+  const row = await readCustomPayableRow(db, orderRef, principal);
+  return row ? {
+    orderRef: row.order_ref, bankName: row.snap_bank_name,
+    recipientName: row.snap_recipient_name, accountOrCard: row.snap_account_or_card,
+    exactAmountTjsMinor: row.exact_amount_tjs_minor, currency: row.currency, expiresAt: row.expires_at,
+  } : null;
+}
+
 /**
  * Records a private customer receipt submission ("I have paid") pending owner
  * verification.
@@ -660,18 +797,30 @@ export async function submitCustomerReceipt(
     .first<PaymentInstructionRow>();
   if (inst === null) return { outcome: "not_found" };
 
+  const custom = inst.screen_code === "C07";
+  if (custom) {
+    const order = await db.prepare("SELECT customer_id FROM orders WHERE order_ref = ?")
+      .bind(inst.order_ref).first<{ customer_id: string }>();
+    if (principal.kind !== "customer" || principal.ref !== order?.customer_id || input.submittedBy !== principal.ref) {
+      return { outcome: "not_found" };
+    }
+  }
   const ev = await db
-    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ?")
-    .bind(input.evidenceRef.trim())
+    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ?" +
+      (custom ? " AND owner_kind = 'customer' AND owner_ref = ? AND kind = 'payment_receipt'" : ""))
+    .bind(input.evidenceRef.trim(), ...(custom ? [principal.ref] : []))
     .first<{ ok: number }>();
   if (ev === null) return { outcome: "evidence_missing" };
 
   // Deduplicate identical receipt uploaded twice after timeout
   const existing = await db
-    .prepare("SELECT id FROM payment_instruction_receipts WHERE instruction_id = ? AND receipt_fingerprint = ?")
+    .prepare("SELECT id, evidence_ref FROM payment_instruction_receipts WHERE instruction_id = ? AND receipt_fingerprint = ?")
     .bind(inst.id, input.receiptFingerprint.trim())
-    .first<{ id: string }>();
+    .first<{ id: string; evidence_ref: string }>();
   if (existing !== null) {
+    if (custom && existing.evidence_ref !== input.evidenceRef.trim()) {
+      return { outcome: "conflict", message: "receipt_fingerprint_already_bound" };
+    }
     return {
       outcome: "deduplicated",
       submissionId: existing.id,
@@ -688,6 +837,8 @@ export async function submitCustomerReceipt(
     JSON.stringify(["payment.submit_receipt", inst.id, input.evidenceRef.trim(), input.receiptFingerprint.trim()]),
   );
 
+  if (custom && inst.payment_state === "verified_paid") return { outcome: "conflict", message: "already_verified" };
+
   const res = await runUpdate(db, {
     table: "payment_instructions",
     id: inst.id,
@@ -695,11 +846,19 @@ export async function submitCustomerReceipt(
     resourceType: "payment",
     credentialId: principal.credentialId,
     set: {
-      payment_state: "receipt_submitted_pending_owner",
+      payment_state: custom && inst.payment_state === "expired_unpaid" ? "expired_unpaid" : "receipt_submitted_pending_owner",
       // Explicitly keep salam_formed=0 and procurement_authorized=0 until actual bank credit verification
       salam_formed: 0,
       procurement_authorized: 0,
     },
+    ...(custom ? { updates: [{
+      table: "payable_intentions",
+      set: { funds_certainty: "uncertain" },
+      where: [
+        { column: "id", op: "=" as const, value: inst.intention_id },
+        { column: "funds_certainty", op: "=" as const, value: "none" },
+      ],
+    }] } : {}),
     rows: [
       {
         table: "payment_instruction_receipts",
@@ -730,17 +889,17 @@ export async function submitCustomerReceipt(
   }
 
   // Mark linked intention funds_certainty = 'uncertain' so expiry protects the transfer
-  const intent = await db
-    .prepare("SELECT revision, funds_certainty, state FROM payable_intentions WHERE id = ?")
-    .bind(inst.intention_id)
-    .first<{ revision: number; funds_certainty: string; state: string }>();
-  if (intent !== null && intent.state === "active" && intent.funds_certainty === "none") {
-    await markIntentionFundsState(db, principal, {
-      key: `${input.key}_unc`,
-      intentionId: inst.intention_id,
-      expectedRevision: intent.revision,
-      fundsCertainty: "uncertain",
-    });
+  if (!custom) {
+    const intent = await db
+      .prepare("SELECT revision, funds_certainty, state FROM payable_intentions WHERE id = ?")
+      .bind(inst.intention_id)
+      .first<{ revision: number; funds_certainty: string; state: string }>();
+    if (intent !== null && intent.state === "active" && intent.funds_certainty === "none") {
+      await markIntentionFundsState(db, principal, {
+        key: `${input.key}_unc`, intentionId: inst.intention_id,
+        expectedRevision: intent.revision, fundsCertainty: "uncertain",
+      });
+    }
   }
 
   return {

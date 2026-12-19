@@ -26,17 +26,10 @@ import { createJob } from "../jobs";
 import { listPublicSkuMedia } from "../media";
 import { runUpdate, storedResult } from "../operations";
 import { getCurrentFinanceSettings } from "../finance/capacity";
-import {
-  computeMarginBps,
-  convertToTjsMinor,
-  getLatestVerifiedFxRate,
-  type QuoteCurrency,
-} from "../pricing/quote";
 import { selectVerifiedSourceCost } from "../pricing/source";
 import type { CatalogDenial, Channel } from "./index";
 
 const OFFER_ID = /^ofr_[A-Za-z0-9_-]{22}$/;
-const SUPPORTED_FX_CURRENCIES = new Set<string>(["TJS", "CNY", "USD"]);
 
 // ------------------------------------------------------------------ fail-closed price policy
 
@@ -45,6 +38,7 @@ export type PricePolicyRejectReason =
   | "missing_margin_policy"
   | "below_min_margin"
   | "missing_source_cost"
+  | "missing_landed_cost_basis"
   | "invalid_price";
 
 export interface PricePolicyInput {
@@ -57,7 +51,7 @@ export interface PricePolicyInput {
 }
 
 export type PricePolicyDecision =
-  | { ok: true; policyRevision: number; contributionMarginBps: number }
+  | { ok: true; policyRevision: number; contributionMarginBps: number | null }
   | { ok: false; reason: PricePolicyRejectReason };
 
 export type PricePolicyChecker = (
@@ -70,47 +64,24 @@ export const FAIL_CLOSED_PRICE_POLICY: PricePolicyChecker = () => ({
   reason: "price_policy_unwired",
 });
 
-// Real D1-backed margin policy checker wired into owner HTTP publish routes.
-// Fails closed when no reviewed finance_settings_versions row exists, when
-// China source cost or verified FX is missing/expired, or when contribution
-// margin falls below min_margin_bps.
+// The selected release exposes the verified external LakLak price as read-only.
+// A target margin is not an observed margin. China public pricing remains
+// closed until publication can select a canonical, verified landed-cost basis
+// (route, freight, taxes/fees, etc.); a supplier price + FX is not enough.
 export function createD1PricePolicy(db: D1Database): PricePolicyChecker {
   return async (input: PricePolicyInput): Promise<PricePolicyDecision> => {
     const settings = await getCurrentFinanceSettings(db);
-    if (settings.version < 1) {
-      return { ok: false, reason: "missing_margin_policy" };
-    }
+    if (settings.version < 1) return { ok: false, reason: "missing_margin_policy" };
     if (!Number.isSafeInteger(input.priceTjsMinor) || input.priceTjsMinor < 1) {
       return { ok: false, reason: "invalid_price" };
     }
-
-    if (input.verifiedSourceCost !== null) {
-      const currency = input.verifiedSourceCost.currency;
-      if (!SUPPORTED_FX_CURRENCIES.has(currency)) {
-        return { ok: false, reason: "missing_source_cost" };
-      }
-      const fx = await getLatestVerifiedFxRate(db, currency as QuoteCurrency, input.now);
-      if (fx === null) {
-        return { ok: false, reason: "missing_source_cost" };
-      }
-      const costTjsMinor = convertToTjsMinor(input.verifiedSourceCost.total_cost_minor, fx.rate_micros);
-      const contributionMarginBps = computeMarginBps(input.priceTjsMinor, costTjsMinor);
-      if (contributionMarginBps < settings.min_margin_bps) {
-        return { ok: false, reason: "below_min_margin" };
-      }
-      return { ok: true, policyRevision: settings.version, contributionMarginBps };
-    }
-
     if (input.channel === "china") {
-      return { ok: false, reason: "missing_source_cost" };
+      return {
+        ok: false,
+        reason: input.verifiedSourceCost === null ? "missing_source_cost" : "missing_landed_cost_basis",
+      };
     }
-
-    // Read-only LakLak listing projection with reviewed margin policy active.
-    return {
-      ok: true,
-      policyRevision: settings.version,
-      contributionMarginBps: settings.target_margin_bps,
-    };
+    return { ok: true, policyRevision: settings.version, contributionMarginBps: null };
   };
 }
 
@@ -323,13 +294,13 @@ export async function evaluateWebsitePublication(
   }
 
   // 6. Verified non-discounted source cost (required for China channel; checked for costing).
-  const costResult = await selectVerifiedSourceCost(db, {
+  const costResult = row.offer_channel === "china" ? await selectVerifiedSourceCost(db, {
     skuId: row.sku_id,
     quantity: 1,
     now,
-  });
+  }) : null;
   const verifiedSourceCost =
-    costResult.outcome === "ok" && costResult.selection.status === "verified"
+    costResult?.outcome === "ok" && costResult.selection.status === "verified"
       ? costResult.selection.selected
       : null;
   if (row.offer_channel === "china" && verifiedSourceCost === null) {
@@ -435,7 +406,7 @@ export interface PublishedOfferReceipt {
   product_revision: number;
   website_published: true;
   policy_revision: number;
-  contribution_margin_bps: number;
+  contribution_margin_bps: number | null;
   social_status: SocialDispatchStatus;
   social_job_id: string | null;
 }
@@ -522,7 +493,7 @@ export async function publishWebsiteOffer(
   }
 
   const policyRevision = evalRes.evaluation.policyRevision as number;
-  const marginBps = evalRes.evaluation.contributionMarginBps as number;
+  const marginBps = evalRes.evaluation.contributionMarginBps;
   const nowIso = now.toISOString();
 
   // 1. Ensure parent product is PUBLISHED (idempotent derived key).
@@ -574,7 +545,7 @@ export async function publishWebsiteOffer(
     pauseScopes: pauseScopesFor(decision.rule, principal),
     set: { status: "PUBLISHED", updated_at: nowIso },
     resourceType: "offer",
-    audit: { channel: evalRes.row.offer_channel, margin_bps: marginBps },
+    audit: { channel: evalRes.row.offer_channel, ...(marginBps === null ? {} : { margin_bps: marginBps }) },
     result: baseReceipt,
   });
 

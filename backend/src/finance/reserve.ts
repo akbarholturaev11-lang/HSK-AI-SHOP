@@ -199,6 +199,11 @@ export async function createAtomicReserveIntention(
   input: CreateAtomicReserveInput,
 ): Promise<CreateAtomicReserveResult> {
   if (principal.kind !== "owner") return { outcome: "forbidden" };
+  // C07 capital can only be allocated inside payment.commit_receipt from a
+  // uniquely matched bank fact; a caller amount is not evidence of funds.
+  if (input.intentionKind === "custom_agency_instruction") {
+    return { outcome: "invalid", reason: "custom_requires_verified_receipt_commit" };
+  }
 
   if (!Number.isSafeInteger(input.totalExposureTjsMinor) || input.totalExposureTjsMinor <= 0) {
     return { outcome: "invalid", reason: "total_exposure_must_be_positive" };
@@ -220,12 +225,6 @@ export async function createAtomicReserveIntention(
     }
     if (input.orderCapital.sourceOrderRef !== input.referenceId) {
       return { outcome: "invalid", reason: "unrelated_principal_forbidden" };
-    }
-    if (
-      input.intentionKind === "custom_agency_instruction" &&
-      input.orderCapital.capitalSource !== "custom_agency_principal"
-    ) {
-      return { outcome: "invalid", reason: "custom_requires_agency_principal" };
     }
     if (
       (input.intentionKind === "salam_order_instruction" || input.intentionKind === "buyout_instruction") &&
@@ -295,41 +294,21 @@ export async function createAtomicReserveIntention(
   const snapshot = await computeAvailableCapacity(db);
   if (snapshot.pool_revision !== input.expectedPoolRevision) return { outcome: "conflict" };
 
-  let fundingSource: FundingSource;
-  let orderCapitalAppliedMinor: number;
-  let residualOwnerReserveMinor: number;
-  let reservationAmountMinor: number;
+  const fundingSource: FundingSource = "owner_discretionary";
+  const orderCapitalAppliedMinor = Math.min(input.totalExposureTjsMinor, input.orderCapital?.amountTjsMinor ?? 0);
+  const residualOwnerReserveMinor = input.totalExposureTjsMinor - orderCapitalAppliedMinor;
+  const reservationAmountMinor = residualOwnerReserveMinor;
 
-  if (input.intentionKind === "custom_agency_instruction") {
-    fundingSource = "customer_agency_principal";
-    const agencyFunds = input.orderCapital?.amountTjsMinor ?? 0;
+  if (residualOwnerReserveMinor > 0) {
     const check = evaluateExposureCapacity(snapshot, {
-      fundingSource: "customer_agency_principal",
-      amountTjsMinor: input.totalExposureTjsMinor,
-      verifiedAgencyFundsMinor: agencyFunds,
+      fundingSource, amountTjsMinor: residualOwnerReserveMinor,
     });
-    if (!check.allowed) return { outcome: "insufficient_agency_funds" };
-    orderCapitalAppliedMinor = input.totalExposureTjsMinor;
-    residualOwnerReserveMinor = 0;
-    reservationAmountMinor = input.totalExposureTjsMinor;
-  } else {
-    fundingSource = "owner_discretionary";
-    orderCapitalAppliedMinor = Math.min(input.totalExposureTjsMinor, input.orderCapital?.amountTjsMinor ?? 0);
-    residualOwnerReserveMinor = input.totalExposureTjsMinor - orderCapitalAppliedMinor;
-    reservationAmountMinor = residualOwnerReserveMinor;
-
-    if (residualOwnerReserveMinor > 0) {
-      const check = evaluateExposureCapacity(snapshot, {
-        fundingSource: "owner_discretionary",
-        amountTjsMinor: residualOwnerReserveMinor,
-      });
-      if (!check.allowed) {
-        if (check.reason === "missing_funding_config") return { outcome: "missing_funding_config" };
-        if (check.reason === "insufficient_capacity") {
-          return { outcome: "insufficient_capacity", availableTjsMinor: snapshot.available_tjs_minor };
-        }
-        return { outcome: "invalid", reason: check.reason };
+    if (!check.allowed) {
+      if (check.reason === "missing_funding_config") return { outcome: "missing_funding_config" };
+      if (check.reason === "insufficient_capacity") {
+        return { outcome: "insufficient_capacity", availableTjsMinor: snapshot.available_tjs_minor };
       }
+      return { outcome: "invalid", reason: check.reason };
     }
   }
 
@@ -344,10 +323,7 @@ export async function createAtomicReserveIntention(
       : null;
 
   const nextPoolRevision = input.expectedPoolRevision + 1;
-  const remainingAvailableMinor =
-    fundingSource === "owner_discretionary"
-      ? snapshot.available_tjs_minor - residualOwnerReserveMinor
-      : snapshot.available_tjs_minor;
+  const remainingAvailableMinor = snapshot.available_tjs_minor - residualOwnerReserveMinor;
 
   const rows: { table: string; values: Record<string, string | number | null> }[] = [];
 
@@ -542,6 +518,8 @@ export async function disposeIntention(
     expectedRevision: input.expectedRevision,
     resourceType: "payment",
     credentialId: principal.credentialId,
+    ...(input.disposition === "cancelled_no_funds" ?
+      { conditions: [{ column: "funds_certainty", op: "=" as const, value: "none" }] } : {}),
     set: {
       state: targetState,
       disposition_ref: input.dispositionRef.trim(),
@@ -649,7 +627,8 @@ export async function expireIntention(
     expectedRevision: input.expectedRevision,
     resourceType: "payment",
     credentialId: principal.credentialId,
-    conditions: [{ column: "state", op: "=", value: "active" }],
+    conditions: [{ column: "state", op: "=", value: "active" },
+      { column: "funds_certainty", op: "=", value: "none" }],
     set: { state: "expired_released", resolved_at: nowIso },
     operation: {
       key: input.key,

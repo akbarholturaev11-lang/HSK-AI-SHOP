@@ -1,7 +1,9 @@
 // Step 2.2. Binding types and fail-closed validation (PLAN S02.01a).
 // Validation runs before any I/O: a wrong or missing binding stops the request.
 
-export type ShopEnvName = "local" | "test";
+export type ShopEnvName = "local" | "test" | "production";
+
+export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
 
 export interface Env {
   SHOP_DB: D1Database;
@@ -26,7 +28,7 @@ export interface Env {
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
 export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-statistics"];
 
-const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test"];
+const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
 
@@ -69,8 +71,31 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
   const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
+  if (envName === "production") {
+    if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS"], "production binding");
+    // Only these resources are currently reviewed for production. Issuer,
+    // bridge and provider credentials are separate releases, not env overrides.
+    requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
+    requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
+    requireMethod(record["ASSETS"], "fetch", "ASSETS");
+    return { env: raw as Env, envName, releaseFlags, origin, rpId, bridge: null };
+  }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
   return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge };
+}
+
+function allowKeys(value: object, allowed: readonly string[], context: string): void {
+  if (Object.keys(value).some((name) => !allowed.includes(name))) {
+    throw new BindingError(`unexpected ${context}`);
+  }
+}
+
+function requireMethod(value: unknown, method: string, binding: string): void {
+  if (typeof value !== "object" || value === null ||
+      typeof (value as Record<string, unknown>)[method] !== "function") {
+    throw new BindingError(`invalid binding ${binding}`);
+  }
 }
 
 const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
@@ -132,14 +157,26 @@ function parseReleaseFlags(value: unknown): Record<string, false> {
 // local Worker starts.
 export interface WranglerConfig {
   name?: unknown;
+  main?: unknown;
+  compatibility_date?: unknown;
   account_id?: unknown;
   routes?: unknown;
   route?: unknown;
   workers_dev?: unknown;
+  preview_urls?: unknown;
   env?: unknown;
-  d1_databases?: { binding?: unknown; database_name?: unknown }[];
+  d1_databases?: {
+    binding?: unknown; database_name?: unknown; database_id?: unknown; migrations_dir?: unknown;
+  }[];
   r2_buckets?: { binding?: unknown; bucket_name?: unknown }[];
   vars?: Record<string, unknown>;
+  assets?: {
+    directory?: unknown;
+    binding?: unknown;
+    html_handling?: unknown;
+    not_found_handling?: unknown;
+    run_worker_first?: unknown;
+  };
 }
 
 export function validateWranglerConfig(config: WranglerConfig): void {
@@ -150,6 +187,7 @@ export function validateWranglerConfig(config: WranglerConfig): void {
   if (config.workers_dev !== false) throw new BindingError("workers_dev must be false");
   // One environment only: a second named environment would be a duplicate.
   if (config.env !== undefined) throw new BindingError("named environments are not allowed");
+  const assets = validateShopAssets(config.assets);
   const names = [
     ...(config.d1_databases ?? []).map((d) => d.database_name),
     ...(config.r2_buckets ?? []).map((b) => b.bucket_name),
@@ -161,6 +199,7 @@ export function validateWranglerConfig(config: WranglerConfig): void {
     if (PARENT_RESOURCES.includes(name)) throw new BindingError(`parent resource ${name}`);
   }
   const bindings = [
+    assets.binding,
     ...(config.d1_databases ?? []).map((d) => d.binding),
     ...(config.r2_buckets ?? []).map((b) => b.binding),
   ];
@@ -175,4 +214,72 @@ export function validateWranglerConfig(config: WranglerConfig): void {
   for (const key of Object.keys(config.vars ?? {})) {
     if (SECRET_NAME.test(key)) throw new BindingError(`credential in vars: ${key}`);
   }
+}
+
+function validateShopAssets(assets: WranglerConfig["assets"]): NonNullable<WranglerConfig["assets"]> {
+  const first = assets?.run_worker_first;
+  if (
+    assets?.binding !== "ASSETS" || assets.directory !== "../frontend/dist" ||
+    assets.html_handling !== "none" || assets.not_found_handling !== "none" ||
+    !Array.isArray(first) || first.length !== 3 ||
+    !["/", "/index.html", "/api/*"].every((route) => first.includes(route))
+  ) {
+    throw new BindingError("use the built Shop assets and keep routing in Hono");
+  }
+  return assets;
+}
+
+export interface ShopProductionResources {
+  // Match the already verified Cloudflare account and D1 ID, not just names.
+  accountId: string;
+  databaseId: string;
+}
+
+// Separate route-less production build descriptor. This is not release
+// authorization, and must not be passed to a live deploy.
+export function validateProductionWranglerConfig(
+  config: WranglerConfig,
+  resources: ShopProductionResources,
+): void {
+  allowKeys(config, [
+    "$schema", "name", "main", "compatibility_date", "account_id", "workers_dev",
+    "preview_urls", "assets", "d1_databases", "r2_buckets", "vars",
+  ], "production Wrangler property");
+  if (
+    config.name !== "hsk-ai-shop-api" || config.main !== "src/index.ts" ||
+    config.compatibility_date !== "2026-12-01" ||
+    !/^[0-9a-f]{32}$/.test(resources.accountId) || config.account_id !== resources.accountId ||
+    config.workers_dev !== false || config.preview_urls !== false
+  ) {
+    throw new BindingError("wrong or publicly routed production Worker");
+  }
+  const assets = validateShopAssets(config.assets);
+  allowKeys(assets, [
+    "binding", "directory", "html_handling", "not_found_handling", "run_worker_first",
+  ], "production asset setting");
+  const db = config.d1_databases?.[0];
+  if (
+    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(resources.databaseId) ||
+    resources.databaseId === "00000000-0000-0000-0000-000000000000" ||
+    config.d1_databases?.length !== 1 || db?.binding !== "SHOP_DB" ||
+    db.database_name !== "hsk-ai-shop" || db.database_id !== resources.databaseId ||
+    db.migrations_dir !== "../migrations"
+  ) {
+    throw new BindingError("wrong production SHOP_DB");
+  }
+  allowKeys(db, ["binding", "database_name", "database_id", "migrations_dir"], "production D1 setting");
+  const media = config.r2_buckets?.[0];
+  if (
+    config.r2_buckets?.length !== 1 || media?.binding !== "SHOP_MEDIA" ||
+    media.bucket_name !== "hsk-ai-shop-media"
+  ) {
+    throw new BindingError("wrong production SHOP_MEDIA");
+  }
+  allowKeys(media, ["binding", "bucket_name"], "production R2 setting");
+  const vars = config.vars;
+  if (vars?.SHOP_ENV !== "production" || vars.SHOP_ORIGIN !== SHOP_PRODUCTION_ORIGIN) {
+    throw new BindingError("wrong production environment variables");
+  }
+  allowKeys(vars, ["SHOP_ENV", "SHOP_ORIGIN", "RELEASE_FLAGS"], "production variable");
+  parseReleaseFlags(vars.RELEASE_FLAGS);
 }

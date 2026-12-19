@@ -25,7 +25,7 @@ const DRAFT_COPY = {
       "Ҳама дархостҳо аз рӯи қонун, талаботи шариат, бехатарӣ, интиқол ва манбаи воқеӣ санҷида мешаванд. Моли тасдиқнашуда ба каталоги умумӣ намедарояд.",
     resultHint: "Натиҷаро дар «Дархостҳои ман» мебинед.",
     submitCta: "Фармоиш додан",
-    submissionPendingNote: "Фиристодани дархост пас аз пайвасти марҳилаи навбатӣ фаъол мешавад. Лоиҳаи шумо нигоҳ дошта шуд.",
+    submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
   },
   ru: {
@@ -46,7 +46,7 @@ const DRAFT_COPY = {
       "Все запросы проверяются на соответствие закону, требованиям шариата, безопасности, доставки и реальному источнику. Неодобренные товары не попадают в публичный каталог.",
     resultHint: "Результат вы увидите в «Моих запросах».",
     submitCta: "Заказать",
-    submissionPendingNote: "Отправка запроса включится на следующем этапе. Ваш черновик сохранён.",
+    submissionPendingNote: "Для отправки войдите в свой аккаунт.",
     fromNoMatchBadge: "Перенесено из поиска",
   },
 } as const;
@@ -64,6 +64,8 @@ export interface CustomRequestDraftViewProps {
   // Optional protected submission callback wired in group 9. When omitted,
   // the form preserves the draft safely without claiming a confirmed order.
   onSubmitDraft?: (draft: OrderDraft) => void;
+  submitting?: boolean;
+  submissionNotice?: string;
   onRequireAuth?: (draft: OrderDraft) => void;
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
   onBack: () => void;
@@ -76,6 +78,8 @@ export function CustomRequestDraftView({
   origin,
   draft,
   onSubmitDraft,
+  submitting = false,
+  submissionNotice,
   onRequireAuth,
   onChangeDraft,
   onBack,
@@ -112,12 +116,12 @@ export function CustomRequestDraftView({
           className="flex flex-col gap-5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!validation.valid) return;
+            if (!validation.valid || submitting || offline) return;
             if (!authenticated && onRequireAuth) {
               onRequireAuth(draft);
               return;
             }
-            if (onSubmitDraft) {
+            if (authenticated && onSubmitDraft) {
               onSubmitDraft(draft);
             }
           }}
@@ -128,6 +132,7 @@ export function CustomRequestDraftView({
             <textarea
               name="query"
               rows={3}
+              maxLength={2000}
               required
               data-testid="custom-draft-query"
               value={draft.query}
@@ -161,6 +166,7 @@ export function CustomRequestDraftView({
               <span className="text-xs font-medium text-ink-secondary">{copy.linkLabel}</span>
               <input
                 type="url"
+                maxLength={1000}
                 name="sourceUrl"
                 data-testid="custom-draft-url"
                 value={draft.sourceUrl}
@@ -178,6 +184,7 @@ export function CustomRequestDraftView({
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium text-ink-secondary">{copy.specsLabel}</span>
               <textarea
+                maxLength={1000}
                 name="notes"
                 rows={2}
                 data-testid="custom-draft-notes"
@@ -196,9 +203,11 @@ export function CustomRequestDraftView({
             <p>{copy.resultHint}</p>
           </div>
 
+          {submissionNotice && <p role="status">{submissionNotice}</p>}
           {(() => {
+            const invalid = validation.invalidUrl ? copy.linkInvalid : copy.descriptionRequired;
             const disabledReason = !validation.valid
-              ? copy.descriptionRequired
+              ? invalid
               : !submissionWired
                 ? copy.submissionPendingNote
                 : null;
@@ -208,7 +217,8 @@ export function CustomRequestDraftView({
                 type="submit"
                 variant="primary"
                 data-testid="custom-draft-submit"
-                disabled={disabledReason !== null}
+                disabled={disabledReason !== null || submitting || offline}
+                aria-busy={submitting}
                 {...(disabledReason !== null ? { disabledReason } : {})}
                 className="w-full"
               >

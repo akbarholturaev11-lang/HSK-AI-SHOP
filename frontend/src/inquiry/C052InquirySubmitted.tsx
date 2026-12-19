@@ -9,6 +9,7 @@ export interface C052InquirySubmittedProps {
   description: string;
   quantity: number;
   requestsRoute?: string;
+  notificationsConfigured?: boolean;
   onOpenRequests?: (route: string) => void;
   onNewInquiry?: () => void;
 }
@@ -48,6 +49,7 @@ export function C052InquirySubmitted({
   description,
   quantity,
   requestsRoute = "/orders?tab=requests",
+  notificationsConfigured = true,
   onOpenRequests,
   onNewInquiry,
 }: C052InquirySubmittedProps) {
@@ -66,7 +68,11 @@ export function C052InquirySubmitted({
       }}
     >
       <h1>{t.heading}</h1>
-      <p style={{ color: "var(--color-ink-secondary)", marginBottom: "14px" }}>{t.body}</p>
+      <p style={{ color: "var(--color-ink-secondary)", marginBottom: "14px" }}>
+        {notificationsConfigured ? t.body : locale === "ru"
+          ? "Запрос сохранён. Его статус доступен в разделе «Запросы»."
+          : "Дархост сабт шуд. Ҳолати он дар бахши «Дархостҳо» дастрас аст."}
+      </p>
 
       <div
         data-c052-summary="true"

@@ -1144,10 +1144,183 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/orders/custom-requests:
+    get:
+      operationId: listCustomerCustomRequests
+      summary: List up to 50 recent requests owned by the authenticated customer.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Private request summaries. No finance or payment fields.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [requests, has_more]
+                properties:
+                  requests:
+                    type: array
+                    maxItems: 50
+                    items:
+                      $ref: "#/components/schemas/CustomerCustomRequest"
+                  has_more: {type: boolean}
+        "401": {description: No customer session.}
+        "403": {description: Credential is not a customer.}
+        "404": {description: Existing requests are no longer accessible.}
+    post:
+      operationId: submitCustomerCustomRequest
+      summary: Submit an owning customer's inquiry without creating a quote, charge, purchase or delivery address.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [intent_key, request_text]
+              properties:
+                intent_key:
+                  type: string
+                  minLength: 16
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9_-]+$'
+                  description: Must match Idempotency-Key.
+                request_text: {type: string, minLength: 1, maxLength: 2000}
+                request_quantity: {type: integer, minimum: 1, maximum: 99, default: 1}
+                request_preferences: {type: string, maxLength: 1000}
+                request_source_url: {type: string, format: uri, pattern: '^[hH][tT][tT][pP][sS]://', maxLength: 1000}
+                request_media_refs:
+                  type: array
+                  maxItems: 8
+                  items: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        "200":
+          description: Same creation receipt returned for an exact retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerCustomRequest"
+        "201":
+          description: Inquiry saved and visible in private Requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomerCustomRequest"
+        "400": {description: Invalid input or an unavailable attachment.}
+        "401": {description: No customer session.}
+        "403": {description: Credential, account or reachability does not permit a new request.}
+        "409": {description: Intent key reused with different work or session changed.}
+        "423": {description: New orders are paused.}
+  /api/v1/owner/marketplace/laklak/summary:
+    get:
+      summary: Verified LakLak records saved in Shop, not a direct marketplace request or a profit calculation.
+      operationId: ownerReadLakLakSummary
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Evidence snapshot. Unknown amounts are null; the stock snapshot is for a single SKU.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerLakLakSnapshot"
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/queue/custom-requests:
+    get:
+      summary: Read up to 50 recorded, open custom requests; no quote, jobs, or notifications are created.
+      operationId: ownerReadOpenCustomRequestQueue
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Bounded oldest-first open requests, no personal IDs or payment data.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerCustomRequestQueue"
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/customer/orders/custom-requests/{ref}/checkout:
+    get:
+      operationId: customerReadCustomCheckout
+      summary: Read the customer's current Custom quote or truthful pending/expired state; no payment commitment.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: ref, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Current TJS quote only when issued and unexpired. No bank, supplier or internal identifiers.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [public_ref, item_label, quantity, status]
+                properties:
+                  public_ref: {type: string}
+                  item_label: {type: string}
+                  quantity: {type: integer, minimum: 1}
+                  status: {enum: [pending, expired, review]}
+                  quote_revision: {type: integer, minimum: 1}
+                  exact_total_minor: {type: integer, minimum: 1}
+                  currency: {const: TJS}
+                  deadline: {type: string, format: date-time}
+        "401": {description: No customer session.}
+        "404": {description: Request does not exist or is not owned by the customer.}
+        "409": {description: The order is not in the quote review workflow.}
+  /api/v1/owner/queue/custom-requests/{ref}/prepare:
+    post:
+      operationId: ownerPrepareCustomSourcing
+      summary: Materialize one internal job from the saved outbox; no provider contact or outgoing notification.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - {name: ref, in: path, required: true, schema: {type: string}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {description: The order-bound sourcing job exists.}
+        "400": {description: Invalid reference or idempotency key.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized same-origin owner.}
+        "404": {description: No eligible recorded request and outbox pair.}
+        "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/custom-commerce/quotes:
+    get:
+      operationId: ownerReadCustomQuoteEvidence
+      summary: Read up to 50 recent Custom quote projections without issuing a quote.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Stored quote or partial draft states; private evidence is not returned.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/payments:
+    get:
+      operationId: ownerReadCustomPaymentEvidence
+      summary: Read up to 50 Custom instructions and amounts verified from bank records, not screenshots.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Redacted instruction and bank match amounts; no receiving credentials or original receipts.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/refunds:
+    get:
+      operationId: ownerReadCustomRefundEvidence
+      summary: Read up to 50 Custom refund statuses; authorization is not a verified payout.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Redacted authorized amount and transfer state; no recipient, destination, or bank evidence.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.
   securitySchemes:
+    customerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-hsk_shop_customer
     bearerCredential:
       type: http
       scheme: bearer
@@ -1222,6 +1395,60 @@ components:
             properties:
               public_key: { type: object }
   schemas:
+    OwnerLakLakSnapshot:
+      type: object
+      additionalProperties: false
+      required: [currency, sale_count, return_count, settlement_count, gross_sales_minor, returns_minor, known_fees_minor, settlements_minor, receivable_minor, has_unknown_fee, latest_financial_fact_at, latest_stock]
+      properties:
+        currency: {const: TJS}
+        sale_count: {type: integer, minimum: 0}
+        return_count: {type: integer, minimum: 0}
+        settlement_count: {type: integer, minimum: 0}
+        gross_sales_minor: {type: [integer, "null"], minimum: 0}
+        returns_minor: {type: [integer, "null"], minimum: 0}
+        known_fees_minor: {type: [integer, "null"], minimum: 0}
+        settlements_minor: {type: [integer, "null"]}
+        receivable_minor: {type: [integer, "null"], minimum: 0}
+        has_unknown_fee: {type: boolean}
+        latest_financial_fact_at: {type: [string, "null"]}
+        latest_stock:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [sku, quantity, observed_at]
+          properties:
+            sku: {type: string}
+            quantity: {type: [integer, "null"], minimum: 0}
+            observed_at: {type: string}
+    OwnerCustomRequestQueue:
+      type: object
+      additionalProperties: false
+      required: [requests, has_more]
+      properties:
+        requests:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [public_ref, text, quantity, created_at, status, sourcing]
+            properties:
+              public_ref: {type: string}
+              text: {type: string}
+              quantity: {type: integer, minimum: 1}
+              created_at: {type: string}
+              status: {type: string, enum: [inquiry_submitted, quote_pending]}
+              sourcing: {type: string, enum: [pending, prepared, not_available]}
+        has_more: {type: boolean}
+    CustomerCustomRequest:
+      type: object
+      additionalProperties: false
+      required: [public_ref, order_status, revision, request_text, request_quantity]
+      properties:
+        public_ref: {type: string}
+        order_status: {type: string}
+        revision: {type: integer, minimum: 1}
+        request_text: {type: string}
+        request_quantity: {type: integer, minimum: 1}
     HealthResponse:
       type: object
       additionalProperties: false

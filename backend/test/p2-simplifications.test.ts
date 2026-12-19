@@ -91,12 +91,56 @@ describe("P2 simplifications", () => {
     });
     expect(payout1.outcome).toBe("applied");
 
-    const reconciled = await reconcileLakLakFromD1(db, "today", { sku: "SKU-HSK1" });
+    // Prior-day sales must not become today’s revenue, but may still affect
+    // the channel payout balance. An unallocated fee cannot be charged per SKU.
+    await ingestLakLakFact(db, owner, {
+      key: key("ll_prior"),
+      factKind: "sale",
+      externalKey: "LL-PRIOR-P2-01",
+      sku: "SKU-OTHER",
+      grossAmountMinor: 3000,
+      feeAmountMinor: 0,
+      eventAt: "2026-12-18T08:00:00.000Z",
+      evidenceRef: "ev_ll_prior_01",
+    });
+    await ingestLakLakFact(db, owner, {
+      key: key("ll_return"),
+      factKind: "return",
+      externalKey: "LL-RETURN-P2-01",
+      sku: "SKU-HSK1",
+      lotId: "lot_p2_1",
+      qty: 1,
+      grossAmountMinor: 2000,
+      eventAt: "2026-12-19T09:10:00.000Z",
+      evidenceRef: "ev_ll_ret_01",
+    });
+    await ingestLakLakFact(db, owner, {
+      key: key("ll_fee"),
+      factKind: "fee",
+      externalKey: "LL-FEE-P2-01",
+      feeAmountMinor: 400,
+      eventAt: "2026-12-19T09:20:00.000Z",
+      evidenceRef: "ev_ll_fee_01",
+    });
+
+    const window = { from: new Date("2026-12-19T00:00:00.000Z"), to: new Date("2026-12-20T00:00:00.000Z") };
+    const reconciled = await reconcileLakLakFromD1(db, "today", window);
     expect(reconciled.independentOfChinaCheckout).toBe(true);
     expect(reconciled.saleCount).toBe(1);
     expect(reconciled.payoutCount).toBe(1);
-    expect(reconciled.profitStatus).toBe("reconciled");
-    expect(reconciled.outstandingPayoutMinor).toBe(4000);
+    expect(reconciled.returnCount).toBe(1);
+    expect(reconciled.returnsTrace).toEqual([]);
+    expect(reconciled.profitStatus).toBe("pending_unverified_cost");
+    expect(reconciled.outstandingPayoutMinor).toBe(4600);
+    expect(reconciled.report).toMatchObject({
+      recognizedRevenueMinor: 8000,
+      recognizedCostMinor: null,
+      inventoryValueMinor: null,
+      netProfitMinor: null,
+      partial: true,
+    });
+    const skuSummary = await reconcileLakLakFromD1(db, "today", { ...window, sku: "SKU-HSK1" });
+    expect(skuSummary.outstandingPayoutMinor).toBeNull();
 
     // Adding a sale with unknown fee (null) switches summary to pending_unknown_fee
     const saleUnknownFee = await ingestLakLakFact(db, owner, {
@@ -113,7 +157,7 @@ describe("P2 simplifications", () => {
     });
     expect(saleUnknownFee.outcome).toBe("applied");
 
-    const pending = await reconcileLakLakFromD1(db, "today", { sku: "SKU-HSK1" });
+    const pending = await reconcileLakLakFromD1(db, "today", window);
     expect(pending.hasUnknownFee).toBe(true);
     expect(pending.profitStatus).toBe("pending_unknown_fee");
     expect(pending.outstandingPayoutMinor).toBeNull();

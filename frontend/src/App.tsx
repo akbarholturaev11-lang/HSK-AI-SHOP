@@ -8,7 +8,7 @@ import {
   type PublicSearchResponse,
 } from "@hsk-ai-shop/shared";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminApp, ENROLL_PATH } from "./admin/AdminApp";
 import { createClient, newOperationKey } from "./admin/access/api";
 import { createHomeClient, HomeView } from "./catalog/home";
@@ -32,6 +32,11 @@ import {
   type ProductSelectionState,
 } from "./catalog/product";
 import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalog/search";
+import { C052InquirySubmitted } from "./inquiry";
+import { CustomerRequestList } from "./inquiry/CustomerRequestList";
+import { CustomerCheckout } from "./inquiry/CustomerCustomCheckout";
+import { canSubmitCustomerRequest, sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
+import { customDraftFingerprint, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, saveLang, type Lang } from "./locales";
 import { C111Profile } from "./profile";
 import {
@@ -54,6 +59,7 @@ import {
   defaultSearchFilters,
   type BlockState,
   type NavTab,
+  type OrderDraft,
   type SearchContext,
 } from "./ui";
 
@@ -68,6 +74,8 @@ export type StorefrontRoute =
   | { kind: "search"; basePath: string; lang: Lang }
   | { kind: "product"; basePath: string; slug: string; lang: Lang }
   | { kind: "order"; basePath: string; lang: Lang }
+  | { kind: "orders"; basePath: string; lang: Lang }
+  | { kind: "checkout"; basePath: string; ref: string; lang: Lang }
   | { kind: "support"; basePath: string; lang: Lang }
   | { kind: "profile"; basePath: string; lang: Lang };
 
@@ -101,6 +109,11 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   }
   if (basePath === "/order") {
     return { kind: "order", basePath, lang };
+  }
+  const checkoutMatch = /^\/orders\/([A-Z0-9-]{8,64})\/checkout$/.exec(basePath);
+  if (checkoutMatch?.[1]) return { kind: "checkout", basePath, ref: checkoutMatch[1], lang };
+  if (basePath === "/orders") {
+    return { kind: "orders", basePath, lang };
   }
   if (basePath === "/support") {
     return { kind: "support", basePath, lang };
@@ -214,7 +227,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
 
   const navigate = useCallback((nextPath: string) => {
-    if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
+    if (typeof window !== "undefined" && window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
     setPath(nextPath);
@@ -222,7 +235,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onPopState = () => setPath(window.location.pathname);
+    const onPopState = () => setPath(window.location.pathname + window.location.search);
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -266,8 +279,51 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [productStatus, setProductStatus] = useState<"loading" | "ready" | "error">("loading");
 
   // Order entry state
-  const [orderEntryState, setOrderEntryState] = useState(() => createOrderEntryState(createInitialSessionState()));
+  const [savedRequest] = useState(readRequestDraft);
+  const [orderEntryState, setOrderEntryState] = useState(() => createOrderEntryState({
+    ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null,
+  }));
   const emptyFavorites = useMemo(() => new Set<string>(), []);
+  const [canSubmitDraft, setCanSubmitDraft] = useState(false);
+  const [submittingDraft, setSubmittingDraft] = useState(false);
+  const [submitError, setSubmitError] = useState<string>();
+  const [requestReceipt, setRequestReceipt] = useState<CustomerRequestReceipt>();
+  const nextIntent = useRef(savedRequest?.intent ?? null);
+  const isSending = useRef(false);
+  useEffect(() => { saveRequestDraft(orderEntryState.draft, nextIntent.current); }, [orderEntryState.draft]);
+
+  useEffect(() => {
+    if (route.kind !== "order" || !orderEntryState.draftOpen) return;
+    const controller = new AbortController();
+    setCanSubmitDraft(false);
+    void canSubmitCustomerRequest(controller.signal)
+      .then((active) => { if (!controller.signal.aborted) setCanSubmitDraft(active); })
+      .catch(() => { if (!controller.signal.aborted) setCanSubmitDraft(false); });
+    return () => controller.abort();
+  }, [route.kind, orderEntryState.draftOpen]);
+
+  const submitDraft = useCallback(async (draft: OrderDraft) => {
+    if (isSending.current || !canSubmitDraft) return;
+    isSending.current = true;
+    setSubmittingDraft(true);
+    setSubmitError(undefined);
+    try {
+      const fingerprint = customDraftFingerprint(draft);
+      if (nextIntent.current?.fingerprint !== fingerprint) {
+        nextIntent.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      saveRequestDraft(draft, nextIntent.current);
+      const receipt = await sendCustomerRequest(draft, nextIntent.current.key);
+      setRequestReceipt(receipt);
+      setOrderEntryState(createOrderEntryState(createInitialSessionState()));
+      nextIntent.current = null;
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "request_unavailable");
+    } finally {
+      isSending.current = false;
+      setSubmittingDraft(false);
+    }
+  }, [canSubmitDraft]);
 
   // Load Home / Order catalog data
   useEffect(() => {
@@ -359,7 +415,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   }, [productClient, route.kind, route.kind === "product" ? route.slug : null]);
 
   // Build route-specific SEO head metadata and synchronize <head>
-  const seoMeta: ClientSeoMeta = useMemo(() => {
+  const seoMeta: ClientSeoMeta | null = useMemo(() => {
     if (route.kind === "home") {
       if (route.category) {
         const matched = categories.find((c) => c.slug === route.category) ?? {
@@ -378,7 +434,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       if (product && product.slug === route.slug) {
         return buildProductSeo(origin, lang, product);
       }
-      return buildHomeSeo(origin, lang);
+      // The Edge may already have the right product metadata; do not replace
+      // it with a home canonical while the product is still loading.
+      return productStatus === "error" ? buildPrivateRouteSeo(origin, path, lang) : null;
     }
     if (route.kind === "order") {
       return buildOrderSeo(origin, lang);
@@ -386,11 +444,11 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     if (route.kind === "support") {
       return buildSupportSeo(origin, lang);
     }
-    if (route.kind === "profile") {
-      return buildPrivateRouteSeo(origin, path, lang);
+    if (route.kind === "profile" || route.kind === "orders" || route.kind === "checkout" || route.kind === "search") {
+      return buildPrivateRouteSeo(origin, buildStorefrontPath(route.basePath, lang), lang);
     }
     return buildHomeSeo(origin, lang);
-  }, [route, categories, origin, lang, product, path]);
+  }, [route, categories, origin, lang, product, productStatus, path]);
 
   useSeoHead(seoMeta);
 
@@ -562,24 +620,61 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           </main>
         ))}
 
-      {route.kind === "order" && (
+      {route.kind === "order" && (requestReceipt ? (
+        <main className="mx-auto max-w-[560px] px-4 py-6">
+          <C052InquirySubmitted
+            locale={lang}
+            orderRef={requestReceipt.public_ref}
+            description={requestReceipt.request_text}
+            quantity={requestReceipt.request_quantity}
+            notificationsConfigured={false}
+            onOpenRequests={(to) => {
+              setRequestReceipt(undefined);
+              navigate(buildStorefrontPath(to, lang));
+            }}
+            onNewInquiry={() => {
+              setRequestReceipt(undefined);
+              setOrderEntryState((prev) => openCustomRequestDraft(prev));
+            }}
+          />
+        </main>
+      ) : (
         <OrderEntryView
           lang={lang}
-          authenticated={false}
+          authenticated={canSubmitDraft}
           entryState={orderEntryState}
           recommendationsStatus={orderRecommendationsStatus}
           recommendations={recommendations}
           favoriteIds={emptyFavorites}
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
-          onOpenCustomDraft={() => setOrderEntryState((prev) => openCustomRequestDraft(prev))}
+          onOpenCustomDraft={() => {
+            setSubmitError(undefined);
+            setOrderEntryState((prev) => openCustomRequestDraft(prev));
+          }}
           onCloseCustomDraft={() => setOrderEntryState((prev) => closeCustomRequestDraft(prev))}
           onChangeDraft={(patch) => setOrderEntryState((prev) => updateCustomDraft(prev, patch))}
+          {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
+          submitting={submittingDraft}
+          {...(submitError ? { submissionNotice: submitError === "reachability_required"
+            ? (lang === "ru" ? "Подключите проверенный канал уведомлений." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед.")
+            : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
           onRetryRecommendations={() => setHomeReloadTick((n) => n + 1)}
           onOpenProduct={openProductByIdOrSlug}
           onToggleFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
           onRequireAuthForFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
         />
+      ))}
+
+      {route.kind === "orders" && (
+        <CustomerRequestList lang={lang} onBack={() => navigate(buildStorefrontPath("/profile", lang))}
+          onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))} />
+      )}
+
+      {route.kind === "checkout" && (
+        <CustomerCheckout key={route.ref} ref={route.ref} lang={lang}
+          back={() => navigate(buildStorefrontPath("/orders?tab=requests", lang))}
+          support={() => navigate(buildStorefrontPath("/support", lang))} />
       )}
 
       {route.kind === "support" && (
@@ -603,8 +698,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             locale={lang}
             account={{ isAuthenticated: false }}
             onSelectShortcut={(resolution) => {
-              if (resolution.targetPath === "/support") {
-                navigate(buildStorefrontPath("/support", lang));
+              if (resolution.targetPath === "/support" || resolution.targetPath?.startsWith("/orders")) {
+                navigate(buildStorefrontPath(resolution.targetPath, lang));
               }
             }}
           />
@@ -615,7 +710,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   );
 }
 
-export function App({ path = typeof window === "undefined" ? "/" : window.location.pathname }: { path?: string }) {
+export function App({ path = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search }: { path?: string }) {
   const route = parseStorefrontRoute(path);
   if (route.kind === "admin") return <BrowserAdmin initialPath={route.path} />;
   return <CustomerStorefront initialPath={path} />;

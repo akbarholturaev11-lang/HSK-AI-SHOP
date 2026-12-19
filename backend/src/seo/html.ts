@@ -47,9 +47,9 @@ export function renderSeoHeadTags(meta: SeoHeadDescriptor): string {
 
   if (meta.alternates) {
     lines.push(
-      `<link rel="alternate" hreflang="tg" href="${escapeHtml(meta.alternates.tg)}" />`,
-      `<link rel="alternate" hreflang="ru" href="${escapeHtml(meta.alternates.ru)}" />`,
-      `<link rel="alternate" hreflang="x-default" href="${escapeHtml(meta.alternates.xDefault)}" />`,
+      `<link rel="alternate" hreflang="tg" href="${escapeHtml(meta.alternates.tg)}" data-hsk-seo="true" />`,
+      `<link rel="alternate" hreflang="ru" href="${escapeHtml(meta.alternates.ru)}" data-hsk-seo="true" />`,
+      `<link rel="alternate" hreflang="x-default" href="${escapeHtml(meta.alternates.xDefault)}" data-hsk-seo="true" />`,
     );
   }
 
@@ -64,23 +64,23 @@ export function renderSeoHeadTags(meta: SeoHeadDescriptor): string {
   );
 
   if (meta.ogImage) {
-    lines.push(`<meta property="og:image" content="${escapeHtml(meta.ogImage)}" />`);
+    lines.push(`<meta property="og:image" content="${escapeHtml(meta.ogImage)}" data-hsk-seo="true" />`);
     if (meta.ogImage.endsWith(SHOP_BRAND.defaultOgImagePath)) {
       lines.push(
-        `<meta property="og:image:type" content="image/png" />`,
-        `<meta property="og:image:width" content="${SHOP_BRAND.defaultOgImageWidth}" />`,
-        `<meta property="og:image:height" content="${SHOP_BRAND.defaultOgImageHeight}" />`,
+        `<meta property="og:image:type" content="image/png" data-hsk-seo="true" />`,
+        `<meta property="og:image:width" content="${SHOP_BRAND.defaultOgImageWidth}" data-hsk-seo="true" />`,
+        `<meta property="og:image:height" content="${SHOP_BRAND.defaultOgImageHeight}" data-hsk-seo="true" />`,
       );
     }
     if (meta.ogImageAlt) {
-      lines.push(`<meta property="og:image:alt" content="${escapeHtml(meta.ogImageAlt)}" />`);
+      lines.push(`<meta property="og:image:alt" content="${escapeHtml(meta.ogImageAlt)}" data-hsk-seo="true" />`);
     }
   }
 
   if (meta.productPrice) {
     lines.push(
-      `<meta property="product:price:amount" content="${escapeHtml(meta.productPrice.amount)}" />`,
-      `<meta property="product:price:currency" content="${meta.productPrice.currency}" />`,
+      `<meta property="product:price:amount" content="${escapeHtml(meta.productPrice.amount)}" data-hsk-seo="true" />`,
+      `<meta property="product:price:currency" content="${meta.productPrice.currency}" data-hsk-seo="true" />`,
     );
   }
 
@@ -94,7 +94,7 @@ export function renderSeoHeadTags(meta: SeoHeadDescriptor): string {
   }
 
   if (meta.jsonLd) {
-    lines.push(`<script type="application/ld+json">${safeJsonLd(meta.jsonLd)}</script>`);
+    lines.push(`<script type="application/ld+json" data-hsk-seo="true">${safeJsonLd(meta.jsonLd)}</script>`);
   }
 
   return lines.join("\n    ");

@@ -63,6 +63,8 @@ export interface OrderEntryViewProps {
   onCloseCustomDraft: () => void;
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
   onSubmitDraft?: (draft: OrderDraft) => void;
+  submitting?: boolean;
+  submissionNotice?: string;
   onRequireAuthForDraft?: (draft: OrderDraft) => void;
   onRetryRecommendations: () => void;
   onOpenProduct: (productId: string) => void;
@@ -86,6 +88,8 @@ export function OrderEntryView({
   onCloseCustomDraft,
   onChangeDraft,
   onSubmitDraft,
+  submitting = false,
+  submissionNotice,
   onRequireAuthForDraft,
   onRetryRecommendations,
   onOpenProduct,
@@ -102,6 +106,8 @@ export function OrderEntryView({
         draft={entryState.draft}
         onChangeDraft={onChangeDraft}
         onBack={onCloseCustomDraft}
+        submitting={submitting}
+        {...(submissionNotice ? { submissionNotice } : {})}
         {...(onSubmitDraft ? { onSubmitDraft } : {})}
         {...(onRequireAuthForDraft ? { onRequireAuth: onRequireAuthForDraft } : {})}
       />

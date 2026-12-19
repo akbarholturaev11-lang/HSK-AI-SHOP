@@ -11,6 +11,7 @@ import { issueCredential, resolveCredential, revokeCredential } from "../src/aut
 import { POLICY, type Principal } from "../src/auth/policy";
 import { createJob, type JobView } from "../src/jobs";
 import { STATUS } from "../src/http";
+import { updateFinanceSettings } from "../src/finance/capacity";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
@@ -124,6 +125,28 @@ describe("3.7 one command layer for REST and MCP", () => {
     expect(await count("SELECT checkpoint_seq AS n FROM agent_jobs WHERE id = ?", id)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM job_outputs WHERE job_id = ?", id)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'job.checkpoint'")).toBe(1);
+  });
+
+  it("uses the owner pricing revision across REST and MCP; a changed policy requires recalculation", async () => {
+    const setPolicy = (version: number) => updateFinanceSettings(db, owner, {
+      key: key(), expectedVersion: version, budgetTjsMinor: 500000,
+      protectedReserveTjsMinor: 100000, minMarginBps: 2000, targetMarginBps: version === 0 ? 3000 : 3200,
+      note: "synthetic reviewed settings", effectiveAt: new Date().toISOString(),
+    });
+    expect((await setPolicy(0)).outcome).toBe("applied");
+    const id = await newJob("policy-offer");
+    const claimed = await claimRest();
+    const res = await rest("agent", "POST", `/${id}/checkpoint`, {
+      generation: claimed.lease_generation, expected_revision: claimed.revision, checkpoint: {},
+      outputs: [{ name: "draft_price", value: 9000, basis: "verified", policy: { pricing: 1 } }],
+    }, key());
+    expect(res.status).toBe(200);
+    const { job } = await res.json() as { job: JobView };
+    expect((await setPolicy(1)).outcome).toBe("applied");
+    const result = await tool("agent", "job_complete", {
+      job_id: id, generation: claimed.lease_generation, expected_revision: job.revision, operation_key: key(),
+    });
+    expect(toolCode(result)).toBe("recalculation_required");
   });
 
   it("a claim retried on the other transport replays the same lease", async () => {

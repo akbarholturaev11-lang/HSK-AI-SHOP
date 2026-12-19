@@ -1,0 +1,74 @@
+// S07.04a / S11.03a: read-only owner projections. This router is mounted under
+// the existing owner-only middleware; it carries no mutation or provider I/O.
+import { Hono } from "hono";
+import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
+import { authorize } from "../auth/policy";
+import { fail, sameOriginWrite, type AppEnv } from "../http";
+import { getLakLakReconciliationSummary } from "../laklak";
+import { CUSTOM_SOURCING_EVENT, prepareCustomSourcing } from "../outbox/custom-sourcing";
+
+export const ownerRead = new Hono<AppEnv>();
+
+ownerRead.get("/marketplace/laklak/summary", async (c) => {
+  // Defense in depth: no owner token means no ledger access, even if remounted.
+  if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
+  const source = await getLakLakReconciliationSummary(c.env.SHOP_DB, undefined, { to: new Date() });
+  const latest = source.latestStockProjection;
+  const hasFinancialEvidence = source.latestFinancialFactAt !== null;
+  // A partial total, no stock evidence and unsupplied fees must not read as
+  // verified zero. Only describe the last SKU observation, never total stock.
+  const completeAmounts = hasFinancialEvidence && !source.hasUnknownAmount;
+  const result: OwnerLakLakSnapshot = {
+    currency: "TJS",
+    sale_count: source.saleCount,
+    return_count: source.returnCount,
+    settlement_count: source.settlementCount,
+    gross_sales_minor: completeAmounts ? source.totalGrossSalesMinor : null,
+    returns_minor: completeAmounts ? source.totalReturnsMinor : null,
+    known_fees_minor: hasFinancialEvidence ? source.totalKnownFeesMinor : null,
+    settlements_minor: completeAmounts ? source.totalSettlementsMinor : null,
+    receivable_minor: completeAmounts ? source.receivableOutstandingMinor : null,
+    has_unknown_fee: source.hasUnknownFee,
+    latest_financial_fact_at: source.latestFinancialFactAt,
+    latest_stock: latest.sku !== null && latest.eventAt !== null
+      ? { sku: latest.sku, quantity: latest.qty, observed_at: latest.eventAt }
+      : null,
+  };
+  return c.json(result, 200);
+});
+
+ownerRead.get("/queue/custom-requests", async (c) => {
+  const principal = c.get("principal");
+  if (principal?.kind !== "owner") return fail(c, "forbidden");
+  const decision = authorize(principal, { action: "order.read", resource: { type: "order" } });
+  if (!decision.allow) return fail(c, decision.code);
+  // These are already recorded, open requests; nothing is enqueued, priced,
+  // sent or accepted by viewing them. No customer IDs or private media refs.
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT o.order_ref AS public_ref, i.inquiry_description AS text, i.quantity,
+            o.created_at, o.order_status AS status,
+            CASE WHEN e.planned_at IS NOT NULL THEN 'prepared'
+                 WHEN e.id IS NOT NULL THEN 'pending' ELSE 'not_available' END AS sourcing
+     FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
+     LEFT JOIN outbox_events e ON e.resource_id = o.id AND e.resource_type = 'order' AND e.event_type = ?
+     WHERE o.order_kind = 'custom_inquiry' AND o.order_status IN ('inquiry_submitted', 'quote_pending')
+       AND i.item_kind = 'custom_inquiry' AND i.line_no = 1 AND i.inquiry_description IS NOT NULL
+     ORDER BY o.created_at ASC, o.id ASC LIMIT 51`,
+  ).bind(CUSTOM_SOURCING_EVENT).all<OwnerCustomRequestQueue["requests"][number]>();
+  const result: OwnerCustomRequestQueue = { requests: rows.results.slice(0, 50), has_more: rows.results.length > 50 };
+  return c.json(result, 200);
+});
+
+// Owner explicitly prepares one internal job; viewing the queue never starts it.
+ownerRead.post("/queue/custom-requests/:ref/prepare", async (c) => {
+  if (!sameOriginWrite(c)) return fail(c, "forbidden");
+  const principal = c.get("principal");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const ref = c.req.param("ref");
+  if (!key.success || !/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "invalid_request");
+  const result = await prepareCustomSourcing(c.env.SHOP_DB, principal, ref, key.data);
+  if (result.outcome === "prepared") return c.json({ sourcing: "prepared" }, 200);
+  if (result.outcome === "not_found") return fail(c, "not_found");
+  if (result.outcome === "forbidden") return fail(c, "forbidden");
+  return fail(c, "state_conflict");
+});

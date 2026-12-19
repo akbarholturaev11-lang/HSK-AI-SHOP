@@ -16,6 +16,7 @@ export {
   getPaymentInstruction,
   getReceivingMethodHistory,
   issuePaymentInstruction,
+  readCustomerCustomPaymentInstruction,
   listActiveVerifiedReceivingMethods,
   submitCustomerReceipt,
   updateReceivingMethod,

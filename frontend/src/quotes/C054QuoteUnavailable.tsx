@@ -12,6 +12,7 @@ export interface C054QuoteUnavailableProps {
   itemLabel?: string;
   onOpenRequests?: () => void;
   onStartNewInquiry?: () => void;
+  onSupport?: () => void;
 }
 
 const C054_COPY: Record<
@@ -60,6 +61,7 @@ export function C054QuoteUnavailable({
   itemLabel,
   onOpenRequests,
   onStartNewInquiry,
+  onSupport,
 }: C054QuoteUnavailableProps) {
   const t = C054_COPY[locale];
 
@@ -81,7 +83,10 @@ export function C054QuoteUnavailable({
       ) : null}
       {itemLabel ? <p style={{ fontWeight: 600 }}>{itemLabel}</p> : null}
       <p style={{ color: "var(--color-ink-secondary)", marginBottom: "16px" }}>
-        {t.descriptions[reason]}
+        {reason === "expired" && !onStartNewInquiry
+          ? locale === "ru" ? "Срок предложения истёк, но запрос сохранён. Посмотрите его в «Запросах» или обратитесь в поддержку."
+            : "Мӯҳлати пешниҳод гузашт, аммо дархост нигоҳ дошта шуд. Онро дар бахши «Дархостҳо» бинед ё ба дастгирӣ муроҷиат кунед."
+          : t.descriptions[reason]}
       </p>
 
       <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
@@ -100,7 +105,8 @@ export function C054QuoteUnavailable({
         >
           {t.openRequestsCta}
         </button>
-        <button
+        {onSupport && <button type="button" onClick={onSupport}>{locale === "ru" ? "Поддержка" : "Дастгирӣ"}</button>}
+        {onStartNewInquiry && <button
           type="button"
           data-c054-action="new-inquiry"
           onClick={onStartNewInquiry}
@@ -114,7 +120,7 @@ export function C054QuoteUnavailable({
           }}
         >
           {t.newInquiryCta}
-        </button>
+        </button>}
       </div>
     </section>
   );

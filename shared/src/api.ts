@@ -751,6 +751,59 @@ export const scheduleSourceChecksRequestSchema = z
   .strict();
 export type ScheduleSourceChecksRequest = z.infer<typeof scheduleSourceChecksRequestSchema>;
 
+// Read-only C05.3/C06 handoff for the owning customer. No bank or supplier evidence leaves this endpoint.
+const customCheckoutIdentitySchema = z.object({
+  public_ref: z.string(),
+  item_label: z.string(),
+  quantity: z.number().int().positive(),
+});
+export const customerCustomCheckoutSchema = z.discriminatedUnion("status", [
+  customCheckoutIdentitySchema.extend({ status: z.literal("pending") }).strict(),
+  customCheckoutIdentitySchema.extend({ status: z.literal("expired") }).strict(),
+  customCheckoutIdentitySchema.extend({
+    status: z.literal("review"),
+    quote_revision: z.number().int().positive(),
+    exact_total_minor: z.number().int().positive(),
+    currency: z.literal("TJS"),
+    deadline: z.string(),
+  }).strict(),
+]);
+export type CustomerCustomCheckout = z.infer<typeof customerCustomCheckoutSchema>;
+
+// S07.04a / S11.03a: read-only snapshots for the existing owner-only workspace.
+export const ownerLakLakSnapshotSchema = z.object({
+  currency: z.literal("TJS"),
+  sale_count: z.number().int().nonnegative(),
+  return_count: z.number().int().nonnegative(),
+  settlement_count: z.number().int().nonnegative(),
+  gross_sales_minor: z.number().int().nonnegative().nullable(),
+  returns_minor: z.number().int().nonnegative().nullable(),
+  known_fees_minor: z.number().int().nonnegative().nullable(),
+  settlements_minor: z.number().int().nullable(),
+  receivable_minor: z.number().int().nonnegative().nullable(),
+  has_unknown_fee: z.boolean(),
+  latest_financial_fact_at: z.string().nullable(),
+  latest_stock: z.object({
+    sku: z.string(),
+    quantity: z.number().int().nonnegative().nullable(),
+    observed_at: z.string(),
+  }).strict().nullable(),
+}).strict();
+export type OwnerLakLakSnapshot = z.infer<typeof ownerLakLakSnapshotSchema>;
+
+export const ownerCustomRequestQueueSchema = z.object({
+  requests: z.array(z.object({
+    public_ref: z.string().min(1),
+    text: z.string().min(1),
+    quantity: z.number().int().positive(),
+    created_at: z.string(),
+    status: z.enum(["inquiry_submitted", "quote_pending"]),
+    sourcing: z.enum(["pending", "prepared", "not_available"]),
+  }).strict()).max(50),
+  has_more: z.boolean(),
+}).strict();
+export type OwnerCustomRequestQueue = z.infer<typeof ownerCustomRequestQueueSchema>;
+
 // Step 5.4. Scoped autonomous website publication eligibility (S06.03a, S06.03b).
 export const publicationBlockerSchema = z.enum([
   "custom_scope",
@@ -772,6 +825,7 @@ export const publicationBlockerSchema = z.enum([
   "missing_margin_policy",
   "below_min_margin",
   "missing_source_cost",
+  "missing_landed_cost_basis",
   "invalid_price",
 ]);
 export type PublicationBlocker = z.infer<typeof publicationBlockerSchema>;

@@ -13,8 +13,12 @@ import {
   assertCustomerCanStartNewActivity,
   canAccessRestrictedService,
 } from "../account/deletion";
+import { digestToken } from "../auth/credentials";
+import { pauseActive } from "../db";
 import { prefixedHexId, randomHex } from "../lib/ids";
+import { quarantinedSql } from "../recovery/gates";
 import { checkNotificationReadiness } from "../notifications/channels";
+import { CUSTOM_SOURCING_EVENT } from "../outbox/custom-sourcing";
 
 export type OrderKind = "china_catalog" | "custom_inquiry";
 export type ContractModel = "salam_forward" | "wakalah_agency";
@@ -84,6 +88,8 @@ export interface SubmitOrderIntentInput {
   customerId: string;
   intentKey: string;
   originHost: OrderOriginHost;
+  /** Set by the authenticated HTTP adapter, never read from request JSON. */
+  credentialId?: string;
   items: OrderLineInput[];
   /**
    * Optional binding revision observed at checkout/inquiry review time.
@@ -106,7 +112,9 @@ export type OrderIntentErrorCode =
   | "reachability_required"
   | "stale_notification_channel"
   | "offer_not_orderable"
-  | "intent_conflict";
+  | "intent_conflict"
+  | "paused"
+  | "session_changed";
 
 export interface OrderIntentRecord {
   id: string;
@@ -553,6 +561,10 @@ export async function submitOrderIntent(
     };
   }
 
+  if (await pauseActive(db, ["new_orders"])) {
+    return { ok: false, outcome: "rejected", order: null, item: null, errorCode: "paused" };
+  }
+
   // Fresh submission gate 1: account must be active (not pending deletion / deleted).
   const activityGuard = await assertCustomerCanStartNewActivity(db, input.customerId);
   if (!activityGuard.allowed) {
@@ -651,7 +663,10 @@ export async function submitOrderIntent(
     line.kind === "china_catalog" ? "quote_pending" : "inquiry_submitted";
   const initialProcurementState: ProcurementState =
     line.kind === "china_catalog" ? "not_started" : "sourcing";
-  const operationKey = `intent:${input.intentKey}`.slice(0, 128);
+  const guardedCustomerWrite = input.credentialId !== undefined && line.kind === "custom_inquiry";
+  const operationKey = guardedCustomerWrite
+    ? `intent:${await digestToken(JSON.stringify([input.customerId, input.intentKey]))}`
+    : `intent:${input.intentKey}`.slice(0, 128);
   const activeBinding = readiness.activeBinding;
 
   const afterSnapshot = JSON.stringify({
@@ -691,6 +706,13 @@ export async function submitOrderIntent(
                AND b.customer_id = c.id
                AND b.status = 'active'
                AND b.verified_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
+               AND (? IS NULL OR (c.acknowledged_at IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM auth_credentials ac
+                 WHERE ac.id = ? AND ac.principal_kind = 'customer' AND ac.principal_ref = c.id
+                   AND ac.revoked_at IS NULL AND ac.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                   AND NOT ${quarantinedSql("credential", "ac.id")}
+               )))
            )`,
         )
         .bind(
@@ -713,6 +735,8 @@ export async function submitOrderIntent(
           input.customerId,
           activeBinding.id,
           readiness.bindingRevision,
+          input.credentialId ?? null,
+          input.credentialId ?? null,
         ),
       // 2. Single line item: inserted ONLY if step 1 inserted the parent order.
       db
@@ -777,17 +801,40 @@ export async function submitOrderIntent(
           orderId,
           input.customerId,
         ),
+      // HTTP customer creates use the same operation journal/revision contract
+      // as guardedCreate, in this batch so the account/reachability guard wins
+      // before any dependent row. Internal fixture/domain callers are unchanged.
+      ...(guardedCustomerWrite ? [
+        db.prepare(
+          `INSERT INTO operation_journal
+             (operation_key, actor, action, payload_hash, resource_type, resource_id,
+              expected_revision, result_revision)
+           SELECT ?, ?, 'order.submit_custom_request', ?, 'orders', ?, 0, 1
+           WHERE EXISTS (SELECT 1 FROM orders WHERE id = ? AND last_operation_key = ?)`,
+        ).bind(operationKey, `customer:${input.customerId}`, payloadHash, orderId, orderId, operationKey),
+        db.prepare(
+          `INSERT INTO audit_events (actor, action, resource_type, resource_id, outcome, detail)
+           SELECT ?, 'order.submit_custom_request', 'order', ?, 'applied', '{}'
+           WHERE EXISTS (SELECT 1 FROM orders WHERE id = ? AND last_operation_key = ?)`,
+        ).bind(`customer:${input.customerId}`, orderId, orderId, operationKey),
+        db.prepare(
+          `INSERT INTO outbox_events (operation_key, event_type, resource_type, resource_id, payload)
+           SELECT ?, ?, 'order', ?, '{}' WHERE EXISTS (
+             SELECT 1 FROM operation_journal WHERE operation_key = ? AND resource_id = ?
+           )`,
+        ).bind(operationKey, CUSTOM_SOURCING_EVENT, orderId, operationKey, orderId),
+      ] : []),
     ]);
 
     if (results[0]?.meta.changes !== 1) {
-      // Racing channel revocation or account restriction won before commit.
-      // Zero rows were written to orders, order_items, or order_material_events.
+      // A guard changed before commit; the dependent inserts wrote nothing.
+      const paused = await pauseActive(db, ["new_orders"]);
       return {
         ok: false,
         outcome: "rejected",
         order: null,
         item: null,
-        errorCode: "stale_notification_channel",
+        errorCode: paused ? "paused" : input.credentialId !== undefined ? "session_changed" : "stale_notification_channel",
       };
     }
   } catch (err) {

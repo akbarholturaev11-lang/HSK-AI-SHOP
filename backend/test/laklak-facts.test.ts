@@ -4,16 +4,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
+import { ownerLakLakSnapshotSchema } from "@hsk-ai-shop/shared";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
 import {
   createLakLakCommissionProfile,
   getLakLakReconciliationSummary,
   ingestLakLakFact,
 } from "../src/laklak";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
 let owner: Principal;
+let ownerToken: string;
 
 beforeEach(async () => {
   const local = await localD1();
@@ -23,7 +27,8 @@ beforeEach(async () => {
   await seedOperators(db, ["akbarshoh"]);
 
   const ownerCred = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
-  const o = await resolveCredential(db, ownerCred.token);
+  ownerToken = ownerCred.token;
+  const o = await resolveCredential(db, ownerToken);
   if (!o) throw new Error("failed to resolve owner credential");
   owner = o;
 });
@@ -138,4 +143,39 @@ describe("Step 13.3 — Manual LakLak evidence ingestion & reconciliation", () =
     });
     expect(cp.outcome).toBe("applied");
   });
+});
+
+
+it("exposes only authenticated, verified LakLak D1 evidence, not fake zero stock or raw references", async () => {
+  const path = "/api/v1/owner/marketplace/laklak/summary";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const get = async (token?: string) => app.request(path, {
+    headers: token ? { Cookie: `${OWNER_COOKIE}=${token}` } : {},
+  }, env);
+  expect((await get()).status).toBe(401);
+  const other = await issueCredential(db, { kind: "agent", ref: "laklak-agent-fixture", ttlSeconds: 3600, scopes: ["catalog.prepare"] });
+  expect((await get(other.token)).status).toBe(403);
+  const empty = await get(ownerToken);
+  expect(empty.status).toBe(200);
+  expect(empty.headers.get("Cache-Control")).toBe("no-store");
+  expect(ownerLakLakSnapshotSchema.parse(await empty.json())).toMatchObject({
+    sale_count: 0, gross_sales_minor: null, receivable_minor: null, latest_stock: null,
+  });
+  const prior = new Date("2026-12-12T10:00:00.000Z").toISOString();
+  const future = new Date(Date.now() + 86_400_000).toISOString();
+  const add = async (data: Parameters<typeof ingestLakLakFact>[2]) => {
+    const result = await ingestLakLakFact(db, owner, data);
+    expect(result.outcome).toBe("applied");
+  };
+  await add({ key: "owner_fact_sale_000000", factKind: "sale", externalKey: "ll000", evidenceRef: "must-not-render", sku: "HSK3", grossAmountMinor: 6500, feeAmountMinor: null, eventAt: prior });
+  await add({ key: "owner_fact_stock_00000", factKind: "stock", externalKey: "ll001", evidenceRef: "must-not-render", sku: "HSK3", qty: 0, eventAt: prior });
+  await add({ key: "owner_fact_future_0000", factKind: "stock", externalKey: "ll002", evidenceRef: "must-not-render", sku: "FUTURE", qty: 99, eventAt: future });
+  const response = await get(ownerToken);
+  const raw = await response.text();
+  expect(raw).not.toContain("must-not-render");
+  expect(ownerLakLakSnapshotSchema.parse(JSON.parse(raw))).toMatchObject({
+    sale_count: 1, gross_sales_minor: 6500, has_unknown_fee: true,
+    receivable_minor: null, latest_stock: { sku: "HSK3", quantity: 0, observed_at: prior },
+  });
+  expect((await app.request(path, { method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}`, Origin: "http://localhost:5173" } }, env)).status).toBe(404);
 });

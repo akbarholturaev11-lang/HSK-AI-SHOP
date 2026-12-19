@@ -7,7 +7,7 @@ import {
   type ReportPeriod,
   type VerifiedFinanceFact,
 } from "../finance/reports";
-import { computeLakLakReconciliationStatus, type LakLakFactRow } from "../laklak";
+import { computeLakLakReconciliationStatus, getLakLakReconciliationSummary } from "../laklak";
 import { OwnerActionQueue } from "./queue";
 
 export interface SellerStockLot {
@@ -307,83 +307,56 @@ export class LakLakChannelReconciler {
   }
 }
 
+export type D1LakLakSummary = Omit<LakLakChannelSummary, "report" | "profitStatus"> & {
+  profitStatus: LakLakChannelSummary["profitStatus"] | "pending_unverified_cost";
+  report: Omit<A061FinanceReport, "recognizedRevenueMinor" | "receivablesMinor" | "inventoryValueMinor"> & {
+    recognizedRevenueMinor: number | null;
+    receivablesMinor: number | null;
+    inventoryValueMinor: null;
+  };
+};
+
 /**
- * Hydrates a `LakLakChannelReconciler` directly from D1 `laklak_facts` so the
- * persisted LakLak ledger (Step 13.3) and the A06.1 admin finance summary
- * (Step 14.5) share one source of truth instead of two isolated reconcilers.
+ * Scoped A06.1 projection. Dates are supplied by the report's caller instead
+ * of silently assigning every event to the requested period. Sale/return
+ * evidence does not prove cost, a return-to-sale link or inventory valuation.
  */
 export async function reconcileLakLakFromD1(
   db: D1Database,
   period: ReportPeriod,
-  options: { sku?: string; defaultUnitCostMinor?: number; queue?: OwnerActionQueue } = {},
-): Promise<LakLakChannelSummary> {
-  const rows = options.sku
-    ? await db
-        .prepare("SELECT * FROM laklak_facts WHERE sku = ? OR sku IS NULL ORDER BY event_at ASC")
-        .bind(options.sku.trim())
-        .all<LakLakFactRow>()
-    : await db.prepare("SELECT * FROM laklak_facts ORDER BY event_at ASC").all<LakLakFactRow>();
-
-  const reconciler = new LakLakChannelReconciler(options.queue);
-  const unitCost = options.defaultUnitCostMinor ?? 0;
-
-  // First pass: ensure every referenced lot has enough tracked qty for D1 replay.
-  const lotDemand = new Map<string, { sku: string; qty: number; occurredAt: string }>();
-  for (const r of rows.results) {
-    const lotId = r.lot_id ?? `lot_d1_${r.sku ?? "default"}`;
-    if (r.fact_kind === "stock" && r.qty !== null) {
-      reconciler.recordSellerStock({
-        lotId,
-        sku: r.sku ?? "unknown",
-        qty: r.qty,
-        unitCostMinor: unitCost,
-        occurredAt: r.event_at,
-      });
-    } else if (r.fact_kind === "sale") {
-      const prev = lotDemand.get(lotId);
-      lotDemand.set(lotId, {
-        sku: r.sku ?? prev?.sku ?? "unknown",
-        qty: (prev?.qty ?? 0) + (r.qty ?? 1),
-        occurredAt: prev?.occurredAt ?? r.event_at,
-      });
-    }
+  options: { from: Date; to: Date; sku?: string },
+): Promise<D1LakLakSummary> {
+  if (!Number.isFinite(+options.from) || !Number.isFinite(+options.to) || options.from >= options.to) {
+    throw new Error("Invalid LakLak report window");
   }
-  for (const [lotId, demand] of lotDemand) {
-    const existing = reconciler.getLot(lotId);
-    if (!existing || existing.qtyOnHand < demand.qty) {
-      reconciler.recordSellerStock({
-        lotId,
-        sku: demand.sku,
-        qty: Math.max(demand.qty, existing?.qtyOnHand ?? 0),
-        unitCostMinor: unitCost,
-        occurredAt: demand.occurredAt,
-      });
-    }
-  }
-
-  // Second pass: replay sales, returns, and payouts in chronological order.
-  for (const r of rows.results) {
-    const lotId = r.lot_id ?? `lot_d1_${r.sku ?? "default"}`;
-    if (r.fact_kind === "sale") {
-      reconciler.recordSale({
-        saleKey: r.external_key,
-        sku: r.sku ?? "unknown",
-        lotId,
-        qty: r.qty ?? 1,
-        grossAmountMinor: r.gross_amount_minor ?? 0,
-        feeAmountMinor: r.fee_amount_minor,
-        period,
-        occurredAt: r.event_at,
-      });
-    } else if (r.fact_kind === "settlement") {
-      reconciler.recordPayout({
-        payoutKey: r.external_key,
-        netAmountMinor: r.net_amount_minor ?? r.gross_amount_minor ?? 0,
-        period,
-        occurredAt: r.event_at,
-      });
-    }
-  }
-
-  return reconciler.getSummary(period);
+  const [periodFacts, toDate] = await Promise.all([
+    getLakLakReconciliationSummary(db, options.sku, options),
+    // Payout can settle a sale from a previous report window. A SKU must not
+    // claim unallocated channel payouts or report a fabricated exact balance.
+    options.sku === undefined ? getLakLakReconciliationSummary(db, undefined, { to: options.to }) : null,
+  ]);
+  const report = buildA061FinanceReport({ period, channel: "laklak", facts: [] });
+  const outstandingPayoutMinor = toDate?.receivableOutstandingMinor ?? null;
+  return {
+    independentOfChinaCheckout: true,
+    saleCount: periodFacts.saleCount,
+    returnCount: periodFacts.returnCount,
+    payoutCount: periodFacts.settlementCount,
+    hasUnknownFee: periodFacts.hasUnknownFee,
+    profitStatus: periodFacts.hasUnknownFee ? "pending_unknown_fee" : "pending_unverified_cost",
+    outstandingPayoutMinor,
+    returnsTrace: [],
+    report: {
+      ...report,
+      partial: true,
+      recognizedRevenueMinor: periodFacts.hasUnknownAmount ? null : periodFacts.totalGrossSalesMinor - periodFacts.totalReturnsMinor,
+      recognizedCostMinor: null,
+      netProfitMinor: null,
+      economicProfitMinor: null,
+      receivablesMinor: outstandingPayoutMinor,
+      inventoryValueMinor: null,
+      cashBalanceMinor: periodFacts.totalSettlementsMinor,
+      factCount: periodFacts.saleCount + periodFacts.returnCount + periodFacts.settlementCount,
+    },
+  };
 }

@@ -111,9 +111,16 @@ export function updateCustomDraft(
 }
 
 export function validateCustomDraft(draft: OrderDraft): CustomDraftValidation {
-  const missingDescription = draft.query.trim().length < 2;
+  const missingDescription = draft.query.trim().length === 0;
   const trimmedUrl = draft.sourceUrl.trim();
-  const invalidUrl = trimmedUrl !== "" && !/^https?:\/\/[^/\s]+/i.test(trimmedUrl);
+  let invalidUrl = false;
+  if (trimmedUrl !== "") {
+    try {
+      invalidUrl = new URL(trimmedUrl).protocol !== "https:";
+    } catch {
+      invalidUrl = true;
+    }
+  }
   return {
     valid: !missingDescription && !invalidUrl,
     missingDescription,

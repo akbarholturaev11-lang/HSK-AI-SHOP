@@ -1,0 +1,55 @@
+// Keep a guest draft and retry key in this browser tab, never in shared
+// provider storage. Sign-in handoff does not submit the draft automatically.
+import type { OrderDraft } from "../ui";
+
+const SLOT = "hsk_shop_custom_draft_v1";
+export type SavedRequestIntent = { fingerprint: string; key: string };
+export interface SavedRequestDraft {
+  draft: OrderDraft;
+  intent: SavedRequestIntent | null;
+}
+
+export function customDraftFingerprint(draft: OrderDraft): string {
+  return JSON.stringify([draft.query.trim(), draft.quantity, draft.notes.trim(), draft.sourceUrl.trim()]);
+}
+
+function draftStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | null {
+  try {
+    const raw = storage?.getItem(SLOT);
+    if (!raw || raw.length > 13000) return null;
+    const value = JSON.parse(raw) as SavedRequestDraft;
+    const d = value?.draft;
+    if (!d || typeof d.query !== "string" || d.query.length > 2000 ||
+      typeof d.notes !== "string" || d.notes.length > 1000 || typeof d.sourceUrl !== "string" ||
+      d.sourceUrl.length > 1000 || !Number.isInteger(d.quantity) || d.quantity < 1 || d.quantity > 99 ||
+      !Number.isFinite(d.updatedAt)) return null;
+    const intent = value.intent;
+    return {
+      draft: d,
+      intent: intent && intent.fingerprint === customDraftFingerprint(d) &&
+        /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? intent : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent | null, storage = draftStorage()) {
+  try {
+    if (draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1) {
+      storage?.setItem(SLOT, JSON.stringify({ draft, intent: intent?.fingerprint === customDraftFingerprint(draft) ? intent : null }));
+    } else {
+      storage?.removeItem(SLOT);
+    }
+  } catch {
+    // Private mode or unavailable browser storage must not block local form use.
+  }
+}

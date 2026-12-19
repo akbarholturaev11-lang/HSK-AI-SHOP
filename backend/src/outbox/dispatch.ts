@@ -18,6 +18,7 @@
 // as PENDING and nothing is sent.
 import { EVENT_TYPES } from "../operations";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
+import { CUSTOM_SOURCING_EVENT } from "./custom-sourcing";
 
 export const CHANNELS = ["telegram", "web", "instagram"] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -134,9 +135,9 @@ export async function planDeliveries(
 ): Promise<number> {
   const events = await db
     .prepare(
-      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL ORDER BY id LIMIT ?",
+      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL AND event_type <> ? ORDER BY id LIMIT ?",
     )
-    .bind(limit)
+    .bind(CUSTOM_SOURCING_EVENT, limit)
     .all<OutboxEventRow>();
   let planned = 0;
   for (const event of events.results) {

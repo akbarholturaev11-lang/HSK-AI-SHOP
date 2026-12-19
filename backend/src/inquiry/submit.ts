@@ -20,6 +20,7 @@ export interface SubmitCustomInquiryInput {
   customerId: string;
   intentKey: string;
   originHost: OrderOriginHost;
+  credentialId?: string;
   description: string;
   quantity?: number;
   sourceUrl?: string | null;
@@ -130,6 +131,7 @@ export async function submitCustomInquiry(
       customerId: input.customerId,
       intentKey: input.intentKey,
       originHost: input.originHost,
+      ...(input.credentialId === undefined ? {} : { credentialId: input.credentialId }),
       ...(input.expectedNotificationRevision !== undefined
         ? { expectedNotificationRevision: input.expectedNotificationRevision }
         : {}),

@@ -85,8 +85,13 @@ export function applySeoHead(
   upsertMeta(doc, 'meta[property="og:url"]', { property: "og:url" }, meta.canonical);
   upsertMeta(doc, 'meta[property="og:locale"]', { property: "og:locale" }, meta.htmlLang === "ru" ? "ru_RU" : "tg_TJ");
 
+  // Edge dimensions/type are not authoritative after a client route change.
+  removeManaged(doc, `meta[property^="og:image:"][${MANAGED_ATTR}="true"]`);
   if (meta.ogImage) {
     upsertMeta(doc, 'meta[property="og:image"]', { property: "og:image" }, meta.ogImage);
+    if (meta.ogImageAlt) {
+      upsertMeta(doc, 'meta[property="og:image:alt"]', { property: "og:image:alt" }, meta.ogImageAlt);
+    }
   } else {
     removeManaged(doc, `meta[property="og:image"][${MANAGED_ATTR}="true"]`);
   }

@@ -167,7 +167,9 @@ describe("6.5 C04.2 Order entry and separate custom request draft", () => {
 
   it("validates invalid URLs, preserves existing notes on repeated no-match prefill, and keeps TJ/RU copy Uzbek-free", () => {
     let entry = openCustomRequestDraft(createOrderEntryState(createInitialSessionState()));
-    entry = updateCustomDraft(entry, { query: "A", notes: "Муҳим", sourceUrl: "not-a-url" });
+    expect(validateCustomDraft(updateCustomDraft(entry, { query: "A", sourceUrl: "https://example.test/p" }).draft).valid).toBe(true);
+    expect(validateCustomDraft(updateCustomDraft(entry, { query: "A", sourceUrl: "http://example.test/p" }).draft).invalidUrl).toBe(true);
+    entry = updateCustomDraft(entry, { query: " ", notes: "Муҳим", sourceUrl: "not-a-url" });
     expect(validateCustomDraft(entry.draft)).toEqual({
       valid: false,
       missingDescription: true,

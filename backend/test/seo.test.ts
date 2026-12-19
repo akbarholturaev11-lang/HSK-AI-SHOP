@@ -183,9 +183,9 @@ describe("Shop Edge SEO & GEO", () => {
     const tgHtml = await tgRes.text();
     expect(tgHtml).toContain('<html lang="tg">');
     expect(tgHtml).toContain(`<link rel="canonical" href="${ORIGIN}/" />`);
-    expect(tgHtml).toContain(`<link rel="alternate" hreflang="tg" href="${ORIGIN}/" />`);
-    expect(tgHtml).toContain(`<link rel="alternate" hreflang="ru" href="${ORIGIN}/ru" />`);
-    expect(tgHtml).toContain(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}/" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="tg" href="${ORIGIN}/" data-hsk-seo="true" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="ru" href="${ORIGIN}/ru" data-hsk-seo="true" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}/" data-hsk-seo="true" />`);
     expect(tgHtml).toContain('"@type":"CollectionPage"');
     expect(tgHtml).toContain('"@type":"SearchAction"');
 
@@ -377,5 +377,29 @@ describe("Shop Edge SEO & GEO", () => {
     expect(html).toContain('<script type="module" src="/assets/main-abc.js"></script>');
     expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/ru" />`);
     expect(html).toContain("<noscript><main>");
+    expect(html).toContain('<script type="application/ld+json" data-hsk-seo="true">');
+
+    for (const path of ["/search", "/ru/search", "/profile", "/ru/orders", "/admin/settings", "/ru/admin/settings"]) {
+      const page = await app.request(path, undefined, envWithAssets);
+      expect(page.status, path).toBe(200);
+      expect(page.headers.get("X-Robots-Tag"), path).toContain("noindex");
+      expect(page.headers.get("Cache-Control"), path).toBe("no-store");
+      expect(page.headers.get("CDN-Cache-Control"), path).toBe("no-store");
+      const body = await page.text();
+      expect(body, path).toContain('src="/assets/main-abc.js"');
+      expect(body, path).not.toContain("application/ld+json");
+    }
+    for (const path of ["/nothing-here", "/assets/missing.js", "/api/v1/missing"]) {
+      const missing = await app.request(path, undefined, envWithAssets);
+      expect(missing.status, path).toBe(404);
+      expect(missing.headers.get("Content-Type"), path).toContain("application/json");
+    }
+    const privateData = await app.request("/api/v1/owner/intake", undefined, envWithAssets);
+    expect(privateData.status).toBe(401);
+    expect(privateData.headers.get("Content-Type")).toContain("application/json");
+
+    const oldShellPath = await app.request("/index.html", undefined, envWithAssets);
+    expect(oldShellPath.status).toBe(308);
+    expect(oldShellPath.headers.get("Location")).toBe("/");
   });
 });

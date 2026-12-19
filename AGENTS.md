@@ -23,7 +23,10 @@ npm ci                 # exact install from package-lock.json
 npm run lint           # eslint, whole repo
 npm run typecheck      # tsc in every workspace
 npm test               # vitest in every workspace (backend uses a local Miniflare D1)
-npm run build          # frontend bundle + wrangler deploy --dry-run
+npm run build          # frontend bundle first, then Worker asset packaging dry-run
+# For a same-origin isolated Worker + Vite build (stop Vite on 5173 first):
+npm run db:migrate:local -w backend
+npm run dev -w backend -- --port 5173
 npm run check:secrets  # fails on credential-looking strings
 npm run check:deps     # npm audit, high and above
 ```

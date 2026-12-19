@@ -26,6 +26,7 @@ import {
   type JobRetryRequest,
 } from "@hsk-ai-shop/shared";
 import { authorize, type Principal } from "../auth/policy";
+import { getCurrentFinanceSettings } from "../finance/capacity";
 import {
   blockJob,
   claimJob,
@@ -102,11 +103,11 @@ const DENIAL_CODE: Record<Exclude<JobDenial, "none_available">, ErrorCode> = {
   stale_policy: "recalculation_required",
 };
 
-// Policy revisions that outputs are checked against. No pricing or
-// eligibility setting is versioned yet; the settings step fills this in.
-// Decided by default 2026-12-18 (register, task 3.7).
-export function currentPolicyRevisions(): Promise<PolicyRevisions> {
-  return Promise.resolve({});
+// One authoritative revision for preview/prepare/resume paths through REST and
+// MCP. Only attach the price policy after the owner has reviewed a version.
+async function currentPolicyRevisions(db: D1Database): Promise<PolicyRevisions> {
+  const settings = await getCurrentFinanceSettings(db);
+  return settings.version > 0 ? { pricing: settings.version } : {};
 }
 
 const fail = (code: ErrorCode): JobCommandOutcome => ({ ok: false, code });
@@ -173,10 +174,9 @@ export async function runJobCommand(
   if (!id.success) return fail("not_found");
   const row = await loadJob(db, id.data);
   if (row === null || !visibleTo(row, principal)) return fail("not_found");
-  const policy = await currentPolicyRevisions();
 
   if (command === "job.read") {
-    const detail = await readJob(db, row.id, policy);
+    const detail = await readJob(db, row.id, await currentPolicyRevisions(db));
     return detail === null ? fail("not_found") : { ok: true, body: detail };
   }
 
@@ -199,7 +199,7 @@ export async function runJobCommand(
         await saveCheckpoint(db, principal, {
           ...holder,
           checkpoint: b.checkpoint,
-          policy,
+          policy: await currentPolicyRevisions(db),
           ...(b.next_action === undefined ? {} : { nextAction: b.next_action }),
           ...(outs === undefined ? {} : { outputs: outs }),
           ...(b.effect === undefined ? {} : { effect: b.effect }),
@@ -223,7 +223,7 @@ export async function runJobCommand(
     case "job.complete": {
       const b = body as JobCompleteRequest;
       return fromResult(
-        await completeJob(db, principal, { ...holder, policy, ...(b.result_ref === undefined ? {} : { resultRef: b.result_ref }) }),
+        await completeJob(db, principal, { ...holder, policy: await currentPolicyRevisions(db), ...(b.result_ref === undefined ? {} : { resultRef: b.result_ref }) }),
       );
     }
   }

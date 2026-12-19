@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
-    "build": "npm run build --workspaces",
+    "build": "npm run build -w shared && npm run build -w frontend && npm run build -w backend",
     "check:secrets": "node scripts/check-secrets.mjs",
     "check:deps": "npm audit --audit-level=high"
   },

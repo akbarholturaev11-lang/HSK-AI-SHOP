@@ -40,6 +40,8 @@ import {
   reviewSkuMedia,
 } from "../media";
 import { catalogError, intakeError, mediaError } from "./errors";
+import { ownerRead } from "./owner-read";
+import { ownerCommerce } from "./owner-commerce";
 import {
   configureSourceMonitoring,
   scheduleDueSourceChecks,
@@ -53,6 +55,8 @@ import { readOverview } from "../overview";
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
 export const owner = new Hono<AppEnv>();
+owner.route("/", ownerRead);
+owner.route("/", ownerCommerce);
 
 function rp(c: AppContext) {
   const { origin, rpId } = c.get("config");

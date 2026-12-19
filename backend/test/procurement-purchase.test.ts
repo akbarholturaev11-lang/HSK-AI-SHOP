@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
-import { updateFinanceSettings } from "../src/finance/capacity";
+import { computeAvailableCapacity, updateFinanceSettings } from "../src/finance/capacity";
 import { postLedgerEntry } from "../src/finance/ledger";
 import { commitMatchedReceipt } from "../src/payments/commit";
 import { createReceivingMethod, issuePaymentInstruction } from "../src/payments/instructions";
 import { reconcileActualBankReceipt } from "../src/payments/reconcile";
+import { assignLocalityCoverage, createCarrierService, createLocality } from "../src/carriers";
+import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
+import { acceptQuoteVersion, issueQuoteVersion } from "../src/quotes";
+import { submitCustomInquiry } from "../src/inquiry/submit";
 import {
   cancelBeforePurchase,
   confirmActualPurchase,
@@ -45,11 +49,100 @@ async function seedEvidence(tag: string): Promise<string> {
   return id;
 }
 
+// These tests begin *after* separate procurement release approval. Build an
+// ordinary review-only C07 with a synthetic verified bank receipt; arrange
+// the already-reviewed task in test D1 only. Production does not promote it.
+async function seedReviewedCustomTask(tag: string, amountMinor: number): Promise<string> {
+  const customerId = `synthetic_${tag}`;
+  const now = new Date();
+  const stamp = now.toISOString();
+  const termsEvidence = "ev_custom_terms_fixture";
+  const bankEvidence = "ev_custom_bank_fixture";
+  for (const [id, kind] of [[termsEvidence, "supplier_document"], [bankEvidence, "payment_receipt"]]) {
+    await db.prepare(`INSERT INTO evidence_objects
+      (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,?,'owner',?,'image/png',10,?,?,'test_setup')`)
+      .bind(id, kind, owner.ref, "c".repeat(64), `evidence/${id}`).run();
+  }
+  await db.prepare(`INSERT INTO customers (id,status,terms_version,privacy_version,acknowledged_at)
+    VALUES (?,'active','fixture','fixture',?)`).bind(customerId, stamp).run();
+  const staged = await stagePendingNotificationBinding(db, {
+    customerId, channel: "telegram", destinationKey: "fixture-procurement", evidenceRef: "fixture-chat", evidenceProof: "synthetic-evidence",
+  }, now);
+  if (!staged.staged) throw new Error(staged.errorCode);
+  const binding = await verifyAndSwitchNotificationDestination(db, {
+    customerId, pendingBindingId: staged.bindingId, expectedRevision: 0,
+    verificationEvidenceRef: "fixture-chat-confirmed", verificationProof: "synthetic-confirmation",
+  }, now);
+  if (!binding.switched) throw new Error(binding.errorCode);
+  const order = await submitCustomInquiry(db, {
+    customerId, intentKey: key("custom_order"), originHost: "browser",
+    description: "Synthetic downstream procurement fixture", expectedNotificationRevision: binding.bindingRevision,
+  }, now);
+  if (!order.ok) throw new Error(order.errorCode);
+  const { id: orderId, orderRef } = order.order;
+
+  const carrier = await createCarrierService(db, owner, {
+    key: key("carrier"), providerCode: "fixture_carrier", providerName: "Fixture Carrier",
+    serviceMode: "ordinary", priority: 100, status: "active", billingBasis: "flat_parcel", tariffRateMinor: 100,
+    tariffCurrency: "TJS", etaMinDays: 2, etaMaxDays: 4, pickupWarehouseAddress: "Fixture hub",
+    pickupContact: "Fixture only", evidenceRef: termsEvidence,
+  });
+  const locality = await createLocality(db, owner, {
+    key: key("locality"), code: "fixture_locality", nameTj: "Маҳаллӣ", nameRu: "Место", regionType: "city",
+  });
+  if (carrier.outcome !== "applied" || locality.outcome !== "applied") throw new Error("fixture route absent");
+  const coverage = await assignLocalityCoverage(db, owner, {
+    key: key("coverage"), carrierServiceId: carrier.id, localityId: locality.id,
+    pickupPointName: "Fixture hub", pickupPointAddress: "Fixture address",
+  });
+  if (coverage.outcome !== "applied") throw new Error(coverage.outcome);
+  const quote = await issueQuoteVersion(db, {
+    orderId, actorType: "owner", actorId: owner.ref, sourceEvidenceRef: termsEvidence, sourceUnitCostMinor: 6900,
+    sourceCurrency: "TJS", halalEligible: true, shippingEstimateTjsMinor: 100, serviceFeeTjsMinor: 3000,
+    quotedTotalTjsMinor: amountMinor, costVerified: true, operationKey: key("quote"), now,
+  });
+  if (!quote.ok) throw new Error(quote.outcome);
+  expect((await acceptQuoteVersion(db, { orderId, quoteId: quote.quote.id, customerId, operationKey: key("accept"), now })).outcome)
+    .toBe("accepted");
+
+  const issued = await issuePaymentInstruction(db, owner, {
+    key: key("actual_c07"), screenCode: "C07", orderRef, expectedPoolRevision: (await computeAvailableCapacity(db)).pool_revision,
+    consentAccepted: true, eligible: true, exactAmountTjsMinor: amountMinor, destinationLocalityId: locality.id,
+    deliveryDeadlineAt: new Date(+now + 5 * 86400000).toISOString(), hasActiveNotificationChannel: true,
+    totalExposureTjsMinor: amountMinor - 3000, expiresAt: quote.quote.expiresAt,
+    customAgreement: { quoteId: quote.quote.id, carrierId: carrier.id, carrierVersion: carrier.version, termsEvidenceRef: termsEvidence },
+  });
+  if (issued.outcome !== "issued") throw new Error(`expected synthetic C07 instruction: ${issued.outcome}`);
+  const receivedAt = new Date().toISOString();
+  const rec = await reconcileActualBankReceipt(db, owner, {
+    instructionId: issued.instruction.id, bankReference: `FIXTURE-${orderRef}`, currency: "TJS", amountMinor, receivedAt,
+    customBankProof: { evidenceRef: bankEvidence, orderRef, receivingMethodId: issued.instruction.receiving_method_id,
+      receivingMethodVersion: issued.instruction.receiving_method_version },
+    operationKey: key("match_actual"),
+  });
+  if (rec.outcome !== "applied") throw new Error(rec.outcome);
+  const commitment = await commitMatchedReceipt(db, owner, {
+    bankTxId: rec.txId, contractKind: "custom_agency", evidenceRef: bankEvidence, effectiveAt: receivedAt,
+    itemEligibility: { halalAndPermitted: true, noRibaDeceptionOrPaidChance: true },
+    customAuthority: { disclosedPurchasingAgency: true, principalOwnedGoods: true,
+      agreedFeeAndAuthorizedScope: true, noHiddenSpreadOrSubstitution: true },
+    readinessChecks: { sourceVerified: true, spendCheckPassed: true, cancellationCheckPassed: true },
+    operationKey: key("commit_actual"),
+  });
+  if (commitment.outcome !== "applied" || !commitment.procurementTaskId) throw new Error(commitment.outcome);
+  expect(commitment.procurementTaskStatus).toBe("prepared_pending_checks");
+  await db.prepare("UPDATE procurement_preparation_tasks SET status = 'ready_to_purchase' WHERE id = ?")
+    .bind(commitment.procurementTaskId).run();
+  return commitment.procurementTaskId;
+}
+
 async function seedReadyTask(orderRef: string, amountMinor: number, contractKind: "salam" | "custom_agency"): Promise<string> {
+  if (contractKind === "custom_agency") return seedReviewedCustomTask(orderRef, amountMinor);
   const ev = await seedEvidence(`ev_${orderRef}`);
   const issued = await issuePaymentInstruction(db, owner, {
     key: key(`iss_${orderRef}`),
-    screenCode: contractKind === "salam" ? "C06" : "C07",
+    screenCode: "C06",
     orderRef,
     expectedPoolRevision: poolRev,
     consentAccepted: true,
@@ -60,15 +153,6 @@ async function seedReadyTask(orderRef: string, amountMinor: number, contractKind
     deliveryDeadlineAt: DEADLINE_ISO,
     hasActiveNotificationChannel: true,
     totalExposureTjsMinor: 50_00,
-    ...(contractKind === "custom_agency"
-      ? {
-          orderCapital: {
-            sourceOrderRef: orderRef,
-            capitalSource: "custom_agency_principal" as const,
-            amountTjsMinor: 50_00,
-          },
-        }
-      : {}),
     expiresAt: EXPIRES_ISO,
   });
   expect(issued.outcome).toBe("issued");
@@ -92,23 +176,10 @@ async function seedReadyTask(orderRef: string, amountMinor: number, contractKind
     evidenceRef: ev,
     effectiveAt: RECEIVED_ISO,
     itemEligibility: { halalAndPermitted: true, noRibaDeceptionOrPaidChance: true },
-    ...(contractKind === "salam"
-      ? {
-          salamFormation: {
-            fungibleSpecifiedGoods: true,
-            notSpecificIdentifiedSupplierItem: true,
-            fixedTotalAndDefinitePlaceDeadline: true,
-            qualifiedReviewedSequenceComplete: true,
-          },
-        }
-      : {
-          customAuthority: {
-            disclosedPurchasingAgency: true,
-            principalOwnedGoods: true,
-            agreedFeeAndAuthorizedScope: true,
-            noHiddenSpreadOrSubstitution: true,
-          },
-        }),
+    salamFormation: {
+      fungibleSpecifiedGoods: true, notSpecificIdentifiedSupplierItem: true,
+      fixedTotalAndDefinitePlaceDeadline: true, qualifiedReviewedSequenceComplete: true,
+    },
     readinessChecks: { sourceVerified: true, spendCheckPassed: true, cancellationCheckPassed: true },
     operationKey: key(`cmt_${orderRef}`),
   });

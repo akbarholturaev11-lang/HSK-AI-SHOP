@@ -90,6 +90,8 @@ export interface ReconcileBankReceiptInput {
   receivedAt: string;
   receiptSubmissionId?: string | null;
   supplementalApproved?: boolean;
+  /** Owner matches the verified bank entry against the immutable C07 destination. */
+  customBankProof?: { evidenceRef: string; orderRef: string; receivingMethodId: string; receivingMethodVersion: number };
   operationKey: string;
 }
 
@@ -116,7 +118,7 @@ export type ReconcileBankReceiptResult =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
 
 export interface RejectReceiptInput {
   receiptSubmissionId: string;
@@ -184,6 +186,7 @@ export type SettleExcessRefundResult =
 export interface BankTxRow {
   id: string;
   bank_reference: string;
+  bank_evidence_ref: string | null;
   instruction_id: string;
   receipt_submission_id: string | null;
   currency: string;
@@ -265,6 +268,9 @@ export interface InstructionReconciliationSummary {
 
 interface InstructionRow {
   id: string;
+  screen_code: "C06" | "C07";
+  revision: number;
+  issued_at: string;
   order_ref: string;
   intention_id: string;
   receiving_method_id: string;
@@ -324,6 +330,27 @@ export async function reconcileActualBankReceipt(
     return { outcome: "currency_mismatch", expectedCurrency: inst.currency };
   }
 
+  const custom = inst.screen_code === "C07";
+  const proof = input.customBankProof;
+  if (custom) {
+    if (principal.credentialId === null) return { outcome: "forbidden" };
+    if (!proof || proof.orderRef !== inst.order_ref || proof.receivingMethodId !== inst.receiving_method_id ||
+        proof.receivingMethodVersion !== inst.receiving_method_version) {
+      return { outcome: "invalid", reason: "bank_proof_destination_or_order_mismatch" };
+    }
+    if (Date.parse(input.receivedAt) > Date.now()) {
+      return { outcome: "invalid", reason: "bank_transfer_not_yet_received" };
+    }
+    if (Date.parse(input.receivedAt) < Date.parse(inst.issued_at)) {
+      return { outcome: "invalid", reason: "transfer_predates_instruction_review_required" };
+    }
+    const evidence = await db.prepare(`
+      SELECT 1 AS ok FROM evidence_objects
+      WHERE id = ? AND owner_kind = 'owner' AND owner_ref = ? AND kind = 'payment_receipt'
+    `).bind(proof.evidenceRef, principal.ref).first();
+    if (!evidence) return { outcome: "invalid", reason: "owner_bank_proof_required" };
+  }
+
   const heldAmbiguity = await db
     .prepare(
       "SELECT id FROM reconciliation_ambiguities WHERE bank_reference = ? AND status = 'held_ambiguous'",
@@ -344,6 +371,21 @@ export async function reconcileActualBankReceipt(
       existingTx.last_operation_key === input.operationKey &&
       existingTx.instruction_id === input.instructionId
     ) {
+      if (custom) {
+        if (existingTx.amount_minor !== input.amountMinor || existingTx.currency !== input.currency ||
+            existingTx.received_at !== input.receivedAt || existingTx.bank_evidence_ref !== proof?.evidenceRef ||
+            existingTx.receipt_submission_id !== (input.receiptSubmissionId ?? null) ||
+            existingTx.supplemental_approved !== Number(Boolean(input.supplementalApproved)) ||
+            existingTx.verified_by !== principal.ref) return { outcome: "key_reused" };
+        const journal = await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?")
+          .bind(input.operationKey).first<{ result: string }>();
+        if (!journal) return { outcome: "conflict" };
+        const result = JSON.parse(journal.result) as Omit<
+          Extract<ReconcileBankReceiptResult, { outcome: "applied" | "replayed" }>,
+          "outcome" | "salamFormed" | "procurementAuthorized"
+        >;
+        return { ...result, outcome: "replayed", salamFormed: false, procurementAuthorized: false };
+      }
       const priorSum = await db
         .prepare(
           "SELECT COALESCE(SUM(amount_minor), 0) AS total FROM bank_reconciliation_transactions WHERE instruction_id = ?",
@@ -406,7 +448,8 @@ export async function reconcileActualBankReceipt(
 
   const isLate =
     inst.payment_state === "expired_unpaid" ||
-    Date.parse(input.receivedAt) > Date.parse(inst.expires_at);
+    (custom ? Date.parse(input.receivedAt) >= Date.parse(inst.expires_at)
+      : Date.parse(input.receivedAt) > Date.parse(inst.expires_at));
 
   const appliedToIntentMinor = isLate
     ? 0
@@ -429,6 +472,7 @@ export async function reconcileActualBankReceipt(
   const canSettleIntent =
     !isLate &&
     shortfallMinor === 0 &&
+    (!custom || excessMinor === 0) &&
     (priorConfirmedMinor === 0 || supplementalApproved);
 
   const txId = newId("brt");
@@ -460,14 +504,13 @@ export async function reconcileActualBankReceipt(
       input.receivedAt,
       submissionId,
       supplementalApproved,
+      ...(custom ? [proof?.evidenceRef] : []),
     ]),
   );
 
   let res;
   try {
-    res = await runCreate(db, {
-      table: "bank_reconciliation_transactions",
-      id: txId,
+    const cmd = {
       resourceType: "payment",
       credentialId: principal.credentialId,
       operation: {
@@ -478,6 +521,7 @@ export async function reconcileActualBankReceipt(
       },
       values: {
         bank_reference: bankRef,
+        ...(custom ? { bank_evidence_ref: proof?.evidenceRef ?? null } : {}),
         instruction_id: input.instructionId,
         receipt_submission_id: submissionId,
         currency: input.currency,
@@ -491,7 +535,6 @@ export async function reconcileActualBankReceipt(
         received_at: input.receivedAt,
         verified_by: principal.ref,
       },
-      rows: dependents,
       audit: {
         status: reconciliationStatus,
         amount_minor: input.amountMinor,
@@ -512,7 +555,31 @@ export async function reconcileActualBankReceipt(
         isLate,
         intentSettled: canSettleIntent,
       },
-    });
+    };
+    if (custom) {
+      const { values, ...effect } = cmd;
+      res = await runUpdate(db, {
+        ...effect, table: "payment_instructions", id: inst.id, expectedRevision: inst.revision,
+        ...(canSettleIntent ? { set: { payment_state: "verified_paid" } } : {}),
+        rows: [{
+          table: "bank_reconciliation_transactions",
+          values: { ...values, id: txId, last_operation_key: input.operationKey },
+        }, ...dependents],
+        updates: [{
+          table: "payable_intentions",
+          set: { funds_certainty: "actual_received" },
+          where: [{ column: "id", op: "=", value: inst.intention_id }],
+        }, ...(submissionId ? [{
+          table: "payment_instruction_receipts",
+          set: { status: "verified_credited" },
+          where: [{ column: "id", op: "=" as const, value: submissionId }],
+        }] : [])],
+      });
+    } else {
+      res = await runCreate(db, {
+        ...cmd, table: "bank_reconciliation_transactions", id: txId, rows: dependents,
+      });
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("UNIQUE") && msg.includes("bank_reference")) {
@@ -530,23 +597,17 @@ export async function reconcileActualBankReceipt(
   }
 
   if (res.outcome === "applied") {
-    await db
-      .prepare("UPDATE payable_intentions SET funds_certainty = 'actual_received' WHERE id = ?")
-      .bind(inst.intention_id)
-      .run();
-
-    if (canSettleIntent) {
-      await db
-        .prepare("UPDATE payment_instructions SET payment_state = 'verified_paid' WHERE id = ?")
-        .bind(input.instructionId)
-        .run();
-    }
-
-    if (submissionId) {
-      await db
-        .prepare("UPDATE payment_instruction_receipts SET status = 'verified_credited' WHERE id = ?")
-        .bind(submissionId)
-        .run();
+    if (!custom) {
+      await db.prepare("UPDATE payable_intentions SET funds_certainty = 'actual_received' WHERE id = ?")
+        .bind(inst.intention_id).run();
+      if (canSettleIntent) {
+        await db.prepare("UPDATE payment_instructions SET payment_state = 'verified_paid' WHERE id = ?")
+          .bind(input.instructionId).run();
+      }
+      if (submissionId) {
+        await db.prepare("UPDATE payment_instruction_receipts SET status = 'verified_credited' WHERE id = ?")
+          .bind(submissionId).run();
+      }
     }
 
     return {
@@ -599,7 +660,7 @@ export async function reconcileActualBankReceipt(
     };
   }
 
-  return { outcome: res.outcome };
+  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
 }
 
 /**

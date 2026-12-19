@@ -363,7 +363,7 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     })).toEqual({ ok: false, reason: "price_policy_unwired" });
   });
 
-  it("createD1PricePolicy enforces reviewed finance settings, verified FX, and min_margin_bps before publishing", async () => {
+  it("do not publish China on supplier-only margin or report a target as actual LakLak margin", async () => {
     const seeded = await seedOffer({ slug: "d1-policy-check" });
     const d1Policy = createD1PricePolicy(db);
 
@@ -404,18 +404,25 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     });
     expect(fxRes.outcome).toBe("ok");
 
-    // 3. Seeded source cost is 1200 CNY minor * 1.5 = 1800 TJS minor vs offer price 4500 -> 60% margin -> publishes
-    const okPub = await publishWebsiteOffer(db, owner, {
-      key: key("d1-ok-pub"),
+    // A known supplier price and FX cannot verify landed margin.
+    const blocked = await publishWebsiteOffer(db, owner, {
+      key: key("d1-incomplete-cost"),
       offerId: seeded.offerId,
       expectedRevision: seeded.offerRevision,
       pricePolicy: d1Policy,
       now: NOW,
     });
-    expect(okPub.outcome).toBe("published");
-    if (okPub.outcome === "published") {
-      expect(okPub.receipt.policy_revision).toBe(1);
-      expect(okPub.receipt.contribution_margin_bps).toBe(6000);
+    expect(blocked.outcome).toBe("blocked");
+    if (blocked.outcome === "blocked") {
+      expect(blocked.evaluation.blockers).toContain("missing_landed_cost_basis");
     }
+    expect(await d1Policy({
+      offerId: seeded.offerId,
+      skuId: seeded.skuId,
+      channel: "laklak",
+      priceTjsMinor: 4500,
+      verifiedSourceCost: null,
+      now: NOW,
+    })).toEqual({ ok: true, policyRevision: 1, contributionMarginBps: null });
   });
 });

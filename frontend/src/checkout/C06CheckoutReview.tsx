@@ -112,6 +112,7 @@ export interface C06CheckoutReviewProps {
   initialConsentChecked?: boolean;
   channelState: ChannelSelectorState;
   p4Prerequisites: CheckoutP4Prerequisites;
+  readOnly?: boolean;
   onSelectChannelRoute?: (route: NotificationRoute) => void;
   onRetryChannel?: (route: NotificationRoute) => void;
   onReplaceChannel?: (route: NotificationRoute) => void;
@@ -236,6 +237,7 @@ export function C06CheckoutReview({
   initialConsentChecked = false,
   channelState,
   p4Prerequisites,
+  readOnly = false,
   onSelectChannelRoute,
   onRetryChannel,
   onReplaceChannel,
@@ -266,7 +268,7 @@ export function C06CheckoutReview({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!gate.canProceed) return;
+    if (readOnly || !gate.canProceed) return;
     void onProceedToPayment?.({
       orderId: quote.orderId,
       quoteId: quote.quoteId,
@@ -279,7 +281,7 @@ export function C06CheckoutReview({
   return (
     <section
       data-c06-checkout="true"
-      data-c06-can-proceed={gate.canProceed ? "true" : "false"}
+      data-c06-can-proceed={!readOnly && gate.canProceed ? "true" : "false"}
       data-c06-contract={quote.contractModel}
       aria-label={t.heading}
       style={{
@@ -323,6 +325,9 @@ export function C06CheckoutReview({
         </div>
       </div>
 
+      {readOnly ? <p role="status">
+        {locale === "ru" ? "Предложение можно посмотреть. Оплата сейчас недоступна." : "Пешниҳодро дида метавонед. Пардохт ҳоло дастрас нест."}
+      </p> : <>
       {termsChanged ? (
         <div
           role="alert"
@@ -520,6 +525,7 @@ export function C06CheckoutReview({
           {t.proceedCta}
         </button>
       </form>
+      </>}
     </section>
   );
 }

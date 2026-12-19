@@ -15,6 +15,7 @@ import {
   HSK_LEVEL_SEO,
   ORDER_FAQS,
   ORDER_HOWTO_STEPS,
+  PRIVATE_NOINDEX_PREFIXES,
   parseHskLevel,
   SHOP_BRAND,
   STATIC_SEO_COPY,
@@ -100,7 +101,9 @@ export async function resolveSeoPage(
   const lang: SeoLang = forcedLang ?? parsed.lang;
   const basePath = parsed.basePath;
 
-  if (isPrivatePath(basePath)) {
+  // Do not use a search URL or private route as a discovery landing page.
+  // Their HTML shell carries no customer/session data.
+  if (basePath === "/search" || isPrivatePath(basePath)) {
     const title = `${SHOP_BRAND.name}`;
     return {
       status: 200,
@@ -525,8 +528,17 @@ const PUBLIC_HTML_ROUTES: readonly string[] = [
   "/ru/order",
   "/support",
   "/ru/support",
+  "/search",
+  "/ru/search",
 ];
 
-for (const pattern of PUBLIC_HTML_ROUTES) {
+// Known private pages may load their UI shell on direct navigation. Data
+// remains behind the existing API credentials; /api/* is never an HTML route.
+const PRIVATE_HTML_ROUTES = PRIVATE_NOINDEX_PREFIXES.filter((path) => !path.endsWith("/"))
+  .flatMap((path) => [path, `${path}/*`, `/ru${path}`, `/ru${path}/*`]);
+
+seoRoutes.get("/index.html", (c) => c.redirect("/", 308));
+
+for (const pattern of [...PUBLIC_HTML_ROUTES, ...PRIVATE_HTML_ROUTES]) {
   seoRoutes.get(pattern, (c) => handlePublicHtml(c, c.req.path));
 }

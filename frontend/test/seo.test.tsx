@@ -149,6 +149,16 @@ describe("frontend SEO head sync", () => {
 
   it("applies Product JSON-LD with PreOrder availability and TJS price, then cleans up on private routes", () => {
     const doc = createMockDocument();
+    const edgeTag = (tag: string, attrs: Record<string, string>) => {
+      const el = doc.createElement(tag);
+      for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+      el.setAttribute("data-hsk-seo", "true");
+      doc.head.appendChild(el);
+    };
+    edgeTag("script", { type: "application/ld+json" });
+    edgeTag("meta", { property: "og:image:width", content: "1200" });
+    edgeTag("meta", { property: "product:price:amount", content: "31.00" });
+    edgeTag("link", { rel: "alternate", hreflang: "tg", href: ORIGIN });
     const prodMeta = buildProductSeo(ORIGIN, "tj", SAMPLE_PRODUCT);
     applySeoHead(prodMeta, doc);
 
@@ -160,6 +170,8 @@ describe("frontend SEO head sync", () => {
     const script = doc.head.querySelector('script[type="application/ld+json"][data-hsk-seo="true"]');
     expect(script?.textContent).toContain("https://schema.org/PreOrder");
     expect(script?.textContent).not.toContain("AggregateRating");
+    expect([...doc.head.querySelectorAll('script[type="application/ld+json"]')]).toHaveLength(1);
+    expect(doc.head.querySelector('meta[property="og:image:width"]')).toBeNull();
 
     expect(isPrivateClientRoute("/orders")).toBe(true);
     expect(isPrivateClientRoute("/ru/admin/products")).toBe(true);
@@ -169,6 +181,8 @@ describe("frontend SEO head sync", () => {
     expect(doc.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
     expect(doc.head.querySelector('script[type="application/ld+json"][data-hsk-seo="true"]')).toBeNull();
     expect(doc.head.querySelector('meta[property="product:price:amount"]')).toBeNull();
+    expect(doc.head.querySelector('link[rel="alternate"][hreflang="tg"]')).toBeNull();
+    expect(doc.head.querySelector('meta[property="og:image:alt"]')).toBeNull();
   });
 
   it("builds bilingual HSK 1-6 landing metadata with PNG OG card", () => {

@@ -1,7 +1,11 @@
 // Step 2.2 binding isolation checks.
 import { describe, expect, it } from "vitest";
-import { BindingError, validateEnv, validateWranglerConfig, type WranglerConfig } from "../src/env";
-import { readWranglerConfig, testEnvBindings } from "./helpers";
+import {
+  BindingError, SHOP_PRODUCTION_ORIGIN, validateEnv, validateProductionWranglerConfig,
+  validateWranglerConfig, type WranglerConfig,
+} from "../src/env";
+import { app } from "../src/index";
+import { applyMigrations, localStack, readWranglerConfig, testEnvBindings } from "./helpers";
 
 describe("2.2 runtime bindings", () => {
   it("loads a disposable Shop binding set", () => {
@@ -26,7 +30,7 @@ describe("2.2 runtime bindings", () => {
     );
   });
 
-  it("rejects a production environment name", () => {
+  it("rejects production with the local origin", () => {
     expect(() => validateEnv(testEnvBindings({ SHOP_ENV: "production" }))).toThrow(BindingError);
   });
 
@@ -56,6 +60,16 @@ describe("2.2 wrangler configuration", () => {
 
   it("accepts the checked-in local configuration", () => {
     expect(() => validateWranglerConfig(base)).not.toThrow();
+  });
+
+  it("rejects missing static assets and unconditional SPA HTML fallback", () => {
+    const withoutAssets = { ...base };
+    delete withoutAssets.assets;
+    expect(() => validateWranglerConfig(withoutAssets)).toThrow(BindingError);
+    expect(() => validateWranglerConfig({
+      ...base,
+      assets: { ...base.assets, not_found_handling: "single-page-application" },
+    })).toThrow(BindingError);
   });
 
   it("rejects a parent release bucket", () => {
@@ -114,4 +128,82 @@ describe("2.2 wrangler configuration", () => {
       validateWranglerConfig({ ...base, vars: { ...base.vars, ZERNIO_API_KEY: "x" } }),
     ).toThrow(BindingError);
   });
+});
+
+describe("route-less production preparation (S02.01a, S13.04a)", () => {
+  const resources = {
+    accountId: "a".repeat(32),
+    databaseId: "b896d63d-0e58-40bd-9582-24b7da89df9a",
+  };
+  const base = readWranglerConfig() as WranglerConfig;
+  const config: WranglerConfig = {
+    ...base,
+    account_id: resources.accountId,
+    preview_urls: false,
+    d1_databases: [{
+      binding: "SHOP_DB", database_name: "hsk-ai-shop", database_id: resources.databaseId,
+      migrations_dir: "../migrations",
+    }],
+    r2_buckets: [{ binding: "SHOP_MEDIA", bucket_name: "hsk-ai-shop-media" }],
+    vars: { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, RELEASE_FLAGS: "{}" },
+  };
+
+  it("accepts the verified account and isolated resource descriptor but not as local config", () => {
+    expect(() => validateProductionWranglerConfig(config, resources)).not.toThrow();
+    expect(() => validateWranglerConfig(config)).toThrow(BindingError);
+  });
+
+  it.each([
+    { workers_dev: true },
+    { preview_urls: true },
+    { route: { pattern: "shop.hskai.app", custom_domain: true } },
+    { account_id: "b".repeat(32) },
+    { d1_databases: base.d1_databases ?? [] },
+    { r2_buckets: [{ binding: "SHOP_MEDIA", bucket_name: "hsk-ai-releases" }] },
+    { vars: { ...config.vars, RELEASE_FLAGS: '{"checkout":true}' } },
+    { vars: { ...config.vars, SHOP_ORIGIN: "https://hskai.app" } },
+    { vars: { ...config.vars, TELEGRAM_BOT_TOKEN: "synthetic-only" } },
+  ])("rejects unreviewed production descriptor override %j", (override) => {
+    expect(() => validateProductionWranglerConfig({ ...config, ...override }, resources))
+      .toThrow(BindingError);
+  });
+
+  it("boots the actual Worker on the exact origin against only disposable bindings", async () => {
+    const { mf, db, media } = await localStack();
+    try {
+      await applyMigrations(db);
+      const bindings = testEnvBindings({
+        SHOP_ENV: "production",
+        SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN,
+        SHOP_DB: db,
+        SHOP_MEDIA: media,
+        ASSETS: { fetch: () => Promise.resolve(new Response("fixture")) },
+      });
+      expect(validateEnv(bindings)).toMatchObject({
+        envName: "production", origin: SHOP_PRODUCTION_ORIGIN, rpId: "shop.hskai.app",
+        bridge: null, releaseFlags: {},
+      });
+      const request = (path: string) => app.request(`${SHOP_PRODUCTION_ORIGIN}${path}`, {}, bindings);
+      expect(await (await request("/api/v1/health")).json()).toEqual({ status: "ok" });
+      expect((await request("/api/v1/catalog/home")).status).toBe(200);
+      expect((await request("/api/v1/owner/catalog")).status).toBe(401);
+      expect((await request("/api/v1/customer/orders")).status).toBe(401);
+
+      for (const override of [
+        { SHOP_ORIGIN: "https://hskai.app" },
+        { SHOP_ORIGIN: "https://shop.hskai.app:8443" },
+        { PARENT_ADMIN_ORIGIN: "https://hskai.app" },
+        { ZERNIO_API_KEY: "synthetic-only" },
+        { SERVICE: {} },
+        { RELEASE_FLAGS: '{"customer_sign_in":true}' },
+        { ASSETS: undefined },
+        { SHOP_DB: {} },
+        { SHOP_MEDIA: {} },
+      ]) {
+        expect(() => validateEnv({ ...bindings, ...override })).toThrow(BindingError);
+      }
+    } finally {
+      await mf.dispose();
+    }
+  }, 30_000);
 });

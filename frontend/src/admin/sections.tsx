@@ -8,7 +8,6 @@ import { A042BatchesParcels } from "./batches/A042BatchesParcels";
 import { A041CarriersAdmin } from "./carriers/A041CarriersAdmin";
 import { DemandAndRecommendationsPanel } from "./demand/DemandAndRecommendationsPanel";
 import type { DemandDashboardViewModel, RecommendationPreviewModel } from "./demand/types";
-import { A061FinanceDashboard, type A061DashboardViewModel } from "./finance/A061FinanceDashboard";
 import {
   A065FinanceSettings,
   type FinanceSettingsSnapshot,
@@ -16,17 +15,14 @@ import {
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
-import { LakLakEvidencePanel, type LakLakSummaryView } from "./marketplace/LakLakEvidencePanel";
+import { LiveCustomRequestQueue, LiveFinanceEvidence, LiveLakLakSnapshot } from "./OwnerReadSections";
 import { createMediaClient } from "./media/api";
 import { MediaView } from "./media/MediaView";
-import { A062PaymentReconciliation } from "./payments/A062PaymentReconciliation";
 import { createProductsClient } from "./products/api";
 import { ProductsView } from "./products/ProductsView";
 import { A033ManualPurchase } from "./purchase/A033ManualPurchase";
-import { A031ActionQueue } from "./queue/A031ActionQueue";
-import { A032QuoteBuilder } from "./quotes/A032QuoteBuilder";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
-import { A063RefundPayouts } from "./refunds/A063RefundPayouts";
+import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
 
 export type AdminSectionId =
   | "settings"
@@ -190,21 +186,6 @@ const EMPTY_RECOMMENDATIONS: RecommendationPreviewModel = {
   secondaryPersonalizationControl: "not_applicable",
 };
 
-const EMPTY_FINANCE_REPORT: A061DashboardViewModel = {
-  period: "month",
-  channel: "all",
-  currency: "TJS",
-  partial: true,
-  recognizedRevenueMinor: 0,
-  netProfitMinor: null,
-  economicProfitMinor: null,
-  cashBalanceMinor: 0,
-  liabilitiesMinor: 0,
-  receivablesMinor: 0,
-  cacMinor: null,
-  roiBps: null,
-};
-
 const EMPTY_FINANCE_SETTINGS: FinanceSettingsSnapshot = {
   version: 0,
   budget_tjs_minor: null,
@@ -217,16 +198,6 @@ const EMPTY_FINANCE_SETTINGS: FinanceSettingsSnapshot = {
   funding_ready: false,
   shortage_alert: false,
   owed_refunds_minor: 0,
-};
-
-const EMPTY_LAKLAK_SUMMARY: LakLakSummaryView = {
-  saleCount: 0,
-  totalGrossSalesMinor: 0,
-  totalSettlementsMinor: 0,
-  receivableOutstandingMinor: null,
-  hasUnknownFee: false,
-  latestStockQty: null,
-  currency: "TJS",
 };
 
 const NOOP_ASYNC = async () => {};
@@ -287,19 +258,6 @@ function LiveMediaSection({ lang }: { lang: Lang }) {
   );
 }
 
-function LiveFinanceSection({ lang }: { lang: Lang }) {
-  const [report, setReport] = useState<A061DashboardViewModel>(EMPTY_FINANCE_REPORT);
-  return (
-    <A061FinanceDashboard
-      lang={lang}
-      report={report}
-      onChangePeriod={(period) => setReport((prev) => ({ ...prev, period }))}
-      onChangeChannel={(channel) => setReport((prev) => ({ ...prev, channel }))}
-      onExport={NOOP_ASYNC}
-    />
-  );
-}
-
 export function AdminSectionWorkspace({
   sectionId,
   lang,
@@ -312,39 +270,18 @@ export function AdminSectionWorkspace({
 
   return (
     <main className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8" data-testid={`admin-panel-${sectionId}`}>
-      {sectionId === "queue" && <A031ActionQueue lang={lang} items={[]} onExecute={NOOP_ASYNC} />}
+      {sectionId === "queue" && <LiveCustomRequestQueue lang={lang} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
-      {sectionId === "quotes" && (
-        <A032QuoteBuilder
-          locale={lang}
-          orderRef="—"
-          channel="china_catalog"
-          contractModel="salam_forward"
-          itemLabel={lang === "tj" ? "Фармоиш интихоб нашудааст" : "Заказ не выбран"}
-          quantity={1}
-          activeQuoteRevision={0}
-        />
-      )}
-      {sectionId === "payments" && (
-        <A062PaymentReconciliation locale={lang} isOwner items={[]} />
-      )}
+      {(sectionId === "quotes" || sectionId === "payments") && <CustomCommerceEvidence lang={lang} area={sectionId} />}
       {sectionId === "purchase" && (
         <A033ManualPurchase locale={lang} actorRole="owner" tasks={[]} />
       )}
       {sectionId === "carriers" && <A041CarriersAdmin lang={lang} carriers={[]} />}
       {sectionId === "batches" && <A042BatchesParcels locale={lang} kits={[]} />}
-      {sectionId === "refunds" && (
-        <A063RefundPayouts
-          lang={lang}
-          items={[]}
-          onApproveDestination={NOOP_ASYNC}
-          onInitiateTransfer={NOOP_ASYNC}
-          onConfirmTransfer={NOOP_ASYNC}
-        />
-      )}
-      {sectionId === "finance" && <LiveFinanceSection lang={lang} />}
+      {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
+      {sectionId === "finance" && <LiveFinanceEvidence lang={lang} />}
       {sectionId === "finance-settings" && (
         <A065FinanceSettings lang={lang} snapshot={EMPTY_FINANCE_SETTINGS} onSave={NOOP_ASYNC} />
       )}
@@ -356,9 +293,7 @@ export function AdminSectionWorkspace({
           onToggleActive={NOOP_ASYNC}
         />
       )}
-      {sectionId === "marketplace" && (
-        <LakLakEvidencePanel lang={lang} summary={EMPTY_LAKLAK_SUMMARY} onIngestFact={NOOP_ASYNC} />
-      )}
+      {sectionId === "marketplace" && <LiveLakLakSnapshot lang={lang} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}
       {sectionId === "demand" && (
         <DemandAndRecommendationsPanel

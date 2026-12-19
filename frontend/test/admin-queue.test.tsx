@@ -30,3 +30,16 @@ describe("Step 14.3 — A03.1 Action Queue UI", () => {
     }
   });
 });
+
+
+it("renders an open Custom request as read-only in the existing queue", () => {
+  const html = renderToStaticMarkup(<A031ActionQueue lang="ru" items={[]} customQueue={{
+    has_more: false, requests: [{
+      public_ref: "ORD-123", text: "Кисть для каллиграфии", quantity: 2,
+      created_at: "2026-12-12T10:00:00.000Z", status: "inquiry_submitted", sourcing: "pending",
+    }],
+  }} />);
+  expect(html).toContain("Кисть для каллиграфии");
+  expect(html).toContain("Количество: 2");
+  expect(html).not.toMatch(/<button|Открытых действий сейчас нет/);
+});

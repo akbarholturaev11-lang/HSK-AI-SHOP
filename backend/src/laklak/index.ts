@@ -167,7 +167,7 @@ export async function ingestLakLakFact(
       net_amount_minor: input.netAmountMinor ?? null,
       currency: input.currency?.trim() || "TJS",
       listing_url: input.listingUrl?.trim() || null,
-      event_at: input.eventAt,
+      event_at: new Date(input.eventAt).toISOString(),
       evidence_ref: evidenceRef,
       actor_ref: principal.ref,
     },
@@ -275,12 +275,15 @@ export interface LakLakReconciliationSummary {
   totalReturnsMinor: number;
   totalKnownFeesMinor: number;
   totalSettlementsMinor: number;
+  hasUnknownAmount: boolean;
+  latestFinancialFactAt: string | null;
   /** True when at least one sale has no verified fee (null); profit remains pending. */
   hasUnknownFee: boolean;
   profitStatus: "reconciled" | "pending_unknown_fee";
   /** Null when unknown fee prevents exact net receivable calculation. */
   receivableOutstandingMinor: number | null;
   latestStockProjection: {
+    sku: string | null;
     qty: number | null;
     eventAt: string | null;
     isUnknown: boolean;
@@ -305,96 +308,100 @@ export function computeLakLakReconciliationStatus(
   };
 }
 
+export interface LakLakFactWindow {
+  /** Inclusive reporting boundary, expressed as a UTC instant. */
+  from?: Date;
+  /** Exclusive reporting boundary, expressed as a UTC instant. */
+  to?: Date;
+}
+
+function aggregateScope(sku?: string, window?: LakLakFactWindow) {
+  const predicates = ["currency = 'TJS'"];
+  const params: string[] = [];
+  if (sku !== undefined) {
+    predicates.push("sku = ?");
+    params.push(sku.trim());
+  }
+  if (window?.from !== undefined) {
+    predicates.push("event_at >= ?");
+    params.push(window.from.toISOString());
+  }
+  if (window?.to !== undefined) {
+    predicates.push("event_at < ?");
+    params.push(window.to.toISOString());
+  }
+  return { where: predicates.join(" AND "), params };
+}
+
 /**
- * Reconciles ingested LakLak facts:
- * - Payouts (`settlement`) reduce receivable without creating a second sale.
- * - Unknown fee (`fee_amount_minor === null` on a sale with no covering `fee` fact)
- *   leaves profit as `"pending_unknown_fee"` rather than inventing 0 fee.
- * - Distinguishes verified stock `0` from unknown (`null`).
+ * Aggregate the verified seller ledger without pulling raw provider rows.
+ * Unallocated channel facts belong only to the channel total, never each SKU.
+ * A stand-alone fee is not evidence of an individual sale's omitted fee.
  */
 export async function getLakLakReconciliationSummary(
   db: D1Database,
   sku?: string,
+  window?: LakLakFactWindow,
 ): Promise<LakLakReconciliationSummary> {
-  const rows = sku
-    ? await db
-        .prepare("SELECT * FROM laklak_facts WHERE sku = ? OR sku IS NULL ORDER BY event_at ASC")
-        .bind(sku.trim())
-        .all<LakLakFactRow>()
-    : await db.prepare("SELECT * FROM laklak_facts ORDER BY event_at ASC").all<LakLakFactRow>();
-
-  let saleCount = 0;
-  let returnCount = 0;
-  let settlementCount = 0;
-  let totalGrossSalesMinor = 0;
-  let totalReturnsMinor = 0;
-  let totalKnownFeesMinor = 0;
-  let totalSettlementsMinor = 0;
-  let salesWithMissingFee = 0;
-  let standaloneFeeFacts = 0;
-
-  let latestStockQty: number | null = null;
-  let latestStockEventAt: string | null = null;
-
-  for (const r of rows.results) {
-    switch (r.fact_kind) {
-      case "sale": {
-        saleCount += 1;
-        totalGrossSalesMinor += r.gross_amount_minor ?? 0;
-        if (r.fee_amount_minor === null) {
-          salesWithMissingFee += 1;
-        } else {
-          totalKnownFeesMinor += r.fee_amount_minor;
-        }
-        break;
-      }
-      case "return": {
-        returnCount += 1;
-        totalReturnsMinor += r.gross_amount_minor ?? 0;
-        break;
-      }
-      case "fee": {
-        standaloneFeeFacts += 1;
-        totalKnownFeesMinor += r.fee_amount_minor ?? r.gross_amount_minor ?? 0;
-        break;
-      }
-      case "settlement": {
-        settlementCount += 1;
-        totalSettlementsMinor += r.net_amount_minor ?? r.gross_amount_minor ?? 0;
-        break;
-      }
-      case "stock": {
-        if (latestStockEventAt === null || r.event_at >= latestStockEventAt) {
-          latestStockQty = r.qty;
-          latestStockEventAt = r.event_at;
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
+  const { where, params } = aggregateScope(sku, window);
+  const totals = await db.prepare(
+    `SELECT
+       MAX(event_at) AS latest_fact_at,
+       COUNT(CASE WHEN fact_kind = 'sale' THEN 1 END) AS sale_count,
+       COUNT(CASE WHEN fact_kind = 'return' THEN 1 END) AS return_count,
+       COUNT(CASE WHEN fact_kind = 'settlement' THEN 1 END) AS settlement_count,
+       COALESCE(SUM(CASE WHEN fact_kind = 'sale' THEN gross_amount_minor END), 0) AS gross_sales,
+       COALESCE(SUM(CASE WHEN fact_kind = 'return' THEN gross_amount_minor END), 0) AS returns_total,
+       COALESCE(SUM(CASE WHEN fact_kind IN ('sale', 'fee') THEN
+         CASE WHEN fact_kind = 'sale' THEN fee_amount_minor ELSE COALESCE(fee_amount_minor, gross_amount_minor) END
+       END), 0) AS known_fees,
+       COALESCE(SUM(CASE WHEN fact_kind = 'settlement' THEN COALESCE(net_amount_minor, gross_amount_minor) END), 0) AS payouts,
+       COUNT(CASE WHEN (fact_kind = 'sale' AND fee_amount_minor IS NULL)
+         OR (fact_kind = 'fee' AND COALESCE(fee_amount_minor, gross_amount_minor) IS NULL) THEN 1 END) AS missing_fees,
+       COUNT(CASE WHEN (fact_kind IN ('sale', 'return') AND gross_amount_minor IS NULL)
+         OR (fact_kind = 'settlement' AND COALESCE(net_amount_minor, gross_amount_minor) IS NULL) THEN 1 END) AS missing_amounts
+     FROM laklak_facts
+     WHERE ${where} AND fact_kind IN ('sale', 'return', 'fee', 'settlement')`,
+  ).bind(...params).first<{
+    latest_fact_at: string | null;
+    sale_count: number;
+    return_count: number;
+    settlement_count: number;
+    gross_sales: number;
+    returns_total: number;
+    known_fees: number;
+    payouts: number;
+    missing_fees: number;
+    missing_amounts: number;
+  }>();
+  if (totals === null) throw new Error("LakLak ledger aggregate unavailable");
+  const stock = await db.prepare(
+    `SELECT sku, qty, event_at FROM laklak_facts
+     WHERE ${where} AND fact_kind = 'stock'
+     ORDER BY event_at DESC, id DESC LIMIT 1`,
+  ).bind(...params).first<{ sku: string | null; qty: number | null; event_at: string }>();
   const status = computeLakLakReconciliationStatus(
-    salesWithMissingFee > 0 && standaloneFeeFacts === 0,
-    totalGrossSalesMinor - totalReturnsMinor - totalKnownFeesMinor - totalSettlementsMinor,
+    totals.missing_fees > 0,
+    totals.gross_sales - totals.returns_total - totals.known_fees - totals.payouts,
   );
-
   return {
-    saleCount,
-    returnCount,
-    settlementCount,
-    totalGrossSalesMinor,
-    totalReturnsMinor,
-    totalKnownFeesMinor,
-    totalSettlementsMinor,
+    saleCount: totals.sale_count,
+    returnCount: totals.return_count,
+    settlementCount: totals.settlement_count,
+    totalGrossSalesMinor: totals.gross_sales,
+    totalReturnsMinor: totals.returns_total,
+    totalKnownFeesMinor: totals.known_fees,
+    totalSettlementsMinor: totals.payouts,
+    hasUnknownAmount: totals.missing_amounts > 0,
+    latestFinancialFactAt: totals.latest_fact_at,
     hasUnknownFee: status.hasUnknownFee,
     profitStatus: status.profitStatus,
-    receivableOutstandingMinor: status.receivableOutstandingMinor,
+    receivableOutstandingMinor: totals.missing_amounts > 0 ? null : status.receivableOutstandingMinor,
     latestStockProjection: {
-      qty: latestStockQty,
-      eventAt: latestStockEventAt,
-      isUnknown: latestStockQty === null,
+      sku: stock?.sku ?? null,
+      qty: stock?.qty ?? null,
+      eventAt: stock?.event_at ?? null,
+      isUnknown: stock?.qty == null,
     },
   };
 }

@@ -17,7 +17,8 @@ import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import type { DependentInsert } from "../db";
-import { runCreate, storedResult, type OutboxEvent } from "../operations";
+import { getCurrentFinanceSettings } from "../finance/capacity";
+import { runCreate, runUpdate, storedResult, type OutboxEvent } from "../operations";
 import type { BankTxRow } from "./reconcile";
 
 function newId(prefix: string): string {
@@ -33,6 +34,7 @@ export type ProcurementBlockReason =
   | "ineligible_salam_specific_item"
   | "missing_salam_formation"
   | "missing_custom_agency_authority"
+  | "custom_allocation_held"
   | "task_already_exists_for_instruction";
 
 export interface SalamFormationGateInput {
@@ -111,7 +113,7 @@ export type CommitMatchedReceiptResult =
   | { outcome: "evidence_missing" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
 
 export interface ReceiptCommitRow {
   id: string;
@@ -153,6 +155,9 @@ export interface ProcurementTaskRow {
 interface InstructionRow {
   id: string;
   order_ref: string;
+  screen_code: "C06" | "C07";
+  intention_id: string;
+  custom_quote_id: string | null;
   exact_amount_tjs_minor: number;
   currency: string;
   payment_state: string;
@@ -272,6 +277,12 @@ export async function commitMatchedReceipt(
   principal: Principal,
   input: CommitMatchedReceiptInput,
 ): Promise<CommitMatchedReceiptResult> {
+  return commitMatchedReceiptInternal(db, principal, input);
+}
+
+async function commitMatchedReceiptInternal(
+  db: D1Database, principal: Principal, input: CommitMatchedReceiptInput, allocationHeld = false,
+): Promise<CommitMatchedReceiptResult> {
   if (principal.kind !== "owner") return { outcome: "forbidden" };
 
   if (!operationKeySchema.safeParse(input.operationKey).success) {
@@ -285,10 +296,43 @@ export async function commitMatchedReceipt(
   }
 
   const ev = await db
-    .prepare("SELECT id FROM evidence_objects WHERE id = ?")
+    .prepare("SELECT id, kind, owner_kind, owner_ref FROM evidence_objects WHERE id = ?")
     .bind(input.evidenceRef)
-    .first<{ id: string }>();
+    .first<{ id: string; kind: string; owner_kind: string; owner_ref: string }>();
   if (!ev) return { outcome: "evidence_missing" };
+
+  const tx = await db
+    .prepare("SELECT * FROM bank_reconciliation_transactions WHERE id = ?")
+    .bind(input.bankTxId).first<BankTxRow>();
+  if (!tx) return { outcome: "not_found" };
+  const inst = await db
+    .prepare(`SELECT id, order_ref, exact_amount_tjs_minor, currency, payment_state,
+                     screen_code, intention_id, custom_quote_id
+              FROM payment_instructions WHERE id = ?`)
+    .bind(tx.instruction_id).first<InstructionRow>();
+  if (!inst) return { outcome: "not_found" };
+  const custom = inst.screen_code === "C07";
+  if (custom && principal.credentialId === null) return { outcome: "forbidden" };
+  if (custom && input.contractKind !== "custom_agency") {
+    return { outcome: "invalid", reason: "payment_contract_mismatch" };
+  }
+  if (custom && (tx.bank_evidence_ref !== ev.id || ev.kind !== "payment_receipt" ||
+      ev.owner_kind !== "owner" || ev.owner_ref !== tx.verified_by ||
+      Date.parse(input.effectiveAt) !== Date.parse(tx.received_at))) {
+    return { outcome: "invalid", reason: "matched_bank_evidence_required" };
+  }
+  // Key binds original arguments, not a mutable state projection: a lost reply
+  // never re-evaluates new authority or silently accepts changed arguments.
+  const customPayloadHash = custom ? await digestToken(JSON.stringify([
+    input.bankTxId, input.contractKind, input.evidenceRef, input.effectiveAt,
+    input.itemEligibility.halalAndPermitted, input.itemEligibility.noRibaDeceptionOrPaidChance,
+    input.itemEligibility.unverifiedInstallmentOrCustomerOwned ?? false,
+    input.customAuthority?.disclosedPurchasingAgency, input.customAuthority?.principalOwnedGoods,
+    input.customAuthority?.agreedFeeAndAuthorizedScope, input.customAuthority?.noHiddenSpreadOrSubstitution,
+    input.readinessChecks?.sourceVerified ?? false, input.readinessChecks?.spendCheckPassed ?? false,
+    input.readinessChecks?.cancellationCheckPassed ?? false,
+  ])) : undefined;
+
 
   // Check if this bank_tx_id was already committed (guards concurrent double-click).
   const existingCommit = await db
@@ -298,6 +342,11 @@ export async function commitMatchedReceipt(
 
   if (existingCommit) {
     if (existingCommit.last_operation_key === input.operationKey) {
+      if (custom) {
+        const op = await db.prepare("SELECT payload_hash, actor FROM operation_journal WHERE operation_key = ?")
+          .bind(input.operationKey).first<{ payload_hash: string; actor: string }>();
+        if (op?.payload_hash !== customPayloadHash || op?.actor !== principal.ref) return { outcome: "key_reused" };
+      }
       let taskStatus: "prepared_pending_checks" | "ready_to_purchase" | null = null;
       if (existingCommit.procurement_task_id) {
         const t = await db
@@ -332,24 +381,38 @@ export async function commitMatchedReceipt(
     };
   }
 
-  const tx = await db
-    .prepare("SELECT * FROM bank_reconciliation_transactions WHERE id = ?")
-    .bind(input.bankTxId)
-    .first<BankTxRow>();
-  if (!tx) return { outcome: "not_found" };
-
-  const inst = await db
-    .prepare("SELECT id, order_ref, exact_amount_tjs_minor, currency, payment_state FROM payment_instructions WHERE id = ?")
-    .bind(tx.instruction_id)
-    .first<InstructionRow>();
-  if (!inst) return { outcome: "not_found" };
-
   const existingTask = await db
     .prepare("SELECT id FROM procurement_preparation_tasks WHERE instruction_id = ?")
     .bind(inst.id)
     .first<{ id: string }>();
 
   const gate = evaluateGates(tx, inst, input, existingTask?.id ?? null);
+  // Reviewed transaction only: no mismatched, partial, combined, excess or
+  // late funds become spendable in this path. Existing reconciliation
+  // separately protects those real receipts and their potential refund.
+  const ready = input.readinessChecks?.sourceVerified === true &&
+    input.readinessChecks.spendCheckPassed === true && input.readinessChecks.cancellationCheckPassed === true;
+  const allocation = custom && inst.custom_quote_id && !allocationHeld && gate.canCreateTask && ready &&
+    tx.reconciliation_status === "exact" && tx.amount_minor === inst.exact_amount_tjs_minor &&
+    tx.applied_to_intent_minor === inst.exact_amount_tjs_minor
+    ? await db.prepare(`
+      SELECT p.revision, p.total_exposure_tjs_minor AS expense_minor
+      FROM payable_intentions p
+      JOIN orders o ON o.order_ref = p.reference_id AND o.order_status = 'awaiting_payment'
+      JOIN quote_versions q ON q.id = ? AND q.order_id = o.id
+        AND q.quote_revision = o.active_quote_revision AND q.status = 'accepted'
+      WHERE p.id = ? AND p.funds_certainty = 'actual_received' AND p.state IN ('active','held_uncertain_funds')
+        AND p.order_capital_applied_minor = 0 AND p.reservation_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM order_capital_applications WHERE order_ref = o.order_ref)
+        AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
+    `).bind(inst.custom_quote_id, inst.intention_id).first<{ revision: number; expense_minor: number }>() : null;
+  const finance = allocation ? await getCurrentFinanceSettings(db) : null;
+  const allocate = allocation !== null && finance?.budget_tjs_minor != null &&
+    finance.protected_reserve_tjs_minor != null;
+  if (custom && gate.canCreateTask && !allocate) {
+    gate.canCreateTask = false;
+    gate.blockReason = "custom_allocation_held";
+  }
 
   const commitId = newId("prc");
   const cashEntryId = newId("led");
@@ -455,7 +518,8 @@ export async function commitMatchedReceipt(
 
   if (gate.canCreateTask) {
     taskId = newId("ppt");
-    taskStatus = isReady ? "ready_to_purchase" : "prepared_pending_checks";
+    // No new C07 purchase authority is activated by this first-payment fix.
+    taskStatus = isReady && !custom ? "ready_to_purchase" : "prepared_pending_checks";
     rows.push({
       table: "procurement_preparation_tasks",
       values: {
@@ -466,7 +530,7 @@ export async function commitMatchedReceipt(
         bank_tx_id: tx.id,
         contract_kind: input.contractKind,
         status: taskStatus,
-        verified_funds_minor: inst.exact_amount_tjs_minor,
+        verified_funds_minor: custom ? allocation?.expense_minor ?? 0 : inst.exact_amount_tjs_minor,
         currency: inst.currency,
         source_verified: sourceVerified ? 1 : 0,
         spend_check_passed: spendCheckPassed ? 1 : 0,
@@ -501,7 +565,7 @@ export async function commitMatchedReceipt(
     });
   }
 
-  const payloadHash = await digestToken(
+  const payloadHash = customPayloadHash ?? await digestToken(
     JSON.stringify([
       input.bankTxId,
       input.contractKind,
@@ -516,9 +580,7 @@ export async function commitMatchedReceipt(
 
   let res;
   try {
-    res = await runCreate(db, {
-      table: "payment_receipt_commits",
-      id: commitId,
+    const command = {
       resourceType: "payment",
       credentialId: principal.credentialId,
       operation: {
@@ -542,7 +604,6 @@ export async function commitMatchedReceipt(
         automated_spend_executed: 0,
         actor_ref: principal.ref,
       },
-      rows,
       events,
       audit: {
         status: tx.reconciliation_status,
@@ -562,9 +623,48 @@ export async function commitMatchedReceipt(
         procurementTaskStatus: taskStatus,
         blockReason: gate.blockReason,
       },
-    });
+    };
+    if (allocate && allocation && finance) {
+      const { values, ...effect } = command;
+      const reserveId = newId("cap");
+      res = await runUpdate(db, {
+        ...effect, table: "payable_intentions", id: inst.intention_id, expectedRevision: allocation.revision,
+        conditions: [{ column: "funds_certainty", op: "=", value: "actual_received" },
+          { column: "order_capital_applied_minor", op: "=", value: 0 },
+          { column: "reservation_id", op: "is_null" }],
+        rows: [{
+          table: "payment_receipt_commits",
+          values: { id: commitId, ...values, last_operation_key: input.operationKey },
+        }, ...rows, {
+          table: "capacity_reservations",
+          values: { id: reserveId, pool_id: "owner_tjs", purpose: "agency_funded_expense",
+            funding_source: "customer_agency_principal", reference_id: inst.order_ref,
+            amount_tjs_minor: allocation.expense_minor, settings_version: finance.version,
+            state: "active", actor_ref: principal.ref, last_operation_key: input.operationKey },
+        }, {
+          table: "order_capital_applications",
+          values: { id: newId("oca"), order_ref: inst.order_ref, source_order_ref: inst.order_ref,
+            capital_source: "custom_agency_principal", applied_amount_tjs_minor: allocation.expense_minor,
+            intention_id: inst.intention_id, actor_ref: principal.ref, last_operation_key: input.operationKey },
+        }],
+        updates: [{
+          table: "payable_intentions",
+          set: { reservation_id: reserveId, order_capital_applied_minor: allocation.expense_minor },
+          where: [{ column: "id", op: "=", value: inst.intention_id }],
+        }],
+      });
+      if (res.outcome === "conflict") return commitMatchedReceiptInternal(db, principal, input, true);
+    } else {
+      res = await runCreate(db, { ...command, table: "payment_receipt_commits", id: commitId, rows });
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (allocate && msg.includes("custom_payment_allocation_guard")) {
+      return commitMatchedReceiptInternal(db, principal, input, true);
+    }
+    if (custom && msg.includes("UNIQUE") && (msg.includes("bank_tx_id") || msg.includes("order_ref"))) {
+      return commitMatchedReceiptInternal(db, principal, input, true);
+    }
     if (msg.includes("UNIQUE") && (msg.includes("bank_tx_id") || msg.includes("instruction_id"))) {
       const winner = await db
         .prepare("SELECT id, bank_tx_id, procurement_task_id FROM payment_receipt_commits WHERE bank_tx_id = ?")
@@ -579,6 +679,11 @@ export async function commitMatchedReceipt(
       };
     }
     throw err;
+  }
+
+  if (custom && res.outcome === "key_reused" && !allocationHeld &&
+      await db.prepare("SELECT 1 AS ok FROM payment_receipt_commits WHERE bank_tx_id = ?").bind(tx.id).first()) {
+    return commitMatchedReceiptInternal(db, principal, input, true);
   }
 
   if (res.outcome === "applied") {
@@ -638,7 +743,7 @@ export async function commitMatchedReceipt(
     };
   }
 
-  return { outcome: res.outcome };
+  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
 }
 
 export async function getReceiptCommitByTxId(

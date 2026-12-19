@@ -256,7 +256,8 @@ describe("Step 10.5 atomic conditional reserve, single-use order capital and saf
     const snapZero = await computeAvailableCapacity(db);
     expect(snapZero.available_tjs_minor).toBe(0);
 
-    // Eligible fully funded Custom agency instruction succeeds even when owner available capacity is 0
+    // A caller-supplied amount cannot stand in for owner-verified Custom funds.
+    // Real Custom without owner liquidity is exercised via the C07 D1 test.
     const custom = await createAtomicReserveIntention(db, owner, {
       key: key("custom_funded"),
       expectedPoolRevision: snapZero.pool_revision,
@@ -270,11 +271,7 @@ describe("Step 10.5 atomic conditional reserve, single-use order capital and saf
       },
       expiresAt: EXPIRES_ISO,
     });
-    expect(custom.outcome).toBe("applied");
-    if (custom.outcome === "applied") {
-      expect(custom.residualOwnerReserveMinor).toBe(0);
-      expect(custom.orderCapitalAppliedMinor).toBe(600);
-    }
+    expect(custom).toEqual({ outcome: "invalid", reason: "custom_requires_verified_receipt_commit" });
   });
 
   it("blocks release on expiry when funds are uncertain, and releases cleanly on expiry or disposition when no funds exist", async () => {
