@@ -74,6 +74,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "reserve.funds_mark": { certainty: "enum" },
   "reserve.dispose": { to_state: "enum" },
   "reserve.expire": { to_state: "enum" },
+  // Step 10.6. Versioned lawful receiving methods & C06/C07 instructions.
+  "receiving.create": { active: "int", verified: "int", version: "int" },
+  "receiving.update": { active: "int", verified: "int", version: "int" },
+  "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
+  "payment.submit_receipt": { status: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
