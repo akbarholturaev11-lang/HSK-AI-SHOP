@@ -12,10 +12,10 @@ import { AdminSectionNav, AdminSectionSubNav, AdminSectionWorkspace } from "../s
 const UZBEK_FORBIDDEN_RE = /[ўЎʻʼ]/;
 
 describe("admin operator routes and section registry", () => {
-  it("registers all 22 operator sections with unique /admin/* paths and TJ/RU labels", () => {
-    expect(ADMIN_SECTIONS).toHaveLength(22);
+  it("registers all 23 operator sections with unique /admin/* paths and TJ/RU labels", () => {
+    expect(ADMIN_SECTIONS).toHaveLength(23);
     const paths = new Set(ADMIN_SECTIONS.map((s) => s.path));
-    expect(paths.size).toBe(22);
+    expect(paths.size).toBe(23);
 
     for (const section of ADMIN_SECTIONS) {
       expect(section.path.startsWith("/admin/")).toBe(true);
@@ -50,6 +50,11 @@ describe("admin operator routes and section registry", () => {
     expect(sub).toContain('href="/admin/product-codes"');
     expect(html).not.toContain('href="/admin/product-codes"');
     expect(sub).not.toContain('href="/admin/batches"');
+    const analytics = renderToStaticMarkup(<AdminSectionSubNav lang="ru" activeId="recommendation-rules" navigate={() => {}} />);
+    expect(analytics).toContain('href="/admin/demand/rules" aria-current="page"');
+    expect(analytics).toContain('href="/admin/marketing"');
+    expect(analytics).not.toContain('href="/admin/batches"');
+
   });
 
   it("loads the read-only product code panel in its nested route without an export affordance", () => {
@@ -86,7 +91,7 @@ describe("admin operator routes and section registry", () => {
 
   it("renders every wired operator panel cleanly in both tj and ru", () => {
     const panels = ADMIN_SECTIONS.filter((s) => s.id !== "settings" && s.id !== "overview");
-    expect(panels).toHaveLength(20);
+    expect(panels).toHaveLength(21);
 
     for (const section of panels) {
       for (const lang of ["tj", "ru"] as const) {
