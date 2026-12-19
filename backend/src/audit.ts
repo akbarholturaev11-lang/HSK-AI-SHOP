@@ -119,6 +119,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.receipt_confirm": { source: "enum", qty_received: "int", qty_disputed: "int", status: "enum" },
   "logistics.receipt_notice": { count: "int" },
   "logistics.storage_exception": { status: "enum" },
+  // Step 12.1. Return/cancellation cases & support fallback (C10.1-C10.4, A05.1).
+  "cases.open": { route: "enum", reason: "enum", support_assisted: "int" },
+  "cases.refund_complete": { amount_minor: "int", status: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
