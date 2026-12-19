@@ -147,8 +147,9 @@ function Review({ quote, lang, t, open }: {
   </div>;
 }
 
-export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutFetch }: {
+export function CustomerCheckout({ ref, lang, back, support, access = "owner", signIn, retrySession, fetcher = checkoutFetch }: {
   ref: string; lang: Lang; back: () => void; support: () => void; fetcher?: typeof fetch;
+  access?: "owner" | "loading" | "guest" | "offline" | "error"; signIn?: () => void; retrySession?: () => void;
 }) {
   const t = COPY[lang];
   const [revision, setRevision] = useState(0);
@@ -157,7 +158,8 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
   const [savedRevision, setSavedRevision] = useState(0);
   const [savedValue, setSavedValue] = useState<ReadIdentity & { result: SavedPreviewResult }>();
   const [clock, setClock] = useState(() => Date.now());
-  const read: PreviewResult = value?.ref === ref && value.revision === revision ? value.result : { status: "loading" };
+  const read: PreviewResult = access === "owner" && value?.ref === ref && value.revision === revision ? value.result
+    : { status: access === "guest" ? "unauthorized" : access === "error" ? "error" : "loading" };
   const quote = read.status === "ready" ? effectiveQuoteState(read.quote, Math.max(clock, Date.now())) : null;
   const view = quote?.status === "review" && side?.ref === ref ? side.panel : "review";
   const saved: SavedPreviewResult = savedValue?.ref === ref && savedValue.revision === savedRevision
@@ -167,6 +169,7 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
   const savedLoaded = saved.status === "ready";
 
   useEffect(() => {
+    if (access !== "owner") return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void readQuotePreview(ref, controller.signal, fetcher).then((result) => {
@@ -176,7 +179,7 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
       });
     }, 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [ref, revision, fetcher]);
+  }, [ref, revision, fetcher, access]);
 
   useEffect(() => {
     if (quoteDeadline === null) return;
@@ -191,7 +194,7 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
   }, [quoteDeadline]);
 
   useEffect(() => {
-    if (!savedOpen || savedLoaded) return;
+    if (access !== "owner" || !savedOpen || savedLoaded) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void readSavedCheckoutPreview(controller.signal, fetcher).then((result) => {
@@ -201,7 +204,7 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
       });
     }, 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [ref, savedRevision, savedOpen, savedLoaded, fetcher]);
+  }, [ref, savedRevision, savedOpen, savedLoaded, fetcher, access]);
 
   const retry = () => {
     setRevision((n) => n + 1); setSavedRevision((n) => n + 1); setSide(undefined);
@@ -210,7 +213,9 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
     quote?.status === "review" ? t.ready : quote?.status === "expired" ? t.expired : t.quote;
   return <main className="mx-auto min-h-dvh max-w-[560px] bg-paper-raised px-4 pt-[env(safe-area-inset-top)] text-ink">
     <Heading title={header} backText={t.back} back={view === "review" ? back : () => setSide(undefined)} />
-    {view !== "review" ? <SavedReadView key={view} type={view} lang={lang} t={t} saved={saved}
+    {access === "offline" ? <p role="status" className="rounded-md bg-card-surface p-4 text-sm">
+      {lang === "ru" ? "Нет подключения к интернету." : "Пайвасти интернет нест."}</p>
+      : view !== "review" ? <SavedReadView key={view} type={view} lang={lang} t={t} saved={saved}
       retry={() => setSavedRevision((n) => n + 1)} support={support} />
       : quote?.status === "review" ? <Review quote={quote} lang={lang} t={t} open={(panel) => setSide({ ref, panel })} />
       : read.status === "loading" ? <Loading label={t.loading} />
@@ -224,7 +229,9 @@ export function CustomerCheckout({ ref, lang, back, support, fetcher = checkoutF
         </div>}
         {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : t.pendingNote}</p>}
         <button type="button" onClick={support} className="mt-6 min-h-11 w-full text-cinnabar-dark">{t.help}</button>
-        <button type="button" onClick={retry} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">{t.retry}</button>
+        {access === "guest" ? (signIn ? <button type="button" onClick={signIn} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">
+          {lang === "ru" ? "Войти" : "Ворид шудан"}</button> : null)
+          : <button type="button" onClick={access === "error" ? retrySession : retry} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">{t.retry}</button>}
       </section>}
   </main>;
 }

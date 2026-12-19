@@ -923,7 +923,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       )}
 
       {route.kind === "checkout" && (
-        <CustomerCheckout key={route.ref} ref={route.ref} lang={lang}
+        <CustomerCheckout key={`${route.ref}:${ownerKey ?? "unverified"}:${sessionRevision}`} ref={route.ref} lang={lang}
+          access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
+          signIn={() => navigateAccount("/auth", "/orders")} retrySession={refreshCustomerSession}
           back={() => navigate(buildStorefrontPath("/orders?tab=requests", lang))}
           support={() => navigate(buildStorefrontPath("/support", lang))} />
       )}
