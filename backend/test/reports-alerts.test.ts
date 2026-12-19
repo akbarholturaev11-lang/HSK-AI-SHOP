@@ -10,7 +10,10 @@ import {
   resolveOwnerAlert,
   retryOwnerAlertDelivery,
 } from "../src/reports";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { issueCredential } from "../src/auth/credentials";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -251,4 +254,38 @@ describe("16.7 Deterministic reports, quotas & owner Telegram-only alerts (S16.0
     expect(resolved?.state).toBe("RESOLVED");
     expect(resolved?.isResolved).toBe(true);
   });
+});
+
+it("shows only authorized stored alert and report metadata with independent delivery and resolution", async () => {
+  const path = "/api/v1/owner/operations/history";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const owner = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+  const agent = await issueCredential(db, { kind: "agent", ref: "op_agent", ttlSeconds: 3600, scopes: ["catalog.prepare"] });
+  const get = (view: string, token?: string) => app.request(`${path}?view=${view}`, {
+    headers: token ? { Cookie: `${OWNER_COOKIE}=${token}` } : {},
+  }, env);
+  expect((await get("important")).status).toBe(401);
+  expect((await get("important", agent.token)).status).toBe(403);
+  expect((await get("changes", owner.token)).status).toBe(400);
+  const statement = db.prepare(`INSERT INTO owner_alerts
+    (id,dedupe_key,category,severity,channel,title,summary,canonical_action_path,evidence_ref,state,delivery_status,cooldown_until,created_at,updated_at)
+    VALUES (?,?,?,?, 'telegram','Private fixture text','Private fixture details',?,'fixture-private-ref',?,?,?, ?, ?)`);
+  await statement.bind("alt_fixture_agent", "event_fixture_agent", "job_failure", "critical", "/admin/catalog-jobs", "ACKNOWLEDGED", "UNKNOWN", DAY_END, DAY_START, DAY_START).run();
+  await statement.bind("alt_fixture_report", "event_fixture_report", "report_digest", "routine", "/admin/unused", "RESOLVED", "SENT", DAY_END, DAY_START, DAY_START).run();
+  const critical = await get("important", owner.token);
+  expect(critical.headers.get("Cache-Control")).toBe("no-store");
+  const body = await critical.text();
+  expect(body).not.toMatch(/Private fixture|fixture-private-ref/);
+  expect(JSON.parse(body)).toEqual({kind: "alerts", items: [{
+    category: "job_failure", severity: "critical", channel: "telegram", state: "ACKNOWLEDGED", delivery_status: "UNKNOWN",
+    created_at: DAY_START, action_path: "/admin/catalog-jobs",
+  }]});
+  const all = await (await get("telegram", owner.token)).json();
+  expect(all).toMatchObject({kind:"alerts", items: expect.arrayContaining([expect.objectContaining({category:"report_digest",state:"RESOLVED", delivery_status:"SENT", action_path:null})])});
+  expect(await (await get("agent", owner.token)).json()).toEqual(JSON.parse(body));
+  await generateDeterministicReport(db, { grain: "daily", periodKey: "2026-12-19", periodStart: DAY_START, periodEnd: DAY_END, now: DAYTIME_UTC });
+  expect(await (await get("reports", owner.token)).json()).toMatchObject({ kind:"reports", items:[{ grain:"daily",period_key:"2026-12-19",telegram_delivery_status:"NOT_SCHEDULED" }] });
+  await recordResourceQuotaCheck(db, { resourceKind:"d1_reads", measuredValue: 50, limitValue: 100, unit:"reads", now: DAYTIME_UTC });
+  await recordResourceQuotaCheck(db, { resourceKind:"d1_reads", measuredValue: 0, limitValue: 100, unit:"reads", now: new Date(+DAYTIME_UTC + 1000) });
+  expect(await (await get("quotas", owner.token)).json()).toMatchObject({kind:"quotas", items:[{resource_kind:"d1_reads", utilization_pct:0,status:"ok"}]});
 });

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
-import { ReportsAndAlertsPanel } from "./alerts/ReportsAndAlertsPanel";
+import { OperationsHistory } from "./alerts/OperationsHistory";
 import { DemandOverview, RecommendationRules } from "./demand/DemandOverview";
 import {
   A065FinanceSettings,
@@ -321,7 +321,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
@@ -351,7 +351,7 @@ export function AdminSectionWorkspace({
       {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} />}
       {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} />}
       {sectionId === "alerts" && (
-        <ReportsAndAlertsPanel locale={shopLocale} reports={[]} quotas={[]} alerts={[]} />
+        <OperationsHistory lang={lang} navigate={navigate} />
       )}
     </main>
   );
