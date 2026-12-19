@@ -22,7 +22,7 @@ import {
   type SeoLang,
   type SeoVerificationCodes,
 } from "./config";
-import { renderSeoDocument, type SeoHeadDescriptor } from "./html";
+import { injectSeoIntoHtml, renderSeoDocument, type SeoHeadDescriptor } from "./html";
 import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./sitemap";
 import {
   buildCollectionGraph,
@@ -416,6 +416,19 @@ function readVerificationCodes(rawEnv: unknown): SeoVerificationCodes | undefine
   return out.googleSite || out.yandexSite || out.bingSite ? out : undefined;
 }
 
+async function loadHtmlShell(c: AppContext, origin: string): Promise<string | null> {
+  const assets = c.env.ASSETS;
+  if (!assets) return null;
+  try {
+    const res = await assets.fetch(new Request(`${origin.replace(/\/+$/, "")}/index.html`));
+    if (!res.ok) return null;
+    const html = await res.text();
+    return html.includes("</head>") ? html : null;
+  } catch {
+    return null;
+  }
+}
+
 async function handlePublicHtml(c: AppContext, rawPath: string) {
   const origin = c.get("config").origin;
   const langParam = c.req.query("lang");
@@ -431,7 +444,11 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
   );
   const verification = readVerificationCodes(c.env);
   const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
-  const html = renderSeoDocument(headWithVerify, resolved.noscriptHtml);
+  const shellHtml = await loadHtmlShell(c, origin);
+  const html =
+    shellHtml !== null
+      ? injectSeoIntoHtml(shellHtml, headWithVerify, resolved.noscriptHtml)
+      : renderSeoDocument(headWithVerify, resolved.noscriptHtml);
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Language": resolved.head.lang,

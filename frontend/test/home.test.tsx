@@ -131,6 +131,13 @@ describe("6.2 C01.1 Home view and API client", () => {
     // No duplicate card across LakLak and Recommendations
     const freshOccurrences = html.match(new RegExp(`data-testid="product-card-${LAKLAK_FRESH.product_id}"`, "g"))?.length;
     expect(freshOccurrences).toBe(1);
+
+    // Semantic H1, HSK 1-6 entry links, and crawlable <a href="/p/<slug>"> on ProductCard
+    expect(html).toContain('data-testid="home-heading"');
+    expect(html).toContain('data-testid="home-hsk-links"');
+    expect(html).toContain('href="/hsk/1"');
+    expect(html).toContain('href="/hsk/6"');
+    expect(html).toContain('href="/p/hsk-writing-pad"');
   });
 
   it("shows private unread indicator only for authenticated users and isolates failed recommendations", () => {

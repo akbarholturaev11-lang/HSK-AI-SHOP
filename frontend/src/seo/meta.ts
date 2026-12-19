@@ -253,3 +253,51 @@ export function buildHskLevelSeo(origin: string, lang: Lang, level: 1 | 2 | 3 | 
     ogImageAlt: `HSK ${level}`,
   };
 }
+
+export function buildOrderSeo(origin: string, lang: Lang): ClientSeoMeta {
+  const root = cleanOrigin(origin);
+  const basePath = "/order";
+  const title =
+    lang === "ru"
+      ? `Заказ из Китая в Таджикистан — ${BRAND_NAME}`
+      : `Фармоиш аз Чин ба Тоҷикистон — ${BRAND_NAME}`;
+  const description =
+    lang === "ru"
+      ? "Индивидуальный заказ товаров из Китая в Таджикистан с проверкой цены в сомони (TJS) до оплаты."
+      : "Фармоиши инфиродии молҳо аз Чин ба Тоҷикистон бо санҷиши нарх бо сомонӣ (TJS) пеш аз пардохт.";
+  return {
+    htmlLang: lang === "ru" ? "ru" : "tg",
+    title,
+    description,
+    canonical: localizedHref(root, basePath, lang),
+    alternates: buildAlternates(root, basePath),
+    robots: "index, follow, max-image-preview:large",
+    ogType: "website",
+    ogImage: `${root}${DEFAULT_OG_IMAGE_PATH}`,
+    ogImageAlt: title,
+  };
+}
+
+export function buildSupportSeo(origin: string, lang: Lang): ClientSeoMeta {
+  const root = cleanOrigin(origin);
+  const basePath = "/support";
+  const title =
+    lang === "ru"
+      ? `Помощь и ответы на вопросы — ${BRAND_NAME}`
+      : `Кӯмак ва саволҳои маъмул — ${BRAND_NAME}`;
+  const description =
+    lang === "ru"
+      ? "Частые вопросы о доставке, оплате в сомони (TJS), заказах из Китая и поддержке HSK AI Shop."
+      : "Саволҳои маъмул дар бораи расонидан, пардохт бо сомонӣ (TJS), фармоиш аз Чин ва дастгирии HSK AI Shop.";
+  return {
+    htmlLang: lang === "ru" ? "ru" : "tg",
+    title,
+    description,
+    canonical: localizedHref(root, basePath, lang),
+    alternates: buildAlternates(root, basePath),
+    robots: "index, follow, max-image-preview:large",
+    ogType: "website",
+    ogImage: `${root}${DEFAULT_OG_IMAGE_PATH}`,
+    ogImageAlt: title,
+  };
+}

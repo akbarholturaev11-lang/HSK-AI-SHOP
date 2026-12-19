@@ -10,6 +10,7 @@ export type OfferAvailability = "in_stock" | "preorder" | "out_of_stock" | "stal
 
 export interface ProductCardItem {
   id: string;
+  slug?: string;
   titleTj: string;
   titleRu: string;
   imageUrl: string | null;
@@ -169,13 +170,21 @@ export function ProductCard({
         </svg>
       </button>
 
-      {/* Primary card open trigger: sibling of the heart button (never nested buttons) */}
-      <button
-        type="button"
+      {/* Primary card open trigger: semantic link sibling of the heart button */}
+      <a
+        href={
+          lang === "ru"
+            ? `/ru/p/${encodeURIComponent(item.slug ?? item.id)}`
+            : `/p/${encodeURIComponent(item.slug ?? item.id)}`
+        }
         data-testid={`product-open-${item.id}`}
         aria-label={formatTemplate(t.card.openProduct, { title })}
-        onClick={() => onOpen(item.id)}
-        className="flex w-full flex-col gap-2 rounded-md text-left active:opacity-90"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          onOpen(item.id);
+        }}
+        className="flex w-full flex-col gap-2 rounded-md text-left no-underline active:opacity-90"
       >
         <div className="aspect-square w-full overflow-hidden rounded-md bg-card-surface">
           {item.imageUrl ? (
@@ -206,7 +215,7 @@ export function ProductCard({
             <p className="break-words text-xs leading-snug text-ink-secondary">{status.secondaryLabel}</p>
           )}
         </div>
-      </button>
+      </a>
     </article>
   );
 }

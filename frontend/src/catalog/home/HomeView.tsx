@@ -25,8 +25,12 @@ import {
   type ProductCardItem,
 } from "../../ui";
 
+const HSK_LEVELS = [1, 2, 3, 4, 5, 6] as const;
+
 const HOME_COPY = {
   tj: {
+    heroHeading: "Китоб ва молҳои HSK дар Тоҷикистон",
+    hskNavLabel: "Сатҳҳои HSK 1–6",
     inboxLabel: "Паёмҳо",
     inboxSignIn: "Барои дидани паёмҳо ворид шавед",
     laklakHeading: "LakLak · дар фурӯш",
@@ -35,6 +39,8 @@ const HOME_COPY = {
     deliveryNote: "Расонидан дар Тоҷикистон · TJS",
   },
   ru: {
+    heroHeading: "Учебники и товары HSK в Таджикистане",
+    hskNavLabel: "Уровни HSK 1–6",
     inboxLabel: "Сообщения",
     inboxSignIn: "Войдите, чтобы открыть сообщения",
     laklakHeading: "LakLak · в продаже",
@@ -76,6 +82,7 @@ export function toProductCardItem(
 
   return {
     id: card.product_id,
+    slug: card.slug,
     titleTj: card.title_tj,
     titleRu: card.title_ru,
     imageUrl: card.image_url,
@@ -110,6 +117,7 @@ export interface HomeViewProps {
   onSearchChange: (next: string) => void;
   onSearchSubmit?: (query: string) => void;
   onSelectCategory: (slug: string | null) => void;
+  onSelectHskLevel?: (level: 1 | 2 | 3 | 4 | 5 | 6) => void;
   onOpenProduct: (productId: string) => void;
   onToggleFavorite: (productId: string, nextFavorite: boolean) => void;
   onRetryLaklak: () => void;
@@ -138,6 +146,7 @@ export function HomeView({
   onSearchChange,
   onSearchSubmit,
   onSelectCategory,
+  onSelectHskLevel,
   onOpenProduct,
   onToggleFavorite,
   onRetryLaklak,
@@ -219,6 +228,10 @@ export function HomeView({
       </header>
 
       <main className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 pb-24 pt-4 sm:px-6 lg:px-8 lg:pb-12">
+        <h1 data-testid="home-heading" className="text-lg font-semibold leading-snug text-ink">
+          {copy.heroHeading}
+        </h1>
+
         {/* 2. Search field */}
         <form
           data-testid="home-search"
@@ -254,6 +267,30 @@ export function HomeView({
             </div>
           ))}
         </div>
+
+        {/* Semantic HSK 1-6 entry links for direct discovery and SEO crawl depth */}
+        <nav
+          data-testid="home-hsk-links"
+          aria-label={copy.hskNavLabel}
+          className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
+        >
+          {HSK_LEVELS.map((level) => (
+            <a
+              key={level}
+              href={lang === "ru" ? `/ru/hsk/${level}` : `/hsk/${level}`}
+              data-testid={`home-hsk-link-${level}`}
+              onClick={(e) => {
+                if (!onSelectHskLevel) return;
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onSelectHskLevel(level);
+              }}
+              className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-divider bg-paper-raised px-3.5 text-sm font-medium text-ink no-underline active:bg-card-surface"
+            >
+              HSK {level}
+            </a>
+          ))}
+        </nav>
 
         {/* 4. Verified available LakLak first */}
         <section data-testid="home-laklak-section" className="flex flex-col gap-2">

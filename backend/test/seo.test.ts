@@ -361,4 +361,21 @@ describe("Shop Edge SEO & GEO", () => {
     expect(tags).toContain('name="yandex-verification" content="y-code-2"');
     expect(tags).toContain('name="msvalidate.01" content="b-code-3"');
   });
+
+  it("injects SEO head into Vite ASSETS index.html shell when ASSETS binding is present", async () => {
+    const viteShell = `<!doctype html><html lang="tg"><head><title>HSK AI Shop</title><script type="module" src="/assets/main-abc.js"></script></head><body><div id="root"></div></body></html>`;
+    const envWithAssets = {
+      ...testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN }),
+      ASSETS: {
+        fetch: async () => new Response(viteShell, { status: 200, headers: { "Content-Type": "text/html" } }),
+      },
+    };
+    const res = await app.request("/ru", undefined, envWithAssets);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<html lang="ru">');
+    expect(html).toContain('<script type="module" src="/assets/main-abc.js"></script>');
+    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/ru" />`);
+    expect(html).toContain("<noscript><main>");
+  });
 });

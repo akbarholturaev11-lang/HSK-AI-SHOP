@@ -19,6 +19,8 @@ export interface Env {
   // A public key is not a secret.
   PARENT_ADMIN_ORIGIN?: string;
   PARENT_BRIDGE_PUBLIC_KEY?: string;
+  // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
+  ASSETS?: { fetch(input: Request | string): Promise<Response> };
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
