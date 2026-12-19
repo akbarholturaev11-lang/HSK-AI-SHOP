@@ -5,8 +5,8 @@ export const SHOP_ACCOUNT_PATHS = [
 ] as const;
 
 export type ShopAccountPath = typeof SHOP_ACCOUNT_PATHS[number];
-export type AccountReturnPath = Exclude<ShopAccountPath, "/auth"> | "/orders";
-export type AccountNavigation = (path: ShopAccountPath | "/orders" | "/", resume?: AccountReturnPath) => void;
+export type AccountReturnPath = Exclude<ShopAccountPath, "/auth"> | "/orders" | "/order" | `/orders/HSK-${string}`;
+export type AccountNavigation = (path: ShopAccountPath | AccountReturnPath | "/", resume?: AccountReturnPath) => void;
 
 export function parseShopAccountPath(raw: string): ShopAccountPath | null {
   const clean = (raw.split(/[?#]/)[0] ?? "").replace(/^\/ru(?=\/)/, "").replace(/\/+$/, "");

@@ -1014,3 +1014,34 @@ export const publicProductDetailResponseSchema = z
   })
   .strict();
 export type PublicProductDetailResponse = z.infer<typeof publicProductDetailResponseSchema>;
+
+// Shop My Orders, restricted to public references and verified order-state facts.
+export const customerOrderRecordSchema = z.object({
+  ref: z.string().regex(/^HSK-[A-Z0-9-]{4,28}$/),
+  source: z.enum(["china_catalog", "custom_inquiry"]),
+  title_tj: z.string(),
+  title_ru: z.string(),
+  quantity: z.number().int().positive(),
+  status: z.enum(["active", "exception", "completed", "cancelled", "awaiting_payment"]),
+  logistics: z.enum(["not_started", "cargo_accepted", "in_transit", "arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received", "exception"]),
+  payment: z.enum(["not_started", "awaiting_payment", "pending_verification", "partially_paid", "verified_paid", "refund_pending", "refunded", "exception"]),
+  case_open: z.boolean(),
+  updated_at: z.string(),
+}).strict();
+export const customerOrderRecordsSchema = z.object({
+  orders: z.array(customerOrderRecordSchema).max(50),
+  has_more: z.boolean(),
+}).strict();
+
+export type CustomerOrderRecord = z.infer<typeof customerOrderRecordSchema>;
+export const customerOrderTrackingSchema = customerOrderRecordSchema.extend({
+  parcels: z.array(z.object({
+    tracking_code: z.string().max(120).nullable(),
+    accepted_at: z.string().nullable(),
+    dispatched_at: z.string().nullable(),
+    arrived_at: z.string().nullable(),
+    eta_at: z.string().nullable(),
+  }).strict()).max(8),
+  has_more_parcels: z.boolean(),
+}).strict();
+export type CustomerOrderTracking = z.infer<typeof customerOrderTrackingSchema>;

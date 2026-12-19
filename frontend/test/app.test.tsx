@@ -26,10 +26,10 @@ describe("2.1 frontend shell and customer storefront routes", () => {
     expect(order).toContain('data-testid="order-entry-screen"');
 
     const support = renderToString(<App path="/ru/support" />);
-    expect(support).toContain('data-c155-support="guest"');
+    expect(support).toContain('data-shop-account-board="/support"');
 
     const profile = renderToString(<App path="/profile" />);
-    expect(profile).toContain('data-c111-profile="guest"');
+    expect(profile).toContain('data-account-grid="3x2"');
 
     expect(parseStorefrontRoute("/ru/p/hsk-1-book")).toEqual({
       kind: "product",
@@ -37,6 +37,13 @@ describe("2.1 frontend shell and customer storefront routes", () => {
       slug: "hsk-1-book",
       lang: "ru",
     });
+    for (const path of ["/favorites", "/returns", "/payments", "/addresses", "/settings", "/settings/about", "/notifications", "/auth"]) {
+      expect(renderToString(<App path={`/ru${path}`} />)).toContain(`data-shop-account-board="${path}"`);
+    }
+    expect(parseStorefrontRoute("/ru/orders/HSK-20261220-F00000")).toMatchObject({
+      kind: "order-record", ref: "HSK-20261220-F00000", lang: "ru",
+    });
+    expect(renderToString(<App path="/ru/orders?tab=requests" />)).toContain("Мои заказы");
     expect(buildStorefrontPath("/catalog/books", "ru")).toBe("/ru/catalog/books");
     expect(buildStorefrontPath("/", "tj")).toBe("/");
   });

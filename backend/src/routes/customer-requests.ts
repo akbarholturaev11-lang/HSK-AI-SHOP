@@ -7,6 +7,7 @@ import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { submitCustomInquiry } from "../inquiry/submit";
+import { customerOrderRecords } from "./customer-order-records";
 
 const inquirySchema = z.object({
   intent_key: operationKeySchema,
@@ -18,6 +19,7 @@ const inquirySchema = z.object({
 }).strict();
 
 export const customerRequests = new Hono<AppEnv>();
+customerRequests.route("/", customerOrderRecords);
 
 customerRequests.post("/custom-requests", async (c) => {
   const customer = c.get("principal");

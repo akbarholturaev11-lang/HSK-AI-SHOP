@@ -25,6 +25,7 @@ const DRAFT_COPY = {
       "Ҳама дархостҳо аз рӯи қонун, талаботи шариат, бехатарӣ, интиқол ва манбаи воқеӣ санҷида мешаванд. Моли тасдиқнашуда ба каталоги умумӣ намедарояд.",
     resultHint: "Натиҷаро дар «Дархостҳои ман» мебинед.",
     submitCta: "Фармоиш додан",
+    signInCta: "Ворид шудан",
     submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
   },
@@ -46,6 +47,7 @@ const DRAFT_COPY = {
       "Все запросы проверяются на соответствие закону, требованиям шариата, безопасности, доставки и реальному источнику. Неодобренные товары не попадают в публичный каталог.",
     resultHint: "Результат вы увидите в «Моих запросах».",
     submitCta: "Заказать",
+    signInCta: "Войти",
     submissionPendingNote: "Для отправки войдите в свой аккаунт.",
     fromNoMatchBadge: "Перенесено из поиска",
   },
@@ -87,7 +89,8 @@ export function CustomRequestDraftView({
   const t = getMessages(lang);
   const copy = DRAFT_COPY[lang];
   const validation = validateCustomDraft(draft);
-  const submissionWired = onSubmitDraft !== undefined;
+  const canOpenSignIn = !authenticated && onRequireAuth !== undefined;
+  const submissionWired = onSubmitDraft !== undefined || canOpenSignIn;
 
   return (
     <div data-testid="custom-request-draft-screen" className="min-h-dvh bg-paper text-ink">
@@ -222,7 +225,7 @@ export function CustomRequestDraftView({
                 {...(disabledReason !== null ? { disabledReason } : {})}
                 className="w-full"
               >
-                {copy.submitCta}
+                {canOpenSignIn ? copy.signInCta : copy.submitCta}
               </Button>
             );
           })()}

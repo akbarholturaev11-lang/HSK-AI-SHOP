@@ -1313,6 +1313,40 @@ paths:
         "200": {description: Redacted authorized amount and transfer state; no recipient, destination, or bank evidence.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/customer/orders/records:
+    get:
+      summary: Read the owning customer's recent active or historical Shop orders
+      description: Returns up to 50 items with public references and server order/logistics/payment status only. An open remedy or unconfirmed receipt is never shown as completed. No receipt amounts, address, evidence or carrier access credentials.
+      parameters:
+        - name: tab
+          in: query
+          schema: { type: string, enum: [active, history], default: active }
+      responses:
+        "200":
+          description: Recent owner-scoped orders and whether additional orders exist
+        "400":
+          description: Invalid tab
+        "401":
+          description: Customer session required
+        "404":
+          description: Customer order access unavailable
+  /api/v1/customer/orders/records/{ref}:
+    get:
+      summary: Read the owning customer's order tracking facts
+      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null; no simulated GPS or private evidence is included.
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string, pattern: "^HSK-[A-Z0-9-]{4,28}$" }
+      responses:
+        "200":
+          description: Owned order and accepted parcel tracking facts
+        "401":
+          description: Customer session required
+        "404":
+          description: Record unavailable or not owned
+
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.

@@ -52,10 +52,10 @@ describe("Shop Penpot account routes", () => {
 });
 
 describe("Shop account session", () => {
-  it("reads only the first-party private session contract without retaining customer IDs", async () => {
+  it("reads only the first-party private session contract without persisting the in-memory ownership key", async () => {
     const fetcher = fetchWith(response);
     expect(await readShopCustomerSession(fetcher, undefined, 0)).toEqual({
-      kind: "customer", status: "active", documentsAccepted: true, expiresAt: response.expires_at,
+      kind: "customer", status: "active", documentsAccepted: true, expiresAt: response.expires_at, ownerKey: response.customer_id,
     });
     expect(fetcher).toHaveBeenCalledWith("/api/v1/auth/session", { cache: "no-store", credentials: "same-origin" });
     expect(await readShopCustomerSession(fetchWith({ ...response, status: "restricted" }), undefined, 0))

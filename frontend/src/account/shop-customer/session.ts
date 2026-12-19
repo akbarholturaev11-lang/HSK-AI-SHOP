@@ -14,7 +14,7 @@ const sessionSchema = z.discriminatedUnion("authenticated", [
 
 export type ShopCustomerSession =
   | { kind: "idle" | "loading" | "guest" | "unavailable" }
-  | { kind: "customer"; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string };
+  | { kind: "customer"; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string; ownerKey?: string };
 
 type Fetcher = typeof fetch;
 const builtinFetch: Fetcher = (...args) => fetch(...args);
@@ -33,7 +33,7 @@ export async function readShopCustomerSession(
     if (!session.success) return { kind: "unavailable" };
     if (!session.data.authenticated || Date.parse(session.data.expires_at) <= now) return { kind: "guest" };
     return { kind: "customer", status: session.data.status,
-      documentsAccepted: session.data.acknowledgements_accepted, expiresAt: session.data.expires_at };
+      documentsAccepted: session.data.acknowledgements_accepted, expiresAt: session.data.expires_at, ownerKey: session.data.customer_id };
   } catch {
     return { kind: "unavailable" };
   }
@@ -54,10 +54,13 @@ export function useShopCustomerSession(enabled: boolean, revision: number, fetch
       controller.abort();
       if (alive) setEntry({ revision, value: { kind: "unavailable" } });
     }, 5000);
-    void readShopCustomerSession(fetcher, controller.signal).then((value) => {
-      if (alive && !timedOut) setEntry({ revision, value });
-    }).finally(() => clearTimeout(timer));
-    return () => { alive = false; clearTimeout(timer); controller.abort(); };
+    // Allow StrictMode's initial cleanup before reaching the private endpoint.
+    const start = setTimeout(() => {
+      void readShopCustomerSession(fetcher, controller.signal).then((value) => {
+        if (alive && !timedOut) setEntry({ revision, value });
+      }).finally(() => clearTimeout(timer));
+    }, 0);
+    return () => { alive = false; clearTimeout(start); clearTimeout(timer); controller.abort(); };
   }, [enabled, revision, fetcher]);
   if (!enabled) return { kind: "idle" };
   if (entry?.revision !== revision) return { kind: "loading" };

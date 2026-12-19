@@ -80,6 +80,7 @@ export interface ShopAccountViewProps {
   navigate: AccountNavigation;
   changeLang: (lang: Lang) => void;
   refreshSession: () => void;
+  back?: (fallback: AccountReturnPath | "/") => void;
   resume?: AccountReturnPath;
   recommendations?: ReactNode;
   /** Only pass a verified official Shop bot deep link. No production default. */
@@ -153,7 +154,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume,
+  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, recommendations, resume, back,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -162,7 +163,7 @@ export function ShopAccountView({
   const [languageOpen, showLanguage] = useState(false);
   const isRecPage = ["/profile", "/favorites", "/addresses", "/payments", "/notifications", "/support"].includes(path);
   const future = (target: ShopAccountPath | "/orders") => navigate(target);
-  const byPath = () => navigate(resume ?? "/profile");
+  const byPath = () => { if (back) back(resume ?? "/profile"); else navigate(resume ?? "/profile"); };
   const signIn = () => navigate("/auth", path === "/auth" ? "/profile" : path);
   const status = <StatusPanel session={session} t={t} onSignIn={signIn} onRetry={refreshSession} />;
   const safeTelegram = telegramContactHref && /^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}\/?$/.test(telegramContactHref)
@@ -250,7 +251,7 @@ export function ShopAccountView({
     <main className="mx-auto min-h-dvh max-w-[560px] px-4 pb-24 pt-[env(safe-area-inset-top)]">
       <header className={profile ? "flex h-[70px] items-center justify-between" : "flex h-[70px] items-center gap-[6px]"}>
         {!profile && <button type="button" aria-label={t.back} className="-ml-2 grid size-11 shrink-0 place-items-center rounded-sm"
-          onClick={path === "/auth" ? byPath : () => navigate(parentByPath[path] ?? "/profile")}><Icon name="back" /></button>}
+          onClick={path === "/auth" ? byPath : () => { const parent = parentByPath[path] ?? "/profile"; if (back) back(parent as AccountReturnPath); else navigate(parent); }}><Icon name="back" /></button>}
         <h1 className={profile ? "min-w-0 break-words text-[26px] font-semibold leading-[33px]" : "min-w-0 break-words text-[25px] font-semibold leading-8"}>{stateTitle(path, t)}</h1>
         {profile && <button type="button" aria-label={t.settings} className="-mr-2 grid size-12 place-items-center rounded-sm" onClick={() => future("/settings")}><Icon name="gear" /></button>}
       </header>
