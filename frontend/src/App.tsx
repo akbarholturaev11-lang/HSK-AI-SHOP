@@ -43,7 +43,7 @@ import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalo
 import { C052InquirySubmitted } from "./inquiry";
 import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
-import { CustomerCheckout } from "./inquiry/CustomerCustomCheckout";
+import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
 import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, saveLang, type Lang } from "./locales";
@@ -79,6 +79,7 @@ import {
 } from "./ui";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
+const CustomerCheckout = lazy(() => import("./inquiry/CustomerCustomCheckout").then(({ CustomerCheckout }) => ({ default: CustomerCheckout })));
 const BrowserAdmin = lazy(() => import("./admin/BrowserAdmin"));
 const InboxRoutePanel = lazy(() => import("./inbox/InboxRoutePanel").then(({ InboxRoutePanel }) => ({ default: InboxRoutePanel })));
 const ShopAddressBookRoute = lazy(() => import("./account/address-book/ShopAddressBookRoute").then(({ ShopAddressBookRoute }) => ({ default: ShopAddressBookRoute })));
@@ -728,9 +729,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
     visibleHomeState === "error" ? "error" : visibleHomeState === "ready" ? "ready" : "loading";
 
-  const backFromAddress = () => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile"]);
+  const backFromAddress = () => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile", "checkout"]);
   const backFromReturns = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "support", "order", "orders", "order-record", "home", "product"]);
   const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
+  const backFromCheckout = () => navigate(buildStorefrontPath("/orders?tab=requests", lang));
   const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
     <div data-testid="app-shell" data-api={API_VERSION} className="min-h-dvh bg-paper-raised">
@@ -977,12 +979,17 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           </section>} />
       )}
 
-      {route.kind === "checkout" && (
+      {route.kind === "checkout" && (offline ? <CheckoutFrame lang={lang} back={backFromCheckout}><OfflineBanner lang={lang} /></CheckoutFrame>
+        : <RouteLoadBoundary key={route.ref}
+          loading={<CheckoutFrame lang={lang} back={backFromCheckout}><CheckoutLoading label={lang === "ru" ? "Загрузка предложения…" : "Боргирии пешниҳод…"} /></CheckoutFrame>}
+          failed={<CheckoutFrame lang={lang} back={backFromCheckout}><SplitRouteError lang={lang} /></CheckoutFrame>}>
         <CustomerCheckout key={`${route.ref}:${ownerKey ?? "unverified"}:${sessionRevision}`} ref={route.ref} lang={lang}
           access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
           signIn={() => navigateAccount("/auth", "/orders")} retrySession={refreshCustomerSession}
-          back={() => navigate(buildStorefrontPath("/orders?tab=requests", lang))}
-          support={() => navigate(buildStorefrontPath("/support", lang))} />
+          back={backFromCheckout}
+          support={() => navigate(buildStorefrontPath("/support", lang))}
+          addressesPage={() => navigateAccount("/addresses")} />
+        </RouteLoadBoundary>
       )}
 
       {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}
@@ -1008,7 +1015,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         {offline && <OfflineBanner lang={lang} />}
         <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
-          back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "home", "product"])}
+          back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "checkout", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
           payments={accountPath === "/payments" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
             <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
