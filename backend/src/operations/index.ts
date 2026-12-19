@@ -28,6 +28,9 @@ const EVENT_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "shop.pause_changed": { scope: "enum", active: "int" },
   "customer_identity.reconcile_requested": { state: "enum", binding_revision: "int" },
   "customer_identity.reconciled": { state: "enum", binding_revision: "int" },
+  // Step 10.8. Funds confirmation & procurement preparation outbox events.
+  "payment.funds_confirmed": { status: "enum", amount_minor: "int", excess_minor: "int", is_late: "int" },
+  "procurement.preparation_ready": { contract_kind: "enum", amount_minor: "int" },
 };
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
 export const EVENT_TYPES: readonly string[] = Object.keys(EVENT_FIELDS);

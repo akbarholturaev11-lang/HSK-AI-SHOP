@@ -90,6 +90,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "payment.reject_receipt": { reason: "enum" },
   "payment.flag_ambiguous": { count: "int" },
   "payment.settle_excess_refund": { amount_minor: "int" },
+  // Step 10.8. Atomic matched-receipt commit to ledger, outbox & procurement task guard.
+  "payment.commit_receipt": { status: "enum", amount_minor: "int", task_created: "int", ready: "int" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
