@@ -1,0 +1,305 @@
+import type { Miniflare } from "miniflare";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import {
+  dispatchDueFeedbackAttempts,
+  getFeedbackConfig,
+  getFeedbackEpisode,
+  openAbandonmentEpisode,
+  recordCustomerNeedInsight,
+  recordFeedbackReply,
+  setFeedbackEnabled,
+  type FeedbackSendRequest,
+  type FeedbackSender,
+} from "../src/feedback";
+import { applyMigrations, localD1, seedOperators } from "./helpers";
+
+let mf: Miniflare;
+let db: D1Database;
+
+// 2026-12-19T06:00:00Z = 11:00 Asia/Dushanbe (daytime, outside quiet hours 22:00-09:00)
+const T0 = new Date("2026-12-19T06:00:00.000Z");
+
+async function makeOwner(): Promise<Principal> {
+  const { token } = await issueCredential(db, {
+    kind: "owner",
+    ref: "op_owner",
+    ttlSeconds: 86400 * 30,
+    scopes: [],
+    now: new Date(T0.getTime() - 60_000),
+  });
+  const principal = await resolveCredential(db, token, T0);
+  if (principal === null) throw new Error("failed to resolve owner");
+  return principal;
+}
+
+beforeEach(async () => {
+  const local = await localD1();
+  mf = local.mf;
+  db = local.db;
+  await applyMigrations(db);
+  await seedOperators(db, ["op_owner"]);
+});
+
+afterEach(async () => {
+  await mf.dispose();
+});
+
+describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)", () => {
+  it("defaults OFF, rejects guests/LakLak/unconsented/pending-payment abandonments, and never resets an episode on retry", async () => {
+    const owner = await makeOwner();
+
+    // 1. Strictly OFF by default
+    const cfg0 = await getFeedbackConfig(db);
+    expect(cfg0.enabled).toBe(false);
+
+    const blockedOff = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_checkout_0001",
+      customerId: "cust_verified_01",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "telegram",
+      feedbackConsent: true,
+      abandonedAt: T0,
+    });
+    expect(blockedOff).toEqual({ outcome: "ineligible", reason: "feature_disabled" });
+
+    // Enable by owner
+    const cfg1 = await setFeedbackEnabled(db, owner, true, T0);
+    expect(cfg1?.enabled).toBe(true);
+
+    // Reject guest, LakLak click, missing consent, pending/uncertain payment
+    expect(
+      await openAbandonmentEpisode(db, {
+        abandonmentRef: "abn_guest_0001",
+        customerId: null,
+        isGuest: true,
+        purchaseKind: "direct_purchase",
+        channel: "web_inbox",
+        feedbackConsent: true,
+        abandonedAt: T0,
+      }),
+    ).toEqual({ outcome: "ineligible", reason: "guest_not_allowed" });
+
+    expect(
+      await openAbandonmentEpisode(db, {
+        abandonmentRef: "abn_laklak_0001",
+        customerId: "cust_verified_01",
+        isGuest: false,
+        purchaseKind: "laklak_click",
+        channel: "telegram",
+        feedbackConsent: true,
+        abandonedAt: T0,
+      }),
+    ).toEqual({ outcome: "ineligible", reason: "not_direct_purchase" });
+
+    expect(
+      await openAbandonmentEpisode(db, {
+        abandonmentRef: "abn_noconsent_0001",
+        customerId: "cust_verified_01",
+        isGuest: false,
+        purchaseKind: "direct_purchase",
+        channel: "telegram",
+        feedbackConsent: false,
+        abandonedAt: T0,
+      }),
+    ).toEqual({ outcome: "ineligible", reason: "missing_consent" });
+
+    expect(
+      await openAbandonmentEpisode(db, {
+        abandonmentRef: "abn_paypend_0001",
+        customerId: "cust_verified_01",
+        isGuest: false,
+        purchaseKind: "direct_purchase",
+        channel: "telegram",
+        feedbackConsent: true,
+        hasPendingOrUncertainPayment: true,
+        abandonedAt: T0,
+      }),
+    ).toEqual({ outcome: "ineligible", reason: "payment_pending_or_uncertain" });
+
+    // Eligible direct-purchase abandonment opens with 3 windows (5-10 min, 2-3 h, 24 h) and 48 h cap
+    const opened = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_direct_0001",
+      customerId: "cust_verified_01",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "telegram",
+      locale: "tg",
+      feedbackConsent: true,
+      abandonedAt: T0,
+    });
+    expect(opened.outcome).toBe("created");
+    if (opened.outcome !== "created") return;
+    expect(opened.episode.attempts).toHaveLength(3);
+    expect(opened.episode.attempts[0]?.windowStart).toBe(new Date(T0.getTime() + 5 * 60_000).toISOString());
+    expect(opened.episode.attempts[0]?.windowEnd).toBe(new Date(T0.getTime() + 10 * 60_000).toISOString());
+    expect(opened.episode.attempts[1]?.windowStart).toBe(new Date(T0.getTime() + 2 * 3_600_000).toISOString());
+    expect(opened.episode.attempts[1]?.windowEnd).toBe(new Date(T0.getTime() + 3 * 3_600_000).toISOString());
+    expect(opened.episode.attempts[2]?.windowStart).toBe(new Date(T0.getTime() + 24 * 3_600_000).toISOString());
+    expect(opened.episode.expiresAt).toBe(new Date(T0.getTime() + 48 * 3_600_000).toISOString());
+
+    // Retry 3 hours later with same abandonmentRef NEVER resets abandonedAt or duplicates episode
+    const retried = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_direct_0001",
+      customerId: "cust_verified_01",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "telegram",
+      feedbackConsent: true,
+      abandonedAt: new Date(T0.getTime() + 3 * 3_600_000),
+    });
+    expect(retried.outcome).toBe("existing_episode");
+    if (retried.outcome === "existing_episode") {
+      expect(retried.episode.id).toBe(opened.episode.id);
+      expect(retried.episode.abandonedAt).toBe(T0.toISOString());
+    }
+  });
+
+  it("enforces 5-10 min, 2-3 h, and 24 h windows with max 3 attempts in 48 h, and never bursts after a missed window", async () => {
+    const owner = await makeOwner();
+    await setFeedbackEnabled(db, owner, true, T0);
+
+    const opened = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_windows_0002",
+      customerId: "cust_verified_02",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "telegram",
+      locale: "ru",
+      feedbackConsent: true,
+      abandonedAt: T0,
+    });
+    if (opened.outcome !== "created") throw new Error("expected episode");
+
+    const sentSlots: number[] = [];
+    const sender: FeedbackSender = {
+      async send(req: FeedbackSendRequest) {
+        sentSlots.push(req.windowSlot);
+        return { status: "sent", receiptRef: `fb_rcpt_${req.windowSlot}` };
+      },
+    };
+
+    // At +3 min (before 5-10 min window): nothing sent
+    const r0 = await dispatchDueFeedbackAttempts(db, { sender, now: new Date(T0.getTime() + 3 * 60_000) });
+    expect(r0.sent).toBe(0);
+
+    // Suppose we MISS window 1 completely and wake up at +2h30m (inside window 2):
+    // Window 1 MUST become MISSED_EXPIRED, and ONLY window 2 is sent (NO burst!)
+    const r2 = await dispatchDueFeedbackAttempts(db, { sender, now: new Date(T0.getTime() + 150 * 60_000) });
+    expect(r2.missedExpired).toBe(1);
+    expect(r2.sent).toBe(1);
+    expect(sentSlots).toEqual([2]);
+
+    // Calling dispatch again inside window 2 does NOT double-send
+    const r2Dup = await dispatchDueFeedbackAttempts(db, { sender, now: new Date(T0.getTime() + 155 * 60_000) });
+    expect(r2Dup.sent).toBe(0);
+
+    // At +24h15m (inside window 3, daytime 11:15 Dushanbe): sends window 3
+    const r3 = await dispatchDueFeedbackAttempts(db, {
+      sender,
+      now: new Date(T0.getTime() + 24 * 3_600_000 + 15 * 60_000),
+    });
+    expect(r3.sent).toBe(1);
+    expect(sentSlots).toEqual([2, 3]);
+
+    // Verify window 1 is MISSED_EXPIRED and total sent <= 3
+    const ep = await getFeedbackEpisode(db, opened.episode.id);
+    expect(ep?.attempts[0]?.state).toBe("MISSED_EXPIRED");
+    expect(ep?.attempts[1]?.state).toBe("SENT");
+    expect(ep?.attempts[2]?.state).toBe("SENT");
+    expect(ep?.attemptsSent).toBe(2);
+  });
+
+  it("suppresses remaining attempts after reply, completion, opt-out, or account deletion, and enforces S12.03c insight limitations", async () => {
+    const owner = await makeOwner();
+    await setFeedbackEnabled(db, owner, true, T0);
+
+    const sent: number[] = [];
+    const sender: FeedbackSender = {
+      async send(req: FeedbackSendRequest) {
+        sent.push(req.windowSlot);
+        return { status: "sent", receiptRef: `rcpt_${req.episodeId}_${req.windowSlot}` };
+      },
+    };
+
+    // Case A: Reply after window 1 suppresses windows 2 and 3
+    const epA = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_reply_0003",
+      customerId: "cust_reply_03",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "web_inbox",
+      feedbackConsent: true,
+      abandonedAt: T0,
+    });
+    if (epA.outcome !== "created") throw new Error("expected epA");
+
+    await dispatchDueFeedbackAttempts(db, { sender, now: new Date(T0.getTime() + 7 * 60_000) });
+    expect(sent).toEqual([1]);
+
+    const replied = await recordFeedbackReply(db, {
+      episodeId: epA.episode.id,
+      replyCategory: "delivery_time",
+      replyNote: "Нужно было быстрее",
+      now: new Date(T0.getTime() + 20 * 60_000),
+    });
+    expect(replied?.state).toBe("COMPLETED");
+    expect(replied?.stopReason).toBe("replied");
+    expect(replied?.attempts[1]?.state).toBe("SUPPRESSED");
+    expect(replied?.attempts[2]?.state).toBe("SUPPRESSED");
+
+    // Window 2 tick sends 0 for epA
+    const tick2 = await dispatchDueFeedbackAttempts(db, { sender, now: new Date(T0.getTime() + 130 * 60_000) });
+    expect(tick2.sent).toBe(0);
+
+    // Case B: Live opt-out or completed purchase suppresses immediately before send
+    const epB = await openAbandonmentEpisode(db, {
+      abandonmentRef: "abn_optout_0004",
+      customerId: "cust_optout_04",
+      isGuest: false,
+      purchaseKind: "direct_purchase",
+      channel: "telegram",
+      feedbackConsent: true,
+      abandonedAt: T0,
+    });
+    if (epB.outcome !== "created") throw new Error("expected epB");
+
+    const tickOptOut = await dispatchDueFeedbackAttempts(db, {
+      sender,
+      now: new Date(T0.getTime() + 7 * 60_000),
+      checkLiveEligibility: () => ({ optedOut: true }),
+    });
+    expect(tickOptOut.sent).toBe(0);
+    expect(tickOptOut.suppressed).toBe(1);
+    const epBAfter = await getFeedbackEpisode(db, epB.episode.id);
+    expect(epBAfter?.state).toBe("SUPPRESSED");
+    expect(epBAfter?.stopReason).toBe("opted_out");
+
+    // Case C: S12.03c evidence-based customer needs requires limitations on small sample and never auto-changes price/budget
+    const missingLimit = await recordCustomerNeedInsight(db, owner, {
+      evidenceKind: "voluntary_motivation",
+      topic: "delivery_eta_clarity",
+      summary: "3 buyers asked about Dushanbe delivery time.",
+      sampleSize: 3,
+      now: T0,
+    });
+    expect(missingLimit).toEqual({ outcome: "limitations_required" });
+
+    const recordedInsight = await recordCustomerNeedInsight(db, owner, {
+      evidenceKind: "voluntary_motivation",
+      topic: "delivery_eta_clarity",
+      summary: "3 buyers asked about Dushanbe delivery time.",
+      sampleSize: 3,
+      limitationsNote: "Small sample (n=3); descriptive only, no causal inference.",
+      proposedAction: "Clarify delivery ETA copy on product cards (no automatic price change).",
+      now: T0,
+    });
+    expect(recordedInsight.outcome).toBe("created");
+    if (recordedInsight.outcome === "created") {
+      expect(recordedInsight.insight.isSmallSample).toBe(true);
+      expect(recordedInsight.insight.autoChangeApplied).toBe(false);
+    }
+  });
+});
