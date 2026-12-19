@@ -21,6 +21,7 @@ import { ProductsView } from "./products/ProductsView";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
 import { AdminOrdersWorkspace, UnavailableAdminOperations } from "./AdminOrdersWorkspace";
+import { CarrierDirectory } from "./carriers/CarrierDirectory";
 
 export type AdminSectionId =
   | "overview"
@@ -350,13 +351,14 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8" data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
       {(sectionId === "quotes" || sectionId === "payments") && <CustomCommerceEvidence lang={lang} area={sectionId} />}
-      {(sectionId === "purchase" || sectionId === "carriers" || sectionId === "batches") && (
+      {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
+      {(sectionId === "purchase" || sectionId === "batches") && (
         <UnavailableAdminOperations lang={lang} label={ADMIN_SECTIONS.find((item) => item.id === sectionId)?.label[lang] ?? sectionId} />
       )}
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}

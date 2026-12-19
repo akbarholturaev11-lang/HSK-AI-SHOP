@@ -1273,6 +1273,26 @@ paths:
                 $ref: "#/components/schemas/OwnerLakLakSnapshot"
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/carrier-directory:
+    get:
+      operationId: ownerReadCarrierDirectory
+      summary: Read configured carrier service and locality coverage without enabling any service.
+      description: Bounded twenty-service pages with up to forty listed coverage points per service. Excludes carrier contacts, actor IDs and evidence references.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 20000, multipleOf: 20, default: 0}}
+        - {name: archive, in: query, schema: {type: string, enum: ["0", "1"], default: "0"}}
+      responses:
+        "200":
+          description: Configured data, not an offer or externally verified price.
+          headers:
+            Cache-Control: {schema: {const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OwnerCarrierDirectory"}
+        "400": {description: Invalid pagination or archive selection.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
   /api/v1/owner/queue/custom-requests:
     get:
       summary: Read up to 50 recorded, open custom requests; no quote, jobs, or notifications are created.
@@ -1551,6 +1571,54 @@ components:
             sku: {type: string}
             quantity: {type: [integer, "null"], minimum: 0}
             observed_at: {type: string}
+    OwnerCarrierDirectory:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        next_offset: {type: [integer, "null"], minimum: 0, maximum: 20000}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, provider_name, provider_code, service_mode, status, priority, billing_basis, tariff_rate_minor, tariff_currency, min_charge_minor, eta_min_days, eta_max_days, pickup_warehouse_address, supports_last_mile, free_storage_days, paid_storage_days, has_evidence, version, coverage, coverage_has_more]
+            properties:
+              id: {type: string}
+              provider_name: {type: string}
+              provider_code: {type: string}
+              service_mode: {enum: [ordinary, air]}
+              status: {enum: [draft, active, disabled, archived]}
+              priority: {type: integer, minimum: 1}
+              billing_basis: {enum: [weight_kg, volume_m3, max_weight_or_volume, flat_parcel]}
+              tariff_rate_minor: {type: integer, minimum: 1}
+              tariff_currency: {enum: [TJS, CNY, USD]}
+              min_charge_minor: {type: integer, minimum: 0}
+              eta_min_days: {type: integer, minimum: 1}
+              eta_max_days: {type: integer, minimum: 1}
+              pickup_warehouse_address: {type: string}
+              supports_last_mile: {type: boolean}
+              free_storage_days: {type: [integer, "null"], minimum: 0}
+              paid_storage_days: {type: [integer, "null"], minimum: 0}
+              has_evidence: {type: boolean}
+              version: {type: integer, minimum: 1}
+              coverage_has_more: {type: boolean}
+              coverage:
+                type: array
+                maxItems: 40
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [locality_id, name_tj, name_ru, pickup_point_name, pickup_point_address, supports_last_mile, active]
+                  properties:
+                    locality_id: {type: string}
+                    name_tj: {type: string}
+                    name_ru: {type: string}
+                    pickup_point_name: {type: string}
+                    pickup_point_address: {type: string}
+                    supports_last_mile: {type: boolean}
+                    active: {type: boolean}
     OwnerCustomRequestQueue:
       type: object
       additionalProperties: false
