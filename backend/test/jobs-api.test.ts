@@ -312,7 +312,7 @@ describe("3.7 contract", () => {
 
   it("keeps job actions agent-only and inside jobs.run", () => {
     for (const [action, rule] of Object.entries(POLICY)) {
-      if (rule.resource !== "job") continue;
+      if (!action.startsWith("job.")) continue;
       expect(rule.actors, action).toEqual(["agent"]);
       expect((rule as { agentScope?: string }).agentScope, action).toBe("jobs.run");
     }
