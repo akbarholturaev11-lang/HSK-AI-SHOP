@@ -621,8 +621,8 @@ export interface CheckpointInput extends HolderInput {
   nextAction?: string;
   outputs?: readonly OutputInput[];
   effect?: EffectState;
-  // Current policy revisions, read by the caller from settings.
-  policy: PolicyRevisions;
+  // Current policy revisions, read by the caller from settings (defaults to {}).
+  policy?: PolicyRevisions;
 }
 
 function validPolicy(p: PolicyRevisions): boolean {
@@ -636,12 +636,13 @@ const policyMatches = (basis: PolicyRevisions, current: PolicyRevisions) =>
   Object.entries(basis).every(([k, v]) => current[k] === v);
 
 export async function saveCheckpoint(db: D1Database, principal: Principal, input: CheckpointInput): Promise<JobResult> {
+  const policy: PolicyRevisions = input.policy ?? {};
   const body = {
     checkpoint: input.checkpoint,
     next_action: input.nextAction ?? null,
     outputs: input.outputs ?? [],
     effect: input.effect ?? null,
-    policy: input.policy,
+    policy,
   };
   const start = await holderStart(db, principal, input, "job.checkpoint", body);
   if ("done" in start) return start.done;
@@ -657,7 +658,7 @@ export async function saveCheckpoint(db: D1Database, principal: Principal, input
     (input.nextAction !== undefined && !KIND.test(input.nextAction)) ||
     outputs.length > JOB_DEFAULTS.maxOutputs ||
     new Set(outputs.map((o) => o.name)).size !== outputs.length ||
-    !validPolicy(input.policy) ||
+    !validPolicy(policy) ||
     (input.effect !== undefined && !(EFFECT_STATES as readonly string[]).includes(input.effect))
   ) {
     return deny("invalid_request", row.id);
@@ -675,7 +676,7 @@ export async function saveCheckpoint(db: D1Database, principal: Principal, input
       return deny("invalid_request", row.id);
     }
     // A value computed from an old policy revision is refused; recalculate.
-    if (o.policy !== undefined && !policyMatches(o.policy, input.policy)) return deny("stale_policy", row.id);
+    if (o.policy !== undefined && !policyMatches(o.policy, policy)) return deny("stale_policy", row.id);
   }
   const effect = input.effect ?? row.external_effect_state;
   if (!EFFECT_MOVES[row.external_effect_state].includes(effect)) return deny("invalid_request", row.id);
@@ -816,16 +817,17 @@ export async function failJob(db: D1Database, principal: Principal, input: Holde
 export async function completeJob(
   db: D1Database,
   principal: Principal,
-  input: HolderInput & { resultRef?: string; policy: PolicyRevisions },
+  input: HolderInput & { resultRef?: string; policy?: PolicyRevisions },
 ): Promise<JobResult> {
-  const start = await holderStart(db, principal, input, "job.complete", { result_ref: input.resultRef ?? null, policy: input.policy });
+  const policy: PolicyRevisions = input.policy ?? {};
+  const start = await holderStart(db, principal, input, "job.complete", { result_ref: input.resultRef ?? null, policy });
   if ("done" in start) return start.done;
   const { row } = start;
-  if ((input.resultRef !== undefined && !RESULT_REF.test(input.resultRef)) || !validPolicy(input.policy)) {
+  if ((input.resultRef !== undefined && !RESULT_REF.test(input.resultRef)) || !validPolicy(policy)) {
     return deny("invalid_request", row.id);
   }
   if (!settled(row.external_effect_state)) return deny("effect_unresolved", row.id);
-  if ((await currentOutputs(db, row.id)).some((o) => needsRecalculation(o, input.policy))) return deny("stale_policy", row.id);
+  if ((await currentOutputs(db, row.id)).some((o) => needsRecalculation(o, policy))) return deny("stale_policy", row.id);
   return holderCommit(
     db,
     principal,
@@ -1043,7 +1045,7 @@ export interface JobDetail {
   recalculate: string[];
 }
 
-export async function readJob(db: D1Database, jobId: string, policy: PolicyRevisions): Promise<JobDetail | null> {
+export async function readJob(db: D1Database, jobId: string, policy: PolicyRevisions = {}): Promise<JobDetail | null> {
   const row = await loadJob(db, jobId);
   if (row === null) return null;
   const outputs = await currentOutputs(db, jobId);

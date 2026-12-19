@@ -168,6 +168,10 @@ export const jobCheckpointRequestSchema = z
   })
   .strict();
 export const jobReleaseRequestSchema = z.object(holderFields).strict();
+export const jobCodeSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+export const jobBlockRequestSchema = z.object({ ...holderFields, code: jobCodeSchema }).strict();
+export const jobRetryRequestSchema = z.object({ ...holderFields, code: jobCodeSchema }).strict();
+export const jobFailRequestSchema = z.object({ ...holderFields, code: jobCodeSchema }).strict();
 export const jobCompleteRequestSchema = z
   .object({ ...holderFields, result_ref: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional() })
   .strict();
@@ -175,6 +179,9 @@ export type JobClaimRequest = z.infer<typeof jobClaimRequestSchema>;
 export type JobRenewRequest = z.infer<typeof jobRenewRequestSchema>;
 export type JobCheckpointRequest = z.infer<typeof jobCheckpointRequestSchema>;
 export type JobReleaseRequest = z.infer<typeof jobReleaseRequestSchema>;
+export type JobBlockRequest = z.infer<typeof jobBlockRequestSchema>;
+export type JobRetryRequest = z.infer<typeof jobRetryRequestSchema>;
+export type JobFailRequest = z.infer<typeof jobFailRequestSchema>;
 export type JobCompleteRequest = z.infer<typeof jobCompleteRequestSchema>;
 
 export const jobViewSchema = z
@@ -226,6 +233,21 @@ export const MCP_JOB_TOOLS = {
     command: "job.release",
     description: "Give a job you hold back to the queue.",
     args: jobReleaseRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_block: {
+    command: "job.block",
+    description: "Hold a job you hold with a blocker code when evidence, approval or an external dependency is missing.",
+    args: jobBlockRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_retry: {
+    command: "job.retry",
+    description: "Schedule a safe retry with backoff on a job you hold when no external effect is unresolved.",
+    args: jobRetryRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_fail: {
+    command: "job.fail",
+    description: "Mark a job you hold as permanently failed with a verified reason code.",
+    args: jobFailRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
   },
   job_complete: {
     command: "job.complete",

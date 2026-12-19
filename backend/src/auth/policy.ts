@@ -48,9 +48,9 @@ type WriteMode = false | "create" | "update" | "claim";
 export interface Rule {
   resource: ResourceType;
   actors: readonly PrincipalKind[];
-  // Body field names the action accepts. Values are validated by the route's
-  // schema; the policy only refuses names it does not know.
-  fields: readonly string[];
+  // Optional body field allowlist. When omitted, route-level strict Zod
+  // schemas validate fields while RESERVED_FIELDS remain refused everywhere.
+  fields?: readonly string[];
   write: WriteMode;
   // A customer actor must own the resource (or be creating its own).
   ownership?: boolean;
@@ -214,6 +214,27 @@ export const POLICY = {
     write: "update",
     agentScope: "jobs.run",
   },
+  "job.block": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["code"],
+    write: "update",
+    agentScope: "jobs.run",
+  },
+  "job.retry": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["code"],
+    write: "update",
+    agentScope: "jobs.run",
+  },
+  "job.fail": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["code"],
+    write: "update",
+    agentScope: "jobs.run",
+  },
   "job.complete": {
     resource: "job",
     actors: ["agent"],
@@ -256,12 +277,14 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
-  // Step 4.6. Owner catalog list, detail and offer editor (A02.1, A02.2).
+  // Step 4.6. Catalog list, detail and offer editor (A02.1, A02.2).
+  // Agents with catalog.prepare may read products/SKUs to prepare drafts.
   "product.read": {
     resource: "product",
-    actors: ["owner"],
+    actors: ["owner", "agent"],
     fields: [],
     write: false,
+    agentScope: "catalog.prepare",
   },
   "offer.edit": {
     resource: "offer",
@@ -287,16 +310,18 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
-  // Step 5.1. A02.3 verified owner intake (S06.02a, S06.06).
+  // Step 5.1. A02.3 verified intake (S06.02a, S06.06). Agents with
+  // catalog.prepare may submit and resume intake drafts alongside the owner.
   "intake.read": {
     resource: "job",
-    actors: ["owner"],
+    actors: ["owner", "agent"],
     fields: [],
     write: false,
+    agentScope: "catalog.prepare",
   },
   "intake.submit": {
     resource: "job",
-    actors: ["owner"],
+    actors: ["owner", "agent"],
     fields: [
       "channel",
       "product_id",
@@ -318,10 +343,11 @@ export const POLICY = {
       "observed_at",
     ],
     write: "create",
+    agentScope: "catalog.prepare",
   },
   "intake.resume": {
     resource: "job",
-    actors: ["owner"],
+    actors: ["owner", "agent"],
     fields: [
       "channel",
       "product_id",
@@ -343,6 +369,7 @@ export const POLICY = {
       "observed_at",
     ],
     write: "update",
+    agentScope: "catalog.prepare",
   },
   // Step 5.2. SKU media provenance, rights and approved square WebP (S06.05a).
   "media.read": {
@@ -458,7 +485,7 @@ export function assertPolicyTable(table: Record<string, Rule>): void {
     if (rule.actors.includes("agent") && !rule.agentScope) {
       throw new Error(`agent action ${action} needs an agentScope`);
     }
-    for (const field of rule.fields) {
+    for (const field of rule.fields ?? []) {
       if (RESERVED_FIELDS.includes(field)) throw new Error(`reserved field ${field} in ${action}`);
     }
   }
@@ -499,7 +526,7 @@ export function authorize(
 
   for (const field of request.fields ?? []) {
     if (RESERVED_FIELDS.includes(field)) return deny("invalid_request", "identity field in body");
-    if (!rule.fields.includes(field)) return deny("invalid_request", "unknown field");
+    if (rule.fields !== undefined && !rule.fields.includes(field)) return deny("invalid_request", "unknown field");
   }
 
   if (rule.write) {

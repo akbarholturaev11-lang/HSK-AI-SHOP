@@ -5,28 +5,37 @@
 // on REST and retried on MCP with the same operation key replays the first
 // result instead of writing twice.
 import {
+  jobBlockRequestSchema,
   jobCheckpointRequestSchema,
   jobClaimRequestSchema,
   jobCompleteRequestSchema,
+  jobFailRequestSchema,
   jobIdSchema,
   jobReadRequestSchema,
   jobReleaseRequestSchema,
   jobRenewRequestSchema,
+  jobRetryRequestSchema,
   operationKeySchema,
   type ErrorCode,
+  type JobBlockRequest,
   type JobCheckpointRequest,
   type JobClaimRequest,
   type JobCompleteRequest,
+  type JobFailRequest,
   type JobRenewRequest,
+  type JobRetryRequest,
 } from "@hsk-ai-shop/shared";
 import { authorize, type Principal } from "../auth/policy";
 import {
+  blockJob,
   claimJob,
   completeJob,
+  failJob,
   loadJob,
   readJob,
   releaseJob,
   renewLease,
+  retryLater,
   saveCheckpoint,
   visibleTo,
   type HolderInput,
@@ -36,7 +45,17 @@ import {
   type PolicyRevisions,
 } from "../jobs";
 
-export const JOB_COMMANDS = ["job.read", "job.claim", "job.renew", "job.checkpoint", "job.release", "job.complete"] as const;
+export const JOB_COMMANDS = [
+  "job.read",
+  "job.claim",
+  "job.renew",
+  "job.checkpoint",
+  "job.release",
+  "job.block",
+  "job.retry",
+  "job.fail",
+  "job.complete",
+] as const;
 export type JobCommand = (typeof JOB_COMMANDS)[number];
 
 export const JOB_COMMAND_SCHEMAS = {
@@ -45,6 +64,9 @@ export const JOB_COMMAND_SCHEMAS = {
   "job.renew": jobRenewRequestSchema,
   "job.checkpoint": jobCheckpointRequestSchema,
   "job.release": jobReleaseRequestSchema,
+  "job.block": jobBlockRequestSchema,
+  "job.retry": jobRetryRequestSchema,
+  "job.fail": jobFailRequestSchema,
   "job.complete": jobCompleteRequestSchema,
 } as const;
 
@@ -186,6 +208,18 @@ export async function runJobCommand(
     }
     case "job.release":
       return fromResult(await releaseJob(db, principal, holder));
+    case "job.block": {
+      const b = body as JobBlockRequest;
+      return fromResult(await blockJob(db, principal, { ...holder, code: b.code }));
+    }
+    case "job.retry": {
+      const b = body as JobRetryRequest;
+      return fromResult(await retryLater(db, principal, { ...holder, code: b.code }));
+    }
+    case "job.fail": {
+      const b = body as JobFailRequest;
+      return fromResult(await failJob(db, principal, { ...holder, code: b.code }));
+    }
     case "job.complete": {
       const b = body as JobCompleteRequest;
       return fromResult(

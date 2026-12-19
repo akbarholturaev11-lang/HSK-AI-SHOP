@@ -10,6 +10,7 @@ import type { PrincipalKind } from "./auth/policy";
 import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
 import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
+import { agentCatalog } from "./routes/agent-catalog";
 import { evidence } from "./routes/evidence";
 import { jobs } from "./routes/jobs";
 import { ownerLinks, publicLinks } from "./links";
@@ -148,9 +149,11 @@ app.route("/api/v1/owner/reports", ownerReports);
 // Step 3.3. Private evidence, one router under each group that may use it.
 // The webhook (service) group has no evidence route.
 for (const group of ["owner", "customer", "agent"]) app.route(`/api/v1/${group}/evidence`, evidence);
-// Step 3.7. Agent job API: REST and Remote MCP over the same command code.
+// Step 3.7 + P1. Agent job API (REST + Remote MCP) and scoped catalog/intake/media/marketing API.
 app.route("/api/v1/agent/jobs", jobs);
 app.route("/api/v1/agent/mcp", mcp);
+app.route("/api/v1/agent/marketing", ownerMarketing);
+app.route("/api/v1/agent", agentCatalog);
 
 app.notFound((c) => fail(c, "not_found"));
 

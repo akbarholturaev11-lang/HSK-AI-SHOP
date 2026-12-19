@@ -33,11 +33,13 @@ import { digestToken } from "../auth/credentials";
 import { assertEvidenceUsable } from "../evidence/store";
 import {
   blockJob,
+  claimJob,
   completeJob,
   createJob,
   loadJob,
   saveCheckpoint,
   takeOver,
+  unblockJob,
   type JobRow,
   type JobState,
   type OutputInput,
@@ -49,25 +51,36 @@ const EVIDENCE_KINDS = ["listing_capture", "supplier_document"] as const;
 const JOB_ID = /^job_[A-Za-z0-9_-]{22}$/;
 const PRODUCT_ID = /^prd_[A-Za-z0-9_-]{22}$/;
 
-// Approved source domains per channel. RFC 2606 .example hosts are included
-// for deterministic local/test verification without touching live websites.
-const APPROVED_DOMAINS: Record<string, { channel: CatalogChannel; provider: string }> = {
-  "laklak.tj": { channel: "laklak", provider: "laklak" },
-  "www.laklak.tj": { channel: "laklak", provider: "laklak" },
-  "laklak.example": { channel: "laklak", provider: "laklak" },
-  "1688.com": { channel: "china", provider: "1688" },
-  "detail.1688.com": { channel: "china", provider: "1688" },
-  "1688.example": { channel: "china", provider: "1688" },
-  "taobao.com": { channel: "china", provider: "taobao" },
-  "item.taobao.com": { channel: "china", provider: "taobao" },
-  "tmall.com": { channel: "china", provider: "tmall" },
-  "detail.tmall.com": { channel: "china", provider: "tmall" },
-  "jd.com": { channel: "china", provider: "jd" },
-  "item.jd.com": { channel: "china", provider: "jd" },
-  "pinduoduo.com": { channel: "china", provider: "pinduoduo" },
-  "mobile.yangkeduo.com": { channel: "china", provider: "pinduoduo" },
-  "supplier.example": { channel: "china", provider: "1688" },
-};
+// Approved source domain suffixes per channel (matches apex + mobile/regional
+// subdomains such as m.1688.com, m.tb.cn, h5.m.taobao.com, item.m.jd.com).
+// RFC 2606 .example hosts are included for deterministic local verification.
+const APPROVED_DOMAIN_SUFFIXES: ReadonlyArray<{
+  suffix: string;
+  channel: CatalogChannel;
+  provider: string;
+}> = [
+  { suffix: "laklak.tj", channel: "laklak", provider: "laklak" },
+  { suffix: "laklak.example", channel: "laklak", provider: "laklak" },
+  { suffix: "1688.com", channel: "china", provider: "1688" },
+  { suffix: "1688.example", channel: "china", provider: "1688" },
+  { suffix: "supplier.example", channel: "china", provider: "1688" },
+  { suffix: "taobao.com", channel: "china", provider: "taobao" },
+  { suffix: "tb.cn", channel: "china", provider: "taobao" },
+  { suffix: "tmall.com", channel: "china", provider: "tmall" },
+  { suffix: "jd.com", channel: "china", provider: "jd" },
+  { suffix: "jd.hk", channel: "china", provider: "jd" },
+  { suffix: "pinduoduo.com", channel: "china", provider: "pinduoduo" },
+  { suffix: "yangkeduo.com", channel: "china", provider: "pinduoduo" },
+];
+
+function matchApprovedDomain(host: string): { channel: CatalogChannel; provider: string } | undefined {
+  for (const entry of APPROVED_DOMAIN_SUFFIXES) {
+    if (host === entry.suffix || host.endsWith(`.${entry.suffix}`)) {
+      return { channel: entry.channel, provider: entry.provider };
+    }
+  }
+  return undefined;
+}
 
 const CATEGORY_KEYWORDS: Record<string, readonly string[]> = {
   writing: ["汉字字帖 田字格 练习本", "中文写字本"],
@@ -138,7 +151,7 @@ export function validateApprovedUrl(raw: string): DomainCheck {
     return { ok: false, reason: "invalid_url" };
   }
   const host = u.hostname.toLowerCase();
-  const entry = APPROVED_DOMAINS[host];
+  const entry = matchApprovedDomain(host);
   if (entry === undefined) return { ok: false, reason: "unapproved_domain" };
   return { ok: true, url: u.toString(), domainChannel: entry.channel, inferredProvider: entry.provider };
 }
@@ -645,15 +658,42 @@ async function applyIntakeTransition(
   now: Date,
 ): Promise<{ ok: true; draft: IntakeDraft } | { ok: false; outcome: IntakeDenial }> {
   let current = row;
-  if (current.state !== "RUNNING" || current.lease_owner_kind !== "owner" || current.lease_owner_ref !== principal.ref) {
-    const took = await takeOver(db, principal, {
-      key: await subKey(key, "to"),
-      jobId: current.id,
-      expectedRevision: current.revision,
-      now,
-    });
-    if (took.outcome !== "applied" && took.outcome !== "replayed") {
-      return { ok: false, outcome: took.outcome === "conflict" ? "conflict" : "invalid_state" };
+  const heldByCaller =
+    current.state === "RUNNING" &&
+    current.lease_owner_kind === principal.kind &&
+    current.lease_owner_ref === principal.ref;
+  if (!heldByCaller) {
+    if (principal.kind === "owner") {
+      const took = await takeOver(db, principal, {
+        key: await subKey(key, "to"),
+        jobId: current.id,
+        expectedRevision: current.revision,
+        now,
+      });
+      if (took.outcome !== "applied" && took.outcome !== "replayed") {
+        return { ok: false, outcome: took.outcome === "conflict" ? "conflict" : "invalid_state" };
+      }
+    } else if (principal.kind === "agent") {
+      if (current.state === "BLOCKED") {
+        const unblocked = await unblockJob(db, principal, {
+          key: await subKey(key, "ub"),
+          jobId: current.id,
+          expectedRevision: current.revision,
+          now,
+        });
+        if (unblocked.outcome !== "applied" && unblocked.outcome !== "replayed") {
+          return { ok: false, outcome: unblocked.outcome === "conflict" ? "conflict" : "invalid_state" };
+        }
+      }
+      const claimed = await claimJob(db, principal, { key: await subKey(key, "cl"), now });
+      if (claimed.outcome !== "applied" && claimed.outcome !== "replayed") {
+        return { ok: false, outcome: claimed.outcome === "paused" ? "paused" : "invalid_state" };
+      }
+      if (claimed.job.id !== current.id) {
+        return { ok: false, outcome: "conflict" };
+      }
+    } else {
+      return { ok: false, outcome: "forbidden" };
     }
     const reloaded = await loadJob(db, current.id);
     if (reloaded === null) return { ok: false, outcome: "not_found" };

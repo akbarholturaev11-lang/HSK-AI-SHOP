@@ -47,4 +47,7 @@ jobs.get("/:id", (c) => run(c, "job.read", c.req.param("id")));
 jobs.post("/:id/renew", (c) => run(c, "job.renew", c.req.param("id")));
 jobs.post("/:id/checkpoint", (c) => run(c, "job.checkpoint", c.req.param("id")));
 jobs.post("/:id/release", (c) => run(c, "job.release", c.req.param("id")));
+jobs.post("/:id/block", (c) => run(c, "job.block", c.req.param("id")));
+jobs.post("/:id/retry", (c) => run(c, "job.retry", c.req.param("id")));
+jobs.post("/:id/fail", (c) => run(c, "job.fail", c.req.param("id")));
 jobs.post("/:id/complete", (c) => run(c, "job.complete", c.req.param("id")));

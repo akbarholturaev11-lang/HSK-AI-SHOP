@@ -556,8 +556,11 @@ export async function updateMarketingMaterial(
     readonly now?: Date;
   },
 ): Promise<UpdateMaterialResult> {
-  if (principal.kind !== "owner") {
-    return { outcome: "forbidden", error: "only owner may update marketing materials" };
+  if (principal.kind !== "owner" && principal.kind !== "agent") {
+    return { outcome: "forbidden", error: "only owner or scoped agent may update marketing drafts" };
+  }
+  if (input.markPublished && principal.kind !== "owner") {
+    return { outcome: "forbidden", error: "only owner may mark marketing materials as published" };
   }
   const current = await db
     .prepare("SELECT * FROM marketing_materials WHERE id = ?")
@@ -634,7 +637,7 @@ export async function listSocialDestinations(
   db: D1Database,
   principal: Principal,
 ): Promise<readonly SocialDestinationView[] | null> {
-  if (principal.kind !== "owner") return null;
+  if (principal.kind !== "owner" && principal.kind !== "agent") return null;
   const rows = await db
     .prepare("SELECT * FROM social_destinations ORDER BY platform ASC, handle ASC")
     .all<SocialDestinationRow>();
@@ -645,7 +648,7 @@ export async function listMarketingMaterials(
   db: D1Database,
   principal: Principal,
 ): Promise<readonly MarketingMaterialView[] | null> {
-  if (principal.kind !== "owner") return null;
+  if (principal.kind !== "owner" && principal.kind !== "agent") return null;
   const rows = await db
     .prepare("SELECT * FROM marketing_materials ORDER BY updated_at DESC, id DESC LIMIT 200")
     .all<MarketingMaterialRow>();

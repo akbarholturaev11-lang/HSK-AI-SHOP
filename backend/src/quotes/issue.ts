@@ -642,13 +642,6 @@ export async function issueQuoteVersion(
   db: D1Database,
   input: IssueQuoteVersionInput,
 ): Promise<IssueQuoteVersionResult> {
-  if (input.actorType === "agent") {
-    return {
-      ok: false,
-      outcome: "forbidden_actor",
-      error: "Agent runners can prepare partial drafts but cannot issue quotes",
-    };
-  }
   if (!OP_KEY_RE.test(input.operationKey) || input.actorId.trim().length === 0) {
     return { ok: false, outcome: "invalid_request", error: "Invalid operationKey or actorId" };
   }
@@ -669,6 +662,21 @@ export async function issueQuoteVersion(
   const loaded = await loadOrderAndItem(db, input.orderId);
   if (loaded === null) {
     return { ok: false, outcome: "order_not_found", error: "Order not found" };
+  }
+
+  // Agents may issue quotes only for verified catalog-backed SKU orders
+  // (verifyCatalogSource: true); custom inquiries remain owner-only.
+  if (
+    input.actorType === "agent" &&
+    (loaded.order.order_kind !== "china_catalog" ||
+      loaded.item.sku_id === null ||
+      input.verifyCatalogSource !== true)
+  ) {
+    return {
+      ok: false,
+      outcome: "forbidden_actor",
+      error: "Agent runners can only issue quotes for verified catalog-backed SKU orders",
+    };
   }
 
   const now = input.now ?? new Date();
@@ -815,7 +823,7 @@ export async function issueQuoteVersion(
         draft.autoRenew ? 1 : 0,
         nowIso,
         expiresAtIso,
-        input.actorType,
+        input.actorType === "agent" ? "system" : input.actorType,
         input.actorId,
         changeReason,
         input.operationKey,
