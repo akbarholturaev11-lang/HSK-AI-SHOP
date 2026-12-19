@@ -69,6 +69,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
   "fx.record": { base_currency: "enum", rate_micros: "int" },
   "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
+  // Step 10.5. Single-transaction conditional reserve & payable intentions.
+  "reserve.intention_create": { kind: "enum", total_minor: "int", residual_minor: "int" },
+  "reserve.funds_mark": { certainty: "enum" },
+  "reserve.dispose": { to_state: "enum" },
+  "reserve.expire": { to_state: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
