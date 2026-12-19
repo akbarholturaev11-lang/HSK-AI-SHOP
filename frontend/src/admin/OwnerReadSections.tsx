@@ -6,7 +6,7 @@ import type { ZodType } from "zod";
 import type { Lang } from "./access/copy";
 import { newOperationKey } from "./access/api";
 import { LakLakFinanceEvidence } from "./finance/LakLakFinanceEvidence";
-import { LakLakReadOnlySnapshot } from "./marketplace/LakLakEvidencePanel";
+
 import { A031ActionQueue } from "./queue/A031ActionQueue";
 
 const LAKLAK_SUMMARY_PATH = "/api/v1/owner/marketplace/laklak/summary";
@@ -63,13 +63,6 @@ export function OwnerReadMessage({ lang, state, rows = 3 }: {
         <span className="h-5 w-1/4 animate-pulse rounded-md bg-card-surface motion-reduce:animate-none" />
         <span className="ml-auto h-7 w-1/5 animate-pulse rounded-full bg-card-surface motion-reduce:animate-none" />
       </div>)}</div>;
-}
-
-export function LiveLakLakSnapshot({ lang }: { lang: Lang }) {
-  const state = useOwnerRead(LAKLAK_SUMMARY_PATH, ownerLakLakSnapshotSchema);
-  return state.status === "ready"
-    ? <LakLakReadOnlySnapshot lang={lang} snapshot={state.data} />
-    : <OwnerReadMessage lang={lang} state={state} />;
 }
 
 export function LiveCustomRequestQueue({ lang, query = "" }: { lang: Lang; query?: string }) {

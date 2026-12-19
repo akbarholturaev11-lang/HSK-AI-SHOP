@@ -13,10 +13,11 @@ import {
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
-import { LiveFinanceEvidence, LiveLakLakSnapshot } from "./OwnerReadSections";
+import { LiveFinanceEvidence } from "./OwnerReadSections";
 import { createMediaClient } from "./media/api";
 import { MediaView } from "./media/MediaView";
 import { createProductsClient } from "./products/api";
+import { LakLakStock } from "./marketplace/LakLakStock";
 import { ProductsView } from "./products/ProductsView";
 import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
@@ -354,7 +355,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "products" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "marketplace" || sectionId === "products" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
@@ -378,7 +379,7 @@ export function AdminSectionWorkspace({
           onToggleActive={NOOP_ASYNC}
         />
       )}
-      {sectionId === "marketplace" && <LiveLakLakSnapshot lang={lang} />}
+      {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}
       {sectionId === "demand" && (
         <DemandAndRecommendationsPanel
