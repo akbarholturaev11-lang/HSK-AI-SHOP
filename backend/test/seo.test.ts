@@ -1,0 +1,301 @@
+// Edge SEO & GEO tests (PLAN S01.01, S01.03, S02.04, S04.05).
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { app } from "../src/index";
+import { injectSeoIntoHtml, renderSeoDocument, resolveSeoPage, safeJsonLd } from "../src/seo";
+import { applyMigrations, localD1, testEnvBindings } from "./helpers";
+
+const ORIGIN = "https://shop.hskai.app";
+
+describe("Shop Edge SEO & GEO", () => {
+  let mf: Miniflare;
+  let db: D1Database;
+
+  beforeAll(async () => {
+    ({ mf, db } = await localD1());
+    await applyMigrations(db);
+
+    const now = new Date();
+    const freshObserved = new Date(now.getTime() - 60_000).toISOString();
+    const freshExpiry = new Date(now.getTime() + 24 * 60 * 60_000).toISOString();
+    const staleObserved = new Date(now.getTime() - 72 * 60 * 60_000).toISOString();
+    const staleExpiry = new Date(now.getTime() - 12 * 60 * 60_000).toISOString();
+    const ts = now.toISOString();
+
+    // 1) Published educational product with fresh LakLak offer
+    await db
+      .prepare(
+        `INSERT INTO products (id, slug, title_tj, title_ru, description_tj, description_ru, scope, category_ids, tags, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('prd_hsk3_book', 'hsk-3-textbook', 'Китоби дарсии HSK 3', 'Учебник HSK 3', 'Китоби аслии омӯзиши HSK 3 бо машқҳо.', 'Оригинальный учебник HSK 3 с упражнениями.', 'educational', '["cat_books"]', '["hsk3"]', 'PUBLISHED', 'owner:1', ?, ?, 1, 'op_seo_1')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO product_categories (product_id, category_id) VALUES ('prd_hsk3_book', 'cat_books')`,
+      )
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO skus (id, product_id, pack_qty, variant_attributes, variant_key, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('sku_hsk3_book_1', 'prd_hsk3_book', 1, '{}', 'pack=1', 'ACTIVE', 'owner:1', ?, ?, 1, 'op_seo_sku_1')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO offers (id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty, observed_at, expires_at, eta_min_days, eta_max_days, destination_ref, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('ofr_hsk3_laklak', 'sku_hsk3_book_1', 'laklak', 'PUBLISHED', 12500, 'in_stock', 7, ?, ?, 1, 2, ?, 'owner:1', ?, ?, 1, 'op_seo_ofr_1')`,
+      )
+      .bind(freshObserved, freshExpiry, `${ORIGIN}/p/hsk-3-textbook`, ts, ts)
+      .run();
+
+    // 2) Published product with stale LakLak stock (must NOT claim InStock in JSON-LD!)
+    await db
+      .prepare(
+        `INSERT INTO products (id, slug, title_tj, title_ru, description_tj, description_ru, scope, category_ids, tags, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('prd_stale_pen', 'calligraphy-pen', 'Қалами хатти чинӣ', 'Ручка для каллиграфии', 'Қалами махсус барои машқи иероглиф.', 'Ручка для практики иероглифов.', 'educational', '["cat_writing"]', '["writing"]', 'PUBLISHED', 'owner:1', ?, ?, 1, 'op_seo_2')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO product_categories (product_id, category_id) VALUES ('prd_stale_pen', 'cat_writing')`,
+      )
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO skus (id, product_id, pack_qty, variant_attributes, variant_key, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('sku_stale_pen_1', 'prd_stale_pen', 1, '{}', 'pack=1', 'ACTIVE', 'owner:1', ?, ?, 1, 'op_seo_sku_2')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO offers (id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty, observed_at, expires_at, eta_min_days, eta_max_days, destination_ref, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('ofr_stale_laklak', 'sku_stale_pen_1', 'laklak', 'PUBLISHED', 3500, 'in_stock', 3, ?, ?, 1, 2, ?, 'owner:1', ?, ?, 1, 'op_seo_ofr_2')`,
+      )
+      .bind(staleObserved, staleExpiry, `${ORIGIN}/p/calligraphy-pen`, ts, ts)
+      .run();
+
+    // 3) Draft product (must NEVER appear in sitemap, llms.txt, or /p/ route!)
+    await db
+      .prepare(
+        `INSERT INTO products (id, slug, title_tj, title_ru, scope, category_ids, tags, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('prd_draft_secret', 'secret-draft-item', 'Сирри дохилӣ', 'Внутренний черновик', 'educational', '["cat_books"]', '[]', 'DRAFT', 'owner:1', ?, ?, 1, 'op_seo_3')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    // 4) Custom scope product (must NEVER appear in sitemap or public SEO!)
+    await db
+      .prepare(
+        `INSERT INTO products (id, slug, title_tj, title_ru, scope, category_ids, tags, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('prd_custom_item', 'private-custom-order', 'Фармоиши хусусӣ', 'Частный заказ', 'custom', '[]', '[]', 'DRAFT', 'owner:1', ?, ?, 1, 'op_seo_4')`,
+      )
+      .bind(ts, ts)
+      .run();
+
+    // 5) XSS title product to verify safe HTML & JSON-LD escaping
+    await db
+      .prepare(
+        `INSERT INTO products (id, slug, title_tj, title_ru, description_tj, description_ru, scope, category_ids, tags, status, created_by, created_at, updated_at, revision, last_operation_key)
+         VALUES ('prd_xss_guard', 'xss-guard-item', 'Маҷмуа </script><script>alert(1)</script>', 'Набор </script><script>alert(1)</script>', 'Санҷиши амният', 'Проверка безопасности', 'educational', '["cat_sets"]', '[]', 'PUBLISHED', 'owner:1', ?, ?, 1, 'op_seo_5')`,
+      )
+      .bind(ts, ts)
+      .run();
+  });
+
+  afterAll(async () => {
+    if (mf) await mf.dispose();
+  });
+
+  function req(path: string, init?: RequestInit) {
+    return app.request(path, init, testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN }));
+  }
+
+  it("serves robots.txt allowing public pages, blocking private/admin/api routes, and linking sitemap", async () => {
+    const res = await req("/robots.txt");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    const text = await res.text();
+    expect(text).toContain("Allow: /p/");
+    expect(text).toContain("Allow: /llms.txt");
+    expect(text).toContain("Disallow: /admin");
+    expect(text).toContain("Disallow: /orders");
+    expect(text).toContain("Disallow: /profile");
+    expect(text).toContain("Disallow: /api/");
+    expect(text).toContain(`Sitemap: ${ORIGIN}/sitemap.xml`);
+
+    const postRes = await req("/robots.txt", { method: "POST" });
+    expect(postRes.status).toBe(405);
+    expect(postRes.headers.get("allow")).toBe("GET");
+  });
+
+  it("serves dynamic bilingual XML sitemap excluding drafts and custom items", async () => {
+    const res = await req("/sitemap.xml");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/xml");
+    const xml = await res.text();
+
+    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(xml).toContain(`<loc>${ORIGIN}/</loc>`);
+    expect(xml).toContain(`<loc>${ORIGIN}/ru</loc>`);
+    expect(xml).toContain(`<loc>${ORIGIN}/catalog/books</loc>`);
+    expect(xml).toContain(`<loc>${ORIGIN}/ru/catalog/books</loc>`);
+    expect(xml).toContain(`<loc>${ORIGIN}/p/hsk-3-textbook</loc>`);
+    expect(xml).toContain(`<loc>${ORIGIN}/ru/p/hsk-3-textbook</loc>`);
+    expect(xml).toContain('hreflang="tg"');
+    expect(xml).toContain('hreflang="ru"');
+    expect(xml).toContain('hreflang="x-default"');
+
+    // Never leaks drafts or custom-scope items
+    expect(xml).not.toContain("secret-draft-item");
+    expect(xml).not.toContain("private-custom-order");
+    expect(xml).not.toContain("/admin");
+    expect(xml).not.toContain("/orders");
+  });
+
+  it("serves GEO /llms.txt with live categories and published products only", async () => {
+    const res = await req("/llms.txt");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    const text = await res.text();
+    expect(text).toContain("# HSK AI Shop");
+    expect(text).toContain("Tajikistan");
+    expect(text).toContain("Китобҳо / Книги");
+    expect(text).toContain("Китоби дарсии HSK 3 / Учебник HSK 3");
+    expect(text).toContain(`${ORIGIN}/p/hsk-3-textbook`);
+    expect(text).not.toContain("secret-draft-item");
+    expect(text).not.toContain("private-custom-order");
+  });
+
+  it("renders TJ primary and RU secondary Home HTML with canonical, hreflang, and CollectionPage JSON-LD", async () => {
+    const tgRes = await req("/");
+    expect(tgRes.status).toBe(200);
+    expect(tgRes.headers.get("content-language")).toBe("tg");
+    const tgHtml = await tgRes.text();
+    expect(tgHtml).toContain('<html lang="tg">');
+    expect(tgHtml).toContain(`<link rel="canonical" href="${ORIGIN}/" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="tg" href="${ORIGIN}/" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="ru" href="${ORIGIN}/ru" />`);
+    expect(tgHtml).toContain(`<link rel="alternate" hreflang="x-default" href="${ORIGIN}/" />`);
+    expect(tgHtml).toContain('"@type":"CollectionPage"');
+    expect(tgHtml).toContain('"@type":"SearchAction"');
+
+    const ruRes = await req("/ru");
+    expect(ruRes.status).toBe(200);
+    expect(ruRes.headers.get("content-language")).toBe("ru");
+    const ruHtml = await ruRes.text();
+    expect(ruHtml).toContain('<html lang="ru">');
+    expect(ruHtml).toContain(`<link rel="canonical" href="${ORIGIN}/ru" />`);
+    expect(ruHtml).toContain('property="og:locale" content="ru_RU"');
+  });
+
+  it("renders Product HTML fail-closed when release flags are OFF, and truthful InStock JSON-LD when LakLak flag is ON", async () => {
+    // HTTP with RELEASE_FLAGS="{}" (all flags OFF): no premature InStock or price claims
+    const offRes = await req("/p/hsk-3-textbook");
+    expect(offRes.status).toBe(200);
+    const offHtml = await offRes.text();
+    expect(offHtml).toContain('<html lang="tg">');
+    expect(offHtml).toContain("Китоби дарсии HSK 3");
+    expect(offHtml).toContain('"@type":"BreadcrumbList"');
+    expect(offHtml).not.toContain("https://schema.org/InStock");
+
+    // With LakLak channel enabled in projection: truthful InStock + TJS price, zero AggregateRating
+    const onResolved = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/p/hsk-3-textbook");
+    expect(onResolved.status).toBe(200);
+    const html = renderSeoDocument(onResolved.head, onResolved.noscriptHtml);
+    expect(html).toContain('property="og:type" content="product"');
+    expect(html).toContain('property="product:price:amount" content="125.00"');
+    expect(html).toContain('property="product:price:currency" content="TJS"');
+    expect(html).toContain('"availability":"https://schema.org/InStock"');
+    expect(html).not.toContain("AggregateRating");
+    expect(html).not.toContain("aggregateRating");
+  });
+
+  it("marks stale LakLak product as OutOfStock in JSON-LD (truthful S01.03 compliance)", async () => {
+    const resolved = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/ru/p/calligraphy-pen");
+    expect(resolved.status).toBe(200);
+    const html = renderSeoDocument(resolved.head, resolved.noscriptHtml);
+    expect(html).toContain('<html lang="ru">');
+    expect(html).toContain("Ручка для каллиграфии");
+    expect(html).toContain('"availability":"https://schema.org/OutOfStock"');
+    expect(html).not.toContain("https://schema.org/InStock");
+    expect(html).not.toContain('property="product:price:amount"');
+  });
+
+  it("returns 404 with noindex for draft or non-existent products", async () => {
+    for (const badPath of ["/p/secret-draft-item", "/p/does-not-exist", "/catalog/unknown-cat"]) {
+      const res = await req(badPath);
+      expect(res.status).toBe(404);
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow, noarchive");
+      const html = await res.text();
+      expect(html).toContain('name="robots" content="noindex, nofollow"');
+    }
+  });
+
+  it("renders FAQPage structured data on /order and /support in TJ and RU", async () => {
+    const orderRes = await req("/order");
+    expect(orderRes.status).toBe(200);
+    expect(await orderRes.text()).toContain('"@type":"FAQPage"');
+
+    const supportRu = await req("/ru/support");
+    expect(supportRu.status).toBe(200);
+    const html = await supportRu.text();
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).toContain("LakLak");
+  });
+
+  it("safely escapes XSS payloads in HTML meta tags and JSON-LD script blocks", async () => {
+    const res = await req("/p/xss-guard-item");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).not.toContain("</script><script>alert(1)</script>");
+    expect(html).toContain("\\u003c/script\\u003e");
+    expect(safeJsonLd({ x: "</script>" })).toBe('{"x":"\\u003c/script\\u003e"}');
+  });
+
+  it("serves /api/v1/seo/meta JSON for public routes and rejects invalid paths", async () => {
+    const okRes = await req("/api/v1/seo/meta?path=/p/hsk-3-textbook&lang=ru");
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as { status: number; head: { lang: string; canonical: string; robots: string } };
+    expect(body.status).toBe(200);
+    expect(body.head.lang).toBe("ru");
+    expect(body.head.canonical).toBe(`${ORIGIN}/ru/p/hsk-3-textbook`);
+    expect(body.head.robots).toContain("index, follow");
+
+    const privRes = await req("/api/v1/seo/meta?path=/admin/products");
+    expect(privRes.status).toBe(200);
+    const privBody = (await privRes.json()) as { head: { robots: string } };
+    expect(privBody.head.robots).toBe("noindex, nofollow");
+
+    const badRes = await req("/api/v1/seo/meta?path=../etc/passwd");
+    expect(badRes.status).toBe(400);
+  });
+
+  it("injects SEO head tags cleanly into Vite SPA index.html shell", () => {
+    const shell = `<!doctype html><html lang="tg"><head><title>HSK AI Shop</title></head><body><div id="root"></div></body></html>`;
+    const injected = injectSeoIntoHtml(
+      shell,
+      {
+        lang: "ru",
+        title: "Учебник HSK 3 | HSK AI Shop",
+        description: "Описание товара",
+        canonical: `${ORIGIN}/ru/p/hsk-3-textbook`,
+        robots: "index, follow",
+        ogType: "product",
+      },
+      "<main><h1>Учебник HSK 3</h1></main>",
+    );
+    expect(injected).toContain('<html lang="ru">');
+    expect(injected).toContain("<title>Учебник HSK 3 | HSK AI Shop</title>");
+    expect(injected).toContain("<noscript><main><h1>Учебник HSK 3</h1></main></noscript>");
+  });
+});
