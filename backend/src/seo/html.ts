@@ -1,5 +1,5 @@
 // Edge HTML metadata, Open Graph, hreflang and JSON-LD renderer (PLAN S02.04, S04.05).
-import { escapeHtml, safeJsonLd, SHOP_BRAND, type SeoLang } from "./config";
+import { escapeHtml, safeJsonLd, SHOP_BRAND, type SeoLang, type SeoVerificationCodes } from "./config";
 
 export interface SeoAlternates {
   readonly tg: string;
@@ -21,6 +21,7 @@ export interface SeoHeadDescriptor {
     readonly amount: string;
     readonly currency: "TJS";
   };
+  readonly verification?: SeoVerificationCodes;
   readonly jsonLd?: Record<string, unknown>;
 }
 
@@ -33,6 +34,16 @@ export function renderSeoHeadTags(meta: SeoHeadDescriptor): string {
     `<meta name="robots" content="${escapeHtml(meta.robots)}" />`,
     `<link rel="canonical" href="${escapeHtml(meta.canonical)}" />`,
   ];
+
+  if (meta.verification?.googleSite) {
+    lines.push(`<meta name="google-site-verification" content="${escapeHtml(meta.verification.googleSite)}" />`);
+  }
+  if (meta.verification?.yandexSite) {
+    lines.push(`<meta name="yandex-verification" content="${escapeHtml(meta.verification.yandexSite)}" />`);
+  }
+  if (meta.verification?.bingSite) {
+    lines.push(`<meta name="msvalidate.01" content="${escapeHtml(meta.verification.bingSite)}" />`);
+  }
 
   if (meta.alternates) {
     lines.push(

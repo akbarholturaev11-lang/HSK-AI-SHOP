@@ -229,3 +229,27 @@ export function buildPrivateRouteSeo(origin: string, pathname: string, lang: Lan
     ogType: "website",
   };
 }
+
+export function buildHskLevelSeo(origin: string, lang: Lang, level: 1 | 2 | 3 | 4 | 5 | 6): ClientSeoMeta {
+  const root = cleanOrigin(origin);
+  const basePath = `/hsk/${level}`;
+  const title =
+    lang === "ru"
+      ? `HSK ${level} — Учебники и товары в Таджикистане | ${BRAND_NAME}`
+      : `HSK ${level} — Китоб ва молҳо дар Тоҷикистон | ${BRAND_NAME}`;
+  const description =
+    lang === "ru"
+      ? `Учебники, прописи и наборы для подготовки к HSK ${level} в сомони (TJS). Наличие на LakLak или предзаказ из Китая в Таджикистан.`
+      : `Китобҳо, дафтарҳои хат ва маҷмуаҳо барои омодагӣ ба HSK ${level} бо сомонӣ (TJS). LakLak ё пешфармоиш аз Чин ба Тоҷикистон.`;
+  return {
+    htmlLang: lang === "ru" ? "ru" : "tg",
+    title,
+    description,
+    canonical: localizedHref(root, basePath, lang),
+    alternates: buildAlternates(root, basePath),
+    robots: "index, follow, max-image-preview:large",
+    ogType: "website",
+    ogImage: `${root}${DEFAULT_OG_IMAGE_PATH}`,
+    ogImageAlt: `HSK ${level}`,
+  };
+}

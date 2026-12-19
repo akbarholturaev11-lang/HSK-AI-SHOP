@@ -6,6 +6,7 @@ import {
   localizedUrl,
   SHOP_BRAND,
   type FaqItem,
+  type HowToStepItem,
   type SeoLang,
 } from "./config";
 
@@ -287,6 +288,33 @@ export function buildProductGraph(
   };
 }
 
+export function buildHowToNode(
+  origin: string,
+  lang: SeoLang,
+  options: {
+    basePath: string;
+    name: string;
+    description: string;
+    steps: readonly HowToStepItem[];
+  },
+): Record<string, unknown> {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const pageUrl = localizedUrl(cleanOrigin, options.basePath, lang);
+  return {
+    "@type": "HowTo",
+    "@id": `${pageUrl}#howto`,
+    name: options.name,
+    description: options.description,
+    inLanguage: lang,
+    step: options.steps.map((step, idx) => ({
+      "@type": "HowToStep",
+      position: idx + 1,
+      name: step.name[lang],
+      text: step.text[lang],
+    })),
+  };
+}
+
 export function buildStaticPageGraph(
   origin: string,
   lang: SeoLang,
@@ -296,6 +324,11 @@ export function buildStaticPageGraph(
     description: string;
     breadcrumbs: readonly BreadcrumbItem[];
     faqs?: readonly FaqItem[];
+    howTo?: {
+      name: string;
+      description: string;
+      steps: readonly HowToStepItem[];
+    };
   },
 ): Record<string, unknown> {
   const cleanOrigin = origin.replace(/\/+$/, "");
@@ -314,6 +347,16 @@ export function buildStaticPageGraph(
       isPartOf: { "@id": `${cleanOrigin}/#website` },
     },
   ];
+  if (options.howTo && options.howTo.steps.length > 0) {
+    graph.push(
+      buildHowToNode(cleanOrigin, lang, {
+        basePath: options.basePath,
+        name: options.howTo.name,
+        description: options.howTo.description,
+        steps: options.howTo.steps,
+      }),
+    );
+  }
   if (options.faqs && options.faqs.length > 0) {
     graph.push(buildFaqNode(lang, options.faqs));
   }

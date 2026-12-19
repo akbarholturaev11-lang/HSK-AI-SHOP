@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
-import { injectSeoIntoHtml, renderSeoDocument, resolveSeoPage, safeJsonLd } from "../src/seo";
+import { injectSeoIntoHtml, renderSeoDocument, renderSeoHeadTags, resolveSeoPage, safeJsonLd } from "../src/seo";
 import { applyMigrations, localD1, testEnvBindings } from "./helpers";
 
 const ORIGIN = "https://shop.hskai.app";
@@ -297,5 +297,68 @@ describe("Shop Edge SEO & GEO", () => {
     expect(injected).toContain('<html lang="ru">');
     expect(injected).toContain("<title>Учебник HSK 3 | HSK AI Shop</title>");
     expect(injected).toContain("<noscript><main><h1>Учебник HSK 3</h1></main></noscript>");
+  });
+
+  it("serves programmatic HSK 1-6 landing pages (TJ & RU) with CollectionPage, hreflang, and Edge cache", async () => {
+    const resTj = await req("/hsk/3");
+    expect(resTj.status).toBe(200);
+    expect(resTj.headers.get("CDN-Cache-Control")).toContain("s-maxage=300");
+    const htmlTj = await resTj.text();
+    expect(htmlTj).toContain('<html lang="tg">');
+    expect(htmlTj).toContain("HSK 3");
+    expect(htmlTj).toContain('"@type":"CollectionPage"');
+    expect(htmlTj).toContain('hreflang="ru"');
+
+    // When LakLak channel flag is enabled, matching HSK 3 products populate the ItemList
+    const enabledHsk3 = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/hsk/3");
+    expect(enabledHsk3.status).toBe(200);
+    expect(renderSeoDocument(enabledHsk3.head, enabledHsk3.noscriptHtml)).toContain("hsk-3-textbook");
+
+    const resRu = await req("/ru/hsk/3");
+    expect(resRu.status).toBe(200);
+    const htmlRu = await resRu.text();
+    expect(htmlRu).toContain('<html lang="ru">');
+    expect(htmlRu).toContain("Товары для HSK 3");
+
+    const resBad = await req("/hsk/9");
+    expect(resBad.status).toBe(404);
+    expect(resBad.headers.get("X-Robots-Tag")).toContain("noindex");
+    expect(resBad.headers.get("CDN-Cache-Control")).toBe("no-store");
+  });
+
+  it("includes HowTo JSON-LD on /order and HSK 1-6 entries in sitemap.xml & llms.txt", async () => {
+    const orderRes = await req("/order");
+    expect(orderRes.status).toBe(200);
+    const orderHtml = await orderRes.text();
+    expect(orderHtml).toContain('"@type":"HowTo"');
+    expect(orderHtml).toContain('"@type":"HowToStep"');
+    expect(orderHtml).toContain('"@type":"FAQPage"');
+
+    const smRes = await req("/sitemap.xml");
+    expect(smRes.headers.get("CDN-Cache-Control")).toContain("stale-while-revalidate");
+    const smXml = await smRes.text();
+    expect(smXml).toContain(`${ORIGIN}/hsk/1`);
+    expect(smXml).toContain(`${ORIGIN}/ru/hsk/6`);
+
+    const llmsRes = await req("/llms.txt");
+    expect(llmsRes.headers.get("CDN-Cache-Control")).toContain("s-maxage=3600");
+    const llms = await llmsRes.text();
+    expect(llms).toContain("## HSK Level Guides (HSK 1-6)");
+    expect(llms).toContain(`${ORIGIN}/hsk/3`);
+  });
+
+  it("renders Google, Yandex, and Bing verification meta tags when configured", () => {
+    const tags = renderSeoHeadTags({
+      lang: "tg",
+      title: "HSK AI Shop",
+      description: "Test",
+      canonical: `${ORIGIN}/`,
+      robots: "index, follow",
+      ogType: "website",
+      verification: { googleSite: "g-code-1", yandexSite: "y-code-2", bingSite: "b-code-3" },
+    });
+    expect(tags).toContain('name="google-site-verification" content="g-code-1"');
+    expect(tags).toContain('name="yandex-verification" content="y-code-2"');
+    expect(tags).toContain('name="msvalidate.01" content="b-code-3"');
   });
 });

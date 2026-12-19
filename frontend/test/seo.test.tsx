@@ -4,6 +4,7 @@ import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import {
   applySeoHead,
   buildCategorySeo,
+  buildHskLevelSeo,
   buildHomeSeo,
   buildPrivateRouteSeo,
   buildProductSeo,
@@ -168,5 +169,18 @@ describe("frontend SEO head sync", () => {
     expect(doc.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
     expect(doc.head.querySelector('script[type="application/ld+json"][data-hsk-seo="true"]')).toBeNull();
     expect(doc.head.querySelector('meta[property="product:price:amount"]')).toBeNull();
+  });
+
+  it("builds bilingual HSK 1-6 landing metadata with PNG OG card", () => {
+    const tj = buildHskLevelSeo(ORIGIN, "tj", 3);
+    expect(tj.htmlLang).toBe("tg");
+    expect(tj.canonical).toBe(`${ORIGIN}/hsk/3`);
+    expect(tj.alternates?.ru).toBe(`${ORIGIN}/ru/hsk/3`);
+    expect(tj.ogImage).toBe(`${ORIGIN}/og-shop.png`);
+
+    const ru = buildHskLevelSeo(ORIGIN, "ru", 5);
+    expect(ru.htmlLang).toBe("ru");
+    expect(ru.canonical).toBe(`${ORIGIN}/ru/hsk/5`);
+    expect(ru.title).toContain("HSK 5");
   });
 });

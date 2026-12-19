@@ -1,6 +1,7 @@
 export {
   buildHomeSeo,
   buildCategorySeo,
+  buildHskLevelSeo,
   buildProductSeo,
   buildPrivateRouteSeo,
   buildAlternates,

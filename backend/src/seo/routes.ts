@@ -2,7 +2,7 @@
 // Read-only over existing public catalog projections — zero DB migrations, zero private leaks.
 import { Hono } from "hono";
 import type { PublicCatalogCard } from "@hsk-ai-shop/shared";
-import { getPublicProductDetail, listHomeCatalog } from "../catalog/list";
+import { getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
 import { fail, type AppContext, type AppEnv } from "../http";
 import {
   CATEGORY_SEO_DESCRIPTIONS,
@@ -12,11 +12,15 @@ import {
   isPrivatePath,
   localizedUrl,
   normalizeBasePath,
+  HSK_LEVEL_SEO,
   ORDER_FAQS,
+  ORDER_HOWTO_STEPS,
+  parseHskLevel,
   SHOP_BRAND,
   STATIC_SEO_COPY,
   SUPPORT_FAQS,
   type SeoLang,
+  type SeoVerificationCodes,
 } from "./config";
 import { renderSeoDocument, type SeoHeadDescriptor } from "./html";
 import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./sitemap";
@@ -203,7 +207,55 @@ export async function resolveSeoPage(
     };
   }
 
-  // Product detail ("/p/:slug")
+  // Programmatic HSK 1-6 landing pages ("/hsk/:level")
+  if (basePath.startsWith("/hsk/")) {
+    const rawLevel = basePath.slice("/hsk/".length);
+    const level = parseHskLevel(rawLevel);
+    if (!level) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
+
+    const copy = HSK_LEVEL_SEO[level];
+    const search = await searchPublicCatalog(db, {
+      flags,
+      surface: "shop",
+      query: `HSK ${level}`,
+      limit: 24,
+    });
+    const items = search.items;
+    const title = copy.title[lang];
+    const description = copy.description[lang];
+    const heading = copy.heading[lang];
+    const canonical = localizedUrl(cleanOrigin, basePath, lang);
+    const jsonLd = buildCollectionGraph(cleanOrigin, lang, {
+      basePath,
+      name: heading,
+      description,
+      breadcrumbs: [
+        { name: lang === "ru" ? "Главная" : "Асосӣ", path: "/" },
+        { name: lang === "ru" ? "Каталог" : "Каталог", path: "/catalog" },
+        { name: `HSK ${level}`, path: basePath },
+      ],
+      items,
+    });
+
+    return {
+      status: 200,
+      head: {
+        lang,
+        title,
+        description,
+        canonical,
+        alternates: buildAlternates(cleanOrigin, basePath),
+        robots: "index, follow, max-image-preview:large",
+        ogType: "website",
+        ogImage: items[0]?.image_url ? `${cleanOrigin}${items[0].image_url}` : `${cleanOrigin}${SHOP_BRAND.defaultOgImagePath}`,
+        ogImageAlt: heading,
+        jsonLd,
+      },
+      noscriptHtml: renderNoscriptProductList(cleanOrigin, lang, heading, description, items),
+    };
+  }
+
+    // Product detail ("/p/:slug")
   const prodMatch = /^\/p\/([a-z0-9][a-z0-9-]{1,79})$/.exec(basePath);
   if (prodMatch) {
     const slug = prodMatch[1] ?? "";
@@ -301,7 +353,12 @@ export async function resolveSeoPage(
           name: title,
           description,
           breadcrumbs,
-          faqs: ORDER_FAQS,
+          howTo: {
+        name: lang === "ru" ? "Как заказать товар из Китая в Таджикистан" : "Чӣ тавр аз Чин ба Тоҷикистон фармоиш додан мумкин аст",
+        description,
+        steps: ORDER_HOWTO_STEPS,
+      },
+      faqs: ORDER_FAQS,
         }),
       },
       noscriptHtml: `<main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p></main>`,
@@ -343,6 +400,22 @@ export async function resolveSeoPage(
   return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 }
 
+function readVerificationCodes(rawEnv: unknown): SeoVerificationCodes | undefined {
+  if (typeof rawEnv !== "object" || rawEnv === null) return undefined;
+  const rec = rawEnv as Record<string, unknown>;
+  const out: { googleSite?: string; yandexSite?: string; bingSite?: string } = {};
+  if (typeof rec["SEO_GOOGLE_VERIFY"] === "string" && rec["SEO_GOOGLE_VERIFY"].trim()) {
+    out.googleSite = rec["SEO_GOOGLE_VERIFY"].trim();
+  }
+  if (typeof rec["SEO_YANDEX_VERIFY"] === "string" && rec["SEO_YANDEX_VERIFY"].trim()) {
+    out.yandexSite = rec["SEO_YANDEX_VERIFY"].trim();
+  }
+  if (typeof rec["SEO_BING_VERIFY"] === "string" && rec["SEO_BING_VERIFY"].trim()) {
+    out.bingSite = rec["SEO_BING_VERIFY"].trim();
+  }
+  return out.googleSite || out.yandexSite || out.bingSite ? out : undefined;
+}
+
 async function handlePublicHtml(c: AppContext, rawPath: string) {
   const origin = c.get("config").origin;
   const langParam = c.req.query("lang");
@@ -356,13 +429,18 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
     rawPath,
     forcedLang,
   );
-  const html = renderSeoDocument(resolved.head, resolved.noscriptHtml);
+  const verification = readVerificationCodes(c.env);
+  const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
+  const html = renderSeoDocument(headWithVerify, resolved.noscriptHtml);
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Language": resolved.head.lang,
   };
   if (resolved.status === 404 || resolved.head.robots.includes("noindex")) {
     headers["X-Robots-Tag"] = "noindex, nofollow, noarchive";
+    headers["CDN-Cache-Control"] = "no-store";
+  } else {
+    headers["CDN-Cache-Control"] = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
   }
   return c.body(html, resolved.status, headers);
 }
@@ -372,21 +450,21 @@ export const seoRoutes = new Hono<AppEnv>();
 // robots.txt
 seoRoutes.get("/robots.txt", (c) => {
   const body = buildRobotsTxt(c.get("config").origin);
-  return c.body(body, 200, { "Content-Type": "text/plain; charset=utf-8" });
+  return c.body(body, 200, { "Content-Type": "text/plain; charset=utf-8", "CDN-Cache-Control": "public, max-age=3600, s-maxage=86400" });
 });
 seoRoutes.all("/robots.txt", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
 // Dynamic bilingual XML Sitemap with image extensions
 seoRoutes.get("/sitemap.xml", async (c) => {
   const xml = await buildSitemapXml(c.env.SHOP_DB, c.get("config").origin);
-  return c.body(xml, 200, { "Content-Type": "application/xml; charset=utf-8" });
+  return c.body(xml, 200, { "Content-Type": "application/xml; charset=utf-8", "CDN-Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" });
 });
 seoRoutes.all("/sitemap.xml", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
 // GEO / AI Search /llms.txt
 seoRoutes.get("/llms.txt", async (c) => {
   const txt = await buildLlmsTxt(c.env.SHOP_DB, c.get("config").origin);
-  return c.body(txt, 200, { "Content-Type": "text/plain; charset=utf-8" });
+  return c.body(txt, 200, { "Content-Type": "text/plain; charset=utf-8", "CDN-Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" });
 });
 seoRoutes.all("/llms.txt", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
@@ -422,6 +500,8 @@ const PUBLIC_HTML_ROUTES: readonly string[] = [
   "/ru/catalog",
   "/catalog/:category",
   "/ru/catalog/:category",
+  "/hsk/:level",
+  "/ru/hsk/:level",
   "/p/:slug",
   "/ru/p/:slug",
   "/order",

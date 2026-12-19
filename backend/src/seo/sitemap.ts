@@ -2,6 +2,7 @@
 import { listPublicSkuMedia } from "../media";
 import {
   escapeXml,
+  HSK_LEVELS,
   localizedUrl,
   PRIVATE_NOINDEX_PREFIXES,
   SHOP_BRAND,
@@ -43,6 +44,7 @@ export function buildRobotsTxt(origin: string): string {
     "User-agent: *",
     "Allow: /",
     "Allow: /catalog",
+    "Allow: /hsk/",
     "Allow: /p/",
     "Allow: /order",
     "Allow: /support",
@@ -151,6 +153,17 @@ export async function buildSitemapXml(db: D1Database, origin: string): Promise<s
     );
   }
 
+  for (const level of HSK_LEVELS) {
+    urlBlocks.push(
+      ...buildUrlEntry({
+        origin: cleanOrigin,
+        basePath: `/hsk/${level}`,
+        changefreq: "daily",
+        priority: "0.85",
+      }),
+    );
+  }
+
   for (const product of products) {
     const firstSku = await db
       .prepare("SELECT id FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key LIMIT 1")
@@ -229,6 +242,14 @@ export async function buildLlmsTxt(db: D1Database, origin: string): Promise<stri
     `- [XML Sitemap](${cleanOrigin}/sitemap.xml)`,
     "",
   ];
+
+  lines.push("## HSK Level Guides (HSK 1-6)");
+  for (const level of HSK_LEVELS) {
+    lines.push(
+      `- HSK ${level}: ${localizedUrl(cleanOrigin, `/hsk/${level}`, "tg")} (${localizedUrl(cleanOrigin, `/hsk/${level}`, "ru")})`,
+    );
+  }
+  lines.push("");
 
   if (categories.length > 0) {
     lines.push("## Categories");
