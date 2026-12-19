@@ -42,6 +42,7 @@ import {
 import { catalogError, intakeError, mediaError } from "./errors";
 import { ownerRead } from "./owner-read";
 import { ownerCarrierDirectory } from "./owner-carrier-directory";
+import { ownerLogistics } from "./owner-logistics";
 import { ownerCatalogJobs } from "./owner-catalog-jobs";
 import { ownerCommerce } from "./owner-commerce";
 import {
@@ -59,6 +60,7 @@ export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 export const owner = new Hono<AppEnv>();
 owner.route("/", ownerRead);
 owner.route("/", ownerCarrierDirectory);
+owner.route("/", ownerLogistics);
 owner.route("/", ownerCatalogJobs);
 owner.route("/", ownerCommerce);
 

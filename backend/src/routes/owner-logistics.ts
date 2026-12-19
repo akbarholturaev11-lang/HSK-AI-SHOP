@@ -1,0 +1,103 @@
+import { Hono } from "hono";
+import { ownerLogisticsBatchesSchema, ownerLogisticsBatchDetailSchema, ownerLogisticsHandoverSchema } from "@hsk-ai-shop/shared";
+import { fail, type AppEnv } from "../http";
+
+export const ownerLogistics = new Hono<AppEnv>();
+const batchRef = /^cb_[A-Za-z0-9_-]{22}$/;
+const parcelRef = /^cp_[A-Za-z0-9_-]{22}$/;
+const privateRead = { "Cache-Control": "private, no-store" };
+const batchShape = `b.id, b.batch_code AS code, s.provider_name AS carrier_name, b.transport_mode AS mode,
+  b.status AS state, l.name_tj AS locality_tj, l.name_ru AS locality_ru`;
+const source = "FROM cargo_batches b JOIN carrier_services s ON s.id = b.carrier_id LEFT JOIN localities l ON l.id = b.destination_locality_id";
+
+function offsetOf(raw: string | undefined, size: number) {
+  if (raw === undefined) return 0;
+  if (!/^\d{1,5}$/.test(raw)) return null;
+  const n = Number(raw);
+  return n % size === 0 && n <= 20_000 ? n : null;
+}
+
+function cost(minor: unknown, currency: unknown) {
+  // A database default zero is not evidence of an actual zero bill.
+  return typeof minor === "number" && Number.isSafeInteger(minor) && minor > 0 &&
+    ["TJS", "CNY", "USD"].includes(String(currency)) ? { minor, currency } : null;
+}
+
+ownerLogistics.get("/logistics/batches", async (c) => {
+  if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
+  const offset = offsetOf(c.req.query("offset"), 20);
+  if (offset === null) return fail(c, "invalid_request");
+  const result = await c.env.SHOP_DB.prepare(`SELECT ${batchShape} ${source} ORDER BY b.booked_at DESC, b.id DESC LIMIT 21 OFFSET ?`)
+    .bind(offset).all();
+  return c.json(ownerLogisticsBatchesSchema.parse({
+    items: result.results.slice(0, 20),
+    next_offset: result.results.length > 20 && offset + 20 <= 20_000 ? offset + 20 : null,
+  }), 200, privateRead);
+});
+
+ownerLogistics.get("/logistics/batches/:batch", async (c) => {
+  if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
+  const id = c.req.param("batch");
+  const offset = offsetOf(c.req.query("offset"), 30);
+  if (!batchRef.test(id) || offset === null) return fail(c, "invalid_request");
+  const batch = await c.env.SHOP_DB.prepare(`
+    SELECT ${batchShape}, NULLIF(trim(b.tracking_code),'') AS tracking_code,
+      b.accepted_at, b.dispatched_at, b.arrived_at, b.released_at, b.billable_cost_minor, b.billable_currency,
+      NULLIF(trim(b.evidence_ref),'') IS NOT NULL AS has_carrier_evidence
+    ${source} WHERE b.id = ?
+  `).bind(id).first<Record<string, unknown>>();
+  if (!batch) return fail(c, "not_found");
+  const rows = await c.env.SHOP_DB.prepare(`
+    SELECT id, parcel_code AS code, order_ref, affected_qty AS quantity, custody_state AS custody,
+      attributable_cost_minor, cost_currency, NULLIF(trim(evidence_ref),'') IS NOT NULL AS has_evidence
+    FROM cargo_parcels WHERE batch_id = ? ORDER BY id LIMIT 31 OFFSET ?
+  `).bind(id, offset).all<Record<string, unknown>>();
+  return c.json(ownerLogisticsBatchDetailSchema.parse({
+    batch, tracking_code: batch.tracking_code, accepted_at: batch.accepted_at, dispatched_at: batch.dispatched_at,
+    arrived_at: batch.arrived_at, released_at: batch.released_at, cost: batch.state !== "booked" && batch.has_carrier_evidence === 1 ? cost(batch.billable_cost_minor, batch.billable_currency) : null,
+    has_carrier_evidence: batch.has_carrier_evidence === 1,
+    parcels: rows.results.slice(0, 30).map((row) => ({ ...row, cost: row.custody !== "booked" && row.has_evidence === 1 ? cost(row.attributable_cost_minor, row.cost_currency) : null, has_evidence: row.has_evidence === 1 })),
+    next_offset: rows.results.length > 30 && offset + 30 <= 20_000 ? offset + 30 : null,
+  }), 200, privateRead);
+});
+
+ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
+  if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
+  const id = c.req.param("batch");
+  const parcel = c.req.param("parcel");
+  if (!batchRef.test(id) || !parcelRef.test(parcel)) return fail(c, "invalid_request");
+  const row = await c.env.SHOP_DB.prepare(`
+    SELECT p.parcel_code AS code, NULLIF(trim(p.tracking_code),'') AS tracking_code,
+      p.arrived_at, p.affected_qty AS quantity, NULLIF(trim(p.evidence_ref),'') IS NOT NULL AS parcel_has_evidence,
+      w.status AS release_state, NULLIF(trim(w.warehouse_name),'') AS warehouse_name, w.handover_mode,
+      w.handed_over_at, (w.status = 'handed_over' AND NULLIF(trim(w.handover_evidence_ref),'') IS NOT NULL) AS release_has_evidence,
+      (w.contract_kind = 'salam' AND w.salam_freight_paid_by_seller = 1) AS seller_freight_paid,
+      d.state AS intent_state, d.mode AS intent_mode, d.carrier_covers_destination, d.quoted_fee_tjs_minor, d.consented_fee_tjs_minor, d.fee_consented_at,
+      r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units, r.storage_exception_open
+    FROM cargo_parcels p
+    JOIN cargo_batches b ON b.id = p.batch_id
+    LEFT JOIN orders o ON o.order_ref = p.order_ref
+    LEFT JOIN order_items i ON i.id = p.item_ref AND i.order_id = o.id AND i.customer_id = o.customer_id
+    LEFT JOIN warehouse_releases w ON w.order_ref = o.order_ref AND w.item_ref = i.id AND w.authorized_customer_ref = o.customer_id
+    LEFT JOIN handover_intents d ON d.release_id = w.id AND d.carrier_id = b.carrier_id
+    LEFT JOIN handover_receipts r ON r.release_id = w.id AND r.authorized_customer_ref = o.customer_id
+    WHERE p.batch_id = ? AND p.id = ?
+  `).bind(id, parcel).first<Record<string, unknown>>();
+  if (!row) return fail(c, "not_found");
+
+  const confirmed = row.intent_mode === "carrier_delivery" && row.carrier_covers_destination === 1 &&
+    Boolean(row.fee_consented_at) && typeof row.quoted_fee_tjs_minor === "number" && row.quoted_fee_tjs_minor === row.consented_fee_tjs_minor &&
+    ["delivery_consented", "delivery_dispatched", "completed"].includes(String(row.intent_state));
+  return c.json(ownerLogisticsHandoverSchema.parse({
+    parcel: { code: row.code, tracking_code: row.tracking_code, arrived_at: row.arrived_at, quantity: row.quantity, has_evidence: row.parcel_has_evidence === 1 },
+    release: row.release_state === null ? null : {
+      state: row.release_state, warehouse_name: row.warehouse_name, mode: row.handover_mode,
+      handed_over_at: row.release_state === "handed_over" ? row.handed_over_at : null,
+      has_evidence: row.release_has_evidence === 1, seller_freight_paid: row.seller_freight_paid === 1,
+    },
+    delivery: row.intent_state === null ? null : { state: row.intent_state, consent_confirmed: confirmed, accepted_fee_minor: confirmed ? row.consented_fee_tjs_minor : null },
+    receipt: row.receipt_state === null ? null : {
+      status: row.receipt_state, received: row.received_units, total: row.total_units, disputed: row.disputed_units, storage_exception: row.storage_exception_open === 1,
+    },
+  }), 200, privateRead);
+});

@@ -24,6 +24,7 @@ import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { OrderEvidence } from "./OrderEvidence";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
 import { AdminOrdersWorkspace, UnavailableAdminOperations } from "./AdminOrdersWorkspace";
+import { LogisticsEvidence } from "./batches/LogisticsEvidence";
 import { CarrierDirectory } from "./carriers/CarrierDirectory";
 import { CatalogJobs } from "./jobs/CatalogJobs";
 
@@ -359,7 +360,7 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" || sectionId === "marketplace" || sectionId === "products" || sectionId === "finance" || sectionId === "quotes" || sectionId === "purchase" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} navigate={navigate} />}
@@ -369,9 +370,7 @@ export function AdminSectionWorkspace({
       {sectionId === "payments" && <CustomCommerceEvidence lang={lang} area="payments" />}
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
-      {sectionId === "batches" && (
-        <UnavailableAdminOperations lang={lang} label={ADMIN_SECTIONS.find((item) => item.id === sectionId)?.label[lang] ?? sectionId} />
-      )}
+      {sectionId === "batches" && <LogisticsEvidence lang={lang} />}
       {sectionId === "refunds" && <CustomCommerceEvidence lang={lang} area="refunds" />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (
