@@ -70,6 +70,7 @@ export interface ProductDetailViewProps {
   state: ProductSelectionState;
   favoriteIds: ReadonlySet<string>;
   favoritePending?: boolean;
+  pendingFavoriteIds?: ReadonlySet<string>;
   onBack: () => void;
   onShare: () => void;
   onToggleFavorite: (productId: string, nextFavorite: boolean) => void;
@@ -95,6 +96,7 @@ export function ProductDetailView({
   state,
   favoriteIds,
   favoritePending = false,
+  pendingFavoriteIds,
   onBack,
   onShare,
   onToggleFavorite,
@@ -334,6 +336,7 @@ export function ProductDetailView({
             <h2 className="text-base font-semibold text-ink">{copy.similarHeading}</h2>
             <ProductGrid
               items={similarCards}
+              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
               lang={lang}
               authenticated={authenticated}
               onOpen={onOpenSimilarProduct}

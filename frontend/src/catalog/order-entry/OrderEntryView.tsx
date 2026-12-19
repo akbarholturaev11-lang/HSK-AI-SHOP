@@ -52,6 +52,7 @@ export interface OrderEntryViewProps {
   lang: Lang;
   offline?: boolean;
   authenticated: boolean;
+  favoritesAuthenticated?: boolean;
   entryState: OrderEntryState;
   recommendationsStatus: OrderEntryRecommendationsStatus;
   recommendations: readonly PublicCatalogCard[];
@@ -80,6 +81,7 @@ export function OrderEntryView({
   lang,
   offline = false,
   authenticated,
+  favoritesAuthenticated = authenticated,
   entryState,
   recommendationsStatus,
   recommendations,
@@ -193,11 +195,11 @@ export function OrderEntryView({
             <ProductGrid
               items={cards}
               lang={lang}
-              authenticated={authenticated}
+              authenticated={favoritesAuthenticated}
               onOpen={onOpenProduct}
               onToggleFavorite={onToggleFavorite}
               onRequireAuth={onRequireAuthForFavorite}
-              {...(favoritePendingIds ? { favoritePendingIds } : {})}
+              {...(favoritePendingIds ? { pendingFavoriteIds: favoritePendingIds } : {})}
             />
           </AsyncBlock>
         </section>

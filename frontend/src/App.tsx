@@ -1,3 +1,4 @@
+import { useFavoriteActions } from "./account/favorites/favoriteActions";
 import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
 // customer storefront routes with live SEO head synchronization (TJ primary, RU /ru/*).
@@ -367,13 +368,21 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [orderEntryState, setOrderEntryState] = useState(() => createOrderEntryState({
     ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null,
   }));
-  const emptyFavorites = useMemo(() => new Set<string>(), []);
   const canSubmitDraft = draftMatchesOwner && ownerKey !== null && customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted && !offline;
   const guestSignIn = customerSession.kind === "guest";
   const [submittingDraft, setSubmittingDraft] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
   const [receivedRequest, setRequestReceipt] = useState<{ ownerKey: string; receipt: CustomerRequestReceipt }>();
   const requestReceipt = ownerKey !== null && receivedRequest?.ownerKey === ownerKey ? receivedRequest.receipt : undefined;
+  const favoriteOwner = customerSession.kind === "customer" && customerSession.status === "active" && !offline ? customerSession.ownerKey : null;
+  const visibleFavoritesRecommendations = customerRecommendations && accountPath !== "/payments" && accountPath !== "/returns";
+  const favorites = useFavoriteActions(favoriteOwner ?? null,
+    route.kind === "home" && visibleHomeState === "ready" ? [...laklakItems, ...recommendations]
+      : (route.kind === "search" || route.kind === "hsk") && searchStatus === "ready" && (route.kind === "hsk" || debouncedQuery === searchContext.query.trim()) ? (searchResponse?.items.length ? searchResponse.items : searchResponse?.similar_items ?? [])
+      : route.kind === "product" && currentProduct ? [currentProduct, ...currentProduct.similar_items]
+      : visibleHomeState === "ready" && ((route.kind === "order" && !orderEntryState.draftOpen && !requestReceipt) || visibleFavoritesRecommendations || route.kind === "orders" || route.kind === "order-record") ? recommendations
+      : []);
+  const changeFavorite = (productId: string, saved: boolean) => { void favorites.toggle(productId, saved); };
   const activeDraftOwner = useRef(ownerKey);
   activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedRequest?.intent ?? null);
@@ -676,9 +685,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
   const customerCatalogRecommendations = visibleHomeState === "loading" ? <ProductGridSkeleton count={2} lang={lang} />
     : recommendations.length > 0 ? <ProductGrid
-      items={recommendations.map((item) => toProductCardItem(item, lang, emptyFavorites))}
-      lang={lang} authenticated={false} onOpen={openProductByIdOrSlug}
-      onToggleFavorite={() => navigateAccount("/favorites")} onRequireAuth={() => navigateAccount("/auth", "/favorites")} /> : undefined;
+      items={recommendations.map((item) => toProductCardItem(item, lang, favorites.ids))}
+      lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={favorites.pendingIds}
+      onToggleFavorite={changeFavorite} onRequireAuth={() => navigateAccount("/auth", "/favorites")} /> : undefined;
   const openOrderRecord = (ref: string) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}`, lang));
 
   const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
@@ -689,10 +698,14 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
     <div data-testid="app-shell" data-api={API_VERSION} className="min-h-dvh bg-paper-raised">
+      {favorites.error && <div role="alert" className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl bg-card-surface p-3 text-sm shadow-md">
+        <span>{favorites.error === "write" ? (lang === "ru" ? "Изменение избранного не подтверждено." : "Тағйироти писандидаҳо тасдиқ нашуд.") : (lang === "ru" ? "Не удалось проверить избранное." : "Писандидаҳо санҷида нашуданд.")}</span>
+        <button type="button" className="min-h-11 px-2 font-semibold text-cinnabar-dark" onClick={favorites.retry}>{lang === "ru" ? "Обновить избранное" : "Навсозии писандидаҳо"}</button>
+      </div>}
       {route.kind === "home" && (
         <HomeView
           lang={lang}
-          authenticated={false}
+          authenticated={Boolean(favoriteOwner)}
           offline={offline}
           searchQuery={homeSearchDraft}
           categories={categories}
@@ -702,7 +715,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           hasVerifiedLaklakStock={hasVerifiedLaklakStock}
           recommendationsState={visibleHomeState}
           recommendations={recommendations}
-          favoriteIds={emptyFavorites}
+          favoriteIds={favorites.ids}
+          pendingFavoriteIds={favorites.pendingIds}
           onChangeLang={handleChangeLang}
           onOpenInbox={() => navigateAccount("/notifications")}
           onRequireAuth={(reason) => navigateAccount("/auth", reason === "inbox" ? "/notifications" : "/favorites")}
@@ -722,7 +736,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             navigate(buildStorefrontPath(`/hsk/${level}`, lang));
           }}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigateAccount("/favorites")}
+          onToggleFavorite={changeFavorite}
           onRetryLaklak={retryHome}
           onRetryRecommendations={retryHome}
           onSelectTab={handleSelectTab}
@@ -732,7 +746,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       {(route.kind === "search" || route.kind === "hsk") && (
         <SearchView
           lang={lang}
-          authenticated={false}
+          authenticated={Boolean(favoriteOwner)}
           offline={offline}
           recentSearches={recentSearches}
           context={searchContext}
@@ -741,7 +755,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           response={searchResponse}
           filterSheetOpen={filterSheetOpen}
           editingFilters={editingFilters}
-          favoriteIds={emptyFavorites}
+          favoriteIds={favorites.ids}
+          pendingFavoriteIds={favorites.pendingIds}
           onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
@@ -771,7 +786,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             navigate(buildStorefrontPath("/order", lang));
           }}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigate(buildStorefrontPath("/notifications", lang))}
+          onToggleFavorite={changeFavorite}
           onRequireAuth={() => navigateAccount("/auth", "/favorites")}
         />
       )}
@@ -780,14 +795,16 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         (currentProduct && productSelection?.productId === currentProduct.product_id ? (
           <ProductDetailView
             lang={lang}
-            authenticated={false}
+            authenticated={Boolean(favoriteOwner)}
             product={currentProduct}
             offline={offline}
             state={productSelection}
-            favoriteIds={emptyFavorites}
+            favoriteIds={favorites.ids}
+            favoritePending={favorites.pendingIds.has(currentProduct.product_id)}
+            pendingFavoriteIds={favorites.pendingIds}
             onBack={backFromProduct}
             onShare={handleShareProduct}
-            onToggleFavorite={() => navigateAccount("/favorites")}
+            onToggleFavorite={changeFavorite}
             onRequireAuth={() => navigateAccount("/auth", "/favorites")}
             onSelectChannel={(ch) => setProductSelection((prev) => (prev ? selectChannel(prev, ch) : prev))}
             onOpenVariantSheet={() =>
@@ -860,7 +877,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           recommendationsStatus={orderRecommendationsStatus}
           recommendations={recommendations}
-          favoriteIds={emptyFavorites}
+          favoriteIds={favorites.ids}
+          favoritePendingIds={favorites.pendingIds}
+          favoritesAuthenticated={Boolean(favoriteOwner)}
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
           onOpenCustomDraft={() => {
@@ -894,7 +913,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
               : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
           onRetryRecommendations={retryHome}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigate(buildStorefrontPath("/notifications", lang))}
+          onToggleFavorite={changeFavorite}
           onRequireAuthForFavorite={() => navigateAccount("/auth", "/favorites")}
         />
       ))}
@@ -941,6 +960,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       {accountPath === "/favorites" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang} grid
         title={lang === "ru" ? "Избранное" : "Писандидаҳо"} onBack={backFromFavorites} navigation={customerNavigation}>
         <ShopFavoritesRoute lang={lang} session={orderSession} onBack={backFromFavorites}
+          canRemove={Boolean(favoriteOwner)} onRemoved={favorites.removed}
           onOpenProduct={(slug) => {
             previousProductList.current = currentPath.current;
             navigate(buildStorefrontPath(`/p/${slug}`, lang));
