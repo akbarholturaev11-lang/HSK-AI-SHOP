@@ -1,0 +1,566 @@
+// Step 9.4: Quote expiry deadline, ON/OFF auto-renewal, concurrent worker guard,
+// and unresolved-funds hold (PLAN S07.02d, S07.02e).
+//
+// - Seller-configured deadline is fixed at issue (default 24h); customer
+//   acceptance NEVER resets or extends `expires_at`.
+// - Under auto_renew = ON (default), an eligible expired unpaid quote creates
+//   at most one new revision on the same order — even when two renewal workers
+//   race concurrently (enforced by UNIQUE(order_id, quote_revision) +
+//   UNIQUE(order_id, operation_key)).
+// - Under auto_renew = OFF, expiry marks the quote expired and waits for manual
+//   continuation without creating a new version.
+// - Late or unresolved actual funds immediately stop renewal and place the
+//   quote in `held_unresolved_funds`.
+import type { QuoteVersionRecord, QuoteVersionStatus } from "./issue";
+
+export interface AcceptQuoteInput {
+  orderId: string;
+  quoteId: string;
+  customerId: string;
+  operationKey: string;
+  now?: Date;
+}
+
+export type AcceptQuoteResult =
+  | { ok: true; outcome: "accepted" | "replayed"; quote: QuoteVersionRecord }
+  | { ok: false; outcome: "not_found" | "forbidden" | "expired" | "invalid_state"; error: string };
+
+export interface SetQuoteAutoRenewInput {
+  orderId: string;
+  quoteId: string;
+  autoRenew: boolean;
+  actorId: string;
+  operationKey: string;
+  now?: Date;
+}
+
+export type SetQuoteAutoRenewResult =
+  | { ok: true; quote: QuoteVersionRecord }
+  | { ok: false; outcome: "not_found" | "invalid_state"; error: string };
+
+export interface ProcessExpiredQuoteInput {
+  orderId: string;
+  quoteId: string;
+  workerId: string;
+  // Set true when late/uncertain payment evidence or bank funds exist for this order.
+  hasUnresolvedFunds?: boolean;
+  now?: Date;
+}
+
+export type ProcessExpiredQuoteResult =
+  | { ok: true; outcome: "not_expired"; quote: QuoteVersionRecord }
+  | {
+      ok: true;
+      outcome: "renewed" | "already_renewed";
+      expiredQuoteId: string;
+      renewedQuote: QuoteVersionRecord;
+    }
+  | { ok: true; outcome: "expired_awaiting_manual"; quote: QuoteVersionRecord }
+  | { ok: true; outcome: "held_unresolved_funds"; quote: QuoteVersionRecord }
+  | { ok: false; outcome: "not_found" | "invalid_state"; error: string };
+
+interface QuoteVersionRow {
+  id: string;
+  order_id: string;
+  draft_id: string | null;
+  quote_revision: number;
+  supersedes_quote_id: string | null;
+  channel: "china_catalog" | "custom_inquiry";
+  contract_model: "salam_forward" | "wakalah_agency";
+  sku_id: string | null;
+  quantity: number;
+  source_id: string | null;
+  source_evidence_ref: string;
+  source_unit_cost_minor: number;
+  source_currency: string;
+  shipping_estimate_tjs_minor: number;
+  service_fee_tjs_minor: number;
+  quoted_total_tjs_minor: number;
+  currency: "TJS";
+  status: QuoteVersionStatus;
+  expiry_hours: number;
+  auto_renew: number;
+  issued_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  issued_by_actor_type: "owner" | "system";
+  issued_by_actor_id: string;
+  material_change_reason: string | null;
+  operation_key: string;
+}
+
+interface OrderRow {
+  id: string;
+  customer_id: string;
+  active_quote_revision: number;
+  payment_state: string;
+  order_status: string;
+}
+
+const FUNDS_HOLD_PAYMENT_STATES = new Set([
+  "pending_verification",
+  "partially_paid",
+  "verified_paid",
+  "refund_pending",
+  "exception",
+]);
+
+function randomId(prefix: "qtv" | "ome"): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${prefix}_${hex}`;
+}
+
+function mapQuoteRow(row: QuoteVersionRow): QuoteVersionRecord {
+  return {
+    id: row.id,
+    orderId: row.order_id,
+    draftId: row.draft_id,
+    quoteRevision: row.quote_revision,
+    supersedesQuoteId: row.supersedes_quote_id,
+    channel: row.channel,
+    contractModel: row.contract_model,
+    skuId: row.sku_id,
+    quantity: row.quantity,
+    sourceId: row.source_id,
+    sourceEvidenceRef: row.source_evidence_ref,
+    sourceUnitCostMinor: row.source_unit_cost_minor,
+    sourceCurrency: row.source_currency,
+    shippingEstimateTjsMinor: row.shipping_estimate_tjs_minor,
+    serviceFeeTjsMinor: row.service_fee_tjs_minor,
+    quotedTotalTjsMinor: row.quoted_total_tjs_minor,
+    currency: row.currency,
+    status: row.status,
+    expiryHours: row.expiry_hours,
+    autoRenew: row.auto_renew === 1,
+    issuedAt: row.issued_at,
+    expiresAt: row.expires_at,
+    acceptedAt: row.accepted_at,
+    issuedByActorType: row.issued_by_actor_type,
+    issuedByActorId: row.issued_by_actor_id,
+    materialChangeReason: row.material_change_reason,
+    operationKey: row.operation_key,
+  };
+}
+
+export async function acceptQuoteVersion(
+  db: D1Database,
+  input: AcceptQuoteInput,
+): Promise<AcceptQuoteResult> {
+  const order = await db
+    .prepare(
+      `SELECT id, customer_id, active_quote_revision, payment_state, order_status
+       FROM orders
+       WHERE id = ?`,
+    )
+    .bind(input.orderId)
+    .first<OrderRow>();
+  if (order === null) {
+    return { ok: false, outcome: "not_found", error: "Order not found" };
+  }
+  if (order.customer_id !== input.customerId) {
+    return { ok: false, outcome: "forbidden", error: "Order belongs to another customer" };
+  }
+
+  const quote = await db
+    .prepare("SELECT * FROM quote_versions WHERE id = ? AND order_id = ?")
+    .bind(input.quoteId, input.orderId)
+    .first<QuoteVersionRow>();
+  if (quote === null) {
+    return { ok: false, outcome: "not_found", error: "Quote version not found" };
+  }
+
+  if (quote.status === "accepted") {
+    return { ok: true, outcome: "replayed", quote: mapQuoteRow(quote) };
+  }
+  if (quote.status !== "issued" || quote.quote_revision !== order.active_quote_revision) {
+    return { ok: false, outcome: "invalid_state", error: "Quote is not active for acceptance" };
+  }
+
+  const nowIso = (input.now ?? new Date()).toISOString();
+  if (nowIso >= quote.expires_at) {
+    return { ok: false, outcome: "expired", error: "Quote deadline has already passed" };
+  }
+
+  const eventId = randomId("ome");
+
+  // Acceptance records accepted_at and moves order to awaiting_payment,
+  // strictly WITHOUT modifying quote_versions.expires_at.
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE quote_versions
+         SET status = 'accepted', accepted_at = ?
+         WHERE id = ? AND status = 'issued'`,
+      )
+      .bind(nowIso, quote.id),
+    db
+      .prepare(
+        `UPDATE orders
+         SET order_status = 'awaiting_payment',
+             payment_state = 'awaiting_payment',
+             consent_revision = consent_revision + 1,
+             updated_at = ?,
+             revision = revision + 1,
+             last_operation_key = ?
+         WHERE id = ?`,
+      )
+      .bind(nowIso, input.operationKey, order.id),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO order_material_events (
+           id, order_id, event_type, actor_type, actor_id, reason,
+           after_json, evidence_ref, operation_key, created_at
+         ) VALUES (?, ?, 'quote_accepted', 'customer', ?, 'Customer accepted quote', ?, ?, ?, ?)`,
+      )
+      .bind(
+        eventId,
+        order.id,
+        input.customerId,
+        JSON.stringify({
+          quote_id: quote.id,
+          quote_revision: quote.quote_revision,
+          accepted_at: nowIso,
+          expires_at: quote.expires_at,
+        }),
+        quote.source_evidence_ref,
+        input.operationKey,
+        nowIso,
+      ),
+  ]);
+
+  const updated = await db
+    .prepare("SELECT * FROM quote_versions WHERE id = ?")
+    .bind(quote.id)
+    .first<QuoteVersionRow>();
+  if (updated === null) {
+    return { ok: false, outcome: "not_found", error: "Accepted quote missing" };
+  }
+  return { ok: true, outcome: "accepted", quote: mapQuoteRow(updated) };
+}
+
+export async function setQuoteAutoRenew(
+  db: D1Database,
+  input: SetQuoteAutoRenewInput,
+): Promise<SetQuoteAutoRenewResult> {
+  const quote = await db
+    .prepare("SELECT * FROM quote_versions WHERE id = ? AND order_id = ?")
+    .bind(input.quoteId, input.orderId)
+    .first<QuoteVersionRow>();
+  if (quote === null) {
+    return { ok: false, outcome: "not_found", error: "Quote version not found" };
+  }
+  if (quote.status !== "issued" && quote.status !== "accepted") {
+    return { ok: false, outcome: "invalid_state", error: "Only active quotes can change auto_renew" };
+  }
+
+  const nowIso = (input.now ?? new Date()).toISOString();
+  const eventId = randomId("ome");
+
+  await db.batch([
+    db
+      .prepare("UPDATE quote_versions SET auto_renew = ? WHERE id = ?")
+      .bind(input.autoRenew ? 1 : 0, quote.id),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO order_material_events (
+           id, order_id, event_type, actor_type, actor_id, reason,
+           after_json, operation_key, created_at
+         ) VALUES (?, ?, 'quote_auto_renew_updated', 'owner', ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        eventId,
+        input.orderId,
+        input.actorId,
+        input.autoRenew ? "Enabled quote auto-renewal" : "Disabled quote auto-renewal",
+        JSON.stringify({ quote_id: quote.id, auto_renew: input.autoRenew }),
+        input.operationKey,
+        nowIso,
+      ),
+  ]);
+
+  const updated = await db
+    .prepare("SELECT * FROM quote_versions WHERE id = ?")
+    .bind(quote.id)
+    .first<QuoteVersionRow>();
+  if (updated === null) {
+    return { ok: false, outcome: "not_found", error: "Updated quote missing" };
+  }
+  return { ok: true, quote: mapQuoteRow(updated) };
+}
+
+export async function processExpiredQuote(
+  db: D1Database,
+  input: ProcessExpiredQuoteInput,
+): Promise<ProcessExpiredQuoteResult> {
+  const order = await db
+    .prepare(
+      `SELECT id, customer_id, active_quote_revision, payment_state, order_status
+       FROM orders
+       WHERE id = ?`,
+    )
+    .bind(input.orderId)
+    .first<OrderRow>();
+  if (order === null) {
+    return { ok: false, outcome: "not_found", error: "Order not found" };
+  }
+
+  const quote = await db
+    .prepare("SELECT * FROM quote_versions WHERE id = ? AND order_id = ?")
+    .bind(input.quoteId, input.orderId)
+    .first<QuoteVersionRow>();
+  if (quote === null) {
+    return { ok: false, outcome: "not_found", error: "Quote version not found" };
+  }
+
+  const renewalOpKey = `renew_expired_${quote.id}`;
+
+  // If another worker already renewed this exact expired quote, return it cleanly.
+  const existingRenewal = await db
+    .prepare("SELECT * FROM quote_versions WHERE order_id = ? AND operation_key = ?")
+    .bind(order.id, renewalOpKey)
+    .first<QuoteVersionRow>();
+  if (existingRenewal !== null) {
+    return {
+      ok: true,
+      outcome: "already_renewed",
+      expiredQuoteId: quote.id,
+      renewedQuote: mapQuoteRow(existingRenewal),
+    };
+  }
+
+  if (quote.status === "held_unresolved_funds") {
+    return { ok: true, outcome: "held_unresolved_funds", quote: mapQuoteRow(quote) };
+  }
+  if (quote.status === "expired") {
+    return { ok: true, outcome: "expired_awaiting_manual", quote: mapQuoteRow(quote) };
+  }
+  if (quote.status !== "issued" && quote.status !== "accepted") {
+    return { ok: false, outcome: "invalid_state", error: `Quote status is ${quote.status}` };
+  }
+
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  if (nowIso < quote.expires_at) {
+    return { ok: true, outcome: "not_expired", quote: mapQuoteRow(quote) };
+  }
+
+  // Late or unresolved actual funds MUST stop renewal and hold the quote.
+  const unresolvedFunds =
+    input.hasUnresolvedFunds === true || FUNDS_HOLD_PAYMENT_STATES.has(order.payment_state);
+
+  if (unresolvedFunds) {
+    const holdOpKey = `hold_expired_${quote.id}`;
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE quote_versions
+           SET status = 'held_unresolved_funds'
+           WHERE id = ? AND status IN ('issued', 'accepted')`,
+        )
+        .bind(quote.id),
+      db
+        .prepare(
+          `UPDATE orders
+           SET order_status = 'exception',
+               procurement_state = 'quote_expired',
+               updated_at = ?,
+               revision = revision + 1,
+               last_operation_key = ?
+           WHERE id = ?`,
+        )
+        .bind(nowIso, holdOpKey, order.id),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO order_material_events (
+             id, order_id, event_type, actor_type, actor_id, reason,
+             after_json, operation_key, created_at
+           ) VALUES (?, ?, 'quote_held_unresolved_funds', 'system', ?, 'Late or unresolved funds stopped renewal', ?, ?, ?)`,
+        )
+        .bind(
+          randomId("ome"),
+          order.id,
+          input.workerId,
+          JSON.stringify({ quote_id: quote.id, payment_state: order.payment_state }),
+          holdOpKey,
+          nowIso,
+        ),
+    ]);
+
+    const held = await db
+      .prepare("SELECT * FROM quote_versions WHERE id = ?")
+      .bind(quote.id)
+      .first<QuoteVersionRow>();
+    if (held === null) {
+      return { ok: false, outcome: "not_found", error: "Held quote missing" };
+    }
+    return { ok: true, outcome: "held_unresolved_funds", quote: mapQuoteRow(held) };
+  }
+
+  // Auto-renew OFF -> mark expired and wait for manual continuation.
+  if (quote.auto_renew === 0) {
+    const expireOpKey = `expire_manual_${quote.id}`;
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE quote_versions
+           SET status = 'expired'
+           WHERE id = ? AND status IN ('issued', 'accepted')`,
+        )
+        .bind(quote.id),
+      db
+        .prepare(
+          `UPDATE orders
+           SET order_status = 'expired',
+               procurement_state = 'quote_expired',
+               updated_at = ?,
+               revision = revision + 1,
+               last_operation_key = ?
+           WHERE id = ?`,
+        )
+        .bind(nowIso, expireOpKey, order.id),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO order_material_events (
+             id, order_id, event_type, actor_type, actor_id, reason,
+             after_json, operation_key, created_at
+           ) VALUES (?, ?, 'quote_expired_manual_wait', 'system', ?, 'Expired with auto_renew OFF', ?, ?, ?)`,
+        )
+        .bind(
+          randomId("ome"),
+          order.id,
+          input.workerId,
+          JSON.stringify({ quote_id: quote.id, expires_at: quote.expires_at }),
+          expireOpKey,
+          nowIso,
+        ),
+    ]);
+
+    const expired = await db
+      .prepare("SELECT * FROM quote_versions WHERE id = ?")
+      .bind(quote.id)
+      .first<QuoteVersionRow>();
+    if (expired === null) {
+      return { ok: false, outcome: "not_found", error: "Expired quote missing" };
+    }
+    return { ok: true, outcome: "expired_awaiting_manual", quote: mapQuoteRow(expired) };
+  }
+
+  // Auto-renew ON -> atomically expire current revision and issue at most one
+  // successor revision under deterministic `renewalOpKey`.
+  const nextRevision = quote.quote_revision + 1;
+  const renewedId = randomId("qtv");
+  const nextExpiresAtIso = new Date(
+    now.getTime() + quote.expiry_hours * 3600 * 1000,
+  ).toISOString();
+
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE quote_versions
+           SET status = 'expired'
+           WHERE id = ? AND status IN ('issued', 'accepted')`,
+        )
+        .bind(quote.id),
+      db
+        .prepare(
+          `INSERT INTO quote_versions (
+             id, order_id, draft_id, quote_revision, supersedes_quote_id,
+             channel, contract_model, sku_id, quantity, source_id,
+             source_evidence_ref, source_unit_cost_minor, source_currency,
+             shipping_estimate_tjs_minor, service_fee_tjs_minor, quoted_total_tjs_minor,
+             currency, status, expiry_hours, auto_renew, issued_at, expires_at,
+             issued_by_actor_type, issued_by_actor_id, material_change_reason, operation_key
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TJS', 'issued', ?, 1, ?, ?, 'system', ?, 'Auto-renewed after expiry', ?)`,
+        )
+        .bind(
+          renewedId,
+          order.id,
+          quote.draft_id,
+          nextRevision,
+          quote.id,
+          quote.channel,
+          quote.contract_model,
+          quote.sku_id,
+          quote.quantity,
+          quote.source_id,
+          quote.source_evidence_ref,
+          quote.source_unit_cost_minor,
+          quote.source_currency,
+          quote.shipping_estimate_tjs_minor,
+          quote.service_fee_tjs_minor,
+          quote.quoted_total_tjs_minor,
+          quote.expiry_hours,
+          nowIso,
+          nextExpiresAtIso,
+          input.workerId,
+          renewalOpKey,
+        ),
+      db
+        .prepare(
+          `UPDATE orders
+           SET active_quote_revision = ?,
+               order_status = 'quote_ready',
+               procurement_state = 'quote_ready',
+               payment_state = 'not_started',
+               updated_at = ?,
+               revision = revision + 1,
+               last_operation_key = ?
+           WHERE id = ?`,
+        )
+        .bind(nextRevision, nowIso, renewalOpKey, order.id),
+      db
+        .prepare(
+          `INSERT INTO order_material_events (
+             id, order_id, event_type, actor_type, actor_id, reason,
+             before_json, after_json, evidence_ref, operation_key, created_at
+           ) VALUES (?, ?, 'quote_auto_renewed', 'system', ?, 'Auto-renewed expired unpaid quote', ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          randomId("ome"),
+          order.id,
+          input.workerId,
+          JSON.stringify({ expired_quote_id: quote.id, quote_revision: quote.quote_revision }),
+          JSON.stringify({
+            renewed_quote_id: renewedId,
+            quote_revision: nextRevision,
+            expires_at: nextExpiresAtIso,
+          }),
+          quote.source_evidence_ref,
+          renewalOpKey,
+          nowIso,
+        ),
+    ]);
+
+    const renewed = await db
+      .prepare("SELECT * FROM quote_versions WHERE id = ?")
+      .bind(renewedId)
+      .first<QuoteVersionRow>();
+    if (renewed === null) {
+      return { ok: false, outcome: "not_found", error: "Renewed quote missing" };
+    }
+    return {
+      ok: true,
+      outcome: "renewed",
+      expiredQuoteId: quote.id,
+      renewedQuote: mapQuoteRow(renewed),
+    };
+  } catch {
+    // Concurrent worker won the UNIQUE(order_id, quote_revision) / operation_key race.
+    const winner = await db
+      .prepare("SELECT * FROM quote_versions WHERE order_id = ? AND operation_key = ?")
+      .bind(order.id, renewalOpKey)
+      .first<QuoteVersionRow>();
+    if (winner !== null) {
+      return {
+        ok: true,
+        outcome: "already_renewed",
+        expiredQuoteId: quote.id,
+        renewedQuote: mapQuoteRow(winner),
+      };
+    }
+    return { ok: false, outcome: "invalid_state", error: "Renewal failed due to concurrent conflict" };
+  }
+}

@@ -1,4 +1,4 @@
-// Step 9.3: Quotes domain exports.
+// Step 9.3 & 9.4: Quotes domain exports.
 export {
   getQuoteDraftForOrder,
   issueQuoteVersion,
@@ -16,3 +16,15 @@ export {
   type SaveQuoteDraftInput,
   type SaveQuoteDraftResult,
 } from "./issue";
+
+export {
+  acceptQuoteVersion,
+  processExpiredQuote,
+  setQuoteAutoRenew,
+  type AcceptQuoteInput,
+  type AcceptQuoteResult,
+  type ProcessExpiredQuoteInput,
+  type ProcessExpiredQuoteResult,
+  type SetQuoteAutoRenewInput,
+  type SetQuoteAutoRenewResult,
+} from "./expiry";
