@@ -2,6 +2,7 @@ import { lazy, useState, type ReactNode } from "react";
 import { RouteLoadBoundary } from "../../ui/RouteLoadBoundary";
 import { CustomerHelpPanel } from "../../support/customer-help";
 import type { Lang } from "../../locales";
+import { ShopAboutGuide, ShopIosGuide } from "./AccountGuides";
 import { accountVectors, type AccountIconName } from "./vectors";
 import type { AccountNavigation, AccountReturnPath, ShopAccountPath } from "./routes";
 import { signOutShopCustomer, type ShopCustomerSession } from "./session";
@@ -26,9 +27,6 @@ const COPY = {
     privacy: "Махфият", terms: "Шартҳои харид", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
     all: "Ҳама", china: "Аз Чин", active: "Фаъол", history: "Таърих", payment: "Пардохт", refund: "Бозпас",
     offers: "Пешниҳодҳо", readAll: "Ҳамаро хондам", addAddress: "Илова кардани суроға", addressEdit: "Таҳрири суроға",
-    iosTitle: "Хабарҳо дар iPhone", iosIntro: "Барои истифодаи мағоза аз экрани асосӣ, HSK AI SHOP-ро илова кунед.",
-    iosSteps: ["Дар Safari тугмаи «Мубодила»-ро пахш кунед.", "«Ба экрани асосӣ»-ро интихоб кунед.", "Мағозаро аз экрани асосӣ кушоед."],
-    legal: "Харид аз LakLak дар худи он анҷом меёбад. Барои фармоиш аз Чин нарх ва муҳлатро пеш аз пардохт санҷед.",
     deleteNote: "Танҳо ҳисоби SHOP. Ҳисоби омӯзишии HSK AI ва натиҷаҳои дарсҳоятон боқӣ мемонанд.",
     deletionOffline: "Пайвасти интернет нест.", deletionAssetFailed: "Саҳифаи ҳолати дархост бор нашуд.",
   },
@@ -48,9 +46,6 @@ const COPY = {
     privacy: "Конфиденциальность", terms: "Условия покупки", logout: "Выйти", notConfigured: "Пока недоступно",
     all: "Все", china: "Из Китая", active: "Активные", history: "История", payment: "Оплата", refund: "Возврат",
     offers: "Предложения", readAll: "Отметить всё прочитанным", addAddress: "Добавить адрес", addressEdit: "Редактировать адрес",
-    iosTitle: "Уведомления на iPhone", iosIntro: "Добавьте HSK AI SHOP на экран «Домой», чтобы открывать магазин с экрана.",
-    iosSteps: ["В Safari нажмите «Поделиться».", "Выберите «На экран Домой».", "Откройте магазин с экрана «Домой»."],
-    legal: "Покупки через LakLak оформляются в LakLak. Перед оплатой заказа из Китая проверяйте цену и срок.",
     deleteNote: "Только аккаунт SHOP. Учебный аккаунт HSK AI и результаты уроков сохранятся.",
     deletionOffline: "Нет подключения к интернету.", deletionAssetFailed: "Не удалось загрузить страницу статуса.",
   },
@@ -228,7 +223,7 @@ export function ShopAccountView({
         <button type="button" onClick={() => future("/settings/delete")} className="mt-4 min-h-11 w-full text-cinnabar-dark">{t.delete}</button>
       </div>; break;
     case "/settings/about":
-      content = <article className="rounded-md bg-card-surface p-4"><h2 className="text-lg font-semibold">HSK AI SHOP</h2><p className="mt-2 text-sm leading-5">{t.legal}</p></article>; break;
+      content = <ShopAboutGuide lang={lang} goBack={() => back ? back("/settings") : navigate("/settings")} />; break;
     case "/settings/delete":
       content = <><p className="mb-4 rounded-md bg-card-surface p-4 text-sm leading-5">{t.deleteNote}</p>
         {offline ? <p role="status" className="min-h-28 rounded-md bg-card-surface p-4">{t.deletionOffline}</p>
@@ -244,8 +239,7 @@ export function ShopAccountView({
       content = <>{!customer && status}{offline && <p role="status" className="mt-2 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета." : "Интернет нест."}</p>}<AccountChannelDetails lang={lang} state={settings.state} retry={settings.retry} />
         <ActionRow icon="bell" label={t.install} run={() => future("/settings/install")} /></>; break;
     case "/settings/install":
-      content = <section className="rounded-md bg-card-surface p-4"><h2 className="text-lg font-semibold">{t.iosTitle}</h2><p className="my-3 text-sm">{t.iosIntro}</p>
-        <ol className="ml-5 list-decimal space-y-3 text-sm">{t.iosSteps.map((step) => <li key={step}>{step}</li>)}</ol><p className="mt-4 text-sm text-ink-secondary">{t.notConfigured}</p></section>; break;
+      content = <ShopIosGuide lang={lang} bell={<Icon name="bell" />} openChannels={() => future("/settings/notifications")} />; break;
     case "/settings/account": content = <>
       {!customer && status}
       <AccountSettingsDetails lang={lang} logout={doLogout} busy={logout === "pending"} enabled={customer && !offline} />
