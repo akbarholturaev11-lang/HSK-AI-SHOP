@@ -45,8 +45,11 @@ test("only the reviewed pinned closed Worker can use the bootstrap upload", asyn
   const f = fixtures();
   assert.equal(await uploadMode(readFixture(f), closed), "bootstrap");
   // Legacy settings may now reflect the newly uploaded (not active) candidate.
-  delete f[script + "/settings"];
-  assert.equal(await uploadMode(readFixture(f), closed, true), "bootstrap");
+  const readAfterUpload = async (path) => {
+    assert.notEqual(path, script + "/settings");
+    return readFixture(f)(path);
+  };
+  assert.equal(await uploadMode(readAfterUpload, closed, true), "bootstrap");
 });
 
 test("different, stale or rolled-back deployment uses strict and never fetches bootstrap state", async () => {
