@@ -11,15 +11,21 @@ import { A031ActionQueue } from "./queue/A031ActionQueue";
 
 const LAKLAK_SUMMARY_PATH = "/api/v1/owner/marketplace/laklak/summary";
 
-type ReadState<T> = { status: "loading" } | { status: "failed"; offline: boolean } | { status: "ready"; data: T };
+type ReadState<T> = { status: "loading" } | { status: "failed"; offline: boolean; timeout?: true } | { status: "ready"; data: T };
 
-export function useOwnerRead<T>(path: string, schema: ZodType<T>): ReadState<T> & { retry: () => void } {
+export function useOwnerRead<T>(path: string, schema: ZodType<T>, timeoutMs?: number): ReadState<T> & { retry: () => void } {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; attempt: number; state: ReadState<T> }>();
   useEffect(() => {
     const controller = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     void Promise.resolve().then(async () => {
       if (controller.signal.aborted) return;
+      if (timeoutMs !== undefined) deadline = setTimeout(() => {
+        if (controller.signal.aborted) return;
+        setResult({ path, attempt, state: { status: "failed", offline: !navigator.onLine, timeout: true } });
+        controller.abort();
+      }, timeoutMs);
       try {
         const response = await fetch(path, {
           credentials: "same-origin",
@@ -32,21 +38,23 @@ export function useOwnerRead<T>(path: string, schema: ZodType<T>): ReadState<T> 
         if (!controller.signal.aborted) setResult({ path, attempt, state: { status: "ready", data } });
       } catch {
         if (!controller.signal.aborted) setResult({ path, attempt, state: { status: "failed", offline: !navigator.onLine } });
+      } finally {
+        clearTimeout(deadline);
       }
     });
-    return () => controller.abort();
-  }, [attempt, path, schema]);
+    return () => { clearTimeout(deadline); controller.abort(); };
+  }, [attempt, path, schema, timeoutMs]);
   const state: ReadState<T> = result?.path === path && result.attempt === attempt ? result.state : { status: "loading" };
   return { ...state, retry: () => setAttempt((n) => n + 1) };
 }
 
 export function OwnerReadMessage({ lang, state, rows = 3 }: {
-  lang: Lang; state: { status: "loading" } | { status: "failed"; offline: boolean; retry: () => void }; rows?: number;
+  lang: Lang; state: { status: "loading" } | { status: "failed"; offline: boolean; timeout?: true; retry: () => void }; rows?: number;
 }) {
   const ru = lang === "ru";
   return state.status === "failed"
     ? <div role="alert" className="flex min-h-20 flex-wrap items-center justify-between gap-3 rounded-xl bg-card-surface px-4 py-3">
-        <span>{state.offline ? (ru ? "Нет подключения к интернету." : "Ба интернет пайваст нестед.") : (ru ? "Не удалось загрузить данные." : "Маълумот бор нашуд.")}</span>
+        <span>{state.offline ? (ru ? "Нет подключения к интернету." : "Ба интернет пайваст нестед.") : (state.timeout ? (ru ? "Источник не ответил вовремя." : "Манбаъ сари вақт ҷавоб надод.") : (ru ? "Не удалось загрузить данные." : "Маълумот бор нашуд."))}</span>
         <button type="button" onClick={state.retry} className="min-h-11 rounded-lg px-3 font-semibold text-cinnabar-dark">{ru ? "Повторить" : "Такрор"}</button>
       </div>
     : <div role="status" aria-label={ru ? "Загрузка…" : "Боргирӣ…"} className="divide-y divide-divider">{Array.from({ length: rows }, (_, index) =>

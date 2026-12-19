@@ -12,7 +12,7 @@
 // Queued, running, retrying and finished automated work is excluded. Urgent
 // first (priority class), then oldest. One action id per job.
 import type { AdminOverview, AdminQueueItem, AdminSection, AdminSectionOverview, PauseState } from "@hsk-ai-shop/shared";
-import { pauseScopeSchema } from "@hsk-ai-shop/shared";
+import { CATALOG_JOB_TARGETS, pauseScopeSchema } from "@hsk-ai-shop/shared";
 
 export const QUEUE_LIMIT = 50;
 
@@ -20,7 +20,7 @@ export const QUEUE_LIMIT = 50;
 // records go to Products, money records to Finance, marketing and analysis
 // to Demand, everything else (orders, batches, quotes, cargo, carriers) to
 // Orders/Batches, which owns cargo and carriers as children (S11.01a).
-const PRODUCT_TARGETS = new Set(["product", "sku", "offer", "source", "bundle", "category", "intake"]);
+const PRODUCT_TARGETS = new Set<string>(CATALOG_JOB_TARGETS);
 const FINANCE_TARGETS = new Set(["payment", "refund", "payout", "reserve", "ledger", "settlement"]);
 const DEMAND_TARGETS = new Set(["campaign", "recommendation", "analysis", "demand"]);
 

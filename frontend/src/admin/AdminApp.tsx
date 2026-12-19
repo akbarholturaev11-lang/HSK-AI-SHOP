@@ -257,7 +257,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
         <div className="mx-auto min-h-dvh max-w-[1600px] bg-paper lg:grid lg:grid-cols-[222px_minmax(0,1fr)]">
           <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} displayName={screen.me.display_name} onLang={changeLang} />
           <div className="min-w-0">
-            {activeSection.id !== "carriers" && <AdminSectionSubNav lang={lang} activeId={activeSection.id} navigate={navigate} />}
+            {activeSection.id !== "carriers" && activeSection.id !== "catalog-jobs" && <AdminSectionSubNav lang={lang} activeId={activeSection.id} navigate={navigate} />}
             {activeSection.id === "overview" ? (
               <AdminOverviewScreen lang={lang} client={client} navigate={navigate} onSessionEnded={sessionEnded} />
             ) : activeSection.id === "settings" ? (

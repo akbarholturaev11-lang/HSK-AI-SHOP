@@ -22,6 +22,7 @@ import { A065ReceivingMethods } from "./receiving/A065ReceivingMethods";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
 import { AdminOrdersWorkspace, UnavailableAdminOperations } from "./AdminOrdersWorkspace";
 import { CarrierDirectory } from "./carriers/CarrierDirectory";
+import { CatalogJobs } from "./jobs/CatalogJobs";
 
 export type AdminSectionId =
   | "overview"
@@ -29,6 +30,7 @@ export type AdminSectionId =
   | "queue"
   | "products"
   | "intake"
+  | "catalog-jobs"
   | "media"
   | "quotes"
   | "payments"
@@ -64,6 +66,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionMeta[] = [
   DEFAULT_ADMIN_SECTION,
   { id: "queue", path: "/admin/queue", label: { tj: "Навбати амалҳо", ru: "Очередь действий" } },
   { id: "products", path: "/admin/products", label: { tj: "Молҳо ва пешниҳодҳо", ru: "Товары и предложения" } },
+  { id: "catalog-jobs", path: "/admin/catalog-jobs", label: { tj: "Вазифаҳои агент", ru: "Задачи агента" } },
   { id: "intake", path: "/admin/intake", label: { tj: "Қабули мол", ru: "Приёмка товара" } },
   { id: "media", path: "/admin/media", label: { tj: "Медиаи SKU", ru: "Медиа SKU" } },
   { id: "quotes", path: "/admin/quotes", label: { tj: "Нархгузорӣ", ru: "Предложения" } },
@@ -106,7 +109,7 @@ const NAV_ARIA_LABEL: Readonly<Record<Lang, string>> = {
 };
 
 const GROUPS = [
-  { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["intake", "media", "marketplace"] },
+  { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["intake", "catalog-jobs", "media", "marketplace"] },
   { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "refunds"] },
   { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "finance-settings", "receiving"] },
   { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["marketing"] },
@@ -351,9 +354,10 @@ export function AdminSectionWorkspace({
   const shopLocale = lang === "tj" ? "tg" : "ru";
 
   return (
-    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
+    <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${sectionId === "carriers" || sectionId === "catalog-jobs" ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
       {sectionId === "products" && <ProductsView client={productsClient} lang={lang} />}
+      {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
       {(sectionId === "quotes" || sectionId === "payments") && <CustomCommerceEvidence lang={lang} area={sectionId} />}

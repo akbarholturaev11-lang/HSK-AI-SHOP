@@ -1273,6 +1273,49 @@ paths:
                 $ref: "#/components/schemas/OwnerLakLakSnapshot"
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/catalog/jobs:
+    get:
+      operationId: ownerReadCatalogJobs
+      summary: Read a bounded owner-only page of catalog agent jobs without executing or changing jobs.
+      description: Unknown external effects appear in the attention group. Non-catalog jobs and private checkpoint, lease and credential details are excluded.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: view, in: query, schema: {enum: [waiting, attention, finished], default: waiting}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 20000, multipleOf: 20, default: 0}}
+      responses:
+        "200":
+          description: Current durable states and optional catalog titles.
+          headers:
+            Cache-Control: {schema: {const: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_offset]
+                properties:
+                  next_offset: {type: [integer, "null"], minimum: 0, maximum: 20000}
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, kind, target_kind, target_ref, title_tj, title_ru, state, external_effect_state, owner_holding, updated_at]
+                      properties:
+                        id: {type: string}
+                        kind: {type: string}
+                        target_kind: {enum: [product, sku, offer, source, bundle, category, intake]}
+                        target_ref: {type: string}
+                        title_tj: {type: [string, "null"]}
+                        title_ru: {type: [string, "null"]}
+                        state: {enum: [QUEUED, RUNNING, RETRY_WAIT, BLOCKED, SUCCEEDED, FAILED, CANCELLED]}
+                        external_effect_state: {enum: [NONE, PENDING, UNKNOWN, DONE]}
+                        owner_holding: {type: boolean}
+                        updated_at: {type: string}
+        "400": {description: Invalid group or pagination.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
   /api/v1/owner/carrier-directory:
     get:
       operationId: ownerReadCarrierDirectory
