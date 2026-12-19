@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { withCustomerReadDeadline } from "../customerRead";
+import { useEffect, useState, type ReactNode } from "react";
 import { customerReturnsSchema, type CustomerReturn, type CustomerReturns } from "@hsk-ai-shop/shared";
 import { formatTjs, type Lang } from "../../locales";
 import { Button, ListRowSkeleton } from "../../ui";
@@ -26,7 +27,7 @@ type Failure = { kind: "error" };
 type Ready = { kind: "ready"; data: CustomerReturns };
 type Copy = typeof COPY[Lang];
 
-export function ReturnHistory({ lang, onSupport }: { lang: Lang; onSupport: () => void }) {
+export function ReturnHistory({ lang, onSupport, recommendations }: { lang: Lang; onSupport: () => void; recommendations?: ReactNode }) {
   const t = COPY[lang];
   const [tab, selectTab] = useState<Tab>("active");
   const [opened, selectCase] = useState<string | null>(null);
@@ -37,8 +38,8 @@ export function ReturnHistory({ lang, onSupport }: { lang: Lang; onSupport: () =
     if (saved) return;
     const controller = new AbortController();
     const start = setTimeout(() => {
-      void fetch(`/api/v1/customer/returns?tab=${tab}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
-        .then(async (r) => {
+      void withCustomerReadDeadline(controller.signal, async (signal) => {
+          const r = await fetch(`/api/v1/customer/returns?tab=${tab}`, { credentials: "same-origin", cache: "no-store", signal });
           if (!r.ok) throw new Error("returns_unavailable");
           return customerReturnsSchema.parse(await r.json());
         }).then((data) => {
@@ -71,6 +72,7 @@ export function ReturnHistory({ lang, onSupport }: { lang: Lang; onSupport: () =
       </div> : <p className="rounded-[16px] bg-card-surface p-4 text-sm text-ink-secondary" role="status">{t.empty}</p>}
     <p className="mt-5 text-sm text-ink-secondary">{t.needHelp}</p>
     <Button className="mt-3" onClick={onSupport}>{t.support}</Button>
+    {recommendations}
   </section>;
 }
 

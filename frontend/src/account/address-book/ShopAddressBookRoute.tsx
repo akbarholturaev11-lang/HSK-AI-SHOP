@@ -1,3 +1,4 @@
+import { withCustomerReadDeadline } from "../customerRead";
 import { useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { getMessages, type Lang } from "../../locales";
@@ -103,20 +104,19 @@ function AddressRecords({ lang, editId, t, onOpenAddress, onSignIn }: {
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void fetch("/api/v1/customer/addresses", {
-        cache: "no-store", credentials: "same-origin", signal: controller.signal,
-      }).then(async (response) => {
+      void withCustomerReadDeadline(controller.signal, async (signal) => {
+        const response = await fetch("/api/v1/customer/addresses", { cache: "no-store", credentials: "same-origin", signal });
         if (response.status === 401) {
-          if (!controller.signal.aborted) setState({ kind: "unauthorized" });
+          if (!signal.aborted) setState({ kind: "unauthorized" });
           return;
         }
         if (response.status === 404) {
-          if (!controller.signal.aborted) setState({ kind: "unavailable" });
+          if (!signal.aborted) setState({ kind: "unavailable" });
           return;
         }
         if (!response.ok) throw new Error("addresses_unavailable");
         const data = directorySchema.parse(await response.json());
-        if (!controller.signal.aborted) setState({ kind: "ready", data });
+        if (!signal.aborted) setState({ kind: "ready", data });
       }).catch(() => {
         if (!controller.signal.aborted) setState({ kind: "error" });
       });

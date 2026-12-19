@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Lang } from "../../locales";
 import { statusVectors } from "./vectors";
 import { defaultPaymentFetch, readPaymentHistory, type HistoryPage, type HistoryTransaction, type PaymentHistoryFilter } from "./api";
@@ -51,12 +51,13 @@ function kindColour(transaction: HistoryTransaction): string {
   return transaction.kind === "refund" ? "text-jade-ink" : "text-ink";
 }
 
-export function PaymentHistoryPanel({ lang, onHelp, onOpenOrder, onOpenReturns, fetcher = defaultPaymentFetch }: {
+export function PaymentHistoryPanel({ lang, onHelp, onOpenOrder, onOpenReturns, recommendations, fetcher = defaultPaymentFetch }: {
   lang: Lang;
   onHelp: () => void;
   onOpenOrder: (ref: string) => void;
   onOpenReturns: () => void;
   fetcher?: typeof fetch;
+  recommendations?: ReactNode;
 }) {
   const [filter, setFilter] = useState<PaymentHistoryFilter>("all");
   const [revision, bump] = useState(0);
@@ -114,9 +115,9 @@ export function PaymentHistoryPanel({ lang, onHelp, onOpenOrder, onOpenReturns, 
 
   return detail ? <PaymentHistoryDetail lang={lang} transaction={detail} onBack={() => setDetail(undefined)}
     onHelp={onHelp} onOpenOrder={onOpenOrder} onOpenReturns={onOpenReturns} /> :
-    <PaymentHistoryContent lang={lang} filter={filter} state={state} onFilter={(next) => {
+    <><PaymentHistoryContent lang={lang} filter={filter} state={state} onFilter={(next) => {
       loadMoreAbort.current?.abort(); loadMoreAbort.current = null; setFilter(next);
-    }} onOpen={setDetail} onMore={more} onRetry={() => { peek.delete(filter); bump((x) => x + 1); }} />;
+    }} onOpen={setDetail} onMore={more} onRetry={() => { peek.delete(filter); bump((x) => x + 1); }} />{recommendations}</>;
 }
 
 export function PaymentHistoryContent({ lang, filter, state, onFilter, onOpen, onMore, onRetry }: {

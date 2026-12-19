@@ -1,3 +1,4 @@
+import { withCustomerReadDeadline } from "../customerRead";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
@@ -126,9 +127,9 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn }: {
     const requestTime = Date.now();
     setStatus("loading");
     const query = after === null ? "" : `?after=${encodeURIComponent(after)}`;
-    void fetch(`/api/v1/customer/favorites${query}`, { signal: ctrl.signal, credentials: "same-origin", cache: "no-store" })
-      .then(async (response) => {
-        if (ctrl.signal.aborted) return;
+    void withCustomerReadDeadline(ctrl.signal, async (signal) => {
+        const response = await fetch(`/api/v1/customer/favorites${query}`, { signal, credentials: "same-origin", cache: "no-store" });
+        if (signal.aborted) return;
         if (response.status === 401 || response.status === 404) {
           setData(null);
           setStatus(response.status === 401 ? "unauthorized" : "unavailable");
@@ -136,7 +137,7 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn }: {
         }
         if (!response.ok) throw new Error("favorites_unavailable");
         const result = pageSchema.parse(await response.json());
-        if (ctrl.signal.aborted) return;
+        if (signal.aborted) return;
         const items = result.items.map((item) => ({ ...item, offers: item.offers.map((offer) => ({ ...offer, expiresAt: requestTime + offer.valid_for_ms })) }));
         setData((old) => ({
           items: after !== null && old ? [...new Map([...old.items, ...items].map((item) => [item.id, item])).values()] : items,

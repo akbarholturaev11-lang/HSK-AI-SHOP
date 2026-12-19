@@ -2,10 +2,12 @@ import { customerOrderRecordsSchema, customerOrderTrackingSchema, type CustomerO
 import { useEffect, useState, type ReactNode } from "react";
 import type { Lang } from "../locales";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
+import { withCustomerReadDeadline } from "../account/customerRead";
 import type { ShopOrdersTab } from "./ShopOrdersRoute";
 
 function loadJson(url: string, signal: AbortSignal): Promise<unknown> {
-  return fetch(url, { cache: "no-store", credentials: "same-origin", signal }).then((r) => {
+  return withCustomerReadDeadline(signal, async (requestSignal) => {
+    const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: requestSignal });
     if (!r.ok) throw new Error("orders_unavailable");
     return r.json() as Promise<unknown>;
   });

@@ -890,16 +890,26 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
           payments={accountPath === "/payments" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
             <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
-              onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")} />
+              onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")}
+              recommendations={customerCatalogRecommendations && <section className="mt-10"
+                aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
+                <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
+                {customerCatalogRecommendations}
+              </section>} />
           </Suspense> : undefined}
           returnHistory={accountPath === "/returns" && ownerKey ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
-            <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")} />
+            <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")}
+              recommendations={customerCatalogRecommendations && <section className="mt-10"
+                aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
+                <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
+                {customerCatalogRecommendations}
+              </section>} />
           </Suspense> : undefined}
           inbox={accountPath === "/notifications" && ownerKey && customerSession.kind === "customer"
             ? <Suspense fallback={<ListRowSkeleton rows={2} lang={lang} />}>
               <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} />
             </Suspense> : undefined}
-          recommendations={customerRecommendations ? customerCatalogRecommendations : undefined}
+          recommendations={customerRecommendations && (!ownerKey || (accountPath !== "/payments" && accountPath !== "/returns")) ? customerCatalogRecommendations : undefined}
         />
         <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
       </>}
