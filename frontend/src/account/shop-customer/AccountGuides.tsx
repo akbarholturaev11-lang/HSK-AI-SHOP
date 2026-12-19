@@ -21,7 +21,7 @@ const copy = {
     channel: "Каналы уведомлений", blocked: "Проверка доставки недоступна",
   },
 } as const;
-const primary = "flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 text-[16px] font-semibold text-white";
+const primary = "flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 text-[16px] font-semibold text-paper-raised";
 const frame = "flex min-h-[calc(100dvh-150px-env(safe-area-inset-top))] flex-col";
 
 export function ShopAboutGuide({ lang, goBack }: { lang: Lang; goBack: () => void }) {
