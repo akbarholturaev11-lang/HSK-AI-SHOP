@@ -74,11 +74,18 @@ describe("My Orders active, history and tracking boundary", () => {
       await db.prepare(`INSERT INTO handover_receipts
         (id, release_id, authorized_customer_ref, total_units, received_units, disputed_units, status, milestone_at, actor_ref, last_operation_key)
         VALUES ('synthetic-receipt','synthetic-release',?,2,1,1,'partially_received',?,'actor','op')`).bind(owner.customer, NOW).run();
+      await db.prepare(`INSERT INTO handover_receipt_events
+        (id,receipt_id,source,quantity_received,quantity_disputed,evidence_ref,actor_ref,occurred_at)
+        VALUES ('synthetic-receipt-event','synthetic-receipt','carrier_handover',1,1,'private-receipt-proof','actor',?)`).bind(NOW).run();
       expect(await read()).toMatchObject({ pickup: { warehouse_name: null, recipient_phone: null },
         delivery: { state: "delivery_consented", quoted_fee: 2300, consented_fee: 2300 },
         receipt: { state: "partially_received", total: 2, received: 1, disputed: 1 } });
       await db.prepare("UPDATE handover_intents SET state = 'dispatch_outcome_unknown' WHERE id = 'synthetic-intent'").run();
       expect(await read()).toMatchObject({ pickup: { warehouse_name: null }, delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET mode='self_pickup',state='pickup_active',dispatch_evidence_ref='private-prior-dispatch' WHERE id='synthetic-intent'").run();
+      expect(await read()).toMatchObject({ pickup: { warehouse_name: null }, delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET cancellation_verified_at=? WHERE id='synthetic-intent'").bind(NOW).run();
+      expect(await read()).toMatchObject({ pickup: { warehouse_name: "Fixture warehouse" }, delivery: { state: "pickup_active", quoted_fee: null, consented_fee: null } });
       expect((await app.request(url, other.options, env)).status).toBe(404);
       expect((await app.request(url, {}, env)).status).toBe(401);
       await db.prepare("UPDATE warehouse_releases SET authorized_customer_ref = ? WHERE id = 'synthetic-release'").bind(other.customer).run();
@@ -86,6 +93,78 @@ describe("My Orders active, history and tracking boundary", () => {
     } finally { await mf.dispose(); }
   }, 15_000);
 
+
+  it("C09 keeps incomplete draft evidence non-actionable and shows only corroborated receipt facts", async () => {
+    const { mf, db } = await localD1();
+    try {
+      await applyMigrations(db);
+      const owner = await seedCustomer(db, "handover_c09");
+      const other = await seedCustomer(db, "handover_fixture_other");
+      const ref = await seedOrder(db, owner, 91, "active", "ready_for_collection");
+      const url = BASE + "/records/" + ref + "/handover";
+      const env = testEnvBindings({ SHOP_DB: db });
+      async function read() {
+        const response = await app.request(url, owner.options, env);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        const data = await response.json();
+        expect(JSON.stringify(data)).not.toMatch(/carrier-fixture-proof|handover-fixture-proof|private-dispatch-proof|private-receipt-proof/);
+        return data;
+      }
+      await db.prepare(`INSERT INTO warehouse_releases
+        (id,order_ref,item_ref,authorized_customer_ref,contract_kind,warehouse_name,warehouse_address,warehouse_contact,
+          required_id_mode,status,actor_ref,last_operation_key)
+        VALUES ('c09-fixture-release',?,'oi_records_91',?,'custom_agency','Fixture warehouse','Fixture address','Fixture contact',
+          'carrier_qr','ready_for_pickup','fixture','fixture-release')`).bind(ref, owner.customer).run();
+      expect(await read()).toMatchObject({ pickup: { status: "held_missing_carrier_id", warehouse_name: null, identification: null }, receipt: null });
+      await db.prepare("UPDATE warehouse_releases SET carrier_qr_ref='shop-fixture-placeholder' WHERE id='c09-fixture-release'").run();
+      expect(await read()).toMatchObject({ pickup: { status: "held_missing_carrier_id", warehouse_name: null } });
+      await db.prepare("UPDATE warehouse_releases SET carrier_qr_ref='carrier-fixture-proof' WHERE id='c09-fixture-release'").run();
+      expect(await read()).toMatchObject({ pickup: { status: "ready_for_pickup", warehouse_name: "Fixture warehouse", identification: "carrier_qr" } });
+      await db.prepare("UPDATE warehouse_releases SET status='handed_over' WHERE id='c09-fixture-release'").run();
+      expect(await read()).toEqual({ pickup: null, delivery: null, receipt: null });
+      await db.prepare("UPDATE warehouse_releases SET handover_evidence_ref='handover-fixture-proof',handed_over_at=? WHERE id='c09-fixture-release'").bind(NOW).run();
+      expect(await read()).toMatchObject({ pickup: { status: "handed_over", warehouse_name: null }, receipt: null });
+      await db.prepare("UPDATE warehouse_releases SET status='delivery_requested',handover_evidence_ref=NULL,handed_over_at=NULL WHERE id='c09-fixture-release'").run();
+
+      await db.prepare(`INSERT INTO handover_intents
+        (id,release_id,carrier_id,mode,state,carrier_covers_destination,quoted_fee_tjs_minor,consented_fee_tjs_minor,
+          fee_consented_at,actor_ref,last_operation_key)
+        VALUES ('c09-fixture-intent','c09-fixture-release','fixture-carrier','carrier_delivery','delivery_consented',1,2300,2300,
+          'not-a-time','fixture','fixture-intent')`).run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_quote_pending_consent", quoted_fee: 2300, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET fee_consented_at=?,consented_fee_tjs_minor=2000 WHERE id='c09-fixture-intent'").bind(NOW).run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_quote_pending_consent", quoted_fee: 2300, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET consented_fee_tjs_minor=2300 WHERE id='c09-fixture-intent'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_consented", quoted_fee: 2300, consented_fee: 2300 } });
+      await db.prepare("UPDATE handover_intents SET state='delivery_dispatched' WHERE id='c09-fixture-intent'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET state='completed',dispatch_evidence_ref='private-dispatch-proof' WHERE id='c09-fixture-intent'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched", quoted_fee: 2300, consented_fee: 2300 }, receipt: null });
+
+      await db.prepare(`INSERT INTO handover_receipts
+        (id,release_id,authorized_customer_ref,total_units,received_units,disputed_units,status,milestone_at,actor_ref,last_operation_key)
+        VALUES ('c09-fixture-receipt','c09-fixture-release',?,2,2,0,'received',?,'fixture','fixture-receipt')`).bind(other.customer, NOW).run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched" }, receipt: null });
+      await db.prepare("UPDATE handover_receipts SET authorized_customer_ref=? WHERE id='c09-fixture-receipt'").bind(owner.customer).run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched" }, receipt: null });
+      await db.prepare(`INSERT INTO handover_receipt_events
+        (id,receipt_id,source,quantity_received,quantity_disputed,evidence_ref,actor_ref,occurred_at)
+        VALUES ('c09-fixture-event-1','c09-fixture-receipt','carrier_handover',1,0,'private-receipt-proof-1','fixture',?)`).bind(NOW).run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched" }, receipt: null });
+      await db.prepare("UPDATE handover_receipts SET status='partially_received',received_units=1 WHERE id='c09-fixture-receipt'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched" }, receipt: { state: "partially_received", total: 2, received: 1 } });
+      await db.prepare(`INSERT INTO handover_receipt_events
+        (id,receipt_id,source,quantity_received,quantity_disputed,evidence_ref,actor_ref,occurred_at)
+        VALUES ('c09-fixture-event-2','c09-fixture-receipt','customer_receipt',1,0,'private-receipt-proof-2',?,?)`).bind(other.customer, NOW).run();
+      await db.prepare("UPDATE handover_receipts SET status='received',received_units=2 WHERE id='c09-fixture-receipt'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_dispatched" }, receipt: null });
+      await db.prepare("UPDATE handover_receipt_events SET actor_ref=? WHERE id='c09-fixture-event-2'").bind(owner.customer).run();
+      expect(await read()).toMatchObject({ delivery: { state: "completed" }, receipt: { state: "received", total: 2, received: 2 } });
+      expect(await db.prepare("SELECT revision FROM handover_intents WHERE id='c09-fixture-intent'").first("revision")).toBe(1);
+      expect((await app.request(url, other.options, env)).status).toBe(404);
+    } finally { await mf.dispose(); }
+  }, 30_000);
 
   it("C07.3 exposes only a single exact settled payment, never private fields or an invented result", async () => {
     const { mf, db } = await localD1();

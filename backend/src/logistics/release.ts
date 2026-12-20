@@ -56,7 +56,7 @@ function isShopSubstituteQr(qr: string | null | undefined): boolean {
   return /^(shop|hsk)[_:-]/i.test(qr.trim());
 }
 
-function hasVerifiedRequiredId(
+export function hasVerifiedRequiredId(
   mode: RequiredIdMode,
   name: string | null | undefined,
   phone: string | null | undefined,
