@@ -1,7 +1,7 @@
 {
   "version": 1,
   "specSetSha256": "b760f003469ec28122df7673bd9906cf5e4d3ff79cb9f41bf20294fcec37f67f",
-  "testedCommit": "6fcdb69dcd5d6a1fec6200bc844bc00a24a02188",
+  "testedCommit": "fced913593ed01e7e535e1d7b4277631a8fd74ce",
   "results": {
     "admin-workflows:20": {
       "scenarioSha256": "0ad430dd84a326764d2099e955a203f6c10c2d63439a5ece1d13a3169d353289",
@@ -11,13 +11,13 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "Admin navy / open and close",
           "scope": "Operator shell, section links and responsive More close and navigation only.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "A04.3",
           "scope": "Canonical batch → parcel → handover view, not actual carrier setup and agent scope.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -29,7 +29,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "A06.4",
           "scope": "Verified LakLak expense evidence through Finance; not consolidated reporting, exports, or time contribution.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -41,7 +41,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C05.1-ok",
           "scope": "Same draft and intent key across Settings and explicit retry; HTTP transport is synthetic.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -53,13 +53,13 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "S04.01g / C10.4",
           "scope": "Tracked order opens filtered pending return without fabricated refund.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "backend/test/customer-order-records.test.ts",
           "check": "lists only owned records and does not call an incomplete delivery finished or infer a payment/ETA",
           "scope": "Actual Worker/isolated D1; no live Telegram outcome.",
-          "run": "Mac Node 22 Vitest exact product tree 6fcdb69 (2026-12-20; full backend run or explicitly targeted case)"
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
         }
       ]
     },
@@ -71,7 +71,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C15.2 / C15.3 / C15.4 / C15.4-R",
           "scope": "Exactly three filters and signed verified example navigation; buyout B not checked.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -83,31 +83,31 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06.1 / C06.2 / C06.3",
           "scope": "Active directory multilingual search, masked saved recipient, no local data commitment.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "backend/test/customer-address-book.test.ts",
           "check": "reads only the active authenticated account's masked C13 addresses and verified locality without changing stored rows",
           "scope": "Actual Worker auth and migrated D1; disabled default truthfully unavailable and omitted from directory; no accepted order snapshot edit.",
-          "run": "Mac Node 22 Vitest exact product tree 6fcdb69 (2026-12-20; full backend run or explicitly targeted case)"
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06.2 / choose valid city, Back cancels, stale city removed",
           "scope": "Explicit in-memory city selection; disabled directory entry clears without changing saved default or confirmed delivery.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06.3 / choose masked recipient, Back cancels, inactive recipient removed",
           "scope": "Explicit masked owned recipient selection; loses invalid choice rather than selecting another automatically.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "docs/qa/shop-screen-loopback-results.txt",
           "check": "C06 route and recipient draft",
           "scope": "Chromium TJ and WebKit RU, 390px, with the actual Worker and isolated D1. Browser case POST count 0; owner-visible selections do not alter terms.",
-          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 5061895d3c91fab8a6dd3ab1ffd091421a62632f5768d231b258d983bbb13bbe"
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
         }
       ]
     },
@@ -119,7 +119,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C14.2 / C14.3-L / storefront not navy",
           "scope": "Account and About routes only; not account deletion or parent effects.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -131,7 +131,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06.2 / directory error, bounded no-match and retry",
           "scope": "Independently recoverable directory with preserved query and truthful bounded error; recommendation failure untested.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -143,13 +143,13 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06.1 / C06.2 / C06.3",
           "scope": "Quote, city and recipient preview continue around a deliberately disabled payment action; actual pricing/route validation and formal consent not exercised.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C06 / leaving quote or expiry clears draft without writing",
           "scope": "Quote/ref/expiry removes local choices; no reprice, acceptance or payment instruction.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -161,7 +161,13 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C07.3 / C08.4",
           "scope": "Paid result only when verified projection exists; does not submit or reconcile an actual receipt.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
+        },
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C07.2 / authoritative pending, partial and exception remain non-settled",
+          "scope": "Synthetic GET projections keep distinct localized non-settled states without old paid card, fabricated receipt or pay/resend action; no upload, payment submission or bank proof.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -173,13 +179,19 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C07.3 / C08.4",
           "scope": "Actual tracking UI and known code, no manufactured ETA in fixture.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "backend/test/customer-order-records.test.ts",
           "check": "projects only owned confirmed handover facts without private evidence or manufactured delivery",
           "scope": "Verified local D1 projection of known/unknown handover only.",
-          "run": "Mac Node 22 Vitest exact product tree 6fcdb69 (2026-12-20; full backend run or explicitly targeted case)"
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
+        },
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "Verified genuine pickup is visible; incomplete pickup, unknown dispatch and unsupported receipt do not show confirmed facts. No carrier operation.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
         }
       ]
     },
@@ -191,13 +203,13 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C07.3 / C08.4",
           "scope": "Exact settled projection opens result, pending hides it; manual instrument, receipt and reconciliation not tested.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "backend/test/customer-order-records.test.ts",
           "check": "C07.3 exposes only a single exact settled payment, never private fields or an invented result",
           "scope": "Actual Worker/isolated D1 rejects partial, pending, late, ambiguous and unwarranted results.",
-          "run": "Mac Node 22 Vitest exact product tree 6fcdb69 (2026-12-20; full backend run or explicitly targeted case)"
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
         }
       ]
     },
@@ -209,7 +221,7 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C05.1-ok",
           "scope": "Inquiry transport denied without one verified destination, same draft returns and retry is explicit; checkout/fallback and real provider not proved.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         }
       ]
     },
@@ -233,25 +245,25 @@
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C10.3 / pre-receipt draft, resume and no case submission",
           "scope": "Order detail opens truthful pre-receipt reasons; Back preserves the same draft, changed reason clears unrelated notes. No case filed.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C10.3 / received-only evidence question and no-photo support",
           "scope": "Confirmed receipt shows relevant reasons and non-blocking no-photo link to existing website support; no file is uploaded.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "scripts/shop-browser-fixtures.mjs",
           "check": "C10.3 / mismatched order and signed-out session hide draft",
           "scope": "Wrong-order payload and signed-out state do not expose draft UI.",
-          "run": "docs/qa/shop-screen-fixture-results.json SHA256 07864a36f9f1b673483eadc35c5f8be49e049a3cca9931150f18c26458b792d6"
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 a33cc585aaa05fc495ecd549606bf1d22d0317c996283d2f0df546b1cc4a5688"
         },
         {
           "path": "docs/qa/shop-screen-loopback-results.txt",
           "check": "C10.3 stage-aware remedy draft",
           "scope": "Chromium TJ and WebKit RU, 390px, with actual Worker and isolated D1, 0 registered cases, 0 browser writes; real lawful registration still gated.",
-          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 5061895d3c91fab8a6dd3ab1ffd091421a62632f5768d231b258d983bbb13bbe"
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
         }
       ]
     },
@@ -312,6 +324,108 @@
           "check": "S05.04a Shared web and verified Mini App acceptance",
           "scope": "Requires joined physical Telegram Mini App and original-browser proof/fallback; existing Worker fixture is only one layer.",
           "run": null
+        }
+      ]
+    },
+    "orders-and-quotes:45": {
+      "scenarioSha256": "ba0b91e11bcf9c6dab78ed156529afbafc0fe17c755b94f28354fb7a5331ca08",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "Incomplete readiness shows no warehouse invitation; proven carrier-ID-ready pickup shows the existing location. Synthetic, no actual warehouse action.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        }
+      ]
+    },
+    "orders-and-quotes:52": {
+      "scenarioSha256": "aeffddc2b1cfbf296bc308432c63df68c78960d10084355cd730d14019f61432",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "Missing or Shop-substitute carrier reference holds private pickup instructions; valid synthetic carrier marker enables the existing pickup message, never a QR payload.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        },
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "C09 keeps incomplete draft evidence non-actionable and shows only corroborated receipt facts",
+          "scope": "Actual Worker with isolated D1; no assignment, substitution or private receipt/QR output.",
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
+        }
+      ]
+    },
+    "orders-and-quotes:59": {
+      "scenarioSha256": "7d7c28f4a0ce5e36dae188a6231c8ba1f237e342d4a819d1ee4e314693b60f20",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "C09 keeps incomplete draft evidence non-actionable and shows only corroborated receipt facts",
+          "scope": "Receipt totals require same-customer corroborated positive-quantity events. Partial one-of-two is preserved and cannot claim completed delivery.",
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
+        },
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "A raw complete row without receipt events does not show confirmation; full same-owner corroboration does.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        }
+      ]
+    },
+    "orders-and-quotes:63": {
+      "scenarioSha256": "f2e82fe435fdd71615187b516d92f868096f27b613cc8dba891c649deaec3460",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "Readiness and raw handed-over/completed enums alone cannot show physical handover. The confirmed receipt appears only after corroboration.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        }
+      ]
+    },
+    "orders-and-quotes:77": {
+      "scenarioSha256": "fb6602384233f5669c875ce78425993580357bc8ca83d1e1d11d1790f4257259",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "An informational quoted fee is separate from current accepted fee; invalid consent date hides payable guidance.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        },
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "C09 keeps incomplete draft evidence non-actionable and shows only corroborated receipt facts",
+          "scope": "Mismatched current fee hides payable consent; matching timestamped consent remains visible separately from Shop payment.",
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
+        }
+      ]
+    },
+    "orders-and-quotes:88": {
+      "scenarioSha256": "d1301ae4172f206573cdb2f6bbcea8c388eb799eda9bacbc4d6dcaa8df00bdef",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "docs/qa/shop-screen-loopback-results.txt",
+          "check": "C09 read-side pickup, carrier delivery and receipt",
+          "scope": "Dispatch enum without evidence remains unknown and hides the optional fee. Verified dispatch can still show pending receipt; no provider action.",
+          "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        }
+      ]
+    },
+    "orders-and-quotes:92": {
+      "scenarioSha256": "d70f0ace2c99923ab06b787811dc9442fd73a777e8dc8c5dea8d9721acab9500",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "projects only owned confirmed handover facts without private evidence or manufactured delivery",
+          "scope": "Actual Worker sees a raw self-pickup switch after dispatch evidence and suppresses pickup until a verified cancellation timestamp. This is read evidence, not a carrier cancellation or replay.",
+          "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
         }
       ]
     }

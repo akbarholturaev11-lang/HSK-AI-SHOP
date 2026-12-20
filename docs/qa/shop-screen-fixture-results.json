@@ -87,6 +87,13 @@
     "chromium",
     390,
     "tj",
+    "C07.2 / authoritative pending, partial and exception remain non-settled",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
     "C08.3",
     "PASS"
   ],
@@ -227,6 +234,13 @@
     "chromium",
     1280,
     "ru",
+    "C07.2 / authoritative pending, partial and exception remain non-settled",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
     "C08.3",
     "PASS"
   ],
@@ -361,6 +375,13 @@
     390,
     "ru",
     "C07.3 / C08.4",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C07.2 / authoritative pending, partial and exception remain non-settled",
     "PASS"
   ],
   [

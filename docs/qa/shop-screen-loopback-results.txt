@@ -1,4 +1,4 @@
-Tested product commit: 6fcdb69dcd5d6a1fec6200bc844bc00a24a02188
+Tested product commit: fced913593ed01e7e535e1d7b4277631a8fd74ce
 Built browser against the actual Worker, isolated D1 and TLS localhost.
 
 C06 route and recipient draft
@@ -10,3 +10,8 @@ C10.3 stage-aware remedy draft
 chromium TJ PASS C10.3: exact order-owned receipt stage, scoped draft, photo-free support, no case submission, foreign owner denied
 webkit RU PASS C10.3: exact order-owned receipt stage, scoped draft, photo-free support, no case submission, foreign owner denied
 {"migrations":55,"cases":0,"browserWrites":0}
+
+C09 read-side pickup, carrier delivery and receipt
+chromium TJ PASS C09 actual Worker/D1: missing QR holds, no substitute/private QR exposure, handover/dispatched require evidence, quote is not payable consent, evidence-backed receipt alone confirms completion
+webkit RU PASS C09 actual Worker/D1: missing QR holds, no substitute/private QR exposure, handover/dispatched require evidence, quote is not payable consent, evidence-backed receipt alone confirms completion
+{"migrations":55,"browserWrites":0,"handoverReads":18}
