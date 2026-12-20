@@ -129,7 +129,7 @@ const GROUPS = [
   { id: "demand", children: ["recommendation-rules"] },
   { id: "marketing", children: [] },
 ] as const;
-type PrimaryId = (typeof GROUPS)[number]["id"] | "overview" | "alerts" | "settings" | "back" | "down";
+type PrimaryId = (typeof GROUPS)[number]["id"] | "overview" | "alerts" | "settings" | "down";
 const ICONS: Record<PrimaryId, string> = {
   overview: "M3 10 12 3l9 7v11H3z M9 21v-7h6v7",
   products: "M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 5 9-5 M12 12v9",
@@ -141,7 +141,6 @@ const ICONS: Record<PrimaryId, string> = {
   carriers: "M2 5h13v12H2z M15 9h4l3 4v4h-7 M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M20 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   returns: "M9 5 4 10l5 5 M4 10h10a5 5 0 0 1 0 10h-2",
   marketing: "M3 10l15-5v14L3 14z M8 15l1 4h4",
-  back: "m15 6-6 6 6 6",
   down: "m6 9 6 6 6-6",
 };
 
@@ -194,11 +193,7 @@ export function ShopAdminHeader({ activeId, navigate }: { activeId?: AdminSectio
   </header>;
 }
 
-export function AdminBackButton({ onBack }: { onBack: () => void }) {
-  return <button type="button" className="shop-admin-back" onClick={onBack} data-testid="shop-admin-back" lang="uz-Cyrl">
-    <SectionIcon id="back" small /> Орқага
-  </button>;
-}
+export { AdminBackButton } from "./navigation/BackButton";
 
 export function AdminSectionNav({ activeId, navigate }: { activeId: AdminSectionId; navigate: (path: string) => void }) {
   const menu = useRef<HTMLDialogElement>(null);
@@ -363,9 +358,9 @@ export function AdminSectionWorkspace({
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
       {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
-      {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
-      {sectionId === "batches" && <LogisticsEvidence lang={lang} />}
-      {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} />}
+      {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
+      {sectionId === "batches" && <LogisticsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
+      {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
       {sectionId === "finance-settings" && (

@@ -58,7 +58,7 @@ export function useAdminBackGesture({ path, active, locateBody, previous, onBack
       body.classList.add("shop-admin-swipe-front");
       shade.className = "shop-admin-swipe-shade";
       const before = prior.scene.cloneNode(true) as HTMLElement;
-      before.style.marginTop = `-${prior.scroll}px`;
+      before.style.marginTop = `${(prior.top ?? 0) - prior.scroll}px`;
       under.append(before, shade);
       root.append(under);
       shell.append(root);

@@ -1,4 +1,4 @@
-// Step 10.3. A04.1 Cargo/Carriers admin copy (TJ + RU only; zero Uzbek characters).
+// Step 10.3. A04.1 Legacy carrier screens keep TJ/RU; the redesigned owner directory uses Uzbek Cyrillic.
 export type CarriersLang = "tj" | "ru";
 
 export interface CarriersCopy {
@@ -60,4 +60,25 @@ export const CARRIERS_COPY: Record<CarriersLang, CarriersCopy> = {
     unsetDays: "Не указано",
     priorityLabel: "Приоритет",
   },
+};
+
+
+export const UZ_CARRIERS_COPY: CarriersCopy = {
+  title: "Карго маълумотномаси",
+  subtitle: "Тариф, муддат, олиш нуқтаси ва сақлаш кунлари",
+  storageNotice: "Бу ерда сақлаш кунлари кўрсатилади. Сақлаш ҳақи ҳисобланмайди.",
+  emptyState: "Ҳали карго хизмати қўшилмаган.",
+  modeOrdinary: "Оддий",
+  modeAir: "Авиа",
+  statusActive: "Фаол",
+  statusDisabled: "Ўчирилган",
+  statusDraft: "Қоралама",
+  statusArchived: "Архивда",
+  tariffLabel: "Тариф",
+  etaLabel: "Тахминий муддат",
+  daysUnit: "кун",
+  freeStorageLabel: "Бепул сақлаш",
+  paidStorageLabel: "Пулли сақлаш",
+  unsetDays: "Кўрсатилмаган",
+  priorityLabel: "Устуворлик",
 };

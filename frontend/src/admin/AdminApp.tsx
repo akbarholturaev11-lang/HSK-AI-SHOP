@@ -276,7 +276,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
           <AdminSectionNav activeId={activeSection.id} navigate={navigate} />
           <div className="shop-admin-body min-w-0" ref={bodyRef}>
             {onBack && <div className="px-4 pt-2 sm:px-8"><AdminBackButton onBack={onBack} /></div>}
-            {activeSection.id !== "carriers" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav activeId={activeSection.id} navigate={navigate} />}
+            {activeSection.id !== "carriers" && activeSection.id !== "batches" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav activeId={activeSection.id} navigate={navigate} />}
             {activeSection.id === "overview" ? (
               <AdminOverviewScreen lang={lang} uzbek client={client} navigate={navigate} onSessionEnded={sessionEnded} />
             ) : activeSection.id === "settings" ? (

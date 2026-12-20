@@ -16,7 +16,7 @@ function backsFrom(path: string): boolean {
 // input values, media, receipts, inline styles or events into the prior frame.
 // The only surviving characters are exact, fixed operator chrome allowlisted
 // below; order refs, quotes, descriptions and amounts become geometry.
-const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш"]);
+const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш", "Жўнатмалар", "Карго маълумотномаси", "Йўналиш", "Қутилар", "Ҳужжатлар"]);
 const labels = new Set(["MAIN", "DIV", "SECTION", "ARTICLE", "HEADER", "FOOTER", "NAV", "P", "H1", "H2", "H3", "H4", "SPAN", "STRONG", "SMALL", "TIME", "UL", "OL", "LI", "DL", "DT", "DD", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "HR"]);
 export function copyReadOnlyPresentation(container: HTMLElement): HTMLElement | null {
   const document = container.ownerDocument;
@@ -32,7 +32,7 @@ export function copyReadOnlyPresentation(container: HTMLElement): HTMLElement | 
       return block;
     }
     if (!(node instanceof HTMLElement)) return null;
-    if (node.closest("[data-admin-no-snapshot], [aria-modal=true], [contenteditable], [data-private-evidence]")) return null;
+    if (node.closest("[hidden], [data-admin-no-snapshot], [aria-modal=true], [contenteditable], [data-private-evidence]")) return null;
     const tag = node.tagName;
     if (!labels.has(tag) && tag !== "A" && tag !== "BUTTON" && tag !== "INPUT") return null;
     const out = document.createElement(labels.has(tag) ? tag.toLowerCase() : "span");
@@ -55,7 +55,7 @@ export function copyReadOnlyPresentation(container: HTMLElement): HTMLElement | 
 
 type Entry = { serial: number; back: number | null; path: string };
 type Stamp = { shopAdminScope: string; serial: number };
-export type AdminFrame = { scene: HTMLElement; scroll: number };
+export type AdminFrame = { scene: HTMLElement; scroll: number; top?: number };
 
 export function useAdminHistory(initialPath: string, locateBody: () => HTMLElement | null) {
   const [view, setView] = useState<Entry>({ serial: 0, back: null, path: initialPath });
