@@ -269,6 +269,11 @@ describe("3.2 palette", () => {
       }
     };
     walk(join(__dirname, "../src"));
+    const adminStyles = join(__dirname, "../src/admin/admin.css");
+    // The Penpot Admin PWA theme is usable only inside the signed-in Shop
+    // operator shell. Do not add its colors to the storefront allowlist.
+    const adminColors = ["#070e1b", "#1a2a47", "#fff", "#245bd6", "#0b1424", "#111c30", "#16233a", "#24334c",
+      "#edf2fc", "#aab6cc", "#83adff", "#f0b45b", "#392c1e", "#67deb8", "#12342f", "#1b2d52"];
     const tailwindDefault = /\b(?:bg|text|border|ring|outline|fill|stroke)-(?:white|black|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue-\d|indigo|violet|purple|fuchsia|pink|rose)\b/;
     for (const f of files) {
       const src = readFileSync(f, "utf8");
@@ -276,7 +281,30 @@ describe("3.2 palette", () => {
       if (f.endsWith(".css")) {
         const hexes = src.match(/#[0-9a-f]{6}\b/gi) ?? [];
         const allowed = ["#211d17", "#665d50", "#ffffff", "#b23530", "#fbf6ed", "#175b3a", "#725000", "#eae0cc", "#fdebe7", "#e3f4ea", "#faf0d3", "#2e86c1", "#e8f2fa", "#fdf9f0"];
-        for (const h of hexes) expect(allowed, `${f} ${h}`).toContain(h.toLowerCase());
+        if (f === adminStyles) {
+          const adminHexes = src.match(/#[0-9a-f]{3,8}\b/gi) ?? [];
+          expect(adminHexes).toContain("#0b1424");
+          for (const h of adminHexes) expect(adminColors, `${f} ${h}`).toContain(h.toLowerCase());
+          const selectors = [...src.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?:^|[{}])\s*([^{}]+?)\s*(?=\{)/g)];
+          expect(selectors.length).toBeGreaterThan(0);
+          for (const [, selector] of selectors) {
+            const scope = selector!.trim();
+            if (scope === "@media (width < 64rem)") continue;
+            // Ignore :is()/ :not() selector lists, but check every top-level
+            // selector in a comma-separated rule for the operator ancestor.
+            let depth = 0;
+            const topLevel = [...scope].filter((character) => {
+              if (character === "(") depth++;
+              if (character === ")") depth--;
+              return depth === 0 && character !== ")";
+            }).join("");
+            for (const part of topLevel.split(",")) {
+              expect(part.trim(), f).toMatch(/^\.shop-admin(?:\s+(?![+~])[\s\S]+)?$/);
+            }
+          }
+        } else {
+          for (const h of hexes) expect(allowed, `${f} ${h}`).toContain(h.toLowerCase());
+        }
       }
     }
   });
