@@ -1,3 +1,4 @@
+import { OwnerWorkTime } from "./OwnerWorkTime";
 import { ShopLedgerEvidence } from "./ShopLedgerEvidence";
 import { useCallback, useState, type ReactNode } from "react";
 import { ownerLakLakSnapshotSchema, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
@@ -86,7 +87,7 @@ export function FinanceOverview({ lang, navigate, uzbek = false }: { lang: Lang;
           <button type="button" className="mt-2 min-h-11 rounded-lg px-2 font-semibold text-cinnabar-dark" onClick={()=>{frames.forward();setShopLedger(true);}}>Ҳисоб дафтарини очиш</button>
           <div className="mt-2 divide-y divide-divider">{UZ.routes.map((label, index) => <Nav key={label} navigate={navigate} path={paths[index] ?? "/admin/finance"} className="flex min-h-12 items-center justify-between gap-2 py-2 text-sm font-semibold text-cinnabar-dark">{label}<span aria-hidden="true">→</span></Nav>)}</div>
         </section>}
-      </div></>}
+      </div>{!detail&&<OwnerWorkTime/>}</>}
     </div>;
   }
   return <section data-testid="finance-overview">

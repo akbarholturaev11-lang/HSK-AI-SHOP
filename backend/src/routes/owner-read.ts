@@ -2,6 +2,7 @@
 // the existing owner-only middleware; it carries no mutation or provider I/O.
 import { Hono } from "hono";
 import { z } from "zod";
+import { readOwnerWorkTime,saveOwnerWorkTime } from "../finance/owner-time";
 import { quarantinedSql } from "../recovery/gates";
 import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
@@ -185,4 +186,20 @@ ownerRead.get("/finance/shop-ledger",async(c)=>{
       CASE WHEN proof_available=1 THEN signed_amount_minor END AS amount_minor FROM entries`)
     .bind(currency,from,to,filter,Number(offset)).all();
   return c.json({items:r.results.slice(0,25),currency,from,to,next_offset:r.results.length>25&&Number(offset)<9975?Number(offset)+25:null},200,{"Cache-Control":"private, no-store"});
+});
+
+
+ownerRead.get("/finance/owner-work-time",async(c)=>{
+  const input=c.req.queries("week");
+  if(input&&input.length!==1)return fail(c,"invalid_request");
+  const r=await readOwnerWorkTime(c.env.SHOP_DB,c.get("principal"),input?.[0]);
+  if(r.outcome!=="ok")return fail(c,r.outcome);
+  return c.json(r.value,200,{"Cache-Control":"private,no-store"});
+});
+ownerRead.post("/finance/owner-work-time",async(c)=>{
+  if(!sameOriginWrite(c))return fail(c,"forbidden");
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));if(!key.success)return fail(c,"invalid_request");
+  const r=await saveOwnerWorkTime(c.env.SHOP_DB,c.get("principal"),key.data,await c.req.json().catch(()=>null));
+  if(r.outcome!=="ok")return fail(c,r.outcome);
+  return c.json(r.value,200,{"Cache-Control":"private,no-store"});
 });

@@ -57,6 +57,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "offer.publish_website": { channel: "enum", margin_bps: "int" },
   // Step 10.1. Append-only financial ledger.
   "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
+  "finance.owner_time": { scope: "enum" },
   "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
   // Step 10.2. Finance settings versions and atomic capacity reservations.
   "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
