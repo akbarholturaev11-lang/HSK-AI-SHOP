@@ -39,6 +39,18 @@ describe("2.2 runtime bindings", () => {
       validateEnv(testEnvBindings({ RELEASE_FLAGS: JSON.stringify({ china_checkout: true }) })),
     ).toThrow(BindingError);
   });
+  it("permits only the explicit standalone LakLak fixture flag on loopback test bindings", () => {
+    const laklak = '{"catalog.laklak":true}';
+    expect(validateEnv(testEnvBindings({ RELEASE_FLAGS: laklak })).releaseFlags).toEqual({ "catalog.laklak": true });
+    for (const override of [
+      { SHOP_ENV: "local" },
+      { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN },
+      { SHOP_ORIGIN: "https://shop.example" },
+      { RELEASE_FLAGS: '{"catalog.laklak":true,"catalog.china":true}' },
+      { RELEASE_FLAGS: '{"catalog.laklak":true,"payments":true}' },
+    ]) expect(() => validateEnv(testEnvBindings({ RELEASE_FLAGS: laklak, ...override }))).toThrow(BindingError);
+  });
+
 });
 
 describe("3.2 SHOP_ORIGIN", () => {
