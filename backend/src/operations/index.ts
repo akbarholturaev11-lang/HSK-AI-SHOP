@@ -12,12 +12,15 @@ import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../notifications/sources";
 import { auditInsert } from "../audit";
 import {
   guardedCreate,
+  guardedStepUpCreate,
   guardedWrite,
   type CreateResult,
   type DependentInsert,
   type DependentUpdate,
   type GuardedCreate,
   type GuardedResult,
+  type GuardedStepUpCreate,
+  type StepUpCreateResult,
   type GuardedWrite,
 } from "../db";
 
@@ -106,9 +109,9 @@ export function runUpdate(db: D1Database, cmd: UpdateCommand): Promise<GuardedRe
   });
 }
 
-export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateResult> {
+function prepareCreate<T extends CreateCommand | StepUpCreateCommand>(cmd: T) {
   const { resourceType, audit, events, result, rows, ...create } = cmd;
-  return guardedCreate(db, {
+  return {
     ...create,
     ...stored(result),
     dependents: effects(create.operation.key, create.operation.actor, create.operation.action, create.id, {
@@ -117,6 +120,22 @@ export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateRes
       ...(events ? { events } : {}),
       ...(rows ? { rows } : {}),
     }),
+  };
+}
+
+export function runCreate(db: D1Database, cmd: CreateCommand): Promise<CreateResult> {
+  return guardedCreate(db, prepareCreate(cmd));
+}
+
+// No route invokes this automatically. New owner flows must explicitly opt in
+// after strict request normalization and the existing direct Passkey ceremony.
+export type StepUpCreateCommand = Omit<GuardedStepUpCreate, "dependents" | "result"> & Effects;
+
+export function runStepUpCreate(db: D1Database, cmd: StepUpCreateCommand): Promise<StepUpCreateResult> {
+  return guardedStepUpCreate(db, {
+    ...prepareCreate(cmd),
+    credentialId: cmd.credentialId,
+    stepUpReceiptId: cmd.stepUpReceiptId,
   });
 }
 
