@@ -1,0 +1,57 @@
+/* Shop operator shell, from the approved Admin PWA. Storefront tokens stay unchanged. */
+.shop-admin {
+  color-scheme: dark;
+  --admin-rail: #070e1b;
+  --admin-active: #1a2a47;
+  --admin-on-accent: #fff;
+  --admin-action: #245bd6;
+  --color-paper: #0b1424;
+  --color-paper-raised: #111c30;
+  --color-card-surface: #16233a;
+  --color-divider: #24334c;
+  --color-ink: #edf2fc;
+  --color-ink-secondary: #aab6cc;
+  --color-cinnabar-dark: #83adff;
+  --color-cinnabar-soft: #1a2a47;
+  --color-gold-ink: #f0b45b;
+  --color-gold-soft: #392c1e;
+  --color-jade-ink: #67deb8;
+  --color-jade-soft: #12342f;
+  --color-blue: #83adff;
+  --color-blue-soft: #1b2d52;
+}
+
+.shop-admin :is(button, a).bg-cinnabar-dark {
+  background-color: var(--admin-action);
+  color: var(--admin-on-accent);
+}
+
+.shop-admin :is(input, select, textarea) {
+  accent-color: var(--color-blue);
+}
+
+.shop-admin .shop-admin-rail,
+.shop-admin .shop-admin-dock,
+.shop-admin .shop-admin-menu {
+  background: var(--admin-rail);
+}
+
+.shop-admin .shop-admin-menu::backdrop { background: rgb(5 10 18 / 70%); }
+
+.shop-admin .shop-admin-dock {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.shop-admin .shop-admin-menu[open] {
+  margin: auto 0 0;
+  height: auto;
+  max-height: 85dvh;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+@media (width < 64rem) {
+  .shop-admin .shop-admin-body { padding-bottom: calc(4rem + env(safe-area-inset-bottom)); }
+  .shop-admin :is(input:not([type=checkbox], [type=radio], [type=submit]), select, textarea) {
+    font-size: max(1rem, 1em);
+  }
+}

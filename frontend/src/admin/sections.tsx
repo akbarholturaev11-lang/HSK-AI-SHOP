@@ -1,6 +1,6 @@
 // Operator section registry, navigation bar, and panel host for /admin/* routes.
 // Uses only approved design-system tokens and TJ/RU copy.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
 import { OperationsHistory } from "./alerts/OperationsHistory";
@@ -121,8 +121,8 @@ const GROUPS = [
   { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["recommendation-rules", "marketing"] },
 ] as const;
 const sidebarTitles = {
-  tj: { management: "ИДОРАКУНӢ", alerts: "Огоҳиномаҳо", settings: "Танзимот", owner: "Соҳиб", nested: "Зербахшҳо" },
-  ru: { management: "УПРАВЛЕНИЕ", alerts: "Уведомления", settings: "Настройки", owner: "Владелец", nested: "Подразделы" },
+  tj: { management: "ИДОРАКУНӢ", alerts: "Огоҳиномаҳо", settings: "Танзимот", owner: "Соҳиб", nested: "Зербахшҳо", more: "Бештар", close: "Пӯшидан", orders: "Фармоиш", mobile: "Бахшҳои асосии оператор" },
+  ru: { management: "УПРАВЛЕНИЕ", alerts: "Уведомления", settings: "Настройки", owner: "Владелец", nested: "Подразделы", more: "Ещё", close: "Закрыть", orders: "Заказы", mobile: "Главные разделы оператора" },
 } as const;
 type PrimaryId = (typeof GROUPS)[number]["id"] | "overview" | "alerts" | "settings" | "owner";
 const ICONS: Record<PrimaryId, string> = {
@@ -152,8 +152,9 @@ export function AdminSectionNav({
   onLang?: (lang: Lang) => void;
 }) {
   const t = sidebarTitles[lang];
+  const menu = useRef<HTMLDialogElement>(null);
   const activeGroup = GROUPS.find((group) => group.id === activeId || (group.children as readonly string[]).includes(activeId));
-  const primary = (id: PrimaryId, label: string) => {
+  const primary = (id: PrimaryId, label: string, view: "rail" | "dock" | "menu" = "rail") => {
     const section = ADMIN_SECTIONS.find((item) => item.id === id);
     if (!section) return null;
     const active = id === activeId || id === activeGroup?.id;
@@ -163,20 +164,23 @@ export function AdminSectionNav({
         href={section.path}
         aria-current={id === activeId ? "page" : undefined}
         data-admin-section={id}
-        data-admin-primary
+        data-admin-primary={view === "rail" ? true : undefined}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
           e.preventDefault();
+          if (view === "menu") menu.current?.close();
           navigate(section.path);
         }}
-        className={`flex min-h-12 shrink-0 items-center gap-3 rounded-xl px-[14px] text-[15px] focus-visible:outline-2 focus-visible:outline-cinnabar-dark ${active ? "bg-cinnabar-soft font-bold text-cinnabar-dark" : "font-medium text-ink hover:bg-card-surface"}`}
+        className={view === "dock"
+          ? `flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center text-[11px] font-semibold leading-tight ${active ? "text-cinnabar-dark" : "text-ink-secondary"}`
+          : `flex min-h-12 shrink-0 items-center gap-3 rounded-xl px-[14px] text-[15px] focus-visible:outline-2 focus-visible:outline-cinnabar-dark ${active ? "bg-cinnabar-soft font-bold text-cinnabar-dark" : "font-medium text-ink hover:bg-card-surface"}`}
       >
         <SectionIcon id={id} />{label}
       </a>
     );
   };
   return (
-    <aside className="border-b border-divider bg-paper-raised lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto lg:border-b-0">
+    <aside className="shop-admin-rail border-b border-divider lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto lg:border-b-0">
       <div className="flex justify-between gap-2 px-4 pb-2 pt-5 lg:px-6 lg:pb-[15px] lg:pt-7">
         <span className="text-[23px] font-extrabold leading-[33px]">HSK AI <span className="text-cinnabar-dark">SHOP</span></span>
         {onLang && <button className="min-h-11 min-w-11 rounded-xl border border-divider text-sm font-semibold lg:hidden" type="button" onClick={() => onLang(lang === "tj" ? "ru" : "tj")}>{lang.toUpperCase()}</button>}
@@ -184,7 +188,7 @@ export function AdminSectionNav({
       <nav
         aria-label={NAV_ARIA_LABEL[lang]}
         data-testid="admin-section-nav"
-        className="flex items-center gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] lg:min-h-0 lg:flex-1 lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-x-hidden lg:overflow-y-auto lg:pb-3"
+        className="hidden items-center gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-x-hidden lg:overflow-y-auto lg:pb-3"
       >
         <p className="hidden px-3 text-xs font-semibold leading-[18px] text-ink-secondary lg:mb-6 lg:block">{t.management}</p>
         {primary("overview", OVERVIEW_SECTION.label[lang])}
@@ -197,6 +201,26 @@ export function AdminSectionNav({
           {primary("settings", t.settings)}
         </div>
       </nav>
+      <nav aria-label={t.mobile} data-testid="admin-mobile-nav" className="shop-admin-dock fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-divider lg:hidden">
+        {primary("overview", OVERVIEW_SECTION.label[lang], "dock")}
+        {primary("products", GROUPS[0].label[lang], "dock")}
+        {primary("queue", t.orders, "dock")}
+        {primary("finance", GROUPS[2].label[lang], "dock")}
+        <button type="button" onClick={() => menu.current?.showModal()} aria-haspopup="dialog"
+          className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-semibold ${activeGroup?.id === "demand" || activeId === "settings" || activeId === "alerts" ? "text-cinnabar-dark" : "text-ink-secondary"}`}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="size-[22px]"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
+          {t.more}
+        </button>
+      </nav>
+      <dialog ref={menu} aria-label={t.more} className="shop-admin-menu fixed inset-x-0 bottom-0 top-auto w-full max-w-none overflow-auto rounded-t-2xl border-t border-divider px-4 pt-3 text-ink">
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold">{t.more}</h2>
+          <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-cinnabar-dark">{t.close}</button>
+        </div>
+        {primary("demand", GROUPS[3].label[lang], "menu")}
+        {primary("alerts", t.alerts, "menu")}
+        {primary("settings", t.settings, "menu")}
+      </dialog>
       <div className="hidden lg:mx-6 lg:mt-6 lg:flex lg:min-h-[139px] lg:shrink-0 lg:items-start lg:gap-3 lg:border-t lg:border-divider lg:pt-9">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-card-surface"><SectionIcon id="owner" /></span>
         <div className="min-w-0">

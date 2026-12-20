@@ -752,6 +752,18 @@ export const scheduleSourceChecksRequestSchema = z
   .strict();
 export type ScheduleSourceChecksRequest = z.infer<typeof scheduleSourceChecksRequestSchema>;
 
+export const customerLocalityDirectorySchema = z.object({
+  localities: z.array(z.object({
+    id: z.string().min(5).max(64),
+    label_tj: z.string().min(1).max(80),
+    label_ru: z.string().min(1).max(80),
+    region_tj: z.string().min(1).max(80),
+    region_ru: z.string().min(1).max(80),
+  }).strict()).max(500),
+  has_more: z.boolean(),
+}).strict();
+export type CustomerLocalityDirectory = z.infer<typeof customerLocalityDirectorySchema>;
+
 // Read-only C05.3/C06 handoff for the owning customer. No bank or supplier evidence leaves this endpoint.
 const customCheckoutIdentitySchema = z.object({
   public_ref: z.string(),
@@ -1035,7 +1047,15 @@ export const customerOrderRecordsSchema = z.object({
 }).strict();
 
 export type CustomerOrderRecord = z.infer<typeof customerOrderRecordSchema>;
+export const customerPaymentResultSchema = z.object({
+  amount_tjs_minor: z.number().int().positive(),
+  received_at: z.iso.datetime(),
+  method: z.string().trim().min(2).max(120),
+}).strict();
+
 export const customerOrderTrackingSchema = customerOrderRecordSchema.extend({
+  // Optional on older Worker/frontend version pairs during a rolling release.
+  payment_result: customerPaymentResultSchema.nullable().optional(),
   parcels: z.array(z.object({
     tracking_code: z.string().max(120).nullable(),
     accepted_at: z.string().nullable(),

@@ -70,6 +70,8 @@ export interface OrderEntryViewProps {
   submissionBlocked?: string;
   checkingSession?: boolean;
   onRetrySession?: () => void;
+  onConfigureChannel?: () => void;
+  channelVerified?: boolean;
   onRequireAuthForDraft?: (draft: OrderDraft) => void;
   onRetryRecommendations: () => void;
   onOpenProduct: (productId: string) => void;
@@ -99,6 +101,8 @@ export function OrderEntryView({
   submissionBlocked,
   checkingSession,
   onRetrySession,
+  onConfigureChannel,
+  channelVerified,
   onRequireAuthForDraft,
   onRetryRecommendations,
   onOpenProduct,
@@ -120,6 +124,8 @@ export function OrderEntryView({
         {...(submissionBlocked ? { submissionBlocked } : {})}
         {...(checkingSession === undefined ? {} : { checkingSession })}
         {...(onRetrySession ? { onRetrySession } : {})}
+        {...(onConfigureChannel ? { onConfigureChannel } : {})}
+        {...(channelVerified ? { channelVerified } : {})}
         {...(onSubmitDraft ? { onSubmitDraft } : {})}
         {...(onRequireAuthForDraft ? { onRequireAuth: onRequireAuthForDraft } : {})}
       />

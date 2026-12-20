@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
-import type { CustomerCustomCheckout } from "@hsk-ai-shop/shared";
+import { useCallback, useEffect, useState } from "react";
+import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
+import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
 import {
   checkoutFetch, effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview,
   type PreviewResult, type SavedPreviewResult,
 } from "./checkoutPreview";
+import {
+  draftLocality, draftRecipient, emptyDeliveryDraft, revalidateDraftLocality, revalidateDraftRecipient,
+  type CheckoutDeliveryDraft, type CheckoutDraftLocality, type CheckoutDraftRecipient,
+} from "./checkoutDeliveryDraft";
 
 const COPY = {
   tj: {
@@ -28,6 +33,12 @@ const COPY = {
     search: "Шаҳр ё ноҳияро ёбед", none: "Шаҳр ё ноҳияи мувофиқ нест.", localityInactive: "Дигар дастрас нест",
     shippingChina: "Расонидан аз Чин", shippingUnknown: "Масир, нарх ва муҳлати расонидани ин фармоиш ҳанӯз тасдиқ нашудааст.",
     findSupport: "Шаҳри худро наёфтед?", savedAddresses: "Суроғаҳои сабтшуда",
+    localitiesLoading: "Шаҳрҳо ва ноҳияҳо бор мешаванд…", localitiesError: "Рӯйхати шаҳрҳо ва ноҳияҳо бор нашуд.",
+    truncated: "Танҳо қисми рӯйхат нишон дода мешавад.", partialNone: "Дар қисми боршуда натиҷа ёфт нашуд.",
+    emptyLocalities: "Ҳоло ягон шаҳр ё ноҳия дастрас нест.",
+    chooseLocality: "Интихоб кардан", locationChosen: "Ҷои интихобшуда", chooseRecipient: "Интихобро тасдиқ кунед", draft: "Пешнавис",
+    unavailableRecipient: "Маълумоти тамос нопурра аст.",
+    draftNote: "Ин интихоб танҳо дар пешнавис мемонад. Масир ва нархро тасдиқ намекунад.",
   },
   ru: {
     ready: "Подтверждение заказа", quote: "Предложение цены", expired: "Срок истёк",
@@ -48,10 +59,17 @@ const COPY = {
     search: "Найти город или район", none: "Нет подходящего города или района.", localityInactive: "Больше недоступен",
     shippingChina: "Доставка из Китая", shippingUnknown: "Маршрут, цена и срок доставки этого заказа ещё не подтверждены.",
     findSupport: "Не нашли свой город?", savedAddresses: "Сохранённые адреса",
+    localitiesLoading: "Загружаем города и районы…", localitiesError: "Не удалось загрузить список городов и районов.",
+    truncated: "Показана только часть списка.", partialNone: "В загруженной части ничего не найдено.",
+    emptyLocalities: "Пока нет доступных городов или районов.",
+    chooseLocality: "Выбрать", locationChosen: "Выбранное место", chooseRecipient: "Подтвердить выбор", draft: "Черновик",
+    unavailableRecipient: "Не хватает контактных данных.",
+    draftNote: "Это выбор в черновике. Он не подтверждает маршрут и цену.",
   },
 } as const;
 type Copy = typeof COPY[Lang];
-type Page = "review" | "recipient" | "route";
+type Side = "recipient" | "route";
+type Page = "review" | Side;
 type ReadIdentity = { ref: string; revision: number };
 
 function QuoteSymbol({ name, className }: { name: AccountIconName; className?: string }) {
@@ -81,26 +99,68 @@ function SavedRowsSkeleton({ label }: { label: string }) {
   </div>;
 }
 
-function SavedReadView({ type, lang, t, saved, retry, support, addressesPage }: {
-  type: "route" | "recipient"; lang: Lang; t: Copy; saved: SavedPreviewResult; retry: () => void; support: () => void;
+function SavedReadView({ type, lang, t, saved, retry, support, addressesPage, fetcher,
+  draft, pickLocality, pickRecipient, onDirectoryReady,
+}: {
+  type: Side; lang: Lang; t: Copy; saved: SavedPreviewResult; retry: () => void; support: () => void;
   addressesPage?: (() => void) | undefined;
+  fetcher: typeof fetch;
+  draft: CheckoutDeliveryDraft;
+  pickLocality: (choice: CheckoutDraftLocality) => void;
+  pickRecipient: (choice: CheckoutDraftRecipient) => void;
+  onDirectoryReady: (rows: CustomerLocalityDirectory) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [viewedContact, viewContact] = useState<string>();
+  // Tentative option changes are discarded by Back. Only the pane's select
+  // button brings a valid choice into the current, memory-only quote draft.
+  const [viewedChoice, setViewedChoice] = useState<string | undefined>(
+    () => (type === "route" ? draft.locality : draft.recipient)?.id,
+  );
   const isRoute = type === "route";
-  const fold = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase(lang === "ru" ? "ru" : "tg");
-  const query = fold(search);
+  const [directory, setDirectory] = useState<CustomerLocalityDirectory | "error">();
+  const [directoryAttempt, setDirectoryAttempt] = useState(0);
+  useEffect(() => {
+    if (!isRoute) return;
+    const controller = new AbortController();
+    const start = setTimeout(() => {
+      void readLocalityDirectory(controller.signal, fetcher).then((rows) => {
+        if (!controller.signal.aborted) {
+          setDirectory(rows);
+          onDirectoryReady(rows);
+        }
+      }).catch(() => { if (!controller.signal.aborted) setDirectory("error"); });
+    }, 0);
+    return () => { clearTimeout(start); controller.abort(); };
+  }, [isRoute, directoryAttempt, fetcher, onDirectoryReady]);
+  const query = search.trim();
   const detail = saved.status === "ready" ? saved.data : null;
   const localName = (locality: { label_tj: string; label_ru: string }) => lang === "ru" ? locality.label_ru : locality.label_tj;
   const addresses = detail?.addresses ?? [];
-  const contact = addresses.find(({ id }) => id === viewedContact) ?? addresses.find(({ is_default }) => is_default) ?? addresses[0];
-  const knownAreas = new Map<string, { label: string; available: boolean; isDefault: boolean }>();
-  if (detail?.default_locality) knownAreas.set(detail.default_locality.id, { label: localName(detail.default_locality), available: !detail.default_locality_unavailable, isDefault: true });
+  const defaultContact = addresses.find((row) => row.is_default && draftRecipient(row))
+    ?? addresses.find((row) => draftRecipient(row));
+  const contact = addresses.find(({ id }) => id === (viewedChoice ?? defaultContact?.id));
+  const selectedRecipient = contact ? draftRecipient(contact) : null;
+  const directoryReady = directory !== undefined && directory !== "error";
+  const activeLocality = saved.status !== "unavailable" && directoryReady
+    ? directory.localities.find((row) => row.id === (viewedChoice ?? detail?.default_locality?.id))
+    : undefined;
+  type Area = CustomerLocalityDirectory["localities"][number];
+  const knownAreas = new Map<string, Omit<Area, "region_tj" | "region_ru"> & Partial<Pick<Area, "region_tj" | "region_ru">> & { selectable: boolean; isDefault: boolean; inactive: boolean }>();
+  if (detail?.default_locality) knownAreas.set(detail.default_locality.id, {
+    ...detail.default_locality, selectable: false, isDefault: true, inactive: detail.default_locality_unavailable,
+  });
   for (const address of addresses) {
     const area = address.locality;
-    if (!knownAreas.has(area.id)) knownAreas.set(area.id, { label: localName(area), available: area.available, isDefault: false });
+    if (!knownAreas.has(area.id)) knownAreas.set(area.id, { ...area, selectable: false, isDefault: false, inactive: !area.available });
   }
-  const areas = [...knownAreas].filter(([, row]) => fold(row.label).includes(query));
+  if (directoryReady) for (const area of directory.localities) {
+    knownAreas.set(area.id, { ...area, selectable: saved.status !== "unavailable", isDefault: area.id === detail?.default_locality?.id, inactive: false });
+  }
+  const areas = [...knownAreas.values()].filter((row) => matchesLocality(row, query));
+  const confirm = () => {
+    if (isRoute && activeLocality) pickLocality(draftLocality(activeLocality));
+    if (!isRoute && selectedRecipient) pickRecipient(selectedRecipient);
+  };
   return <section className={`pb-8 ${isRoute ? "pt-[18px]" : "pt-[30px]"}`} data-quote-side={type} data-saved-preview={saved.status}>
     {isRoute && <label className="relative flex min-h-12 items-center rounded-md bg-card-surface px-3 text-ink-secondary">
       <SearchSymbol />
@@ -108,25 +168,39 @@ function SavedReadView({ type, lang, t, saved, retry, support, addressesPage }: 
         className="min-h-12 w-full min-w-0 bg-transparent pl-3 text-[16px] text-ink" />
     </label>}
     <h2 className={`${isRoute ? "mt-[38px]" : ""} mb-[21px] text-xl font-bold leading-[27px]`}>{t.preferences}</h2>
-    {saved.status === "loading" && <SavedRowsSkeleton label={t.savedLoad} />}
+    {isRoute && directory === undefined && <SavedRowsSkeleton label={t.localitiesLoading} />}
+    {isRoute && directory === "error" && <p role="alert" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.localitiesError}
+      <button type="button" className="block min-h-11 text-cinnabar-dark" onClick={() => { setDirectory(undefined); setDirectoryAttempt((n) => n + 1); }}>{t.retry}</button></p>}
+    {saved.status === "loading" && !isRoute && <SavedRowsSkeleton label={t.savedLoad} />}
     {saved.status === "unavailable" && <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.notAvailable}</p>}
     {saved.status === "error" && <div role="alert" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.savedError}
       <button type="button" onClick={retry} className="block min-h-11 text-cinnabar-dark">{t.retry}</button></div>}
-    {detail && isRoute && (areas.length
-      ? <ul className="grid gap-3">{areas.map(([key, row]) => <li key={key} className={savedRow + (row.isDefault && row.available ? " bg-cinnabar-soft" : " bg-card-surface")}>
-        <QuoteSymbol name="pin" className="size-6 shrink-0 text-cinnabar-dark" />
-        <div className="min-w-0 break-words"><strong className="block">{row.label}</strong>
-          <p className="mt-1 text-[13px] text-ink-secondary">{!row.available ? t.localityInactive : row.isDefault ? t.defaultPlace : t.saved}</p></div>
-      </li>)}</ul> : <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{query ? t.none : t.emptySaved}</p>)}
+    {isRoute && (detail || directoryReady) && (areas.length
+      ? <ul className="grid gap-3" data-testid="shop-locality-directory">{areas.map((row) => <li key={row.id} data-locality-id={row.id}>
+        <label className={savedRow + (activeLocality?.id === row.id ? " bg-cinnabar-soft" : " bg-card-surface")}>
+          <input type="radio" name="checkout-draft-locality"
+            aria-label={[localName(row), lang === "ru" ? row.region_ru : row.region_tj].filter(Boolean).join(" · ")}
+            checked={activeLocality?.id === row.id} disabled={!row.selectable}
+            onChange={() => setViewedChoice(row.id)} className="size-5 shrink-0 accent-cinnabar-dark" />
+          <span className="min-w-0 break-words"><strong className="block">{localName(row)}</strong>
+            <span className="mt-1 block text-[13px] text-ink-secondary">{[
+              lang === "ru" ? row.region_ru : row.region_tj,
+              row.inactive ? t.localityInactive : row.isDefault ? t.defaultPlace : null,
+            ].filter(Boolean).join(" · ")}</span></span>
+        </label>
+      </li>)}</ul> : directoryReady && <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{
+        query ? directory.has_more ? t.partialNone : t.none : t.emptyLocalities
+      }</p>)}
+    {isRoute && directoryReady && directory.has_more && <p className="mt-2 text-sm text-ink-secondary">{t.truncated}</p>}
     {detail && !isRoute && (addresses.length
       ? <ul className="grid gap-3">{addresses.map((address) => <li key={address.id}>
-        <button type="button" aria-pressed={contact?.id === address.id} onClick={() => viewContact(address.id)}
-          className={savedRow + " w-full text-left" + (contact?.id === address.id ? " bg-cinnabar-soft" : " bg-card-surface")}>
-          <QuoteSymbol name="pin" className="size-6 shrink-0 text-cinnabar-dark" />
-          <div className="min-w-0 break-words"><strong className="block">{localName(address.locality)}{address.label ? ` · ${address.label}` : ""}</strong>
-            <span className="mt-1 block text-[13px] text-ink-secondary">{address.locality.available ? t.saved : t.localityInactive}</span></div>
-          <NextSymbol />
-        </button>
+        <label className={savedRow + (selectedRecipient?.id === address.id ? " bg-cinnabar-soft" : " bg-card-surface")}>
+          <input type="radio" name="checkout-draft-recipient" aria-label={address.label || localName(address.locality)}
+            checked={selectedRecipient?.id === address.id} disabled={draftRecipient(address) === null}
+            onChange={() => setViewedChoice(address.id)} className="size-5 shrink-0 accent-cinnabar-dark" />
+          <span className="min-w-0 break-words"><strong className="block">{localName(address.locality)}{address.label ? ` · ${address.label}` : ""}</strong>
+            <span className="mt-1 block text-[13px] text-ink-secondary">{!address.locality.available ? t.localityInactive : draftRecipient(address) ? t.saved : t.unavailableRecipient}</span></span>
+        </label>
       </li>)}</ul> : <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.emptySaved}</p>)}
     {detail?.has_more && !isRoute && <p className="mt-3 text-sm">{lang === "ru" ? "Показаны последние 50 адресов." : "50 суроғаи охирин нишон дода мешаванд."}</p>}
     {isRoute ? <>
@@ -145,6 +219,14 @@ function SavedReadView({ type, lang, t, saved, retry, support, addressesPage }: 
     </>}
     <p className="mt-7 rounded-md bg-card-surface p-4 text-sm leading-5 text-ink-secondary">{t.context}</p>
     {!isRoute && <p className="mt-4 text-sm text-ink-secondary">{t.noHome}</p>}
+    <div className="sticky bottom-0 mt-6 bg-paper-raised pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      {isRoute && activeLocality && !areas.some((row) => row.id === activeLocality.id) &&
+        <p role="status" className="mb-2 text-sm text-ink-secondary">{t.locationChosen}: {localName(activeLocality)}</p>}
+      <button type="button" data-testid="checkout-draft-select" onClick={confirm} disabled={isRoute ? !activeLocality : !selectedRecipient}
+        className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised disabled:bg-card-surface disabled:text-ink-secondary">
+        {isRoute ? t.chooseLocality : t.chooseRecipient}
+      </button>
+    </div>
   </section>;
 }
 
@@ -159,8 +241,9 @@ function RequiredBlock({ label, symbol, title, value, onOpen }: { label: string;
   </section>;
 }
 
-function Review({ quote, lang, t, open }: {
-  quote: Extract<CustomerCustomCheckout, { status: "review" }>; lang: Lang; t: Copy; open: (page: Exclude<Page, "review">) => void;
+type ReviewQuote = Extract<CustomerCustomCheckout, { status: "review" }>;
+function Review({ quote, lang, t, open, draft }: {
+  quote: ReviewQuote; lang: Lang; t: Copy; open: (page: Side) => void; draft: CheckoutDeliveryDraft;
 }) {
   const locale = lang === "ru" ? "ru" : "tg";
   const nf = new Intl.NumberFormat(locale);
@@ -177,10 +260,14 @@ function Review({ quote, lang, t, open }: {
         <p className="mt-3 text-sm text-ink-secondary">{t.quantity}: {quote.quantity} · {amount}</p>
       </div>
     </section>
-    <div className="mt-[42px] grid gap-8">
-      <RequiredBlock label={t.recipient} symbol="user" title={t.contact} value={t.unconfirmed} onOpen={() => open("recipient")} />
-      <RequiredBlock label={t.delivery} symbol="pin" title={t.route} value={t.unconfirmed} onOpen={() => open("route")} />
+    <div className="mt-[42px] grid gap-8" data-testid="checkout-draft-review">
+      <RequiredBlock label={t.recipient} symbol="user" title={t.contact}
+        value={draft.recipient ? `${t.draft}: ${draft.recipient.name}` : t.unconfirmed} onOpen={() => open("recipient")} />
+      <RequiredBlock label={t.delivery} symbol="pin" title={t.route}
+        value={draft.locality ? `${t.draft}: ${lang === "ru" ? draft.locality.label_ru : draft.locality.label_tj}` : t.unconfirmed}
+        onOpen={() => open("route")} />
     </div>
+    {(draft.locality || draft.recipient) && <p className="mt-3 text-sm text-ink-secondary">{t.draftNote}</p>}
     <dl className="mt-4 grid gap-2 text-sm">
       <div><dt>{t.deliveryDeadline}</dt><dd className="text-ink-secondary">{t.unconfirmed}</dd></div>
       <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{date}</time></dd></div>
@@ -198,6 +285,51 @@ function Review({ quote, lang, t, open }: {
   </div>;
 }
 
+// The caller keys the whole checkout by owner/session; this nested scope is
+// replaced when the active quote changes or leaves review (including expiry).
+// Draft IDs and labels live here only, never in a URL, storage, or a request.
+function CheckoutReviewScope({ quote, lang, t, back, support, addressesPage, fetcher }: {
+  quote: ReviewQuote; lang: Lang; t: Copy; back: () => void; support: () => void;
+  addressesPage?: (() => void) | undefined; fetcher: typeof fetch;
+}) {
+  const [view, setView] = useState<Page>("review");
+  const [draft, setDraft] = useState(emptyDeliveryDraft);
+  const [saved, setSaved] = useState<SavedPreviewResult>({ status: "loading" });
+  const [readAttempt, setReadAttempt] = useState(0);
+  useEffect(() => {
+    if (view === "review") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void readSavedCheckoutPreview(controller.signal, fetcher).then((result) => {
+        if (controller.signal.aborted) return;
+        setSaved(result);
+        if (result.status === "ready") setDraft((current) => revalidateDraftRecipient(current, result.data));
+        if (result.status === "unavailable") setDraft(emptyDeliveryDraft);
+      }).catch(() => {
+        if (!controller.signal.aborted) setSaved({ status: "error" });
+      });
+    }, 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [view, readAttempt, fetcher]);
+  const onDirectoryReady = useCallback((directory: CustomerLocalityDirectory) => {
+    setDraft((current) => revalidateDraftLocality(current, directory));
+  }, []);
+  const open = (panel: Side) => {
+    setSaved({ status: "loading" });
+    setView(panel);
+  };
+  const close = () => setView("review");
+  return <CheckoutFrame lang={lang} title={view === "route" ? t.route : view === "recipient" ? t.recipient : t.ready}
+    back={view === "review" ? back : close}>
+    {view === "review" ? <Review quote={quote} lang={lang} t={t} open={open} draft={draft} />
+      : <SavedReadView key={view} type={view} lang={lang} t={t} saved={saved} draft={draft}
+        retry={() => { setSaved({ status: "loading" }); setReadAttempt((n) => n + 1); }}
+        support={support} addressesPage={addressesPage} fetcher={fetcher} onDirectoryReady={onDirectoryReady}
+        pickLocality={(locality) => { setDraft((current) => ({ ...current, locality })); close(); }}
+        pickRecipient={(recipient) => { setDraft((current) => ({ ...current, recipient })); close(); }} />}
+  </CheckoutFrame>;
+}
+
 export function CustomerCheckout({ ref, lang, back, support, addressesPage, access = "owner", signIn, retrySession, fetcher = checkoutFetch }: {
   ref: string; lang: Lang; back: () => void; support: () => void; addressesPage?: () => void; fetcher?: typeof fetch;
   access?: "owner" | "loading" | "guest" | "offline" | "error"; signIn?: () => void; retrySession?: () => void;
@@ -205,19 +337,11 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
   const t = COPY[lang];
   const [revision, setRevision] = useState(0);
   const [value, setValue] = useState<ReadIdentity & { result: PreviewResult }>();
-  const [side, setSide] = useState<{ ref: string; panel: Page }>();
-  const [savedRevision, setSavedRevision] = useState(0);
-  const [savedValue, setSavedValue] = useState<ReadIdentity & { result: SavedPreviewResult }>();
   const [clock, setClock] = useState(() => Date.now());
   const read: PreviewResult = access === "owner" && value?.ref === ref && value.revision === revision ? value.result
     : { status: access === "guest" ? "unauthorized" : access === "error" ? "error" : "loading" };
   const quote = read.status === "ready" ? effectiveQuoteState(read.quote, Math.max(clock, Date.now())) : null;
-  const view = quote?.status === "review" && side?.ref === ref ? side.panel : "review";
-  const saved: SavedPreviewResult = savedValue?.ref === ref && savedValue.revision === savedRevision
-    ? savedValue.result : { status: "loading" };
   const quoteDeadline = quote?.status === "review" ? quote.deadline : null;
-  const savedOpen = view !== "review" || (quote?.status === "review" && saved.status === "ready");
-  const savedLoaded = saved.status === "ready";
 
   useEffect(() => {
     if (access !== "owner") return;
@@ -244,30 +368,16 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
     return () => clearTimeout(timer);
   }, [quoteDeadline]);
 
-  useEffect(() => {
-    if (access !== "owner" || !savedOpen || savedLoaded) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void readSavedCheckoutPreview(controller.signal, fetcher).then((result) => {
-        if (!controller.signal.aborted) setSavedValue({ ref, revision: savedRevision, result });
-      }).catch(() => {
-        if (!controller.signal.aborted) setSavedValue({ ref, revision: savedRevision, result: { status: "error" } });
-      });
-    }, 0);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [ref, savedRevision, savedOpen, savedLoaded, fetcher, access]);
-
-  const retry = () => {
-    setRevision((n) => n + 1); setSavedRevision((n) => n + 1); setSide(undefined);
-  };
-  const header = view === "recipient" ? t.recipient : view === "route" ? t.route :
-    quote?.status === "review" ? t.ready : quote?.status === "expired" ? t.expired : t.quote;
-  return <CheckoutFrame lang={lang} title={header} back={view === "review" ? back : () => setSide(undefined)}>
+  if (quote?.status === "review") {
+    const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);
+    return <CheckoutReviewScope key={scope} quote={quote} lang={lang} t={t} back={back} support={support}
+      addressesPage={addressesPage} fetcher={fetcher}/>;
+  }
+  const retry = () => setRevision((n) => n + 1);
+  const header = quote?.status === "expired" ? t.expired : t.quote;
+  return <CheckoutFrame lang={lang} title={header} back={back}>
     {access === "offline" ? <p role="status" className="rounded-md bg-card-surface p-4 text-sm">
       {lang === "ru" ? "Нет подключения к интернету." : "Пайвасти интернет нест."}</p>
-      : view !== "review" ? <SavedReadView key={view} type={view} lang={lang} t={t} saved={saved}
-      retry={() => setSavedRevision((n) => n + 1)} support={support} addressesPage={addressesPage} />
-      : quote?.status === "review" ? <Review quote={quote} lang={lang} t={t} open={(panel) => setSide({ ref, panel })} />
       : read.status === "loading" ? <CheckoutLoading label={t.loading} />
       : <section className="pb-9 pt-7" data-quote-preview={quote?.status ?? read.status}>
         <h2 className="text-center text-[24px] font-semibold" role="status">{quote?.status === "expired" ? t.expiredStatus :

@@ -1621,7 +1621,7 @@ paths:
   /api/v1/customer/orders/records/{ref}:
     get:
       summary: Read the owning customer's order tracking facts
-      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null; no simulated GPS or private evidence is included.
+      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null. If exactly one unambiguous, exact, verified bank transfer settled the existing instruction, C07.3 can show the received amount, date and recorded method name; other outcomes return no payment result. No simulated GPS, bank reference, account number or private evidence is included.
       parameters:
         - name: ref
           in: path
@@ -1643,6 +1643,10 @@ paths:
         - name: tab
           in: query
           schema: { type: string, enum: [active, history], default: active }
+        - name: order_ref
+          in: query
+          description: Optional related Shop order filter; never bypasses account ownership.
+          schema: { type: string, pattern: "^HSK-[A-Z0-9-]{4,28}$" }
       responses:
         "200":
           description: Recent cases and list limit indicator
@@ -1652,6 +1656,38 @@ paths:
           description: Customer session required
         "404":
           description: Customer recovery access unavailable
+
+  /api/v1/customer/addresses/localities:
+    get:
+      summary: Lookup active Tajikistan localities independently of saved addresses
+      description: Returns at most 500 active stable locality IDs with TJ/RU names and region names for disambiguation. An active locality does not confirm carrier coverage, ETA or shipping fees.
+      responses:
+        "200":
+          description: Active locality directory and whether it was truncated
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [localities, has_more]
+                properties:
+                  has_more: {type: boolean}
+                  localities:
+                    type: array
+                    maxItems: 500
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, label_tj, label_ru, region_tj, region_ru]
+                      properties:
+                        id: {type: string, minLength: 5, maxLength: 64}
+                        label_tj: {type: string, minLength: 1, maxLength: 80}
+                        label_ru: {type: string, minLength: 1, maxLength: 80}
+                        region_tj: {type: string, minLength: 1, maxLength: 80}
+                        region_ru: {type: string, minLength: 1, maxLength: 80}
+        "401": {description: Customer session required}
+        "403": {description: Credential is not scoped to a customer}
+        "404": {description: Account cannot use this pre-order directory}
 
   /api/v1/customer/addresses:
     get:

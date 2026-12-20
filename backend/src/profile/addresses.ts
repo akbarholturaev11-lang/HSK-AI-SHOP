@@ -100,14 +100,15 @@ export function maskPhoneForPreview(phone: string): string {
   return `${hasPlus ? "+" : ""}${prefix} **** ${suffix}`;
 }
 
-export async function listLocalities(db: D1Database): Promise<DeliveryLocality[]> {
+export async function listLocalities(db: D1Database, limit = -1): Promise<DeliveryLocality[]> {
   const res = await db
     .prepare(
       `SELECT id, label_tj, label_ru, region_tj, region_ru, sort_order
        FROM delivery_localities
        WHERE status = 'ACTIVE'
-       ORDER BY sort_order ASC, id ASC`,
+       ORDER BY sort_order ASC, id ASC LIMIT ?`,
     )
+    .bind(limit)
     .all<{
       id: string;
       label_tj: string;

@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema } from "@hsk-ai-shop/shared";
+import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema, customerPaymentResultSchema, type CustomerHandover } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
+import { hasVerifiedRequiredId } from "../logistics/release";
 
 const PAGE_SIZE = 50;
 const REF = /^HSK-[A-Z0-9-]{4,28}$/;
@@ -24,7 +25,9 @@ const candidateSql = `
     COALESCE(i.title_ru_snapshot, i.inquiry_description, i.title_tj_snapshot, o.order_ref) AS title_ru,
     i.quantity, o.order_status, o.logistics_state AS logistics, o.payment_state AS payment, o.updated_at,
     EXISTS (SELECT 1 FROM return_cases r
-      WHERE r.order_ref = o.order_ref AND r.authorized_customer_ref = o.customer_id AND r.status = 'active') AS case_open
+      WHERE r.order_ref = o.order_ref AND r.authorized_customer_ref = o.customer_id
+        AND (r.status = 'active' OR (r.status = 'refunded' AND
+          (r.refunded_at IS NULL OR r.refund_transfer_evidence_ref IS NULL)))) AS case_open
   FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
   WHERE o.customer_id = ? AND o.order_status NOT IN ('inquiry_submitted','quote_pending','quote_ready','expired')`;
 
@@ -66,7 +69,22 @@ customerOrderRecords.get("/records/:ref", async (c) => {
   if (!REF.test(ref) || !(await isAllowed(c))) return fail(c, "not_found");
   const row = await c.env.SHOP_DB.prepare(`
     WITH candidate AS (${candidateSql} AND o.order_ref = ?)
-    ${statusSql}
+    , projected AS (${statusSql}), no_conflicting_matches AS (
+      SELECT p.order_ref, p.snap_bank_name AS method,
+        MAX(b.amount_minor) AS amount_tjs_minor,
+        MAX(strftime('%Y-%m-%dT%H:%M:%fZ', b.received_at)) AS received_at
+      FROM projected q
+      JOIN payment_instructions p ON p.order_ref = q.ref
+      JOIN bank_reconciliation_transactions b ON p.id = b.instruction_id
+      WHERE p.payment_state = 'verified_paid' AND b.reconciliation_status = 'exact'
+        AND b.is_late = 0 AND b.currency = 'TJS'
+        AND b.amount_minor = p.exact_amount_tjs_minor
+        AND b.applied_to_intent_minor = p.exact_amount_tjs_minor
+        AND b.shortfall_minor = 0 AND b.excess_minor = 0
+      GROUP BY p.order_ref, p.snap_bank_name HAVING COUNT(*) = 1
+    )
+    SELECT q.*, c.amount_tjs_minor, c.received_at, c.method
+    FROM projected q LEFT JOIN no_conflicting_matches c ON q.ref = c.order_ref
   `).bind(customer.ref, ref).first<Record<string, unknown>>();
   if (!row) return fail(c, "not_found");
   // The owned record above fixes the scope. A second ownership join avoids
@@ -80,10 +98,36 @@ customerOrderRecords.get("/records/:ref", async (c) => {
     WHERE p.order_ref = ? AND p.accepted_at IS NOT NULL
     ORDER BY p.accepted_at DESC, p.id DESC LIMIT 9
   `).bind(customer.ref, ref).all();
+  const { amount_tjs_minor, received_at, method, ...record } = row;
+  const payment = customerPaymentResultSchema.safeParse({ amount_tjs_minor, received_at, method });
   return c.json(customerOrderTrackingSchema.parse({
-    ...project(row), parcels: parcels.results.slice(0, 8), has_more_parcels: parcels.results.length > 8,
-  }), 200);
+    ...project(record), parcels: parcels.results.slice(0, 8), has_more_parcels: parcels.results.length > 8,
+    payment_result: payment.success ? payment.data : null,
+  }), 200, { "Cache-Control": "private, no-store" });
 });
+
+function hasEvidence(value: unknown, length: number): value is string {
+  return typeof value === "string" && value.trim().length >= length;
+}
+
+function hasTimestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+
+function nonnegativeUnits(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function corroboratedReceipt(data: Record<string, unknown>): CustomerHandover["receipt"] {
+  const total = data.total_units;
+  const received = data.received_units;
+  const disputed = data.disputed_units;
+  if (!nonnegativeUnits(total) || total === 0 || !nonnegativeUnits(received) || !nonnegativeUnits(disputed)
+    || received > total || disputed > total || received !== data.evidenced_received || disputed !== data.evidenced_disputed) return null;
+  const state = received === total ? "received" : received > 0 ? "partially_received" : "open";
+  return data.receipt_state === state ? { state, total, received, disputed } : null;
+}
 
 // One bounded snapshot: the first order line is the same scope as C08.4.
 // Join all private facts under the existing owner and service restriction.
@@ -94,10 +138,17 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
   const data = await c.env.SHOP_DB.prepare(`
     SELECT w.status AS pickup_status, w.required_id_mode AS identification,
       w.warehouse_name, w.warehouse_address, w.warehouse_contact,
-      w.recipient_name, w.recipient_phone, w.salam_freight_paid_by_seller, w.contract_kind,
+      w.recipient_name, w.recipient_phone, w.carrier_qr_ref,
+      w.handover_evidence_ref, w.handed_over_at, w.salam_freight_paid_by_seller, w.contract_kind,
       d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,
-      d.consented_fee_tjs_minor, d.fee_consented_at, d.mode,
-      r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units
+      d.consented_fee_tjs_minor, d.fee_consented_at, d.dispatch_evidence_ref, d.cancellation_verified_at, d.mode,
+      r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units,
+      (SELECT COALESCE(SUM(e.quantity_received),0) FROM handover_receipt_events e
+        WHERE e.receipt_id = r.id AND LENGTH(TRIM(e.evidence_ref)) >= 3 AND julianday(e.occurred_at) IS NOT NULL
+          AND LENGTH(TRIM(e.actor_ref)) > 0 AND (e.source = 'carrier_handover' OR e.actor_ref = r.authorized_customer_ref)) AS evidenced_received,
+      (SELECT COALESCE(SUM(e.quantity_disputed),0) FROM handover_receipt_events e
+        WHERE e.receipt_id = r.id AND LENGTH(TRIM(e.evidence_ref)) >= 3 AND julianday(e.occurred_at) IS NOT NULL
+          AND LENGTH(TRIM(e.actor_ref)) > 0 AND (e.source = 'carrier_handover' OR e.actor_ref = r.authorized_customer_ref)) AS evidenced_disputed
     FROM orders o
     JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
     LEFT JOIN warehouse_releases w ON w.order_ref = o.order_ref AND w.item_ref = i.id AND w.authorized_customer_ref = o.customer_id
@@ -109,32 +160,64 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
   `).bind(customer.ref, ref).first<Record<string, unknown>>();
   if (!data) return fail(c, "not_found");
 
-  // Only a usable self-pickup step discloses contact; the session owner never
-  // receives stored QR/evidence references. A closed/unknown delivery is not pickup.
-  const canShowPickup = data.pickup_status === "ready_for_pickup" &&
-    (data.delivery_state == null || data.delivery_state === "pickup_active" || data.delivery_state === "cancelled_verified" ||
-      data.delivery_state === "delivery_quote_pending_consent");
-  const quoted = data.carrier_covers_destination === 1 && data.mode === "carrier_delivery" &&
-    ["delivery_quote_pending_consent", "delivery_consented", "delivery_dispatched", "completed"].includes(String(data.delivery_state))
-    ? data.quoted_fee_tjs_minor : null;
-  const consented = quoted !== null && data.fee_consented_at && data.consented_fee_tjs_minor === quoted &&
-    ["delivery_consented", "delivery_dispatched", "completed"].includes(String(data.delivery_state))
+  // Stored enums are not proof; an incomplete or legacy row must not create a
+  // pickup invitation, paid instruction, dispatch confirmation or receipt.
+  const receipt = corroboratedReceipt(data);
+  const handedOver = data.pickup_status === "handed_over" && hasEvidence(data.handover_evidence_ref, 4)
+    && hasTimestamp(data.handed_over_at) && (!receipt || receipt.state === "received");
+  const identification = data.identification;
+  const hasRequiredId = (identification === "phone_only" || identification === "name_and_phone" || identification === "carrier_qr")
+    && hasVerifiedRequiredId(identification,
+      typeof data.recipient_name === "string" ? data.recipient_name : null,
+      typeof data.recipient_phone === "string" ? data.recipient_phone : null,
+      typeof data.carrier_qr_ref === "string" ? data.carrier_qr_ref : null);
+
+  // Use the raw intent for the competing-pickup fence. Downgrading the
+  // customer-facing state must never reopen pickup after a possible dispatch.
+  const rawDeliveryState = data.delivery_state;
+  const verifiedCancellation = hasTimestamp(data.cancellation_verified_at);
+  const hasDispatchRef = hasEvidence(data.dispatch_evidence_ref, 4);
+  const competingDispatch = hasDispatchRef && !verifiedCancellation;
+  const canUsePickup = rawDeliveryState == null || (rawDeliveryState === "cancelled_verified" && verifiedCancellation) ||
+    (!competingDispatch && ((rawDeliveryState === "pickup_active" && data.mode === "self_pickup") ||
+      (rawDeliveryState === "delivery_quote_pending_consent" && data.mode === "carrier_delivery")));
+  const readyWarehouse = hasEvidence(data.warehouse_name, 2) && hasEvidence(data.warehouse_address, 3);
+  const canShowPickup = data.pickup_status === "ready_for_pickup" && canUsePickup && readyWarehouse && hasRequiredId;
+  let pickupState = data.pickup_status;
+  if (pickupState === "ready_for_pickup" && !canShowPickup) {
+    pickupState = !canUsePickup ? "delivery_outcome_unknown" : !hasRequiredId ? "held_missing_carrier_id" : "pending_readiness";
+  }
+  if (pickupState === "handed_over" && !handedOver) pickupState = null;
+
+  const rawFee = data.quoted_fee_tjs_minor;
+  const carrierQuote = data.carrier_covers_destination === 1 && data.mode === "carrier_delivery" && nonnegativeUnits(rawFee) ? rawFee : null;
+  const currentConsent = carrierQuote !== null && data.consented_fee_tjs_minor === carrierQuote && hasTimestamp(data.fee_consented_at);
+  const confirmedDispatch = currentConsent && hasDispatchRef;
+  let deliveryState = rawDeliveryState;
+  if ((deliveryState === "pickup_active" || deliveryState === "cancelled_verified" ||
+    deliveryState === "delivery_quote_pending_consent") && !canUsePickup) deliveryState = "dispatch_outcome_unknown";
+  if (deliveryState === "delivery_consented" && !currentConsent) deliveryState = "delivery_quote_pending_consent";
+  if (deliveryState === "delivery_dispatched" && !confirmedDispatch) deliveryState = "dispatch_outcome_unknown";
+  if (deliveryState === "completed" && !handedOver && receipt?.state !== "received") {
+    deliveryState = confirmedDispatch ? "delivery_dispatched" : "dispatch_outcome_unknown";
+  }
+  const quoted = ["delivery_quote_pending_consent", "delivery_consented", "delivery_dispatched", "completed"].includes(String(deliveryState))
+    ? carrierQuote : null;
+  const consented = currentConsent && ["delivery_consented", "delivery_dispatched", "completed"].includes(String(deliveryState))
     ? quoted : null;
   c.header("Cache-Control", "private, no-store");
   return c.json(customerHandoverSchema.parse({
-    pickup: !data.pickup_status ? null : {
-      status: data.pickup_status,
+    pickup: !pickupState ? null : {
+      status: pickupState,
       warehouse_name: canShowPickup ? data.warehouse_name : null,
       warehouse_address: canShowPickup ? data.warehouse_address : null,
       warehouse_contact: canShowPickup ? data.warehouse_contact : null,
-      identification: canShowPickup ? data.identification : null,
-      recipient_name: canShowPickup && data.identification === "name_and_phone" ? data.recipient_name : null,
-      recipient_phone: canShowPickup && ["name_and_phone", "phone_only"].includes(String(data.identification)) ? data.recipient_phone : null,
+      identification: canShowPickup ? identification : null,
+      recipient_name: canShowPickup && identification === "name_and_phone" ? data.recipient_name : null,
+      recipient_phone: canShowPickup && (identification === "name_and_phone" || identification === "phone_only") ? data.recipient_phone : null,
       seller_freight_paid: canShowPickup && data.contract_kind === "salam" && data.salam_freight_paid_by_seller === 1,
     },
-    delivery: !data.delivery_state ? null : { state: data.delivery_state, quoted_fee: quoted, consented_fee: consented },
-    receipt: !data.receipt_state ? null : {
-      state: data.receipt_state, total: data.total_units, received: data.received_units, disputed: data.disputed_units,
-    },
+    delivery: !deliveryState ? null : { state: deliveryState, quoted_fee: quoted, consented_fee: consented },
+    receipt,
   }), 200);
 });

@@ -1,3 +1,5 @@
+import "../admin.css";
+
 // Reads the enrollment grant from the fragment once and removes it from the
 // address bar, so the single-use link does not stay in history.
 export function takeGrant(loc: { hash: string }, replace: (url: string) => void, path: string): string | null {
@@ -8,7 +10,7 @@ export function takeGrant(loc: { hash: string }, replace: (url: string) => void,
 
 /** Stable first paint for the independently loaded operator bundle. */
 export function AdminRouteSkeleton() {
-  return <div aria-busy="true" data-testid="shop-admin-shell-loading" className="min-h-dvh bg-paper-raised text-ink">
+  return <div aria-busy="true" data-testid="shop-admin-shell-loading" className="shop-admin min-h-dvh bg-paper text-ink">
     <header className="min-h-16 border-b border-divider" />
     <main className="mx-auto max-w-[560px] px-4 py-12">
       <div aria-hidden="true" className="space-y-4 rounded-[16px] border border-divider p-5 motion-safe:animate-pulse">
