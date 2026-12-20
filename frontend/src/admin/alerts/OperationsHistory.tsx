@@ -1,3 +1,4 @@
+import { AlertDecision } from "./AlertDecision";
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { Lang } from "../access/copy";
@@ -14,7 +15,7 @@ const completeness = ["complete", "partial", "unknown"] as const;
 const quotaKinds = ["worker_requests", "d1_storage", "d1_reads", "r2_storage", "job_queue", "agent_health", "backup_freshness"] as const;
 const quotaStates = ["ok", "warning", "critical", "unknown"] as const;
 const dataSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("alerts"), items: z.array(z.object({ category: z.enum(kinds), severity: z.enum(severities),
+  z.object({ kind: z.literal("alerts"), items: z.array(z.object({ id: z.string().optional(), revision: z.number().int().positive().optional(), category: z.enum(kinds), severity: z.enum(severities),
     channel: z.literal("telegram"), state: z.enum(states), delivery_status: z.enum(deliveries), created_at: z.string(), action_path: z.enum(actionPaths).nullable() }).strict()).max(50) }).strict(),
   z.object({ kind: z.literal("reports"), items: z.array(z.object({ grain: z.enum(reportGrains), period_key: z.string(), timezone: z.string(),
     completeness: z.enum(completeness), telegram_delivery_status: z.enum(reportStates), generated_at: z.string() }).strict()).max(30) }).strict(),
@@ -72,11 +73,15 @@ export function OperationsHistory({ lang, navigate, uzbek = false }: { lang: Lan
       <div role="region" tabIndex={0} aria-label={view === "reports" ? t.views[4] : view === "quotas" ? t.views[5] : t.head} className="mt-[15px] overflow-x-auto">
         <table className="w-full min-w-[650px] table-fixed text-left">
           <thead><tr>{cols.map((label, i) => <th key={label} scope="col" style={cols.length === 5 ? { width: widths[i] } : undefined} className="h-[42px] bg-card-surface px-2.5 text-[13px] font-semibold first:rounded-l-lg last:rounded-r-lg">{label}</th>)}</tr></thead>
-          <tbody>{data?.kind === "alerts" && data.items.map((item, i) => <tr key={i}>{[
+          <tbody>{data?.kind === "alerts" && data.items.map((item, i) => <tr key={item.id ?? i}>{[
             <>{date(item.created_at)}<strong>{t.kinds[kinds.indexOf(item.category)]}</strong></>,
             ...(!uzbek ? ["—"] : []), "Telegram",
             <><strong>{t.states[states.indexOf(item.state)]}</strong><p>{t.deliveries[deliveries.indexOf(item.delivery_status)]}</p><span className="text-xs text-ink-secondary">{t.severities[severities.indexOf(item.severity)]}</span></>,
-            item.action_path ? show(item.action_path, t.open, "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark") : "—",
+            <>{item.action_path && show(item.action_path, t.open, "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}
+              {uzbek && item.id && item.revision && item.state !== "RESOLVED" && <AlertDecision id={item.id} key={item.revision}
+                revision={item.revision} state={item.state} done={state.retry} />}
+              {!item.action_path && (!uzbek || !item.id || item.state === "RESOLVED") && "—"}
+            </>,
           ].map(td)}</tr>)}
           {data?.kind === "reports" && data.items.map((item, i) => <tr key={i}>{[
             <>{date(item.generated_at)}<strong>{t.reports[reportGrains.indexOf(item.grain)]}</strong></>, item.period_key, item.timezone,

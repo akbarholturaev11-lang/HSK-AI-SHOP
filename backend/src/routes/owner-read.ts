@@ -104,7 +104,7 @@ ownerRead.get("/operations/history", async (c) => {
   }
   if (view !== "important" && view !== "all" && view !== "telegram" && view !== "agent") return fail(c, "invalid_request");
   const rows = await c.env.SHOP_DB.prepare(
-    `SELECT category, severity, channel, state, delivery_status, created_at,
+    `SELECT id, revision, category, severity, channel, state, delivery_status, created_at,
             CASE WHEN canonical_action_path IN ('/admin/queue', '/admin/payments', '/admin/products', '/admin/catalog-jobs',
               '/admin/marketplace', '/admin/settings', '/admin/finance', '/admin/marketing', '/admin/demand')
               THEN canonical_action_path END AS action_path

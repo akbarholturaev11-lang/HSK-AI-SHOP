@@ -277,7 +277,7 @@ it("shows only authorized stored alert and report metadata with independent deli
   const body = await critical.text();
   expect(body).not.toMatch(/Private fixture|fixture-private-ref/);
   expect(JSON.parse(body)).toEqual({kind: "alerts", items: [{
-    category: "job_failure", severity: "critical", channel: "telegram", state: "ACKNOWLEDGED", delivery_status: "UNKNOWN",
+    id: "alt_fixture_agent", revision: 1, category: "job_failure", severity: "critical", channel: "telegram", state: "ACKNOWLEDGED", delivery_status: "UNKNOWN",
     created_at: DAY_START, action_path: "/admin/catalog-jobs",
   }]});
   const all = await (await get("telegram", owner.token)).json();
@@ -288,4 +288,36 @@ it("shows only authorized stored alert and report metadata with independent deli
   await recordResourceQuotaCheck(db, { resourceKind:"d1_reads", measuredValue: 50, limitValue: 100, unit:"reads", now: DAYTIME_UTC });
   await recordResourceQuotaCheck(db, { resourceKind:"d1_reads", measuredValue: 0, limitValue: 100, unit:"reads", now: new Date(+DAYTIME_UTC + 1000) });
   expect(await (await get("quotas", owner.token)).json()).toMatchObject({kind:"quotas", items:[{resource_kind:"d1_reads", utilization_pct:0,status:"ok"}]});
+});
+
+it("acknowledges and resolves the exact owner alert without changing delivery or sending anything", async () => {
+  const alertId = "alt_fixture_watch_case";
+  const stamp = new Date().toISOString();
+  await db.prepare(`INSERT INTO owner_alerts (
+    id,dedupe_key,category,severity,channel,title,summary,canonical_action_path,state,cooldown_until,delivery_status,
+    delivery_attempts,created_at,updated_at
+  ) VALUES (?,'fixture_alert_key','payment_exception','critical','telegram','Payment review','Fixture data only','/admin/payments','OPEN',?,'UNKNOWN',1,?,?)`)
+    .bind(alertId, stamp, stamp, stamp).run();
+  await seedOperators(db, ["fixture_alert_owner"]);
+  const owner = await issueCredential(db, { kind: "owner", ref: "fixture_alert_owner", ttlSeconds: 900 });
+  const env = testEnvBindings({ SHOP_DB: db });
+  const get = () => app.request("/api/v1/owner/operations/history?view=all", { headers: {
+    Cookie: `${OWNER_COOKIE}=${owner.token}`,
+  } }, env);
+  const decision = (kind: string, rev: number, key: string) => app.request(`/api/v1/owner/reports/alerts/${alertId}/${kind}`, {
+    method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${owner.token}`, Origin: "http://localhost:5173",
+      "Idempotency-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ expected_revision: rev }),
+  }, env);
+  const key = "alert_review_fixture_ack_01";
+  expect((await decision("resolve", 1, "alert_review_no_ack_01")).status).toBe(409);
+  const acks = await Promise.all([decision("acknowledge", 1, key), decision("acknowledge", 1, key)]);
+  for (const ack of acks) expect(await ack.json()).toEqual({ state: "ACKNOWLEDGED", revision: 2 });
+  expect((await decision("resolve", 1, key)).status).toBe(409);
+  expect(await (await get()).json()).toMatchObject({ items: [{ id: alertId, revision: 2, state: "ACKNOWLEDGED", delivery_status: "UNKNOWN" }] });
+  expect(await (await decision("resolve", 2, "alert_review_fixture_res_01")).json()).toEqual({ state: "RESOLVED", revision: 3 });
+  expect((await decision("acknowledge", 3, "alert_review_resolved_cannot")).status).toBe(409);
+  expect(await db.prepare("SELECT delivery_status,delivery_attempts,provider_message_id FROM owner_alerts WHERE id = ?").bind(alertId).first()).toEqual({
+    delivery_status: "UNKNOWN", delivery_attempts: 1, provider_message_id: null,
+  });
+  expect(await db.prepare("SELECT count(*) AS n FROM audit_events WHERE resource_id = ?").bind(alertId).first()).toEqual({ n: 2 });
 });

@@ -1,14 +1,14 @@
 // Step 16.7: Owner HTTP routes for A07.4 deterministic daily/weekly/monthly
 // reports, resource/quota checks, and owner Telegram-only alerts.
 import { Hono } from "hono";
+import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
 import { evaluateApprovedRevisionExperiment } from "./experiments";
 import {
-  acknowledgeOwnerAlert,
   listOwnerAlerts,
   registerOwnerTelegramChannel,
-  resolveOwnerAlert,
+  reviewOwnerAlert,
   type OwnerAlertState,
 } from "./alerts";
 import {
@@ -134,19 +134,20 @@ ownerReports.get("/alerts", async (c) => {
   return c.json({ alerts }, 200);
 });
 
-ownerReports.post("/alerts/:id/acknowledge", async (c) => {
-  const principal = c.get("principal");
-  const alert = await acknowledgeOwnerAlert(c.env.SHOP_DB, c.req.param("id"), principal.ref);
-  if (!alert) return fail(c, "not_found");
-  return c.json({ alert }, 200);
-});
-
-ownerReports.post("/alerts/:id/resolve", async (c) => {
-  const principal = c.get("principal");
-  const alert = await resolveOwnerAlert(c.env.SHOP_DB, c.req.param("id"), principal.ref);
-  if (!alert) return fail(c, "not_found");
-  return c.json({ alert }, 200);
-});
+for (const decision of ["acknowledge", "resolve"] as const) {
+  ownerReports.post(`/alerts/:id/${decision}`, async (c) => {
+    const id = z.string().regex(/^alt_[A-Za-z0-9_-]{6,60}$/).safeParse(c.req.param("id"));
+    const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+    const body = z.object({ expected_revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !key.success || !body.success) return fail(c, "invalid_request");
+    const alert = await reviewOwnerAlert(c.env.SHOP_DB, c.get("principal"), id.data, body.data.expected_revision, decision, key.data);
+    if (alert.outcome === "applied" || alert.outcome === "replayed") {
+      return c.json({ state: alert.state, revision: alert.revision }, 200);
+    }
+    return fail(c, alert.outcome);
+  });
+}
 
 const ExperimentEvaluateSchema = z.object({
   experimentKind: z.string().min(3).max(64),
