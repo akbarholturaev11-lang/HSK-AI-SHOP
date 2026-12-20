@@ -191,7 +191,7 @@ export function PaymentHistoryDetail({ lang, transaction, onBack, onHelp, onOpen
         </svg>
       </span>
       <h3 className="mt-5 text-[24px] font-semibold">{outgoing ? t.refunded : transaction.status === "exact" ? t.paid : t[transaction.status]}</h3>
-      <time className="mt-2 block text-sm text-ink-secondary" dateTime={transaction.occurred_at}>{date} (Душанбе)</time>
+      <time className="mt-2 block text-sm text-ink-secondary" dateTime={transaction.occurred_at}>{`${date} (Душанбе)`}</time>
       <p className={`mt-5 text-[34px] font-semibold tabular-nums ${kindColour(transaction)}`}>{displayedAmount(transaction, lang)}</p>
     </div>
     <dl className="mt-8 space-y-5 border-t border-divider pt-6 text-sm">

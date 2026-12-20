@@ -293,7 +293,7 @@ function Review({ quote, lang, t, open, draft }: {
     {(draft.locality || draft.recipient) && <p className="mt-3 text-sm text-ink-secondary">{t.draftNote}</p>}
     <dl className="mt-4 grid gap-2 text-sm">
       <div><dt>{t.deliveryDeadline}</dt><dd className="text-ink-secondary">{t.unconfirmed}</dd></div>
-      <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{date} (Душанбе)</time></dd></div>
+      <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{`${date} (Душанбе)`}</time></dd></div>
       <div className="text-ink-secondary"><dt className="sr-only">{t.ref}</dt><dd>№{quote.public_ref} · {t.revision} {quote.quote_revision}</dd></div>
     </dl>
     <CheckoutQuoteCosts quote={quote} lang={lang} />

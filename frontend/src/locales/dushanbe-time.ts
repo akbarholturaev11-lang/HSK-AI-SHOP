@@ -16,5 +16,5 @@ export function formatDushanbeTime(iso: string, lang: Lang): string {
   }).formatToParts(instant);
   const map = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   const month = TJ_MONTHS[Number(map.month) - 1];
-  return month ? `${map.day} ${month}и ${map.year}, соати ${map.hour}:${map.minute}` : "—";
+  return month ? `${Number(map.day)} ${month}и ${map.year}, соати ${map.hour}:${map.minute}` : "—";
 }
