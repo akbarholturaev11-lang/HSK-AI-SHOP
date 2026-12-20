@@ -43,6 +43,19 @@ export function overviewCount(data: AdminOverview | null, section: AdminSection,
   return entry?.available ? entry.counts[count] ?? null : null;
 }
 
+const overviewClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Dushanbe", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+export function formatOverviewCheckedAt(stamp: string | undefined): string | null {
+  if (!stamp) return null;
+  const date = new Date(stamp);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = Object.fromEntries(overviewClock.formatToParts(date).map(({ type, value }) => [type, value]));
+  return `${parts.day}.${parts.month}.${parts.year} · ${parts.hour}:${parts.minute} (Душанбе)`;
+}
+
 function Link({ path, navigate, className, children }: {
   path: string; navigate: (path: string) => void; className: string; children: ReactNode;
 }) {
@@ -86,10 +99,7 @@ export function AdminOverviewScreen({ lang, client, navigate, onSessionEnded }: 
 
   const loading = state.kind === "loading";
   const data = state.kind === "ready" ? state.data : null;
-  const date = data?.generated_at ? new Date(data.generated_at) : null;
-  const checkedAt = date && Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat(lang === "tj" ? "tg-TJ" : "ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(date)
-    : null;
+  const checkedAt = formatOverviewCheckedAt(data?.generated_at);
   // Sales/ranges/net profit are not returned by the mounted overview. Never
   // use the board's example figures or infer revenue from queue/product totals.
   const metrics = [null, null, overviewCount(data, "orders", "open"), data?.queue.total ?? null];

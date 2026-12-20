@@ -111,6 +111,8 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
         operationKey="op_search_1"
         favoriteIds={new Set()}
         onBack={() => undefined}
+        onSelectTab={() => undefined}
+        onChangeLang={() => undefined}
         onQueryChange={() => undefined}
         onClearQuery={() => undefined}
         onSwitchMode={() => undefined}
@@ -131,6 +133,78 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
     expect(errorHtml).toContain('data-testid="block-error-search-results"');
     expect(errorHtml).toContain('data-testid="block-retry-search-results"');
     expect(errorHtml).not.toContain('data-testid="block-no-match-search-results"');
+    expect(errorHtml).not.toContain('data-testid="search-other-product-cta"');
+  });
+
+  it("renders the canonical navigation and a separate secondary Custom entry after found results", () => {
+    const results: PublicSearchResponse = {
+      generated_at: "2026-12-18T12:00:00.000Z",
+      mode: "china",
+      query: "Кортҳо",
+      applied_filters: {
+        category: null,
+        min_price_tjs: null,
+        max_price_tjs: null,
+        in_stock_only: false,
+        sort: "relevance",
+      },
+      has_active_filters: false,
+      total_count: 1,
+      outcome: "results",
+      items: [SIMILAR_CARD],
+      similar_items: [],
+    };
+    const noop = () => undefined;
+    const render = (inStockOnly: boolean, query = results.query) => renderToString(
+      <SearchView
+        lang="tj"
+        authenticated={false}
+        context={{ mode: "china", query, filters: { ...defaultSearchFilters(), inStockOnly } }}
+        recentSearches={["Дафтар"]}
+        categories={CATEGORIES}
+        fetchStatus="ready"
+        response={{ ...results, query }}
+        filterSheetOpen={true}
+        favoriteIds={new Set()}
+        onBack={noop}
+        onSelectTab={noop}
+        onChangeLang={noop}
+        onQueryChange={noop}
+        onClearQuery={noop}
+        onSwitchMode={noop}
+        onOpenFilterSheet={noop}
+        onCloseFilterSheet={noop}
+        onFiltersChange={noop}
+        onResetFilters={noop}
+        onApplyFilters={noop}
+        onRetry={noop}
+        onContinueToCustom={noop}
+        onOpenProduct={noop}
+        onToggleFavorite={noop}
+        onRequireAuth={noop}
+      />,
+    );
+    const html = render(false);
+
+    expect(html).toContain('data-testid="mobile-nav"');
+    expect(html).toContain('data-testid="nav-tab-home" aria-current="page"');
+    expect(html).toContain('data-testid="nav-tab-order"');
+    expect(html).toContain('data-testid="nav-tab-profile"');
+    const productIndex = html.indexOf(`data-testid="product-card-${SIMILAR_CARD.product_id}"`);
+    expect(productIndex).toBeGreaterThanOrEqual(0);
+    expect(html.indexOf('data-testid="search-other-product-cta"')).toBeGreaterThan(productIndex);
+    expect(html).toContain("Дархости нарх");
+    expect(html).not.toContain('data-testid="block-custom-cta-search-results"');
+    const history = render(false, "");
+    expect(history).toContain('data-testid="search-recent"');
+    expect(history).not.toContain('data-testid="search-other-product-cta"');
+
+    const availability = html.match(/<fieldset data-testid="filter-availability"[^>]*>[\s\S]*?<\/fieldset>/)?.[0];
+    expect(availability).toMatch(/aria-pressed="true"[^>]*>Ҳама<\/button>/);
+    expect(availability).toMatch(/aria-pressed="false"[^>]*>Дар фурӯш<\/button>/);
+    const selectedStock = render(true).match(/<fieldset data-testid="filter-availability"[^>]*>[\s\S]*?<\/fieldset>/)?.[0];
+    expect(selectedStock).toMatch(/aria-pressed="false"[^>]*>Ҳама<\/button>/);
+    expect(selectedStock).toMatch(/aria-pressed="true"[^>]*>Дар фурӯш<\/button>/);
   });
 
   it("renders verified no-match CTA with similar products beneath, plus C02.2 FilterSheet and SearchClient", async () => {
@@ -163,6 +237,8 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
         filterSheetOpen={true}
         favoriteIds={new Set()}
         onBack={() => undefined}
+        onSelectTab={() => undefined}
+        onChangeLang={() => undefined}
         onQueryChange={() => undefined}
         onClearQuery={() => undefined}
         onSwitchMode={() => undefined}
@@ -182,6 +258,8 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
     expect(html).toContain('data-testid="block-no-match-search-results"');
     expect(html).toContain('data-testid="block-custom-cta-search-results"');
     expect(html).toContain('data-testid="search-similar-section"');
+    expect(html).toContain('data-testid="mobile-nav"');
+    expect(html).not.toContain('data-testid="search-other-product-cta"');
     expect(html).toContain(`data-testid="product-card-${SIMILAR_CARD.product_id}"`);
     expect(html).toContain('data-testid="filter-sheet"');
     expect(html).toContain('data-testid="filter-sheet-close"');

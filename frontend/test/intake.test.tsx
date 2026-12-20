@@ -91,6 +91,14 @@ describe("step 5.1 — A02.3 intake view and API client", () => {
     expect(html).toContain("channel_mismatch");
   });
 
+  it.each(["tj", "ru"] as const)("shows specific pack verification guidance (%s)", (lang) => {
+    const html = renderToString(<IntakeView lang={lang} searchQuery="" searchResults={[]} drafts={[{
+      ...SAMPLE_DRAFT, blocker_code: "ambiguous_pack", missing_fields: ["pack_qty"], mismatch_warning: "pack_mismatch",
+    }]} />);
+    expect(html).toContain(INTAKE_COPY[lang].packMismatchWarning);
+    expect(html).not.toContain(INTAKE_COPY[lang].mismatchWarning);
+  });
+
   it("sends Idempotency-Key on submit/resume and parses typed responses", async () => {
     const calls: Array<{ url: string; method: string; key: string | null }> = [];
     const fakeFetch: typeof fetch = async (input, init) => {

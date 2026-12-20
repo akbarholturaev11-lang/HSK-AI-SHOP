@@ -4,6 +4,7 @@ import { AdminApp, ENROLL_PATH } from "./AdminApp";
 import { createClient, newOperationKey } from "./access/api";
 import { AdminRouteSkeleton, takeGrant } from "./access/entry";
 import { buildPrivateRouteSeo, useSeoHead } from "../seo";
+import { languageStorage } from "../locales";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
 
@@ -48,7 +49,7 @@ export default function BrowserAdmin({ initialPath }: { initialPath: string }) {
       path={path}
       grant={grant}
       supported={browserSupportsWebAuthn()}
-      storage={window.localStorage}
+      storage={languageStorage()}
       navigate={navigate}
     />
   );

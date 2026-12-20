@@ -607,12 +607,14 @@ export async function getDemandDashboardEvidence(
     reportedVoluntary[row.reply_category] = Number(row.cnt);
   }
 
+  // Pending/uncertain payment is an observed checkout stop, not proof of why
+  // a buyer left. Other stop reasons end follow-up, not the checkout itself.
   const verifiedOpRows = await db
     .prepare(
       `SELECT stop_reason, COUNT(*) AS cnt
        FROM abandonment_feedback_episodes
        WHERE abandoned_at >= ?1 AND abandoned_at < ?2
-         AND stop_reason IS NOT NULL
+         AND stop_reason IN ('payment_pending_or_uncertain')
        GROUP BY stop_reason`,
     )
     .bind(query.periodStart, query.periodEnd)

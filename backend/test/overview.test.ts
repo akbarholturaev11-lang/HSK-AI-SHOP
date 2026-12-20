@@ -35,6 +35,7 @@ interface JobSeed {
   state: "QUEUED" | "RUNNING" | "RETRY_WAIT" | "BLOCKED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   priority: number;
   targetKind?: string;
+  targetRef?: string;
   effect?: "NONE" | "PENDING" | "UNKNOWN" | "DONE";
   holder?: "owner" | "agent";
   createdHoursAgo: number;
@@ -53,7 +54,7 @@ async function job(s: JobSeed) {
     .bind(
       s.id,
       s.targetKind ?? "offer",
-      `ref_${s.id}`,
+      s.targetRef ?? `ref_${s.id}`,
       `bk-${s.id}-0000`,
       s.priority,
       s.state,
@@ -204,4 +205,55 @@ describe("route", () => {
     );
     expect(res.status).toBe(404);
   });
+});
+
+it("reads exactly the canonical Custom refund requested by the authenticated owner without widening the projection", async () => {
+  const cust = "cust_queue_refund_fixture";
+  await db.batch([
+    db.prepare("INSERT INTO customers (id,status,min_revocation_epoch,created_at,updated_at) VALUES (?, 'active', 0, ?, ?)").bind(cust, at(0), at(0)),
+    db.prepare(`INSERT INTO customer_notification_bindings
+      (id,customer_id,channel,destination_key,evidence_kind,evidence_ref,evidence_hash)
+      VALUES ('nb_queue_fixture',?,'web','fixture','web_push_device','fixture','synthetic_fixture_hash_1')`).bind(cust),
+    db.prepare(`INSERT INTO orders (id,order_ref,customer_id,intent_key,intent_payload_hash,order_kind,contract_model,
+      origin_host,notification_binding_id,notification_binding_revision,created_at,updated_at,last_operation_key)
+      VALUES ('ord_queue_fixture','HSK-QUEUE-QA',?,'queue_fixture_intent',?,'custom_inquiry','wakalah_agency',
+      'browser','nb_queue_fixture',1,?,?,'queue_fixture_operation')`).bind(cust, "a".repeat(64), at(0), at(0)),
+    db.prepare(`INSERT INTO return_cases (id,order_ref,item_ref,issue_key,authorized_customer_ref,contract_kind,
+      formed,purchased,custody_state,route,reason_code,quantity,eligible_amount_minor,evidence_status,actor_ref,last_operation_key)
+      VALUES ('queue_case','HSK-QUEUE-QA','queue_item','queue_issue',?,'custom_agency',1,1,'received',
+      'post_receipt_return_review','defect_or_damaged',1,1200,'provided','fixture','queue_case_operation')`).bind(cust),
+    db.prepare(`INSERT INTO refund_intents (id,case_id,customer_id,contract_kind,entitlement_source,amount_minor,destination_version,
+      status,transfer_evidence_ref,verified_at,actor_ref,last_operation_key)
+      VALUES ('queue_refund_a','queue_case',?,'custom_agency','agency_12_3',110,1,
+       'approved_pending',NULL,NULL,'fixture','queue_refund_operation01'),
+       ('queue_refund_b','queue_case',?,'custom_agency','agency_12_3',220,2,
+       'failed',NULL,NULL,'fixture','queue_refund_operation02')`).bind(cust,cust),
+  ]);
+  const env = testEnvBindings({ SHOP_DB: db });
+  const url = "/api/v1/owner/custom-commerce/refunds";
+  const get = (query: string) => app.request(url + query, {
+    headers: { Cookie: `__Host-hsk_shop_owner=${ownerToken}` },
+  }, env);
+  const product = await createProduct(db, agent, { key: key(), slug: "queue-test-product",
+    titleTj: "Маҳсулоти санҷишӣ", titleRu: "Товар для проверки", scope: "educational", categories: ["writing"] });
+  if (product.outcome !== "applied") throw new Error("product fixture");
+  await job({ id: "job_queue_product", targetKind: "product", targetRef: product.productId, state: "BLOCKED", priority: 3, createdHoursAgo: 48 });
+  await job({ id: "job_queue_refund", targetKind: "refund", targetRef: "queue_refund_a", state: "BLOCKED", priority: 0, createdHoursAgo: 24 });
+  const headers = { Cookie: `__Host-hsk_shop_owner=${ownerToken}` };
+  const queue = await app.request("/api/v1/owner/overview", { headers }, env);
+  expect(adminOverviewSchema.parse(await queue.json()).queue.items.map((row) => row.target_ref)).toEqual([
+    "queue_refund_a", product.productId,
+  ]);
+  const detail = await app.request(`/api/v1/owner/products/${product.productId}`, { headers }, env);
+  expect(detail.status).toBe(200);
+  expect(await detail.json()).toMatchObject({ product: { id: product.productId, title_ru: "Товар для проверки" } });
+  const a = await get("?record=queue_refund_a");
+  expect(a.status).toBe(200);
+  expect(await a.json()).toEqual({ items: [{
+    order_ref: "HSK-QUEUE-QA", currency: "TJS", amount_minor: 110, verified_at: null, status: "approved_pending",
+  }] });
+  expect(await (await get("?record=queue_refund_b")).json()).toMatchObject({ items: [{ amount_minor: 220 }] });
+  expect(await (await get("?record=queue_refund_missing")).json()).toEqual({ items: [] });
+  expect(await (await get("")).json()).toMatchObject({ items: [expect.any(Object), expect.any(Object)] });
+  expect((await get("?record=one&record=two")).status).toBe(400);
 });

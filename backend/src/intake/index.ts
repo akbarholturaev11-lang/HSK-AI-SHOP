@@ -48,6 +48,7 @@ import {
 export const INTAKE_JOB_KIND = "catalog.intake";
 const INTAKE_TARGET_KIND = "intake";
 const EVIDENCE_KINDS = ["listing_capture", "supplier_document"] as const;
+const PACK_MISMATCH = "pack_mismatch";
 const JOB_ID = /^job_[A-Za-z0-9_-]{22}$/;
 const PRODUCT_ID = /^prd_[A-Za-z0-9_-]{22}$/;
 
@@ -542,6 +543,15 @@ function mergeCheckpoint(base: IntakeCheckpoint, input: IntakeFieldsInput, domai
   };
 }
 
+function changesKnownPack(base: IntakeCheckpoint, input: IntakeFieldsInput): boolean {
+  return base.pack_qty !== null && typeof input.packQty === "number" && input.packQty !== base.pack_qty;
+}
+
+function holdPackReview(base: IntakeCheckpoint): IntakeCheckpoint {
+  // Do not mix the disputed submission's product, source or evidence with the prior draft.
+  return { ...base, mismatch_warning: PACK_MISMATCH };
+}
+
 interface Evaluation {
   checkpoint: IntakeCheckpoint;
   blocker: string | null;
@@ -556,8 +566,9 @@ async function evaluateIntake(
   now: Date,
 ): Promise<Evaluation> {
   const missing: IntakeMissingField[] = [];
+  const packMismatch = cp.mismatch_warning === PACK_MISMATCH;
   let blocker: string | null = null;
-  let mismatchWarning: string | null = priorChannelMismatch ? "channel_mismatch" : null;
+  let mismatchWarning: string | null = packMismatch ? PACK_MISMATCH : priorChannelMismatch ? "channel_mismatch" : null;
   let candidateProducts = cp.candidate_product_ids;
   let candidateSkus = cp.candidate_sku_ids;
 
@@ -566,7 +577,7 @@ async function evaluateIntake(
     if (!domainCheck.ok) {
       blocker = "unapproved_domain";
     } else if (cp.channel !== null && domainCheck.domainChannel !== cp.channel) {
-      mismatchWarning = "channel_mismatch";
+      if (!packMismatch) mismatchWarning = "channel_mismatch";
       blocker = "channel_mismatch";
     }
   }
@@ -604,6 +615,11 @@ async function evaluateIntake(
     } else {
       candidateSkus = [];
     }
+  }
+
+  if (packMismatch) {
+    if (!missing.includes("pack_qty")) missing.push("pack_qty");
+    blocker ??= "ambiguous_pack";
   }
 
   if (cp.price_basis === "discounted_floor" || cp.price_basis === "reference_unverified") {
@@ -929,13 +945,16 @@ export async function submitIntake(
       input.channel !== null &&
       input.channel !== prevCp.channel;
 
-    const merged = channelConflict
-      ? {
-          ...prevCp,
-          evidence_ids: [...new Set([...prevCp.evidence_ids, ...(input.evidenceIds ?? [])])],
-          mismatch_warning: "channel_mismatch",
-        }
-      : mergeCheckpoint(prevCp, input, valid.domainCheck);
+    const packConflict = prevCp.mismatch_warning === PACK_MISMATCH || changesKnownPack(prevCp, input);
+    const merged = packConflict
+      ? holdPackReview(prevCp)
+      : channelConflict
+        ? {
+            ...prevCp,
+            evidence_ids: [...new Set([...prevCp.evidence_ids, ...(input.evidenceIds ?? [])])],
+            mismatch_warning: "channel_mismatch",
+          }
+        : mergeCheckpoint(prevCp, input, valid.domainCheck);
 
     const evalResult = await evaluateIntake(db, principal, merged, channelConflict, now);
     const res = await applyIntakeTransition(db, principal, existing, input.key, evalResult, now);
@@ -1000,7 +1019,32 @@ export async function resumeIntake(
   if (!valid.ok) return { outcome: valid.outcome };
 
   const prevCp = parseCheckpoint(row.checkpoint);
-  const merged = mergeCheckpoint(prevCp, input, valid.domainCheck);
+  const packChanged = changesKnownPack(prevCp, input);
+  const packReview = prevCp.mismatch_warning === PACK_MISMATCH || (packChanged && prevCp.evidence_ids.length > 0);
+  let merged: IntakeCheckpoint;
+  if (!packReview) {
+    merged = mergeCheckpoint(prevCp, input, valid.domainCheck);
+  } else {
+    const newEvidence = (input.evidenceIds ?? []).filter((id) => !prevCp.evidence_ids.includes(id));
+    const exactVariantProvided = typeof input.exactVariantRef === "string" && input.exactVariantRef.trim() !== "";
+    const chinaSource = (input.channel === undefined ? prevCp.channel : input.channel) === "china";
+    const confirmsPack = principal.kind === "owner" && typeof input.packQty === "number" &&
+      (!packChanged || (newEvidence.length > 0 && (!chinaSource || exactVariantProvided)));
+    if (!confirmsPack) {
+      merged = holdPackReview(prevCp);
+    } else {
+      const confirmedBase = packChanged ? {
+        ...prevCp,
+        // These observations described the old pack. Require a fresh costing/stock basis.
+        sku_id: null, offer_id: null, source_id: null, barcode: null,
+        price_minor: null, currency: null, price_basis: null, cargo_cost_minor: null,
+        availability_state: "unknown" as const, available_qty: null, observed_at: null,
+        // The supplier source cites the evidence selected for the corrected pack first.
+        evidence_ids: [...newEvidence, ...prevCp.evidence_ids],
+      } : prevCp;
+      merged = mergeCheckpoint(confirmedBase, input, valid.domainCheck);
+    }
+  }
   const evalResult = await evaluateIntake(db, principal, merged, false, now);
   const res = await applyIntakeTransition(db, principal, row, input.key, evalResult, now);
   if (!res.ok) return { outcome: res.outcome };

@@ -45,6 +45,30 @@ function ownerReq(method: string, path: string, body?: unknown, opKey?: string) 
   );
 }
 
+async function uploadIntakePhoto(bytes = TINY_PNG): Promise<string> {
+  const res = await app.request(
+    "/api/v1/owner/evidence?kind=listing_capture",
+    {
+      method: "POST",
+      headers: {
+        Cookie: `__Host-hsk_shop_owner=${ownerCookie}`,
+        Origin: ORIGIN,
+        "Content-Type": "image/png",
+        "Idempotency-Key": key("photo"),
+      },
+      body: bytes,
+    },
+    env(),
+  );
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+async function readDraft(res: Response, status: number) {
+  expect(res.status).toBe(status);
+  return intakeDraftSchema.parse(((await res.json()) as { draft: unknown }).draft);
+}
+
 beforeEach(async () => {
   ({ mf, db, media } = await localStack());
   await applyMigrations(db);
@@ -108,6 +132,14 @@ describe("step 5.1 — A02.3 verified owner intake", () => {
     expect(started.sku_id).toBeNull();
     expect(started.offer_id).toBeNull();
 
+    // The owner can still correct a not-yet-evidenced pack normally.
+    const edited = await readDraft(await ownerReq("POST", `/intake/${started.job_id}/resume`, {
+      expected_revision: started.revision, pack_qty: 12, exact_variant_ref: "a5-pack12", price_minor: 3000,
+    }, key("editbeforephoto")), 200);
+    expect(edited).toMatchObject({
+      state: "BLOCKED", pack_qty: 12, mismatch_warning: null, blocker_code: "missing_evidence", offer_id: null,
+    });
+
     // 3. Owner uploads a real screenshot via the existing private evidence route.
     const upRes = await app.request(
       "/api/v1/owner/evidence?kind=listing_capture",
@@ -131,7 +163,7 @@ describe("step 5.1 — A02.3 verified owner intake", () => {
       "POST",
       `/intake/${started.job_id}/resume`,
       {
-        expected_revision: started.revision,
+        expected_revision: edited.revision,
         evidence_ids: [ev.id],
       },
       key("resume"),
@@ -249,6 +281,123 @@ describe("step 5.1 — A02.3 verified owner intake", () => {
       .bind(prod.productId)
       .first<{ n: number }>();
     expect(skuCount?.n).toBe(1);
+  });
+
+  it("holds the same source and photo when a repeat changes the pack, until the owner explicitly confirms it", async () => {
+    const prod = await createProduct(db, owner, {
+      key: key("packprd"),
+      slug: "hsk-copybook-pack-check",
+      titleTj: "Дафтари HSK",
+      titleRu: "Прописи HSK",
+      scope: "educational",
+      categories: ["writing"],
+    });
+    if (prod.outcome !== "applied") throw new Error("expected product");
+    const sku = await resolveSku(db, owner, {
+      key: key("packsku"), productId: prod.productId, attributes: { size: "A5" }, packQty: 1,
+    });
+    if (sku.outcome !== "created") throw new Error("expected SKU");
+    const photoId = await uploadIntakePhoto();
+    const input = {
+      channel: "china",
+      product_id: prod.productId,
+      source_url: "https://1688.example/offer/470001.html",
+      listing_ref: "470001",
+      exact_variant_ref: "fixture-pack1",
+      attributes: { size: "A5" },
+      pack_qty: 1,
+      evidence_ids: [photoId],
+      price_basis: "discounted_floor",
+    };
+    const first = await readDraft(await ownerReq("POST", "/intake", input, key("packfirst")), 201);
+    const conflict = await readDraft(await ownerReq("POST", "/intake", {
+      ...input, pack_qty: 2, attributes: { size: "A6" },
+    }, key("packrepeat")), 200);
+    expect(conflict).toMatchObject({
+      job_id: first.job_id, state: "BLOCKED", blocker_code: "ambiguous_pack", mismatch_warning: "pack_mismatch",
+      pack_qty: 1, exact_variant_ref: input.exact_variant_ref, attributes: input.attributes, evidence_ids: [photoId],
+      sku_id: null, offer_id: null, source_id: null, missing_fields: expect.arrayContaining(["pack_qty"]),
+    });
+    const resumePath = `/intake/${first.job_id}/resume`;
+    const costPatch = {
+      price_minor: 1900, currency: "CNY", price_basis: "normal_payable",
+      cargo_cost_minor: 100, availability_state: "in_stock", available_qty: 30,
+    };
+    // A repeat of the original request is not an explicit review of the mismatch.
+    const stillHeld = await readDraft(await ownerReq("POST", "/intake", input, key("packretry")), 200);
+    expect(stillHeld).toMatchObject({ job_id: first.job_id, state: "BLOCKED", mismatch_warning: "pack_mismatch" });
+    expect((await ownerReq("POST", resumePath, {
+      expected_revision: conflict.revision, ...costPatch, pack_qty: 1,
+    }, key("packstale"))).status).toBe(409);
+    // Supplying normal costing alone, or choosing the new pack with only the old photo, cannot clear review.
+    const omitted = await readDraft(await ownerReq("POST", resumePath, {
+      expected_revision: stillHeld.revision, ...costPatch,
+    }, key("packomitted")), 200);
+    expect(omitted).toMatchObject({ state: "BLOCKED", pack_qty: 1, mismatch_warning: "pack_mismatch" });
+    const unproven = await readDraft(await ownerReq("POST", resumePath, {
+      expected_revision: omitted.revision, ...costPatch, pack_qty: 2, exact_variant_ref: input.exact_variant_ref,
+      evidence_ids: [photoId],
+    }, key("packunproven")), 200);
+    expect(unproven).toMatchObject({ state: "BLOCKED", pack_qty: 1, mismatch_warning: "pack_mismatch" });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM skus WHERE product_id = ?").bind(prod.productId).first())
+      .toEqual({ n: 1 });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first()).toEqual({ n: 0 });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM supplier_sources").first()).toEqual({ n: 0 });
+
+    const confirmed = await readDraft(await ownerReq("POST", resumePath, {
+      expected_revision: unproven.revision, ...costPatch, pack_qty: 1,
+    }, key("packconfirm")), 200);
+    expect(confirmed).toMatchObject({
+      job_id: first.job_id, state: "SUCCEEDED", mismatch_warning: null, pack_qty: 1, sku_id: sku.skuId,
+      evidence_ids: [photoId], missing_fields: [],
+    });
+    expect(await db.prepare("SELECT status FROM offers WHERE id = ?").bind(confirmed.offer_id).first())
+      .toEqual({ status: "DRAFT" });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE kind = 'catalog.intake'").first())
+      .toEqual({ n: 1 });
+  });
+
+  it("accepts an explicitly reviewed pack with new evidence without carrying the old pack's costing", async () => {
+    const prod = await createProduct(db, owner, {
+      key: key("repackprd"), slug: "hsk-explicit-repack", titleTj: "Дафтари HSK", titleRu: "Прописи HSK",
+      scope: "educational", categories: ["writing"],
+    });
+    if (prod.outcome !== "applied") throw new Error("expected product");
+    const oldPhoto = await uploadIntakePhoto();
+    const input = {
+      channel: "china", product_id: prod.productId, source_url: "https://1688.example/offer/470002.html",
+      listing_ref: "470002", exact_variant_ref: "fixture-pack1", pack_qty: 1, evidence_ids: [oldPhoto],
+      price_minor: 1900, currency: "CNY", price_basis: "normal_payable", cargo_cost_minor: 100,
+    };
+    const first = await readDraft(await ownerReq("POST", "/intake", input, key("repackfirst")), 201);
+    expect(first).toMatchObject({ state: "BLOCKED", missing_fields: ["availability"] });
+    const flagged = await readDraft(await ownerReq("POST", "/intake", {
+      ...input, pack_qty: 2,
+    }, key("repackflag")), 200);
+    expect(flagged).toMatchObject({ state: "BLOCKED", pack_qty: 1, mismatch_warning: "pack_mismatch" });
+    const newPhoto = await uploadIntakePhoto(Uint8Array.from(Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64",
+    )));
+    const path = `/intake/${first.job_id}/resume`;
+    const corrected = await readDraft(await ownerReq("POST", path, {
+      expected_revision: flagged.revision, pack_qty: 2, exact_variant_ref: "fixture-pack2", evidence_ids: [newPhoto],
+      availability_state: "in_stock", available_qty: 10,
+    }, key("repackreview")), 200);
+    expect(corrected).toMatchObject({
+      job_id: first.job_id, state: "BLOCKED", mismatch_warning: null, pack_qty: 2,
+      exact_variant_ref: "fixture-pack2", evidence_ids: [newPhoto, oldPhoto],
+      price_minor: null, currency: null, cargo_cost_minor: null,
+      missing_fields: expect.arrayContaining(["non_discounted_price", "currency", "cargo_cost"]), offer_id: null,
+    });
+    const done = await readDraft(await ownerReq("POST", path, {
+      expected_revision: corrected.revision,
+      price_minor: 3100, currency: "CNY", price_basis: "normal_payable", cargo_cost_minor: 140,
+    }, key("repackcost")), 200);
+    expect(done).toMatchObject({ job_id: first.job_id, state: "SUCCEEDED", pack_qty: 2, mismatch_warning: null });
+    expect(await db.prepare("SELECT evidence_ref FROM supplier_sources WHERE id = ?").bind(done.source_id).first())
+      .toEqual({ evidence_ref: newPhoto });
+    expect(await db.prepare("SELECT status FROM offers WHERE id = ?").bind(done.offer_id).first())
+      .toEqual({ status: "DRAFT" });
   });
 
   it("flags repeated submissions with conflicting channel on the same draft and rejects unapproved domains", async () => {

@@ -34,6 +34,7 @@ const HOME_COPY = {
     laklakHeading: "LakLak · дар фурӯш",
     recommendationsHeading: "Барои шумо",
     noVerifiedLocalStock: "Ҳоло дар LakLak моли тасдиқшуда нест. Пешниҳодҳои дастрасро дар поён бинед.",
+    noVerifiedLocalStockAlone: "Ҳоло дар LakLak моли тасдиқшуда нест.",
     deliveryNote: "Расонидан дар Тоҷикистон · TJS",
   },
   ru: {
@@ -44,6 +45,7 @@ const HOME_COPY = {
     laklakHeading: "LakLak · в продаже",
     recommendationsHeading: "Для вас",
     noVerifiedLocalStock: "Сейчас в LakLak нет подтверждённого наличия. Посмотрите доступные предложения ниже.",
+    noVerifiedLocalStockAlone: "Сейчас в LakLak нет подтверждённого наличия.",
     deliveryNote: "Доставка по Таджикистану · TJS",
   },
 } as const;
@@ -168,6 +170,9 @@ export function HomeView({
   const recommendationState = recommendationsState === "ready" && recommendationCards.length === 0
     ? "empty"
     : recommendationsState;
+  const noStockMessage = recommendationState === "ready" && recommendationCards.length > 0
+    ? copy.noVerifiedLocalStock
+    : copy.noVerifiedLocalStockAlone;
   const categoryControl = (label: string, slug: string | null) => {
     const active = activeCategory === slug;
     return (
@@ -178,7 +183,7 @@ export function HomeView({
         onClick={() => onSelectCategory(slug)}
         className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#b23530]"
       >
-        <span className={`flex min-h-9 items-center rounded-full px-3.5 text-sm font-medium ${active ? "bg-cinnabar-dark font-semibold text-paper-raised" : "bg-card-surface text-ink-secondary"}`}>
+        <span className={`flex min-h-9 items-center rounded-full text-sm font-medium whitespace-nowrap sm:px-3.5 ${lang === "ru" ? "px-1.5" : "px-2.5"} ${active ? "bg-cinnabar-dark font-semibold text-paper-raised" : "bg-card-surface text-ink-secondary"}`}>
           {label}
         </span>
       </button>
@@ -286,7 +291,7 @@ export function HomeView({
           data-testid="home-categories"
           role="group"
           aria-label={t.categories.all}
-          className="-mx-4 mt-3 flex min-h-11 gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
+          className="-mx-4 mt-3 flex min-h-11 gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-6 sm:gap-2 sm:px-6 lg:mx-0 lg:px-0"
         >
           {categoryControl(t.categories.all, null)}
           {categories.map((cat) => categoryControl(lang === "ru" ? cat.label_ru : cat.label_tj, cat.slug))}
@@ -296,14 +301,14 @@ export function HomeView({
         <section data-testid="home-laklak-section" aria-label={copy.laklakHeading} className="mt-4 flex flex-col gap-2">
           {laklakState === "ready" && !hasVerifiedLaklakStock && laklakItems.length > 0 && (
             <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
-              {copy.noVerifiedLocalStock}
+              {noStockMessage}
             </p>
           )}
           <AsyncBlock
             blockId="home-laklak"
             state={localState}
             lang={lang}
-            emptyText={copy.noVerifiedLocalStock}
+            emptyText={noStockMessage}
             skeleton={<ProductGridSkeleton count={2} lang={lang} />}
             onRetry={onRetryLaklak}
           >

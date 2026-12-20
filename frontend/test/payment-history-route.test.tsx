@@ -31,6 +31,14 @@ it("describes partial funds without claiming completion, keeps reference private
   expect(render(refund)).toContain("Средства возвращены");
 });
 
+it("shows the Dushanbe date after midnight in both storefront languages", () => {
+  const transaction = { ...payment, occurred_at: "2026-12-31T21:36:00.000Z" };
+  const render = (lang: "tj" | "ru") => renderToString(<PaymentHistoryDetail lang={lang} transaction={transaction}
+    onBack={noop} onHelp={noop} onOpenOrder={noop} onOpenReturns={noop} />);
+  expect(render("tj")).toContain("1 январи 2027, соати 02:36 (Душанбе)");
+  expect(render("ru")).toMatch(/1 января 2027.*02:36 \(Душанбе\)/);
+});
+
 it("validates data, uses private no-store GET, and sends an explicit bound cursor", async () => {
   const cursor = { before_at: payment.occurred_at, before_id: payment.id };
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(page)).mockResolvedValueOnce(Response.json({

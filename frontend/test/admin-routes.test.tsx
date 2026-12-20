@@ -1,3 +1,4 @@
+import { formatOverviewCheckedAt } from "../src/admin/AdminOverview";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -106,4 +107,11 @@ describe("admin operator routes and section registry", () => {
       }
     }
   });
+});
+
+
+it("formats the admin overview with the Dushanbe calendar day and no English locale fallback", () => {
+  expect(formatOverviewCheckedAt("2026-12-20T20:15:00Z")).toBe("21.12.2026 · 01:15 (Душанбе)");
+  expect(formatOverviewCheckedAt("invalid")).toBeNull();
+  expect(formatOverviewCheckedAt(undefined)).toBeNull();
 });

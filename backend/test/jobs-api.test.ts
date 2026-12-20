@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { errorCodeSchema, jobViewSchema, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
+import { errorCodeSchema, jobViewSchema, MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
 import { POLICY, type Principal } from "../src/auth/policy";
@@ -288,7 +288,7 @@ describe("3.7 scope", () => {
 });
 
 describe("3.7 MCP protocol", () => {
-  it("initializes, lists the six job tools and acknowledges notifications", async () => {
+  it("initializes, lists job tools and the scoped local draft tool, and acknowledges notifications", async () => {
     const init = (await (await rpc("agent", "initialize", { protocolVersion: "2025-06-18", capabilities: {} })).json()) as {
       result: { protocolVersion: string; capabilities: unknown };
     };
@@ -298,7 +298,7 @@ describe("3.7 MCP protocol", () => {
     const list = (await (await rpc("agent", "tools/list")).json()) as {
       result: { tools: { name: string; inputSchema: { type: string; additionalProperties: boolean; required?: string[] } }[] };
     };
-    expect(list.result.tools.map((t) => t.name).sort()).toEqual(Object.keys(MCP_JOB_TOOLS).sort());
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual([...Object.keys(MCP_JOB_TOOLS), MCP_CATALOG_DRAFT_TOOL].sort());
     for (const t of list.result.tools) {
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       if (t.name !== "job_claim") expect(t.inputSchema.required).toContain(t.name === "job_read" ? "job_id" : "operation_key");

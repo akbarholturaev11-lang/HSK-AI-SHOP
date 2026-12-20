@@ -32,6 +32,7 @@ export interface IntakeCopy {
   keywordsHeading: string;
   blockerPrefix: string;
   mismatchWarning: string;
+  packMismatchWarning: string;
   noScrapeNote: string;
   completedLabel: string;
   draftLabel: string;
@@ -68,6 +69,7 @@ export const INTAKE_COPY: Record<Lang, IntakeCopy> = {
     keywordsHeading: "Калимаҳои чинӣ барои ҷустуҷӯ",
     blockerPrefix: "Ҳолат:",
     mismatchWarning: "Номувофиқии канал: пайванд ё лоиҳа ба канали дигар тааллуқ дорад.",
+    packMismatchWarning: "Миқдор дар баста мувофиқ нест. Миқдор ва навъи молро аз рӯи далел тасдиқ кунед.",
     noScrapeNote: "Система сайтҳоро худкор сканер намекунад ва харид намекунад — танҳо далелҳои тасдиқшуда сабт мешаванд.",
     completedLabel: "Анҷом ёфт",
     draftLabel: "Лоиҳа / интизори далел",
@@ -102,6 +104,7 @@ export const INTAKE_COPY: Record<Lang, IntakeCopy> = {
     keywordsHeading: "Китайские ключевые слова для поиска",
     blockerPrefix: "Блокировка:",
     mismatchWarning: "Конфликт канала: ссылка или черновик относится к другому каналу.",
+    packMismatchWarning: "Количество в упаковке не совпадает. Сверьте вариант товара и подтвердите количество.",
     noScrapeNote: "Система не парсит сайты и не совершает автопокупки — сохраняются только проверенные данные.",
     completedLabel: "Завершено",
     draftLabel: "Черновик / ждёт данные",

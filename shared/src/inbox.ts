@@ -3,8 +3,10 @@ import { z } from "zod";
 export const customerInboxFilterSchema = z.enum(["all", "orders", "offers"]);
 export type CustomerInboxFilter = z.infer<typeof customerInboxFilterSchema>;
 
+export const customerInboxNotificationIdSchema = z.string().regex(/^inb_[A-Za-z0-9_-]{6,60}$/);
+
 export const customerInboxItemSchema = z.object({
-  id: z.string().regex(/^inb_[A-Za-z0-9_-]{6,60}$/),
+  id: customerInboxNotificationIdSchema,
   category: z.enum(["orders", "offers"]),
   title_tj: z.string().min(1).max(160),
   body_tj: z.string().min(1).max(400),
@@ -24,3 +26,13 @@ export const customerInboxSchema = z.object({
 }).strict();
 
 export type CustomerInbox = z.infer<typeof customerInboxSchema>;
+
+// A specific route is synthesized on open from the already-public order ref;
+// arbitrary stored paths, query strings and internal resource IDs never pass.
+export const customerInboxDestinationSchema = z.object({
+  destination: z.union([
+    z.literal("/"), z.literal("/orders"),
+    z.custom<`/orders/HSK-${string}`>((value) => typeof value === "string" && /^\/orders\/HSK-[A-Z0-9-]{4,28}(?:\/checkout)?(?![\s\S])/.test(value)),
+  ]),
+}).strict();
+export type CustomerInboxDestination = z.infer<typeof customerInboxDestinationSchema>["destination"];

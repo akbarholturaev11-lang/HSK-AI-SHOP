@@ -1120,7 +1120,15 @@ paths:
   /api/v1/agent/mcp:
     post:
       operationId: agentMcp
-      summary: Remote MCP, stateless JSON-RPC 2.0 (initialize, ping, tools/list, tools/call). Tools job_read, job_claim, job_renew, job_checkpoint, job_release, job_complete take the REST body plus job_id and operation_key.
+      summary: Remote MCP, stateless JSON-RPC 2.0 (initialize, ping, tools/list, tools/call).
+      description: >-
+        Job tools share the REST command contract. On loopback local/test bindings, a
+        catalog.prepare agent can also call catalog_create_product_draft with
+        operation_key, slug, title_tj, title_ru, and categories. It creates only the
+        existing private educational catalog draft and returns its product_id.
+        The owner opens that exact record through GET /api/v1/owner/products/{id}.
+        Source, stock, price, publication, and provider actions are not tool arguments.
+        The catalog tool is not listed or callable in production.
       security: [{ bearerCredential: [] }]
       requestBody:
         required: true
@@ -1227,6 +1235,31 @@ paths:
                         unread: {type: boolean}
                         destination: {type: string, enum: ["/orders", "/"]}
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox/{id}/destination:
+    get:
+      operationId: readCustomerInboxDestination
+      summary: Resolve an owned notice to a current first-party path without marking it read.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+      responses:
+        "200":
+          description: Safe route using only the customer-facing order reference, or the category fallback.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [destination]
+                additionalProperties: false
+                properties:
+                  destination: {type: string, pattern: '^(?:/|/orders(?:/HSK-[A-Z0-9-]{4,28}(?:/checkout)?)?)(?![\s\S])'}
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -1400,6 +1433,10 @@ paths:
       security: [{ customerSession: [] }, { bearerCredential: [] }]
       parameters:
         - {name: ref, in: path, required: true, schema: {type: string}}
+        - name: breakdown
+          in: query
+          description: Request separately disclosed cost rows, when known, on a live review quote.
+          schema: {type: string, enum: ["1"]}
       responses:
         "200":
           description: Current TJS quote only when issued and unexpired. No bank, supplier or internal identifiers.
@@ -1416,6 +1453,8 @@ paths:
                   status: {enum: [pending, expired, review]}
                   quote_revision: {type: integer, minimum: 1}
                   exact_total_minor: {type: integer, minimum: 1}
+                  service_fee_minor: {type: integer, minimum: 1, description: Disclosed service fee in TJS minor units.}
+                  shipping_estimate_minor: {type: integer, minimum: 1, description: Quoted delivery estimate in TJS minor units; not a final delivery charge.}
                   currency: {const: TJS}
                   deadline: {type: string, format: date-time}
         "401": {description: No customer session.}

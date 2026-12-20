@@ -265,6 +265,27 @@ export function mcpJobToolList(): { name: McpJobToolName; description: string; i
   });
 }
 
+// Catalog draft preparation uses the existing product.create authority. No
+// caller-provided offer, source, proof, status or other sellable fields.
+export const MCP_CATALOG_DRAFT_TOOL = "catalog_create_product_draft";
+export const mcpCatalogDraftArgsSchema = z.object({
+  operation_key: operationKeySchema,
+  slug: z.string().max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  title_tj: z.string().trim().min(1).max(160),
+  title_ru: z.string().trim().min(1).max(160),
+  categories: z.array(z.string().max(48)).min(1).max(8),
+}).strict();
+
+export function mcpCatalogDraftTool() {
+  const inputSchema = z.toJSONSchema(mcpCatalogDraftArgsSchema) as Record<string, unknown>;
+  delete inputSchema.$schema;
+  return {
+    name: MCP_CATALOG_DRAFT_TOOL,
+    description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments.",
+    inputSchema,
+  };
+}
+
 // Step 4.5. A01.1 overview of the Shop section of the single admin panel:
 // exactly four sections and one owner attention queue (S11.01a, S11.03a).
 // A count is a whole number when it was read from a canonical record and
@@ -286,6 +307,8 @@ export const adminSectionOverviewSchema = z
   })
   .strict();
 export type AdminSectionOverview = z.infer<typeof adminSectionOverviewSchema>;
+
+export const ownerQueueRecordRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
 export const QUEUE_REASONS = ["effect_unknown", "blocked", "owner_holding"] as const;
 export const adminQueueItemSchema = z
@@ -777,6 +800,8 @@ export const customerCustomCheckoutSchema = z.discriminatedUnion("status", [
     status: z.literal("review"),
     quote_revision: z.number().int().positive(),
     exact_total_minor: z.number().int().positive(),
+    service_fee_minor: z.number().int().positive().optional(),
+    shipping_estimate_minor: z.number().int().positive().optional(),
     currency: z.literal("TJS"),
     deadline: z.string(),
   }).strict(),

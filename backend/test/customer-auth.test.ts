@@ -607,6 +607,48 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
       .first<{ count: number }>()).toEqual({ count: 0 });
   });
 
+  it.each([
+    ["/ru/order", "text/html,application/xhtml+xml,*/*;q=0.8", 303, "/ru/order?auth=complete"],
+    ["/ru/admin/settings", "text/html", 303, "/ru/profile?auth=complete"],
+    ["/p/hsk-writing-set", "application/json,text/html;q=0", 200, null],
+    ["/p/hsk-writing-set", "application/json,text/html;q=0.1", 200, null],
+  ] as const)("returns browser sign-in to the intended customer page: %s", async (returnPath, accept, status, location) => {
+    const now = Math.floor(Date.now() / 1000);
+    const testApp = new Hono<AppEnv>();
+    testApp.use("*", async (c, next) => {
+      c.set("config", validateEnv(c.env));
+      await next();
+    });
+    testApp.route("/", createCustomerAuthRoutes({
+      issuerConfig: SYNTHETIC_ISSUER_CONFIG,
+      callbackUri: CALLBACK_URI,
+      exchangeCode: async (req) => makeValidAssertion({
+        nonce: req.nonce, iat: now - 5, exp: now + 300, authTime: now - 5,
+      }),
+    }));
+    const env = makeEnv();
+    const start = await testApp.fetch(new Request("http://localhost:5173/start", {
+      method: "POST", headers: { Origin: "http://localhost:5173", "Content-Type": "application/json" },
+      body: JSON.stringify({ return_path: returnPath, acknowledgements_accepted: true,
+        terms_version: "2026-12-17", privacy_version: "2026-12-17" }),
+    }), env);
+    expect(start.status).toBe(200);
+    const auth = await start.json() as { authorization_url: string };
+    const state = new URL(auth.authorization_url).searchParams.get("state");
+    const cookie = start.headers.getSetCookie().find((line) => line.startsWith(AUTH_TX_COOKIE))?.split(";")[0];
+    if (!state || !cookie) throw new Error("Missing synthetic authorization transaction");
+    const res = await testApp.fetch(new Request("http://localhost:5173/callback?" + new URLSearchParams({
+      state, code: "synthetic_callback_code",
+    }), { headers: { Accept: accept, Cookie: cookie } }), env);
+    expect(res.status).toBe(status);
+    expect(res.headers.get("Location")).toBe(location);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(res.headers.getSetCookie().some((line) => line.startsWith(CUSTOMER_SESSION_COOKIE))).toBe(true);
+    if (location) expect(await res.text()).not.toContain("synthetic_callback_code");
+    else expect(await res.json()).toMatchObject({ return_path: returnPath, rotated: true });
+  });
+
   it("serves /api/v1/auth start, callback, session, rotate, and logout with no-store and no-referrer headers", async () => {
     // Stand-in for the parent's authorization_code exchange contract.
     const exchangeCode = vi.fn(async (req: CodeExchangeRequest) => makeValidAssertion({

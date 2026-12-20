@@ -190,4 +190,71 @@ describe("9.4 Quote expiry, ON/OFF renewal and unresolved-funds hold", () => {
     expect(versions).toHaveLength(1);
     expect(versions[0]?.status).toBe("held_unresolved_funds");
   });
+  it("keeps a cancelled or completed order closed and cannot present an old renewal as available", async () => {
+    const expiry = new Date("2026-12-20T10:01:00.000Z");
+    const countNotices = () => db.prepare(
+      "SELECT count(*) n FROM outbox_events WHERE event_type = 'shop.customer_notice_candidate'",
+    ).first<number>("n");
+
+    const cancelled = await seedCustomerAndQuote("cust_q94_04", "iq_q94_cancel_04");
+    await db.prepare("UPDATE orders SET order_status = 'cancelled' WHERE id = ?").bind(cancelled.orderId).run();
+    const before = await countNotices();
+    const denied = await processExpiredQuote(db, {
+      orderId: cancelled.orderId, quoteId: cancelled.quote.id, workerId: "worker_closed", now: expiry,
+    });
+    expect(denied).toMatchObject({ ok: false, outcome: "invalid_state" });
+    expect((await listQuoteVersionsForOrder(db, cancelled.orderId)).map((q) => q.status)).toEqual(["issued"]);
+    expect(await countNotices()).toBe(before);
+
+    const completed = await seedCustomerAndQuote("cust_q94_05", "iq_q94_complete_05");
+    const request = { orderId: completed.orderId, quoteId: completed.quote.id, workerId: "worker_close", now: expiry };
+    expect(await processExpiredQuote(db, request)).toMatchObject({ ok: true, outcome: "renewed" });
+    await db.prepare("UPDATE orders SET order_status = 'completed' WHERE id = ?").bind(completed.orderId).run();
+    const after = await countNotices();
+    expect(await processExpiredQuote(db, request)).toMatchObject({ ok: false, outcome: "invalid_state" });
+    expect(await db.prepare("SELECT order_status FROM orders WHERE id = ?").bind(completed.orderId)
+      .first("order_status")).toBe("completed");
+    expect(await listQuoteVersionsForOrder(db, completed.orderId)).toHaveLength(2);
+    expect(await countNotices()).toBe(after);
+  });
+
+  it("respects a legitimate order closure between the eligibility read and the D1 write", async () => {
+    const variants = [
+      { autoRenew: true, hasUnresolvedFunds: false, status: "cancelled" },
+      { autoRenew: false, hasUnresolvedFunds: false, status: "cancelled" },
+      { autoRenew: true, hasUnresolvedFunds: true, status: "completed" },
+    ] as const;
+    for (const [i, variant] of variants.entries()) {
+      const fixture = await seedCustomerAndQuote(`cust_q94_race_${i}`, `iq_q94_close_race_${i}`, variant.autoRenew);
+      const count = (table: "order_material_events" | "operation_journal" | "outbox_events") => db.prepare(
+        `SELECT count(*) n FROM ${table}`,
+      ).first<number>("n");
+      const baseline = await Promise.all([count("order_material_events"), count("operation_journal"), count("outbox_events")]);
+      let completedClosure = false;
+      const submit = new Proxy(db, {
+        get(target, key) {
+          if (key === "batch") return async (stmts: D1PreparedStatement[]) => {
+            await target.prepare("UPDATE orders SET order_status = ?, revision = revision + 1 WHERE id = ?")
+              .bind(variant.status, fixture.orderId).run();
+            completedClosure = true;
+            return target.batch(stmts);
+          };
+          const prop: unknown = Reflect.get(target, key, target);
+          return typeof prop === "function" ? prop.bind(target) : prop;
+        },
+      });
+      const result = await processExpiredQuote(submit, {
+        orderId: fixture.orderId, quoteId: fixture.quote.id, workerId: "worker_closed_at_commit",
+        now: new Date("2026-12-20T10:01:00.000Z"), hasUnresolvedFunds: variant.hasUnresolvedFunds,
+      });
+      expect(completedClosure).toBe(true);
+      expect(result).toMatchObject({ ok: false, outcome: "invalid_state" });
+      expect(await db.prepare("SELECT order_status, active_quote_revision FROM orders WHERE id = ?")
+        .bind(fixture.orderId).first()).toEqual({ order_status: variant.status, active_quote_revision: 1 });
+      expect((await listQuoteVersionsForOrder(db, fixture.orderId)).map((q) => q.status)).toEqual(["issued"]);
+      expect(await Promise.all([count("order_material_events"), count("operation_journal"), count("outbox_events")]))
+        .toEqual(baseline);
+    }
+  });
+
 });

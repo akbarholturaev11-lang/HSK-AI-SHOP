@@ -1,6 +1,7 @@
 // Owner-only read projections for the existing Custom commerce sections.
 // No publish, acceptance, payment/reconciliation or refund action lives here.
 import { Hono } from "hono";
+import { ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { fail, type AppEnv } from "../http";
 
@@ -112,9 +113,13 @@ ownerCommerce.get("/return-cases", async (c) => {
 });
 
 ownerCommerce.get("/custom-commerce/refunds", async (c) => {
+  const refs = c.req.queries("record");
+  const parsed = refs === undefined ? undefined : ownerQueueRecordRefSchema.safeParse(refs[0]);
+  if (refs !== undefined && (refs.length !== 1 || !parsed?.success)) return fail(c, "invalid_request");
+  const ref = parsed?.success ? parsed.data : null;
   // Refund approval alone is not a bank payout. An inconsistent terminal
   // record is presented as unknown until authoritative evidence is reconciled.
-  const rows = await c.env.SHOP_DB.prepare(
+  const statement = c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, r.currency, r.amount_minor,
             CASE WHEN r.status = 'verified_refund' AND r.transfer_evidence_ref IS NOT NULL
               THEN r.verified_at END AS verified_at,
@@ -124,7 +129,9 @@ ownerCommerce.get("/custom-commerce/refunds", async (c) => {
      JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = r.customer_id
      WHERE r.contract_kind = 'custom_agency' AND r.entitlement_source = 'agency_12_3'
        AND k.contract_kind = 'custom_agency' AND o.order_kind = 'custom_inquiry'
+       ${ref === null ? "" : "AND r.id = ?"}
      ORDER BY r.created_at DESC, r.id DESC LIMIT 50`,
-  ).all();
+  );
+  const rows = await (ref === null ? statement : statement.bind(ref)).all();
   return c.json({ items: rows.results }, 200);
 });

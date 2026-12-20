@@ -8,11 +8,21 @@
 // no batches. PLAN leaves the transport open and prefers a simple stateless
 // one; decided by default 2026-12-18 (register, task 3.7).
 //
-// Tool calls go through runJobCommand, the same code as the REST routes.
+// Job calls go through runJobCommand; catalog draft preparation uses the
+// existing product.create domain. Both reuse canonical authority and data.
 // A refusal is a tool result with isError true and the same error code REST
 // returns; JSON-RPC errors are only for malformed protocol messages.
 import { Hono } from "hono";
-import { MCP_JOB_TOOLS, mcpJobToolList, type McpJobToolName } from "@hsk-ai-shop/shared";
+import {
+  MCP_CATALOG_DRAFT_TOOL,
+  MCP_JOB_TOOLS,
+  mcpCatalogDraftArgsSchema,
+  mcpCatalogDraftTool,
+  mcpJobToolList,
+  type McpJobToolName,
+} from "@hsk-ai-shop/shared";
+import { createProduct } from "../catalog";
+import { catalogErrorCode } from "../routes/errors";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { JOB_BODY_BYTES, runJobCommand } from "./jobs-commands";
 
@@ -58,6 +68,10 @@ mcp.post("/", async (c) => {
   // A notification (no id) needs no answer.
   if (message.id === undefined) return c.body(null, 202);
   const id = message.id;
+  const config = c.get("config");
+  const principal = c.get("principal");
+  // Preparation is intentionally available for local rehearsal only.
+  const localCatalog = config.envName !== "production" && ["localhost", "127.0.0.1", "[::1]"].includes(config.rpId);
 
   switch (message.method) {
     case "initialize":
@@ -67,14 +81,39 @@ mcp.post("/", async (c) => {
     case "ping":
       return reply(id, { result: {} });
     case "tools/list":
-      return reply(id, { result: { tools: mcpJobToolList() } });
+      return reply(id, { result: { tools: [
+        ...mcpJobToolList(),
+        ...(localCatalog && principal.scopes.includes("catalog.prepare") ? [mcpCatalogDraftTool()] : []),
+      ] } });
     case "tools/call": {
       const params = message.params;
-      if (!isObject(params) || typeof params.name !== "string" || !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
+      if (!isObject(params) || typeof params.name !== "string") {
+        return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
+      }
+      const catalogTool = localCatalog && params.name === MCP_CATALOG_DRAFT_TOOL;
+      if (!catalogTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
       const args = params.arguments === undefined ? {} : params.arguments;
       if (!isObject(args)) return reply(id, { error: { code: INVALID_PARAMS, message: "arguments must be an object" } });
+      if (catalogTool) {
+        const parsed = mcpCatalogDraftArgsSchema.safeParse(args);
+        if (!parsed.success) return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+        const d = parsed.data;
+        const outcome = await createProduct(c.env.SHOP_DB, principal, {
+          key: d.operation_key,
+          slug: d.slug,
+          titleTj: d.title_tj,
+          titleRu: d.title_ru,
+          scope: "educational",
+          categories: d.categories,
+        });
+        return reply(id, {
+          result: outcome.outcome === "applied" || outcome.outcome === "replayed"
+            ? toolResult({ product_id: outcome.productId }, false)
+            : toolResult({ error: { code: catalogErrorCode(outcome.outcome) } }, true),
+        });
+      }
       const tool = MCP_JOB_TOOLS[params.name as McpJobToolName];
       const body: Record<string, unknown> = { ...args };
       let jobId: string | undefined;
@@ -93,7 +132,7 @@ mcp.post("/", async (c) => {
         operationKey = body.operation_key;
         delete body.operation_key;
       }
-      const outcome = await runJobCommand(c.env.SHOP_DB, c.get("principal"), tool.command, {
+      const outcome = await runJobCommand(c.env.SHOP_DB, principal, tool.command, {
         jobId,
         operationKey,
         body,

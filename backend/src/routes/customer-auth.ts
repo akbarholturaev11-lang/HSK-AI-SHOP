@@ -17,6 +17,7 @@ import {
   lookupCustomerSession,
   rotateCustomerSession,
   startCustomerAuth,
+  validateReturnPath,
   type CodeExchangeAdapter,
 } from "../auth/exchange";
 import {
@@ -58,6 +59,38 @@ function customerTokenFromRequest(c: AppContext): string | null {
   const match = /^Bearer ([A-Za-z0-9_-]{1,128})$/.exec(header ?? "");
   if (match?.[1]) return match[1];
   return getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null;
+}
+
+function acceptsBrowserDocument(accept: string, fetchMode: string | undefined): boolean {
+  const entries = accept.split(",").map((entry) => {
+    const [type, ...params] = entry.trim().split(";");
+    const q = params.find((p) => /^q\s*=/i.test(p.trim()))?.split("=")[1];
+    return { type: type?.trim().toLowerCase(), quality: q === undefined ? 1 : Number(q) };
+  });
+  const qualityOf = (type: string) => Math.max(0, ...entries
+    .filter((entry) => entry.type === type && entry.quality >= 0 && entry.quality <= 1)
+    .map((entry) => entry.quality));
+  const html = qualityOf("text/html");
+  if (html === 0) return false;
+  if (fetchMode === "navigate") return true;
+  return html > qualityOf("application/json");
+}
+
+// A browser callback returns to the saved customer screen, not to a JSON
+// document with an authorization code still visible in the address bar.
+function browserCustomerDestination(savedPath: string): string {
+  const safe = validateReturnPath(savedPath);
+  const ru = safe === "/ru" || safe?.startsWith("/ru/") === true;
+  const prefix = ru ? "/ru" : "";
+  const path = safe === "/ru" ? "/" : safe?.slice(prefix.length);
+  const customerPages = new Set(["/", "/order", "/orders", "/orders/catalog/checkout",
+    "/profile", "/favorites", "/addresses", "/payments", "/returns", "/notifications",
+    "/settings", "/settings/notifications", "/catalog", "/search", "/support"]);
+  if (path && (customerPages.has(path) || /^\/p\/[a-z0-9][a-z0-9-]{1,79}$/.test(path)
+    || /^\/orders\/HSK-[A-Z0-9-]{4,48}(?:\/checkout)?$/.test(path)
+    || /^\/catalog\/[a-z][a-z0-9-]{1,47}$/.test(path)
+    || /^\/hsk\/[1-6]$/.test(path))) return path === "/" && ru ? prefix : prefix + path;
+  return prefix + "/profile";
 }
 
 export interface CustomerAuthRouteOptions {
@@ -152,7 +185,8 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
 
     const state = c.req.query("state");
     const code = c.req.query("code");
-    const confirmSwitch = c.req.query("confirm_switch") === "1";
+    const browser = acceptsBrowserDocument(c.req.header("Accept") ?? "", c.req.header("Sec-Fetch-Mode"));
+    const confirmSwitch = !browser && c.req.query("confirm_switch") === "1";
     if (!state || !code || state.length > 256 || code.length > 512) {
       return fail(c, "invalid_request");
     }
@@ -208,6 +242,8 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
       sameSite: "Strict",
       maxAge: CUSTOMER_SESSION_TTL_SECONDS,
     });
+
+    if (browser) return c.redirect(browserCustomerDestination(result.returnPath) + "?auth=complete", 303);
 
     return c.json(
       {

@@ -470,8 +470,14 @@ function ProductReview({ id, client, lang, back, navigate }: { id: string; clien
     onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createLaklak(skuId); }} />;
 }
 
-export interface ProductsViewProps { client: ProductsClient; lang: Lang; navigate?: ((path: string) => void) | undefined }
-export function ProductsView({ client, lang, navigate }: ProductsViewProps) {
+export interface ProductsViewProps { client: ProductsClient; lang: Lang; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined }
+export function ProductsView(props: ProductsViewProps) {
+  const { recordRef, navigate } = props;
+  if (recordRef) return <ProductReview id={recordRef} client={props.client} lang={props.lang}
+    back={() => navigate ? navigate("/admin/products") : window.location.assign("/admin/products")} navigate={navigate} />;
+  return <ProductsList {...props} />;
+}
+function ProductsList({ client, lang, navigate }: ProductsViewProps) {
   const t = labels[lang];
   const copy = PRODUCTS_COPY[lang];
   const state = useOwnerRead("/api/v1/owner/products", listSchema, 12_000);

@@ -1,21 +1,22 @@
 import { renderToString } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { InboxRouteContent, loadCustomerInbox } from "../src/inbox";
+import { resolveCustomerInboxDestination } from "../src/inbox/InboxRoutePanel";
 import type { CustomerInbox } from "@hsk-ai-shop/shared";
 
 const today = new Date("2026-12-20T10:00:00Z");
 const noop = () => undefined;
-const projection: CustomerInbox = {
-  scope: "complete", unread_count: 1, has_more: false,
-  items: [
-    { id: "inb_fixture_hello", category: "orders", title_tj: "Дархост қабул шуд", body_tj: "Паём", title_ru: "Запрос принят",
-      body_ru: "Сообщение", created_at: today.toISOString(), unread: true, destination: "/orders" },
-    { id: "inb_fixture_prior", category: "offers", title_tj: "Пешниҳод", body_tj: "Паём", title_ru: "Предложение",
-      body_ru: "Сообщение", created_at: "2026-12-17T09:00:00Z", unread: false, destination: "/" },
-  ],
+const notice: CustomerInbox["items"][number] = {
+  id: "inb_fixture_hello", category: "orders", title_tj: "Дархост қабул шуд", body_tj: "Паём", title_ru: "Запрос принят",
+  body_ru: "Сообщение", created_at: today.toISOString(), unread: true, destination: "/orders",
 };
+const offer: CustomerInbox["items"][number] = {
+  id: "inb_fixture_prior", category: "offers", title_tj: "Пешниҳод", body_tj: "Паём", title_ru: "Предложение",
+  body_ru: "Сообщение", created_at: "2026-12-17T09:00:00Z", unread: false, destination: "/",
+};
+const projection: CustomerInbox = { scope: "complete", unread_count: 1, has_more: false, items: [notice, offer] };
 const draw = (props: Partial<Parameters<typeof InboxRouteContent>[0]>) => renderToString(
-  <InboxRouteContent lang="tj" filter="all" onFilter={noop} state={{ kind: "ready", data: projection }} navigate={noop} onRetry={noop} now={today} {...props} />,
+  <InboxRouteContent lang="tj" filter="all" onFilter={noop} state={{ kind: "ready", data: projection }} open={noop} onRetry={noop} now={today} {...props} />,
 );
 
 it("shows native board filter labels, meaningful date grouping and exact website unread state", () => {
@@ -40,4 +41,27 @@ it("validates private first-party data before display and rejects missing read f
   expect(await loadCustomerInbox("orders", undefined, fetcher)).toEqual(projection);
   expect(fetcher).toHaveBeenCalledWith("/api/v1/customer/inbox?filter=orders", { cache: "no-store", credentials: "same-origin" });
   await expect(loadCustomerInbox("all", undefined, fetcher)).rejects.toThrow();
+});
+it("resolves the owner-scoped order action only on click; legacy/missing targets fall back", async () => {
+  const signal = new AbortController().signal;
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ destination: "/orders/HSK-OPEN-REF/checkout" }))
+    .mockResolvedValueOnce(Response.json({ destination: "/support/history" }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  expect(await resolveCustomerInboxDestination(notice, signal, fetcher)).toBe("/orders/HSK-OPEN-REF/checkout");
+  expect(fetcher.mock.calls[0]).toMatchObject([`/api/v1/customer/inbox/${notice.id}/destination`, { cache: "no-store", credentials: "same-origin" }]);
+  expect(await resolveCustomerInboxDestination(notice, signal, fetcher)).toBe("/orders");
+  expect(await resolveCustomerInboxDestination(notice, signal, fetcher)).toBe("/orders");
+  expect(await resolveCustomerInboxDestination(offer, signal, fetcher)).toBe("/");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it("aborts a pending destination lookup when the view changes instead of opening a stale target", async () => {
+  const caller = new AbortController();
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => undefined));
+  const request = resolveCustomerInboxDestination(notice, caller.signal, fetcher);
+  const rejection = expect(request).rejects.toMatchObject({ name: "AbortError" });
+  await Promise.resolve();
+  caller.abort();
+  await rejection;
+  expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });

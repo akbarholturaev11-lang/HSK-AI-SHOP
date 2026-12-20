@@ -18,13 +18,28 @@ export function getMessages(lang: Lang): LocaleMessages {
 
 // TJ first (owner decision 2026-12-17); device language is non-private and
 // survives sign-out or user switch.
+export function languageStorage(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 export function initialLang(storage: Pick<Storage, "getItem"> | undefined): Lang {
-  const saved = storage?.getItem(LANG_STORAGE_KEY);
-  return saved === "ru" ? "ru" : "tj";
+  try {
+    return storage?.getItem(LANG_STORAGE_KEY) === "ru" ? "ru" : "tj";
+  } catch {
+    return DEFAULT_LANG;
+  }
 }
 
 export function saveLang(storage: Pick<Storage, "setItem"> | undefined, lang: Lang): void {
-  storage?.setItem(LANG_STORAGE_KEY, lang);
+  try {
+    storage?.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // A blocked store must not prevent switching the current page.
+  }
 }
 
 export function toggleLang(lang: Lang): Lang {

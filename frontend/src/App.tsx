@@ -1,3 +1,4 @@
+import { ownerQueueRecordRef } from "./admin/queue-record";
 import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
@@ -47,7 +48,7 @@ import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
 import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
-import { initialLang, saveLang, type Lang } from "./locales";
+import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
   parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
 } from "./account/shop-customer";
@@ -155,7 +156,8 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   const basePath = isRu ? (normalized === "/ru" ? "/" : normalized.slice(3)) : normalized;
 
   if (basePath === "/admin" || basePath.startsWith("/admin/")) {
-    return { kind: "admin", path: basePath, lang };
+    const ref = basePath === "/admin/products" || basePath === "/admin/refunds" ? ownerQueueRecordRef(rawPath) : undefined;
+    return { kind: "admin", path: ref ? `${basePath}?record=${encodeURIComponent(ref)}` : basePath, lang };
   }
   if (basePath === "/" || basePath === "/catalog") {
     return { kind: "home", basePath, category: null, lang };
@@ -206,7 +208,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const route = useMemo(() => parseStorefrontRoute(path), [path]);
   const [preferredLang, setPreferredLang] = useState<Lang>(() => {
     if (route.lang === "ru") return "ru";
-    if (typeof window !== "undefined") return initialLang(window.localStorage);
+    if (typeof window !== "undefined") return initialLang(languageStorage());
     return "tj";
   });
   const lang: Lang = route.lang === "ru" ? "ru" : preferredLang;
@@ -234,7 +236,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const returnOrderRef = returnOrderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(returnOrderQuery) ? returnOrderQuery : null;
   const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
   const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
-  const requiresSession = accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
+  // Browser auth returns to the saved page. This marker only requests a
+  // session read; it never asserts sign-in or automatically submits a draft.
+  const requiresSession = routeQuery.get("auth") === "complete" || accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
     route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout";
   useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
   useEffect(() => {
@@ -244,6 +248,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const scrollPositions = useRef(new Map<string, number>());
   const previousProductList = useRef<string | null>(null);
   const previousSearchPath = useRef<string | null>(null);
+  const searchDraftReturnPath = useRef<string | null>(null);
   const previousCatalogProduct = useRef<string | null>(null);
 
   const saveScroll = useCallback(() => {
@@ -659,7 +664,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const handleChangeLang = useCallback(
     (next: Lang) => {
       setPreferredLang(next);
-      if (typeof window !== "undefined") saveLang(window.localStorage, next);
+      if (typeof window !== "undefined") saveLang(languageStorage(), next);
       if (route.kind !== "admin") {
         navigate(buildStorefrontPath(route.basePath, next));
       }
@@ -819,6 +824,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           favoriteIds={favorites.ids}
           pendingFavoriteIds={displayedFavoritePending}
           onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
+          onSelectTab={handleSelectTab}
+          onChangeLang={handleChangeLang}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
           onSwitchMode={(mode) => setSearchContext((prev) => ({ ...prev, mode }))}
@@ -841,9 +848,13 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           onClearRecent={() => setRecentSearches([])}
           onCommitQuery={(query) => { saveSearchTerm(query); setDebouncedQuery(query.trim()); }}
-          onContinueToCustom={(query) => {
-            saveSearchTerm(query);
-            setOrderEntryState((prev) => applyNoMatchPrefill(prev, query));
+          onContinueToCustom={(noMatchQuery) => {
+            searchDraftReturnPath.current = currentPath.current;
+            setSubmitError(undefined);
+            if (noMatchQuery !== undefined) saveSearchTerm(noMatchQuery);
+            setOrderEntryState((prev) => noMatchQuery === undefined
+              ? openCustomRequestDraft({ ...prev, origin: "order_tab", sourceSearchQuery: null })
+              : applyNoMatchPrefill(prev, noMatchQuery));
             navigate(buildStorefrontPath("/order", lang));
           }}
           onOpenProduct={openProductByIdOrSlug}
@@ -944,14 +955,15 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
           onOpenCustomDraft={() => {
+            searchDraftReturnPath.current = null;
             setSubmitError(undefined);
             setOrderEntryState((prev) => openCustomRequestDraft(prev));
           }}
           onCloseCustomDraft={() => {
-            if (orderEntryState.origin === "no_match" && previousSearchPath.current) {
-              setOrderEntryState((prev) => closeCustomRequestDraft(prev));
-              goBackFrom(buildStorefrontPath("/search", lang), ["search", "hsk"]);
-            } else setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+            const fromSearch = searchDraftReturnPath.current;
+            searchDraftReturnPath.current = null;
+            setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+            if (fromSearch) goBackFrom(fromSearch, ["search", "hsk"]);
           }}
           onChangeDraft={(patch) => { if (draftMatchesOwner) setOrderEntryState((prev) => updateCustomDraft(prev, patch)); }}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
