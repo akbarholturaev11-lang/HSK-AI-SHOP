@@ -234,7 +234,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const returnOrderRef = returnOrderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(returnOrderQuery) ? returnOrderQuery : null;
   const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
   const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
-  const requiresSession = accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
+  // Browser auth returns to the saved page. This marker only requests a
+  // session read; it never asserts sign-in or automatically submits a draft.
+  const requiresSession = routeQuery.get("auth") === "complete" || accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
     route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout";
   useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
   useEffect(() => {

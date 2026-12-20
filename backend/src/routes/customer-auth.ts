@@ -61,6 +61,21 @@ function customerTokenFromRequest(c: AppContext): string | null {
   return getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null;
 }
 
+function acceptsBrowserDocument(accept: string, fetchMode: string | undefined): boolean {
+  const entries = accept.split(",").map((entry) => {
+    const [type, ...params] = entry.trim().split(";");
+    const q = params.find((p) => /^q\s*=/i.test(p.trim()))?.split("=")[1];
+    return { type: type?.trim().toLowerCase(), quality: q === undefined ? 1 : Number(q) };
+  });
+  const qualityOf = (type: string) => Math.max(0, ...entries
+    .filter((entry) => entry.type === type && entry.quality >= 0 && entry.quality <= 1)
+    .map((entry) => entry.quality));
+  const html = qualityOf("text/html");
+  if (html === 0) return false;
+  if (fetchMode === "navigate") return true;
+  return html > qualityOf("application/json");
+}
+
 // A browser callback returns to the saved customer screen, not to a JSON
 // document with an authorization code still visible in the address bar.
 function browserCustomerDestination(savedPath: string): string {
@@ -170,10 +185,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
 
     const state = c.req.query("state");
     const code = c.req.query("code");
-    const browser = (c.req.header("Accept") ?? "").split(",").some((entry) => {
-      const [type, ...params] = entry.trim().split(";");
-      return type?.trim().toLowerCase() === "text/html" && !params.some((p) => /^q\s*=\s*0(?:\.0+)?$/i.test(p.trim()));
-    });
+    const browser = acceptsBrowserDocument(c.req.header("Accept") ?? "", c.req.header("Sec-Fetch-Mode"));
     const confirmSwitch = !browser && c.req.query("confirm_switch") === "1";
     if (!state || !code || state.length > 256 || code.length > 512) {
       return fail(c, "invalid_request");
@@ -231,7 +243,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
       maxAge: CUSTOMER_SESSION_TTL_SECONDS,
     });
 
-    if (browser) return c.redirect(browserCustomerDestination(result.returnPath), 303);
+    if (browser) return c.redirect(browserCustomerDestination(result.returnPath) + "?auth=complete", 303);
 
     return c.json(
       {
