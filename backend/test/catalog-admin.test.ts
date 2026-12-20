@@ -352,3 +352,35 @@ it("creates precisely one owner-only private catalog draft through the actual ow
   expect(await db.prepare("SELECT COUNT(*) AS n FROM skus WHERE product_id = ?").bind(old.productId).first("n")).toBe(1);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first("n")).toBe(0);
 }, 30_000);
+
+it("resolves a direct owner's exact product variant without modifying stock, offers or an older SKU", async () => {
+  const original = await seedProductWithSku();
+  const path = `/products/${original.productId}/variants`;
+  const input = { pack_qty: 2, attributes: { model: "Ａ５" }, barcode: "123456789012" };
+  const malformed = (body: unknown) => ownerReq("POST", path, body, key());
+  expect((await ownerReq("POST", path, input)).status).toBe(400);
+  expect((await malformed({ ...input, price_tjs_minor: 2000 })).status).toBe(400);
+  expect((await malformed({ ...input, attributes: { model: "" } })).status).toBe(400);
+  expect((await app.request("/api/v1/owner" + path, { method: "POST", headers: {
+    Origin: SHOP, "Content-Type": "application/json", "Idempotency-Key": key(),
+    Cookie: `__Host-hsk_shop_owner=${agentToken}`,
+  }, body: JSON.stringify(input) }, env())).status).toBe(403);
+
+  const op = key();
+  const [a,b] = await Promise.all([ownerReq("POST",path,input,op),ownerReq("POST",path,input,op)]);
+  expect([a.status,b.status].sort()).toEqual([200,201]);
+  const resolved = await a.json() as {sku_id:string};
+  expect(await b.json()).toMatchObject({ sku_id: resolved.sku_id });
+  const match = await ownerReq("POST",path,{ ...input, attributes: { model: "a5" } },key());
+  expect(match.status).toBe(200);
+  expect(await match.json()).toEqual({ sku_id: resolved.sku_id, outcome:"matched" });
+  const conflict = await ownerReq("POST",path,{ ...input, attributes: { model: "a6" } },op);
+  expect(conflict.status).toBe(409);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus").first("n")).toBe(2);
+  expect(await db.prepare("SELECT revision FROM skus WHERE id=?").bind(original.skuId).first("revision")).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first("n")).toBe(0);
+  await db.prepare("UPDATE skus SET status='RETIRED' WHERE id=?").bind(resolved.sku_id).run();
+  expect((await ownerReq("POST",path,input,key())).status).toBe(409);
+  expect((await ownerReq("POST",path,{ pack_qty: 2, attributes: {model:"a5"} },key())).status).toBe(409);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus").first("n")).toBe(2);
+}, 30_000);

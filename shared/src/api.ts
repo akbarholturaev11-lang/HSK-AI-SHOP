@@ -469,6 +469,27 @@ export const adminProductDetailSchema = z
   .strict();
 export type AdminProductDetail = z.infer<typeof adminProductDetailSchema>;
 
+const exactVariantValue = z.string().trim().min(1).max(64).refine((v) => {
+  try { encodeURIComponent(v.normalize("NFKC")); return true; } catch { return false; }
+});
+
+export const ownerResolveVariantRequestSchema = z.object({
+  pack_qty: z.number().int().min(1).max(10_000),
+  attributes: z.object({
+    color: exactVariantValue.optional(),
+    size: exactVariantValue.optional(),
+    model: exactVariantValue.optional(),
+    edition: exactVariantValue.optional(),
+  }).strict(),
+  barcode: z.string().regex(/^[0-9]{8,14}$/).optional(),
+}).strict();
+export type OwnerResolveVariantRequest = z.infer<typeof ownerResolveVariantRequestSchema>;
+export const ownerResolveVariantResponseSchema = z.object({
+  sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
+  outcome: z.enum(["created", "matched", "replayed"]),
+}).strict();
+export type OwnerResolveVariantResponse = z.infer<typeof ownerResolveVariantResponseSchema>;
+
 export const createOfferRequestSchema = z
   .object({
     sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),

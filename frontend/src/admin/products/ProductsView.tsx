@@ -8,6 +8,8 @@ import type {
   AvailabilityState,
   CatalogStatus,
   EditOfferRequest,
+  OwnerResolveVariantRequest,
+  OwnerResolveVariantResponse,
 } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { adminProductSummarySchema, adminProductDetailSchema, ownerCreateProductDraftRequestSchema, publicCategorySchema } from "@hsk-ai-shop/shared";
@@ -22,6 +24,7 @@ import { AdminBackButton } from "../navigation/BackButton";
 import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
 import { ownerSkuMediaPath } from "../queue-record";
+import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
   offer: AdminOffer;
@@ -247,6 +250,11 @@ export interface ProductDetailViewProps {
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
   onPublishLaklak?: ((offer: AdminOffer) => void) | undefined;
   onCreateLaklak?: ((skuId: string) => void) | undefined;
+  onCreateChina?: ((skuId: string) => void) | undefined;
+  resolveVariant?: ((body: OwnerResolveVariantRequest, key: string) => Promise<OwnerResolveVariantResponse>) | undefined;
+  onVariantSaved?: ((result: OwnerResolveVariantResponse) => void) | undefined;
+  operationKey?: (() => string) | undefined;
+  selectedVariant?: OwnerResolveVariantResponse | null | undefined;
   uzbek?: boolean;
   navigate?: ((path: string) => void) | undefined;
 }
@@ -404,12 +412,13 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, onPublishLaklak, onCreateLaklak, navigate, uzbek = false }: ProductDetailViewProps) {
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, onPublishLaklak, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
   const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
   const t = uzbek ? uzReviewCopy : reviewCopy[lang];
-  const [tab, setTab] = useState<ReviewTab>("product");
+  const [tab, setTab] = useState<ReviewTab>(selectedVariant ? "sku" : "product");
   const [preview, setPreview] = useState(false);
-  const [selected, setSelected] = useState(product.skus[0]?.id ?? "");
+  const [addingVariant, setAddingVariant] = useState(false);
+  const [selected, setSelected] = useState(selectedVariant?.sku_id ?? product.skus[0]?.id ?? "");
   const sku = product.skus.find((variant) => variant.id === selected) ?? product.skus[0];
   const mediaPath = ownerSkuMediaPath(sku?.id);
   const title = lang === "tj" ? product.title_tj : product.title_ru;
@@ -445,14 +454,22 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
   };
   const panelTitle = t.tabs[reviewTabs.indexOf(tab)];
   return <section data-testid="admin-product-detail">
-    <ReviewHeader lang={lang} product={product} onBack={onBack} uzbek={uzbek} preview={preview} changePreview={() => setPreview((value) => !value)} />
+    <ReviewHeader lang={lang} product={product} onBack={() => { if (requestAdminLeave()) onBack(); }} uzbek={uzbek} preview={preview}
+      changePreview={() => { if (requestAdminLeave()) { setAddingVariant(false); setPreview((value) => !value); } }} />
     {!preview && <nav aria-label={t.title} className="mt-8 flex flex-wrap items-center gap-2.5">
-      {reviewTabs.map((id, index) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
+      {reviewTabs.map((id, index) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { if (id !== tab && requestAdminLeave()) { setAddingVariant(false); setTab(id); } }}
         className={`${reviewControl} min-w-[99px] ${tab === id ? "!bg-ink !text-paper-raised" : ""}`}>{t.tabs[index]}</button>)}
     </nav>}
     <div className={uzbek ? "mt-5 grid gap-4 lg:grid-cols-2" : "mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]"}>
       <section className={reviewPanel}>
         <h2 className="text-[19px] font-bold leading-[27px]">{preview ? t.preview : tab === "product" ? t.main : panelTitle}</h2>
+        {!preview && tab === "sku" && resolveVariant && onVariantSaved && operationKey && (
+          addingVariant ? <VariantEditor resolve={resolveVariant} operationKey={operationKey} done={onVariantSaved} cancel={() => setAddingVariant(false)} />
+            : <Button className="mt-3" onClick={() => setAddingVariant(true)}>Янги тур</Button>
+        )}
+        {!preview && tab === "sku" && selectedVariant && !addingVariant && <p role="status" className="mt-3 text-sm">
+          {selectedVariant.outcome === "matched" ? "Мавжуд аниқ тур очилди." : "Товар тури сақланди."}
+        </p>}
         {preview || tab === "product" ? <>
           <div className="mt-5 flex min-h-20 items-center gap-4">
             <span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-card-surface text-ink-secondary">
@@ -486,7 +503,9 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>
             {tab === "laklak" && sku.status === "ACTIVE" && onCreateLaklak && <Button className="mt-3" disabled={busyOffer !== null}
               onClick={() => onCreateLaklak(sku.id)}>{copy.addLaklak}</Button>}
-            {tab === "laklak" && notices[sku.id] === "error" && <p role="alert">{copy.error}</p>}
+            {tab === "china" && sku.status === "ACTIVE" && onCreateChina && <Button className="mt-3" disabled={busyOffer !== null}
+              onClick={() => onCreateChina(sku.id)}>Хитой таклифи қораламаси</Button>}
+            {notices[sku.id] === "error" && <p role="alert">{copy.error}</p>}
           </>}
         </>}
         {/* Existing authorized editors remain mounted for the selected SKU so
@@ -515,7 +534,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
           </div>)}
         </dl>
         <p className="mt-auto rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{t.guards}</p>
-        <Button className="mt-3" onClick={onReload}>{copy.reload}</Button>
+        <Button className="mt-3" onClick={() => { if (requestAdminLeave()) onReload(); }}>{copy.reload}</Button>
       </aside>
     </div>
   </section>;
@@ -541,6 +560,9 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const [edited, setEdited] = useState<Record<string, AdminOffer>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, OfferNotice>>({});
+  const [selectedVariant, setSelectedVariant] = useState<OwnerResolveVariantResponse | null>(null);
+  const channelWrites = useRef(new Map<string, string>());
+  const channelPending = useRef(false);
   const reload = () => { setEdited({}); initial.retry(); };
   const save = async (offerId: string, body: EditOfferRequest) => {
     if (busy !== null) return;
@@ -566,15 +588,24 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
       setNotices((prev) => ({ ...prev, [offer.id]: "publishBlocked" }));
     } finally { setBusy(null); }
   };
-  const createLaklak = async (skuId: string) => {
-    if (busy !== null) return;
+  const createChannel = async (skuId: string, channel: AdminOffer["channel"]) => {
+    if (busy !== null || channelPending.current) return;
+    channelPending.current = true;
     setBusy(skuId);
+    const scope = `${skuId}:${channel}`;
+    const key = channelWrites.current.get(scope) ?? client.newKey();
+    channelWrites.current.set(scope, key);
     try {
-      await client.createOffer(skuId, "laklak");
+      await client.createOffer(skuId, channel, key);
+      channelWrites.current.delete(scope);
       reload();
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "state_conflict") {
+        channelWrites.current.delete(scope);
+        reload();
+      }
       setNotices((prev) => ({ ...prev, [skuId]: "error" }));
-    } finally { setBusy(null); }
+    } finally { channelPending.current = false; setBusy(null); }
   };
   if (initial.status !== "ready") return <section data-testid="admin-product-detail">
     <ReviewHeader lang={lang} onBack={back} uzbek={uzbek} />
@@ -590,7 +621,11 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
   })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
-    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createLaklak(skuId); }} />;
+    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
+    onCreateChina={uzbek ? (skuId) => { void createChannel(skuId, "china"); } : undefined}
+    resolveVariant={uzbek ? (body, key) => client.resolveVariant(id, body, key) : undefined}
+    onVariantSaved={uzbek ? (result) => { setSelectedVariant(result); reload(); } : undefined}
+    operationKey={uzbek ? client.newKey : undefined} selectedVariant={selectedVariant} />;
 }
 
 export interface ProductsViewProps { client: ProductsClient; lang: Lang; uzbek?: boolean; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined }

@@ -528,6 +528,44 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/products/{id}/variants:
+    post:
+      operationId: resolveOwnerProductVariant
+      summary: Resolve an exact SKU or create its private canonical variant without an offer or stock movement.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pack_qty, attributes]
+              properties:
+                pack_qty: { type: integer, minimum: 1, maximum: 10000 }
+                attributes:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    color: { type: string, minLength: 1, maxLength: 64 }
+                    size: { type: string, minLength: 1, maxLength: 64 }
+                    model: { type: string, minLength: 1, maxLength: 64 }
+                    edition: { type: string, minLength: 1, maxLength: 64 }
+                barcode: { type: string, pattern: "^[0-9]{8,14}$" }
+      responses:
+        "201": { description: One exact SKU created with no stock or product publication. }
+        "200": { description: Existing exact SKU matched or the identical prior write replayed. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/offers:
     post:
       operationId: createAdminOffer

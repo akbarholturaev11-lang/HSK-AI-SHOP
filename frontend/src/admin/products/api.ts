@@ -8,6 +8,9 @@ import {
   errorEnvelopeSchema,
   OPERATION_KEY_HEADER,
   ownerCreateProductDraftResponseSchema,
+  ownerResolveVariantResponseSchema,
+  type OwnerResolveVariantRequest,
+  type OwnerResolveVariantResponse,
   type OwnerCreateProductDraftRequest,
   type AdminOffer,
   type AdminProductDetail,
@@ -20,6 +23,7 @@ import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT, type FailureCod
 export interface ProductsClient {
   listProducts(): Promise<AdminProductSummary[]>;
   getProduct(id: string): Promise<AdminProductDetail>;
+  resolveVariant(productId: string, body: OwnerResolveVariantRequest, key: string): Promise<OwnerResolveVariantResponse>;
   createDraft(body: OwnerCreateProductDraftRequest, key: string): Promise<string>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
@@ -94,6 +98,25 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       } finally {
         clearTimeout(timeout);
       }
+    },
+    async resolveVariant(productId, body, key) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 20_000);
+      try {
+        const data = await req<unknown>(`/api/v1/owner/products/${encodeURIComponent(productId)}/variants`, {
+          method: "POST", signal: request.signal,
+          headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+          body: JSON.stringify(body),
+        });
+        const parsed = ownerResolveVariantResponseSchema.safeParse(data);
+        if (!parsed.success) throw new ApiError("bad_response", 200);
+        return parsed.data;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      } finally { clearTimeout(timeout); }
     },
     async createOffer(skuId, channel, key = nextKey()) {
       const data = await req<{ offer_id: string }>("/api/v1/owner/offers", {

@@ -11,6 +11,7 @@ import {
   OPERATION_KEY_HEADER,
   operationKeySchema,
   ownerCreateProductDraftRequestSchema,
+  ownerResolveVariantRequestSchema,
   pauseScopeSchema,
   pauseStateSchema,
   publishWebsiteOfferRequestSchema,
@@ -24,7 +25,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { createOffer, createProduct } from "../catalog";
+import { createOffer, createProduct, resolveSku } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -282,6 +283,26 @@ owner.get("/products/:id", async (c) => {
   const r = await getAdminProduct(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
   if (r.outcome !== "ok") return catalogError(c, r.outcome);
   return c.json({ product: r.product }, 200);
+});
+
+// Exact SKU identity only: no offer, stock, cost, rights or publication.
+owner.post("/products/:id/variants", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const productId = c.req.param("id");
+  const input = ownerResolveVariantRequestSchema.safeParse(await jsonBody(c, 4096));
+  if (!key.success || !/^prd_[A-Za-z0-9_-]{22}$/.test(productId) || !input.success) return fail(c, "invalid_request");
+  const { attributes, pack_qty, barcode } = input.data;
+  const defined = Object.fromEntries(Object.entries(attributes).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const result = await resolveSku(c.env.SHOP_DB, principal, {
+    key: key.data, productId, attributes: defined, packQty: pack_qty, ...(barcode ? { barcode } : {}),
+  });
+  if (result.outcome === "created" || result.outcome === "matched" || result.outcome === "replayed") {
+    return c.json({ sku_id: result.skuId, outcome: result.outcome }, result.outcome === "created" ? 201 : 200);
+  }
+  if (result.outcome === "needs_review") return fail(c, "state_conflict");
+  return catalogError(c, result.outcome);
 });
 
 owner.post("/offers", async (c) => {
