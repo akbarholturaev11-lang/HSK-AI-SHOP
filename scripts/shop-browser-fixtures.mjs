@@ -33,7 +33,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
- let receivedForRemedy=false, mismatchedRemedyRef=false;
+ let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
@@ -68,7 +68,8 @@ async function run(browser, size, ru) {
   if(x.endsWith("/orders/records"))return send({orders:u.searchParams.get("tab")==="history"?[{...order,ref:OTH,status:"completed",logistics:"received",case_open:false}]:[order],has_more:false});
   if(x.endsWith("/orders/records/"+REF))return send({...order,ref:mismatchedRemedyRef?OTH:REF,...(receivedForRemedy?{status:"completed",logistics:"received"}:{}),
     parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,
-    payment_result:paid?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
+    ...(paymentStateForRead ? {payment:paymentStateForRead} : {}),
+    payment_result:paid&&!paymentStateForRead?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
@@ -262,6 +263,28 @@ async function run(browser, size, ru) {
   await page.getByText("TRACK-FIXTURE",{exact:true}).waitFor();
   paid=false; await page.reload(); await page.getByText("TRACK-FIXTURE",{exact:true}).waitFor();
   assert.equal(await get("shop-open-payment-result").count(),0); paid=true;
+ });
+ await verify("C07.2 / authoritative pending, partial and exception remain non-settled",async()=>{
+  // Read-only synthetic order snapshots, never a receipt submission or payment trigger.
+  const mutations=postKeys.length, exact=get("shop-open-payment-result"), summary=get("order-tracking-facts");
+  await goto("/orders/"+REF); await exact.waitFor();
+  try {
+   for(const [state,tj,rus] of [
+    ["pending_verification","Дар санҷиш","На проверке"],
+    ["partially_paid","Қисман тасдиқ шуд","Подтверждена частично"],
+    ["exception","Дар баррасӣ","На рассмотрении"],
+   ]){
+    paymentStateForRead=state;
+    await page.reload();
+    await summary.getByText(ru?"Оплата: "+rus:"Пардохт: "+tj,{exact:true}).waitFor();
+    assert.equal(await exact.count(),0);
+    assert.equal(await get("shop-payment-result").count(),0);
+    assert.equal(await page.getByRole("button",{name:/^(Пардохт|Оплатить|Я оплатил|Ман пардохт кардам)$/}).count(),0);
+    assert.equal(await page.getByText(/Расид қабул шуд|Квитанция получена|receipt\.jpg/).count(),0);
+    assert.equal(postKeys.length,mutations);
+   }
+   await overflow();
+  } finally {paymentStateForRead=null;}
  });
  await verify("C08.3",async()=>{
   await goto("/orders");
