@@ -374,7 +374,7 @@ export function roundUpMinor(amountMinor: number, stepMinor: number): number {
  * Fails closed when the billing basis requires weight or volume that is missing.
  */
 export function computeRouteFreightMinor(
-  route: EligibleRoute,
+  route: Pick<EligibleRoute, "billing_basis" | "tariff_rate_minor" | "min_charge_minor">,
   parcel: ParcelDimensions | undefined,
 ): { ok: true; amountMinor: number } | { ok: false; reason: "missing_parcel_dimensions" } {
   let rawMinor = 0;

@@ -1,6 +1,7 @@
 // Trusted non-public basis for the existing Custom quote/checkout lane.
 // SQL fragments contain only server-owned aliases and fixed conditions.
 import { CURRENT_LEGAL_DOCS } from "../auth/terms";
+import { recoverableFxGate } from "./checkout-fx-gate";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
 
 export const newShopOrderAllowed = `NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1) AND NOT ${WORKERS_LOCKED_SQL}`;
@@ -52,3 +53,20 @@ export const customCheckoutNoExistingObligation = `o.payment_state = 'not_starte
   AND NOT EXISTS (SELECT 1 FROM procurement_preparation_tasks p WHERE p.order_ref = o.order_ref)
   AND NOT EXISTS (SELECT 1 FROM cargo_parcels p WHERE p.order_ref = o.order_ref)
   AND NOT EXISTS (SELECT 1 FROM return_cases p WHERE p.order_ref = o.order_ref)`;
+
+// Used at buyer agreement and again before payment details. FX and tariff
+// may not be reconstructed from client totals or labels.
+export const pinnedCustomQuoteCalculation = `binding.supplier_currency = q.source_currency
+  AND binding.supplier_original_minor = q.quantity * q.source_unit_cost_minor
+  AND (binding.supplier_currency = 'TJS' OR EXISTS (SELECT 1 FROM fx_rates sf WHERE sf.id = binding.supplier_fx_id
+    AND sf.base_currency = binding.supplier_currency AND sf.rate_micros = binding.supplier_fx_micros
+    AND julianday(sf.observed_at) <= julianday(q.issued_at) AND julianday(sf.expires_at) >= julianday(q.expires_at) AND ${recoverableFxGate("sf")}))
+  AND (binding.freight_currency = 'TJS' OR EXISTS (SELECT 1 FROM fx_rates ff WHERE ff.id = binding.freight_fx_id
+    AND ff.base_currency = binding.freight_currency AND ff.rate_micros = binding.freight_fx_micros
+    AND julianday(ff.observed_at) <= julianday(q.issued_at) AND julianday(ff.expires_at) >= julianday(q.expires_at) AND ${recoverableFxGate("ff")}))
+  AND typeof(binding.supplier_original_minor * binding.supplier_fx_micros + 999999) = 'integer'
+  AND typeof(binding.freight_original_minor * binding.freight_fx_micros + 999999) = 'integer'
+  AND binding.supplier_tjs_minor = (binding.supplier_original_minor * binding.supplier_fx_micros + 999999) / 1000000
+  AND binding.freight_tjs_minor = (binding.freight_original_minor * binding.freight_fx_micros + 999999) / 1000000
+  AND q.shipping_estimate_tjs_minor = CASE binding.freight_mode WHEN 'carrier_direct' THEN 0 ELSE binding.freight_tjs_minor END
+  AND q.quoted_total_tjs_minor = binding.supplier_tjs_minor + q.shipping_estimate_tjs_minor + q.service_fee_tjs_minor`;

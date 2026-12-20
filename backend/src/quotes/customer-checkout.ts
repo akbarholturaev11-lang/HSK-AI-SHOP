@@ -10,7 +10,7 @@ import { maskPhoneForPreview } from "../profile/addresses";
 import { quarantinedSql } from "../recovery/gates";
 import {
   customCheckoutCurrentDocs, customCheckoutCustomerEligible, customCheckoutMatchPinnedRoute, customCheckoutNoExistingObligation,
-  customCheckoutPolicyEligible, customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed,
+  customCheckoutPolicyEligible, customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation,
 } from "./checkout-authority";
 
 const ACTION = "order.accept_reviewed_quote";
@@ -32,12 +32,12 @@ const consentContext = `FROM orders o
     AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}
   ${customCheckoutRouteJoins}`;
 const eligible = `o.customer_id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
-  AND o.order_status = 'quote_ready' AND ${customCheckoutNoExistingObligation}
+  AND o.order_status = 'quote_ready' AND (${customCheckoutNoExistingObligation})
   AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency' AND q.status = 'issued' AND q.accepted_at IS NULL
   AND q.currency = 'TJS' AND q.quoted_total_tjs_minor > 0 AND julianday(q.expires_at) > julianday('now')
   AND julianday(review.observed_at) <= julianday('now') AND julianday(review.valid_until) > julianday('now')
   AND julianday(binding.delivery_deadline_at) > julianday(q.expires_at)
-  AND ${customCheckoutMatchPinnedRoute} AND ${customCheckoutValidCustomer} AND ${customCheckoutCustomerEligible} AND ${newShopOrderAllowed}
+  AND (${customCheckoutMatchPinnedRoute}) AND (${pinnedCustomQuoteCalculation}) AND (${customCheckoutValidCustomer}) AND (${customCheckoutCustomerEligible}) AND (${newShopOrderAllowed})
   AND NOT EXISTS (SELECT 1 FROM accepted_order_address_snapshots snap WHERE snap.order_id = o.id)`;
 const guardParams = (p: Principal, ref: string) => [p.ref, ref, p.credentialId, ...customCheckoutCurrentDocs];
 
@@ -50,12 +50,17 @@ export async function readCustomerCheckoutAgreement(db: D1Database, p: Principal
   const context = await db.prepare(`SELECT o.revision AS order_revision, q.quote_revision, policy.version AS policy_version,
     policy.seller_legal_name, policy.terms_tj, policy.terms_ru, binding.delivery_locality_id,
     binding.pickup_city_label_tj AS locality_tj, binding.pickup_city_label_ru AS locality_ru, binding.pickup_point_name, binding.pickup_point_address,
-    binding.earliest_delivery_days, binding.latest_delivery_days, binding.delivery_deadline_at
+    binding.earliest_delivery_days, binding.latest_delivery_days, binding.delivery_deadline_at,
+    q.source_unit_cost_minor AS supplier_unit_minor, binding.supplier_original_minor, binding.supplier_currency, binding.supplier_tjs_minor,
+    binding.supplier_fx_micros, binding.freight_mode, binding.freight_original_minor, binding.freight_currency, binding.freight_tjs_minor, binding.freight_fx_micros
     ${consentContext} WHERE ${eligible}`).bind(...guardParams(p, ref)).first<{
       order_revision: number; quote_revision: number; policy_version: number; seller_legal_name: string;
       terms_tj: string; terms_ru: string; delivery_locality_id: string; locality_tj: string; locality_ru: string;
       pickup_point_name: string; pickup_point_address: string; earliest_delivery_days: number; latest_delivery_days: number;
       delivery_deadline_at: string;
+      supplier_unit_minor: number; supplier_original_minor: number; supplier_currency: string; supplier_tjs_minor: number;
+      supplier_fx_micros: number; freight_mode: string; freight_original_minor: number; freight_currency: string;
+      freight_tjs_minor: number; freight_fx_micros: number;
     }>();
   if (!context) return { state: "unavailable" } as const;
   const addresses = await db.prepare(`SELECT id, revision, recipient_name, contact_phone, is_default FROM customer_addresses
@@ -81,7 +86,7 @@ export async function acceptCustomerReviewedQuote(db: D1Database, p: Principal, 
     if (old.actor !== actor || old.action !== ACTION || old.payload_hash !== digest || old.resource_type !== "orders") return { outcome: "operation_key_reused" } as const;
     const stillOwned = await db.prepare(`SELECT 1 FROM orders o JOIN customers c ON c.id = o.customer_id
       JOIN custom_quote_checkout_acceptances a ON a.order_id = o.id AND a.operation_key = ?
-      WHERE o.id = ? AND o.order_ref = ? AND c.id = ? AND ${customCheckoutValidCustomer}`).bind(key, old.resource_id, ref, p.ref, p.credentialId).first();
+      WHERE o.id = ? AND o.order_ref = ? AND c.id = ? AND (${customCheckoutValidCustomer})`).bind(key, old.resource_id, ref, p.ref, p.credentialId).first();
     if (!stillOwned) return { outcome: "not_found" } as const;
     return { outcome: "replayed", order_revision: old.result_revision } as const;
   };
@@ -89,7 +94,7 @@ export async function acceptCustomerReviewedQuote(db: D1Database, p: Principal, 
   const applied = `EXISTS (SELECT 1 FROM order_material_events marker WHERE marker.id = ? AND marker.order_id = o.id AND marker.operation_key = ?)`;
   const currentSelection = `${consentContext}
       JOIN customer_addresses addr ON addr.customer_id = c.id AND addr.locality_id = binding.delivery_locality_id
-      WHERE ${eligible} AND o.revision = ? AND q.quote_revision = ? AND policy.version = ? AND addr.id = ? AND addr.revision = ?
+      WHERE (${eligible}) AND o.revision = ? AND q.quote_revision = ? AND policy.version = ? AND addr.id = ? AND addr.revision = ?
         AND length(trim(addr.recipient_name)) > 0 AND length(trim(addr.contact_phone)) >= 5
         AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`;
   const r = await db.batch([

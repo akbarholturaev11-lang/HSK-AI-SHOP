@@ -15,6 +15,7 @@ const stranger = "quote-contract-stranger";
 const now = () => new Date(Date.now()).toISOString();
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const evidence = (suffix: string) => `ev_${suffix.padEnd(22, "0")}`;
+const fxEvidence = evidence("fx");
 const terms = evidence("terms"), seller = evidence("seller"), carrier = evidence("carrier"), link = evidence("locality"), supplier = evidence("supplier");
 const locality = "loc_synthetic-route";
 const service = "csv_synthetic-service";
@@ -43,14 +44,14 @@ afterEach(async () => { await mf?.dispose(); });
 
 async function seedEvidence() {
   for (const [id, kind] of [[terms, "supplier_document"], [seller, "supplier_document"], [carrier, "delivery_proof"],
-    [link, "delivery_proof"], [supplier, "supplier_document"]] as const) {
+    [link, "delivery_proof"], [supplier, "supplier_document"], [fxEvidence,"supplier_document"]] as const) {
     await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
       VALUES (?,?,'owner',?,'application/pdf',40,?,?,?)`).bind(id, kind, owner, "1".repeat(64), `evidence/${id}`, `fixture-${id}`).run();
   }
 }
 async function approveContracts() {
-  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until)
-    VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',?,?,?,?,?)`).bind(terms, seller, owner, at(-2), at(100)).run();
+  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until,entrusted_freight_approved)
+    VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',?,?,?,?,?,1)`).bind(terms, seller, owner, at(-2), at(100)).run();
   await db.prepare(`INSERT INTO localities (id, code, name_tj, name_ru, region_type, actor_ref, last_operation_key)
     VALUES (?,'fixture-city','Шаҳр','Город','city',?,'locality-fixture-001')`).bind(locality, owner).run();
   await db.prepare(`INSERT INTO carrier_services (id,provider_code,provider_name,service_mode,status,billing_basis,tariff_rate_minor,tariff_currency,
@@ -82,7 +83,7 @@ it("issues only a documented exact quote and accepts its bilingual terms and war
     return app.request(path,{method:body ? "POST" : "GET",headers,...(body ? {body:JSON.stringify(body)} : {})},testEnvBindings({SHOP_DB:db}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
-    shipping_estimate_minor:400,service_fee_minor:300,tentative_total_minor:7800,expiry_hours:24 },"fixture-draft-create");
+    shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
   expect(draft.status).toBe(200);
   const sourceBody = {expected_order_revision:1,expected_draft_revision:1,evidence_ref:supplier,source_unit_cost_minor:3500,source_currency:"CNY",
     available_quantity:2,observed_at:at(-1),valid_until:at(30),exact_non_discounted_source_reviewed:true,goods_and_shipment_terms_reviewed:true};
@@ -95,7 +96,14 @@ it("issues only a documented exact quote and accepts its bilingual terms and war
     policy_version:1,coverage_id:coverage,coverage_revision:1,carrier_version:1,delivery_locality_id:"loc_dushanbe",locality_link_revision:1};
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-owner-policy")).status).toBe(409);
   await approveContracts();
-  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage}]}});
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{pricing_unconfirmed:true,routes:[]}});
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-evidence-fx")).status).toBe(409);
+  await db.prepare(`INSERT INTO fx_rates (id,base_currency,rate_micros,source_name,evidence_ref,observed_at,expires_at,recorded_by,last_operation_key)
+    VALUES ('fx_fixture_cny','CNY',1100000,'Synthetic actual-rate evidence',?,?,?,?, 'fx-fixture-cny-01')`).bind(fxEvidence,at(-1),at(30),owner).run();
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage,supplier_tjs_minor:7700,freight_tjs_minor:100}]}});
+  await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8200 WHERE order_id = ?").bind(inquiry.order.id).run();
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-inconsistent-total")).status).toBe(409);
+  await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8100 WHERE order_id = ?").bind(inquiry.order.id).run();
   expect((await call(`${adminPath}/issuance`,ownerToken.token,{...send,delivery_locality_id:"loc_khujand"},"fixture-wrong-route")).status).toBe(409);
   const issued = await Promise.all([call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send"),
     call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send")]);
@@ -109,8 +117,10 @@ it("issues only a documented exact quote and accepts its bilingual terms and war
   expect(view.status).toBe(200);
   const shown = await view.json();
   expect(shown).toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1,terms_tj:"Шартҳои санҷишӣ",
-    terms_ru:"Условия изолированного теста",locality_tj:"Душанбе",locality_ru:"Душанбе",recipients:[{id:"fixture-address",revision:1}]});
+    terms_ru:"Условия изолированного теста",supplier_original_minor:7000,supplier_tjs_minor:7700,supplier_fx_micros:1100000,freight_tjs_minor:100,locality_tj:"Душанбе",locality_ru:"Душанбе",recipients:[{id:"fixture-address",revision:1}]});
   expect(JSON.stringify(shown)).not.toContain("PRIVATE STREET");
+  expect(JSON.stringify(shown)).not.toContain(fxEvidence);
+  expect(JSON.stringify(shown)).not.toContain(supplier);
   expect(JSON.stringify(shown)).not.toContain("+992123456789");
   const accept = { expected_order_revision:2,expected_quote_revision:1,policy_version:1,
     recipient_address_id:"fixture-address",recipient_address_revision:1,terms_accepted:true,displayed_locale:"tj" };

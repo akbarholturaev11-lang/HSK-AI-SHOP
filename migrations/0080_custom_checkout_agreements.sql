@@ -8,6 +8,8 @@ CREATE TABLE custom_checkout_policy_versions (
   terms_evidence_ref TEXT NOT NULL UNIQUE REFERENCES evidence_objects(id),
   seller_evidence_ref TEXT NOT NULL REFERENCES evidence_objects(id),
   approved_by TEXT NOT NULL REFERENCES operators(id),
+  entrusted_freight_approved INTEGER NOT NULL DEFAULT 0 CHECK (entrusted_freight_approved IN (0,1)),
+  payment_collection_approved INTEGER NOT NULL DEFAULT 0 CHECK (payment_collection_approved IN (0,1)),
   effective_at TEXT NOT NULL CHECK (julianday(effective_at) IS NOT NULL),
   valid_until TEXT NOT NULL CHECK (julianday(valid_until) > julianday(effective_at)),
   revoked_at TEXT CHECK (revoked_at IS NULL OR julianday(revoked_at) IS NOT NULL),
@@ -18,7 +20,7 @@ BEFORE UPDATE ON custom_checkout_policy_versions WHEN
   NEW.version IS NOT OLD.version OR NEW.seller_legal_name IS NOT OLD.seller_legal_name OR
   NEW.terms_tj IS NOT OLD.terms_tj OR NEW.terms_ru IS NOT OLD.terms_ru OR
   NEW.terms_evidence_ref IS NOT OLD.terms_evidence_ref OR NEW.seller_evidence_ref IS NOT OLD.seller_evidence_ref OR
-  NEW.approved_by IS NOT OLD.approved_by OR NEW.effective_at IS NOT OLD.effective_at OR NEW.valid_until IS NOT OLD.valid_until OR
+  NEW.approved_by IS NOT OLD.approved_by OR NEW.entrusted_freight_approved IS NOT OLD.entrusted_freight_approved OR NEW.payment_collection_approved IS NOT OLD.payment_collection_approved OR NEW.effective_at IS NOT OLD.effective_at OR NEW.valid_until IS NOT OLD.valid_until OR
   OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
 BEGIN SELECT RAISE(ABORT, 'custom_checkout_policy_immutable'); END;
 CREATE TRIGGER custom_checkout_policy_no_delete BEFORE DELETE ON custom_checkout_policy_versions
@@ -47,6 +49,8 @@ CREATE TABLE custom_checkout_source_reviews (
   source_unit_cost_minor INTEGER NOT NULL CHECK (source_unit_cost_minor > 0),
   source_currency TEXT NOT NULL CHECK (source_currency IN ('CNY','TJS','USD')),
   verified_quantity INTEGER NOT NULL CHECK (verified_quantity BETWEEN 1 AND 1000),
+  verified_parcel_grams INTEGER CHECK (verified_parcel_grams IS NULL OR verified_parcel_grams > 0),
+  verified_parcel_cm3 INTEGER CHECK (verified_parcel_cm3 IS NULL OR verified_parcel_cm3 > 0),
   approved_by TEXT NOT NULL REFERENCES operators(id),
   observed_at TEXT NOT NULL CHECK (julianday(observed_at) IS NOT NULL),
   valid_until TEXT NOT NULL CHECK (julianday(valid_until) > julianday(observed_at)),
@@ -81,6 +85,21 @@ CREATE TABLE custom_quote_checkout_bindings (
   earliest_delivery_days INTEGER NOT NULL CHECK (earliest_delivery_days >= 1),
   latest_delivery_days INTEGER NOT NULL CHECK (latest_delivery_days >= earliest_delivery_days),
   delivery_deadline_at TEXT NOT NULL CHECK (julianday(delivery_deadline_at) IS NOT NULL),
+  supplier_original_minor INTEGER NOT NULL CHECK (supplier_original_minor > 0),
+  supplier_currency TEXT NOT NULL CHECK (supplier_currency IN ('CNY','TJS','USD')),
+  supplier_tjs_minor INTEGER NOT NULL CHECK (supplier_tjs_minor > 0),
+  supplier_fx_id TEXT REFERENCES fx_rates(id),
+  supplier_fx_micros INTEGER NOT NULL CHECK (supplier_fx_micros > 0),
+  freight_mode TEXT NOT NULL CHECK (freight_mode IN ('carrier_direct','entrusted_agency_funds')),
+  freight_original_minor INTEGER NOT NULL CHECK (freight_original_minor > 0),
+  freight_currency TEXT NOT NULL CHECK (freight_currency IN ('CNY','TJS','USD')),
+  freight_tjs_minor INTEGER NOT NULL CHECK (freight_tjs_minor > 0),
+  freight_fx_id TEXT REFERENCES fx_rates(id),
+  freight_fx_micros INTEGER NOT NULL CHECK (freight_fx_micros > 0),
+  CHECK (supplier_currency <> 'TJS' OR (supplier_fx_id IS NULL AND supplier_fx_micros = 1000000)),
+  CHECK (freight_currency <> 'TJS' OR (freight_fx_id IS NULL AND freight_fx_micros = 1000000)),
+  CHECK (supplier_currency = 'TJS' OR supplier_fx_id IS NOT NULL),
+  CHECK (freight_currency = 'TJS' OR freight_fx_id IS NOT NULL),
   UNIQUE (order_id, quote_revision)
 );
 CREATE TRIGGER custom_quote_checkout_binding_immutable BEFORE UPDATE ON custom_quote_checkout_bindings

@@ -11,12 +11,16 @@ const agreementCopy = {
     supplier:"Фурӯшанда", route:"Гирифтан аз анбор", recipient:"Қабулкунанда", select:"Қабулкунандаро интихоб кунед",
     add:"Суроғаҳо ва қабулкунандагон", addNote:"Сабти қабулкунандаро барои ҳамин шаҳр интихоб ё илова кунед.",
     until:"Муҳлати расонидан", quoteUntil:"Пешниҳод амал мекунад то", accept:"Қабул кардан ва идома додан", loading:"Боргирӣ…",
+    sourceCost:"Арзиши мол аз таъминкунанда", freightCost:"Хароҷоти боркашонӣ (тахмин)", direct:"Алоҳида ба боркашон пардохт мешавад; ба ҷамъи мағоза дохил нест.",
+    entrusted:"Амонат барои боркашонӣ ба маблағи фармоиш дохил аст.", rate:"Қурби тасдиқшуда",
     accepted:"Шартҳо қабул шуданд", noPay:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", support:"Тамос бо мо",
     invalid:"Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.", unknown:"Натиҷа тасдиқ нашуд. Бо ҳамон маълумот такрор кунед.", retry:"Аз нав санҷидан" },
   ru: { heading:"Подтверждение заказа", terms:"Условия заказа", read:"Читать условия", consent:"Я принимаю условия этого заказа",
     supplier:"Продавец", route:"Получение на складе", recipient:"Получатель", select:"Выберите получателя",
     add:"Адреса и получатели", addNote:"Выберите или добавьте получателя для этого города.",
     until:"Срок доставки", quoteUntil:"Предложение действует до", accept:"Принять и продолжить", loading:"Загрузка…",
+    sourceCost:"Стоимость товара у поставщика", freightCost:"Расходы на перевозку (оценка)", direct:"Оплачивается перевозчику отдельно; не входит в сумму магазина.",
+    entrusted:"Депозит на перевозку включён в сумму заказа.", rate:"Подтверждённый курс",
     accepted:"Условия приняты", noPay:"Подтверждённых реквизитов пока нет. Не переводите деньги.", support:"Связаться с нами",
     invalid:"Условия или маршрут больше недоступны. Проверьте снова.", unknown:"Результат не подтверждён. Повторите с теми же данными.", retry:"Проверить снова" },
 } as const;
@@ -25,6 +29,9 @@ const agreement = z.discriminatedUnion("state", [z.object({state:z.literal("avai
   policy_version:revision, seller_legal_name:z.string(), terms_tj:z.string().min(1).max(10000), terms_ru:z.string().min(1).max(10000),
   delivery_locality_id:z.string(), locality_tj:z.string(), locality_ru:z.string(), pickup_point_name:z.string(), pickup_point_address:z.string(),
   earliest_delivery_days:revision, latest_delivery_days:revision, delivery_deadline_at:z.string().datetime(),
+  supplier_unit_minor:revision, supplier_original_minor:revision, supplier_currency:z.enum(["CNY","USD","TJS"]), supplier_tjs_minor:revision,
+  supplier_fx_micros:revision, freight_mode:z.enum(["carrier_direct","entrusted_agency_funds"]), freight_original_minor:revision,
+  freight_currency:z.enum(["CNY","USD","TJS"]), freight_tjs_minor:revision, freight_fx_micros:revision,
   recipients:z.array(z.object({id:z.string(), revision, name:z.string(), masked_phone:z.string(), is_default:z.boolean()}).strict()).max(50)}).strict(),
   z.object({state:z.literal("unavailable")}).strict(), z.object({state:z.literal("accepted")}).strict()]);
 type Agreement = z.infer<typeof agreement>;
@@ -68,6 +75,9 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   refresh:()=>void; done:()=>void;
 }) {
   const t = agreementCopy[lang];
+  const number = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg",{maximumFractionDigits:6});
+  const amount = (minor:number,currency:string) => `${number.format(minor / 100)} ${currency}`;
+  const fx = (currency:string,value:number) => `${t.rate}: 1 ${currency} = ${number.format(value/1_000_000)} TJS`;
   const [showTerms,setShowTerms] = useState(false);
   const [address,setAddress] = useState("");
   const [consent,setConsent] = useState(false);
@@ -114,6 +124,15 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         <option value="">{t.select}</option>{value.recipients.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.masked_phone}</option>)}</select></label>
       {!value.recipients.length && <p className="text-sm text-ink-secondary">{t.addNote}</p>}
       {openAddresses && <button type="button" disabled={frozen} className="min-h-11 text-sm text-cinnabar-dark" onClick={openAddresses}>{t.add}</button>}
+      <dl className="grid gap-3 text-sm" data-testid="bound-quote-cost-basis">
+        <div><dt className="font-semibold">{t.sourceCost}</dt><dd>{amount(value.supplier_unit_minor,value.supplier_currency)} × {quote.quantity} = {amount(value.supplier_original_minor,value.supplier_currency)}
+          {value.supplier_currency !== "TJS" && ` · ${amount(value.supplier_tjs_minor,"TJS")}`}</dd>
+          {value.supplier_currency !== "TJS" && <dd className="text-ink-secondary">{fx(value.supplier_currency,value.supplier_fx_micros)}</dd>}</div>
+        <div><dt className="font-semibold">{t.freightCost}</dt><dd>{amount(value.freight_original_minor,value.freight_currency)}
+          {value.freight_currency !== "TJS" && ` · ${amount(value.freight_tjs_minor,"TJS")}`}</dd>
+          {value.freight_currency !== "TJS" && <dd className="text-ink-secondary">{fx(value.freight_currency,value.freight_fx_micros)}</dd>}
+          <dd className="text-ink-secondary">{value.freight_mode === "carrier_direct" ? t.direct : t.entrusted}</dd></div>
+      </dl>
       {costs}
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><label className="flex items-center gap-2"><input className="size-[22px]" type="checkbox" checked={consent}
         disabled={!recipient || frozen} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
