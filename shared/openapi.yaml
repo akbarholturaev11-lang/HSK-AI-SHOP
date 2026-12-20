@@ -1400,6 +1400,10 @@ paths:
       security: [{ customerSession: [] }, { bearerCredential: [] }]
       parameters:
         - {name: ref, in: path, required: true, schema: {type: string}}
+        - name: breakdown
+          in: query
+          description: Request separately disclosed cost rows, when known, on a live review quote.
+          schema: {type: string, enum: ["1"]}
       responses:
         "200":
           description: Current TJS quote only when issued and unexpired. No bank, supplier or internal identifiers.
@@ -1416,6 +1420,8 @@ paths:
                   status: {enum: [pending, expired, review]}
                   quote_revision: {type: integer, minimum: 1}
                   exact_total_minor: {type: integer, minimum: 1}
+                  service_fee_minor: {type: integer, minimum: 1, description: Disclosed service fee in TJS minor units.}
+                  shipping_estimate_minor: {type: integer, minimum: 1, description: Quoted delivery estimate in TJS minor units; not a final delivery charge.}
                   currency: {const: TJS}
                   deadline: {type: string, format: date-time}
         "401": {description: No customer session.}

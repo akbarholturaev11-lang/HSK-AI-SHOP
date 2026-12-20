@@ -27,7 +27,7 @@ it("returns published quantity and funds for only live owned Custom offers, hide
     };
     const a = await customer("aaaa");
     const b = await customer("bbbb");
-    const order = async (suffix: string, status: string, expiresAt: string | null) => {
+    const order = async (suffix: string, status: string, expiresAt: string | null, fee = 445, shipping = 725) => {
       const ref = "HSK-QUOTE-" + suffix;
       const id = "ord_preview_" + suffix;
       await db.batch([
@@ -41,31 +41,48 @@ it("returns published quantity and funds for only live owned Custom offers, hide
       ]);
       if (expiresAt) await db.prepare(`INSERT INTO quote_versions
         (id,order_id,quote_revision,channel,contract_model,quantity,source_evidence_ref,source_unit_cost_minor,source_currency,
-        quoted_total_tjs_minor,issued_at,expires_at,issued_by_actor_type,issued_by_actor_id,operation_key)
-        VALUES (?,?,1,'custom_inquiry','wakalah_agency',5,'private_supplier_evidence',700,'CNY',2888,?,?,'owner','private_actor','quote_fixture')`)
-        .bind("qtv_preview_" + suffix,id,iso,expiresAt).run();
+        quoted_total_tjs_minor,service_fee_tjs_minor,shipping_estimate_tjs_minor,issued_at,expires_at,
+        issued_by_actor_type,issued_by_actor_id,operation_key)
+        VALUES (?,?,1,'custom_inquiry','wakalah_agency',5,'private_supplier_evidence',700,'CNY',2888,?,?,?,?,
+          'owner','private_actor','quote_fixture')`)
+        .bind("qtv_preview_" + suffix,id,fee,shipping,iso,expiresAt).run();
       return ref;
     };
     const current = await order("CURRENT","quote_ready",live);
     const old = await order("EXPIRED","quote_ready",expired);
     const pending = await order("PENDING","inquiry_submitted",null);
     const hidden = await order("HIDDEN","quote_pending",live);
+    const feeOnly = await order("FEE-ONLY","quote_ready",live,445,0);
+    const shippingOnly = await order("SHIPPING-ONLY","quote_ready",live,0,725);
+    const unknown = await order("UNKNOWN","quote_ready",live,0,0);
     const env = testEnvBindings({ SHOP_DB: db });
-    const read = (ref: string, headers = a.headers) => app.request(
-      `http://localhost:5173/api/v1/customer/orders/custom-requests/${ref}/checkout`, { headers }, env,
+    const read = (ref: string, headers = a.headers, query = "?breakdown=1") => app.request(
+      `http://localhost:5173/api/v1/customer/orders/custom-requests/${ref}/checkout${query}`, { headers }, env,
     );
     const visible = await read(current);
     expect(visible.status).toBe(200);
     expect(visible.headers.get("Cache-Control")).toBe("no-store");
     const exposed = customerCustomCheckoutSchema.parse(await visible.json());
-    expect(exposed).toEqual({ status: "review", public_ref: current, item_label: "Fixture request", quantity: 5,
-      currency: "TJS", quote_revision: 1, exact_total_minor: 2888, deadline: live });
+    const legacyOutput = { status: "review", public_ref: current, item_label: "Fixture request", quantity: 5,
+      currency: "TJS", quote_revision: 1, exact_total_minor: 2888, deadline: live };
+    expect(exposed).toEqual({ ...legacyOutput, service_fee_minor: 445, shipping_estimate_minor: 725 });
     expect(JSON.stringify(exposed)).not.toMatch(/supplier|actor|CNY/);
-    expect(await (await read(old)).json()).toMatchObject({ status: "expired", quantity: 2 });
+    expect(await (await read(current,a.headers,"")).json()).toEqual(legacyOutput);
+    expect(await (await read(current,a.headers,"?breakdown=0")).json()).toEqual(legacyOutput);
+    const fee = await (await read(feeOnly)).json();
+    expect(fee).toMatchObject({ status: "review", service_fee_minor: 445, exact_total_minor: 2888 });
+    expect(fee).not.toHaveProperty("shipping_estimate_minor");
+    const shipping = await (await read(shippingOnly)).json();
+    expect(shipping).toMatchObject({ status: "review", shipping_estimate_minor: 725, exact_total_minor: 2888 });
+    expect(shipping).not.toHaveProperty("service_fee_minor");
+    expect(await (await read(unknown)).json()).toEqual({ ...legacyOutput, public_ref: unknown });
+    expect(await (await read(old)).json()).toEqual({ status: "expired", quantity: 2, public_ref: old, item_label: "Fixture request" });
     for (const ref of [hidden,pending]) {
       const result = await (await read(ref)).json();
       expect(result).toMatchObject({ status: "pending" });
       expect(result).not.toHaveProperty("exact_total_minor");
+      expect(result).not.toHaveProperty("service_fee_minor");
+      expect(result).not.toHaveProperty("shipping_estimate_minor");
     }
     expect((await read(current,b.headers)).status).toBe(404);
   } finally {

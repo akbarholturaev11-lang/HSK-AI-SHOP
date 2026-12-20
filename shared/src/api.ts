@@ -777,6 +777,8 @@ export const customerCustomCheckoutSchema = z.discriminatedUnion("status", [
     status: z.literal("review"),
     quote_revision: z.number().int().positive(),
     exact_total_minor: z.number().int().positive(),
+    service_fee_minor: z.number().int().positive().optional(),
+    shipping_estimate_minor: z.number().int().positive().optional(),
     currency: z.literal("TJS"),
     deadline: z.string(),
   }).strict(),

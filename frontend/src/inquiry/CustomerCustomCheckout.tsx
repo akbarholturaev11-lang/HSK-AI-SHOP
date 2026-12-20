@@ -25,6 +25,7 @@ const COPY = {
     recipient: "Қабулкунанда", route: "Шаҳр ва масир", delivery: "Расонидан", name: "Ном", phone: "Телефон",
     unconfirmed: "Барои ин фармоиш тасдиқ нашудааст.", quoteDeadline: "Муҳлати эътибори пешниҳод",
     deliveryDeadline: "Муҳлати расонидан", total: "Ҳамагӣ", contact: "Маълумоти тамос",
+    serviceFee: "Ҳаққи хизмат", shippingEstimate: "Расонидан (тахминӣ)",
     payment: "Пардохт", paymentBlocked: "Ҳоло қабул кардани шартҳо ва пардохт дастрас нест.",
     terms: "Шартҳои харид ва баргардонидани мол", context: "Ин маълумоти сабтшудаи ҳисоб аст. Он масир, нарх ва қабулкунандаи фармоишро тасдиқ намекунад.",
     preferences: "Ҷои қабул", defaultPlace: "Интихоби асосии ҳисоб", saved: "Маълумоти сабтшуда", emptySaved: "Маълумоти сабтшуда ёфт нашуд.",
@@ -51,6 +52,7 @@ const COPY = {
     recipient: "Получатель", route: "Город и маршрут", delivery: "Доставка", name: "Имя", phone: "Телефон",
     unconfirmed: "Для этого заказа не подтверждено.", quoteDeadline: "Действует до",
     deliveryDeadline: "Срок доставки", total: "Итого", contact: "Контактные данные",
+    serviceFee: "Плата за услугу", shippingEstimate: "Доставка (оценка)",
     payment: "Оплата", paymentBlocked: "Принятие условий и оплата пока недоступны.",
     terms: "Условия покупки и возврата товара", context: "Это сохранённые данные аккаунта. Они не подтверждают маршрут, цену или получателя заказа.",
     preferences: "Место получения", defaultPlace: "Основное в аккаунте", saved: "Сохранённые данные", emptySaved: "Сохранённых данных нет.",
@@ -242,15 +244,35 @@ function RequiredBlock({ label, symbol, title, value, onOpen }: { label: string;
 }
 
 type ReviewQuote = Extract<CustomerCustomCheckout, { status: "review" }>;
+
+function formatQuoteAmount(value: number, nf: Intl.NumberFormat): string {
+  const minor = BigInt(value);
+  const decimal = nf.formatToParts(1.1).find(({ type }) => type === "decimal")?.value ?? ".";
+  const cents = minor % 100n;
+  return nf.format(minor / 100n) + (cents ? decimal + cents.toString().padStart(2, "0") : "") + " TJS";
+}
+
+export function CheckoutQuoteCosts({ quote, lang }: { quote: ReviewQuote; lang: Lang }) {
+  const t = COPY[lang];
+  const nf = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg");
+  return <dl className="mt-6 grid gap-2 border-t border-divider pt-5" data-testid="checkout-quote-costs">
+    {quote.service_fee_minor !== undefined && <div className="flex justify-between gap-3 text-sm">
+      <dt>{t.serviceFee}</dt><dd className="text-right tabular-nums">{formatQuoteAmount(quote.service_fee_minor, nf)}</dd>
+    </div>}
+    {quote.shipping_estimate_minor !== undefined && <div className="flex justify-between gap-3 text-sm">
+      <dt>{t.shippingEstimate}</dt><dd className="text-right tabular-nums">{formatQuoteAmount(quote.shipping_estimate_minor, nf)}</dd>
+    </div>}
+    <div className="flex justify-between gap-3 text-[22px] font-semibold">
+      <dt>{t.total}</dt><dd className="min-w-0 text-right tabular-nums">{formatQuoteAmount(quote.exact_total_minor, nf)}</dd>
+    </div>
+  </dl>;
+}
+
 function Review({ quote, lang, t, open, draft }: {
   quote: ReviewQuote; lang: Lang; t: Copy; open: (page: Side) => void; draft: CheckoutDeliveryDraft;
 }) {
   const locale = lang === "ru" ? "ru" : "tg";
-  const nf = new Intl.NumberFormat(locale);
-  const minor = BigInt(quote.exact_total_minor);
-  const decimal = nf.formatToParts(1.1).find(({ type }) => type === "decimal")?.value ?? ".";
-  const cents = minor % 100n;
-  const amount = nf.format(minor / 100n) + (cents ? decimal + cents.toString().padStart(2, "0") : "") + " TJS";
+  const amount = formatQuoteAmount(quote.exact_total_minor, new Intl.NumberFormat(locale));
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(new Date(quote.deadline));
   return <div data-quote-preview="review" className="pb-6 pt-5">
     <section className="flex min-h-20 items-start gap-4">
@@ -273,9 +295,7 @@ function Review({ quote, lang, t, open, draft }: {
       <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{date}</time></dd></div>
       <div className="text-ink-secondary"><dt className="sr-only">{t.ref}</dt><dd>№{quote.public_ref} · {t.revision} {quote.quote_revision}</dd></div>
     </dl>
-    <div className="mt-6 flex justify-between gap-3 border-t border-divider pt-5 text-[22px] font-semibold">
-      <span>{t.total}</span><span className="min-w-0 text-right tabular-nums">{amount}</span>
-    </div>
+    <CheckoutQuoteCosts quote={quote} lang={lang} />
     <label className="mt-6 flex items-start gap-3 text-sm text-ink-secondary">
       <input className="size-[22px] shrink-0" type="checkbox" disabled aria-describedby="quote-payment-gate" />{t.terms}
     </label>

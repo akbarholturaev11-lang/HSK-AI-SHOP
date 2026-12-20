@@ -95,6 +95,12 @@ customerRequests.get("/custom-requests", async (c) => {
   return c.json({ requests: rows.results.slice(0, 50), has_more: rows.results.length > 50 });
 });
 
+// Older issued versions use zero for both an unspecified cost and an
+// explicit zero. No immutable evidence distinguishes them, so omit both.
+function hasDisclosedQuoteCost(value: number | null): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
 customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
   const customer = c.get("principal");
   const ref = c.req.param("ref");
@@ -105,7 +111,7 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
   const row = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, o.order_status, i.inquiry_description, i.quantity, q.quote_revision,
             q.status AS quote_status, q.expires_at, q.quoted_total_tjs_minor, q.currency,
-            q.quantity AS offered_quantity
+            q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
         AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency'
@@ -115,6 +121,7 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     order_ref: string; order_status: string; inquiry_description: string; quantity: number;
     quote_revision: number | null; quote_status: string | null; expires_at: string | null; offered_quantity: number | null;
     quoted_total_tjs_minor: number | null; currency: string | null;
+    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null;
   }>();
   if (row === null) return fail(c, "not_found");
   if (!["inquiry_submitted", "quote_pending", "quote_ready", "awaiting_payment", "expired"].includes(row.order_status)) {
@@ -131,9 +138,15 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
       typeof row.quote_revision === "number" && Number.isSafeInteger(row.quoted_total_tjs_minor) &&
       typeof row.offered_quantity === "number" && Number.isSafeInteger(row.offered_quantity) && row.offered_quantity > 0 &&
       (row.quoted_total_tjs_minor ?? 0) > 0 && Number.isFinite(deadline) && row.expires_at !== null) {
+    // Old storefront builds strictly validate the original response shape.
+    const includeBreakdown = c.req.query("breakdown") === "1";
     result = {
       ...identity, quantity: row.offered_quantity, status: "review", currency: "TJS", quote_revision: row.quote_revision,
       exact_total_minor: row.quoted_total_tjs_minor as number, deadline: new Date(deadline).toISOString(),
+      ...(includeBreakdown && hasDisclosedQuoteCost(row.service_fee_tjs_minor)
+        ? { service_fee_minor: row.service_fee_tjs_minor } : {}),
+      ...(includeBreakdown && hasDisclosedQuoteCost(row.shipping_estimate_tjs_minor)
+        ? { shipping_estimate_minor: row.shipping_estimate_tjs_minor } : {}),
     };
   } else {
     result = { ...identity, status: "pending" };
