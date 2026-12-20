@@ -1,3 +1,4 @@
+import { TrackingEditor } from "./TrackingEditor";
 import {
   ownerLogisticsBatchDetailSchema, ownerLogisticsBatchesSchema, ownerLogisticsHandoverSchema,
 } from "@hsk-ai-shop/shared";
@@ -170,7 +171,9 @@ function BatchView({ lang, uzbek, selected, offset, onOffset, onOpen }: { lang: 
 function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boolean; batch: SelectedBatch; parcel: SelectedParcel }) {
   const t = copy[uzbek ? "uz" : lang];
   const [tab, setTab] = useState(0);
-  const state = useOwnerRead(`${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`, ownerLogisticsHandoverSchema, 5_000);
+  const [trackingSaved, setTrackingSaved] = useState(false);
+  const path = `${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`;
+  const state = useOwnerRead(path, ownerLogisticsHandoverSchema, 5_000);
   const tabs = <div className={uzbek ? "mb-4 flex gap-2 overflow-x-auto" : "mb-6 flex flex-wrap gap-2"} data-admin-no-swipe>
     {t.handoverTabs.map((label, i) => <button key={label} type="button" aria-pressed={tab === i}
       className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}
@@ -193,6 +196,10 @@ function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boole
     <section className={panel}>
       <h2 className="text-[19px] font-bold">{t.parcelHeading}</h2>
       <Facts values={shownRows} />
+      {uzbek && d.tracking_edit_revision && <div hidden={tab !== 0}><TrackingEditor key={d.tracking_edit_revision}
+        path={`${path}/tracking`} initial={d.parcel.tracking_code} revision={d.tracking_edit_revision}
+        saved={() => { setTrackingSaved(true); state.retry(); }} /></div>}
+      {uzbek && trackingSaved && <p role="status" className="mt-2 text-sm">Кузатув рақами сақланди.</p>}
     </section>
     <section className={panel}>
       <h2 className="text-[19px] font-bold">{t.ops}</h2>

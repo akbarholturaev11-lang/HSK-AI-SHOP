@@ -419,6 +419,7 @@ export interface RecordParcelMilestoneInput {
   trackingCode?: string;
   revisedEtaAt?: string;
   freezeEstimate?: boolean;
+  verifiedTrackingProof?: string;
 }
 
 export type RecordParcelMilestoneResult =
@@ -443,6 +444,12 @@ export async function recordParcelMilestone(
     .bind(input.parcelId)
     .first<CargoParcelRow>();
   if (parcel === null) return { outcome: "not_found" };
+
+  if (input.verifiedTrackingProof !== undefined &&
+      (input.kind !== "tracking_update" || principal.kind !== "owner" || principal.via === "bridge" ||
+        input.verifiedTrackingProof !== parcel.evidence_ref || input.evidenceRef !== undefined)) {
+    return { outcome: "conflict" };
+  }
 
   const set: Record<string, string | number | null> = {
     actor_ref: principal.ref,
@@ -537,6 +544,20 @@ export async function recordParcelMilestone(
       action: "logistics.parcel_event",
       payloadHash,
     },
+    ...(input.verifiedTrackingProof === undefined ? {} : {
+      conditions: [{ column: "evidence_ref", op: "=" as const, value: input.verifiedTrackingProof }],
+      requireExisting: [{ table: "evidence_objects", where: [
+        { column: "id", op: "=" as const, value: input.verifiedTrackingProof },
+        { column: "kind", op: "=" as const, value: "delivery_proof" },
+        { column: "owner_kind", op: "=" as const, value: "owner" },
+        { column: "owner_ref", op: "=" as const, value: principal.ref },
+      ] }],
+      requireAbsent: [{ table: "recovery_quarantine", where: [
+        { column: "state", op: "=" as const, value: "OPEN" },
+        { column: "ref_type", op: "=" as const, value: "evidence" },
+        { column: "ref_id", op: "=" as const, value: input.verifiedTrackingProof },
+      ] }],
+    }),
     set,
     ...(notice ? { events: [notice] } : {}),
     audit: { kind: input.kind, custody_state: nextState },

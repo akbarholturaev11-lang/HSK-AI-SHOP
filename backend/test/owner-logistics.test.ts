@@ -83,6 +83,33 @@ it("reads verified owner-only logistics without exposing evidence, pickup creden
     expect(ownerLogisticsHandoverSchema.parse(await (await read(detailPath)).json())).toMatchObject({
       delivery: { state: "dispatch_outcome_unknown", consent_confirmed: false, accepted_fee_minor: null },
     });
+    const tpath = `/api/v1/owner/logistics/batches${detailPath}/tracking`;
+    const same = { expected_revision: 1, tracking_code: "CARGO-QA-123", observed_at: new Date(Date.now() - 1000).toISOString() };
+    const updateTracking = (body: unknown, key = "fixture_tracking_exact_0001", path = tpath) => app.request(path, {
+      method: "POST", headers: { Cookie: "__Host-hsk_shop_owner=" + token, Origin: "http://localhost:5173",
+        "Content-Type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body),
+    }, env);
+    expect((await updateTracking(same)).status).toBe(409);
+    const proof = "ev_aaaaaaaaaaaaaaaaaaaaaa";
+    await db.batch([
+      db.prepare(`INSERT INTO evidence_objects
+        (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+        VALUES (?,'delivery_proof','owner','qa-owner','application/pdf',1,?,?,?)`)
+        .bind(proof, "a".repeat(64), "evidence/private-proof", "fixture-tracking-proof"),
+      db.prepare("UPDATE cargo_parcels SET evidence_ref = ? WHERE id = ?").bind(proof, parcel),
+    ]);
+    expect((await updateTracking(same, "fixture_tracking_wrong_batch", tpath.replace(batch, alternateBatch))).status).toBe(404);
+    expect((await updateTracking({ ...same, evidence_ref: proof })).status).toBe(400);
+    expect(ownerLogisticsHandoverSchema.parse(await (await read(detailPath)).json())).toMatchObject({ tracking_edit_revision: 1 });
+    const writes = await Promise.all([updateTracking(same), updateTracking(same)]);
+    for (const receipt of writes) {
+      expect(receipt.status, await receipt.clone().text()).toBe(200);
+      expect(await receipt.json()).toEqual({ revision: 2 });
+    }
+    expect((await updateTracking({ ...same, tracking_code: "WRONG-REVISION" }, "fixture_tracking_stale_01")).status).toBe(409);
+    expect(await db.prepare(`SELECT tracking_code, custody_state, released_at from cargo_parcels WHERE id = ?`).bind(parcel).first())
+      .toEqual({ tracking_code: same.tracking_code, custody_state: "arrived_unreleased", released_at: null });
+    expect(await db.prepare("SELECT count(*) AS n FROM outbox_events").first()).toEqual({ n: 0 });
     await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
       INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,booked_at,actor_ref,last_operation_key)
       SELECT 'cb_'||printf('%022d',i),'csv_fixture','fixture-batch-'||i,'loc_fixture','land',?,'fixture-actor','fixture-op' FROM n`).bind(now).run();

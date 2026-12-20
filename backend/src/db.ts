@@ -84,6 +84,7 @@ export interface GuardedWrite {
   // Data-only related-row predicates coupled to this same guarded UPDATE.
   // Identifiers are validated server constants; every value is bound.
   requireExisting?: readonly { table: string; where: readonly Condition[] }[];
+  requireAbsent?: readonly { table: string; where: readonly Condition[] }[];
   dependents?: DependentInsert[];
   dependentUpdates?: readonly DependentUpdate[];
   // Step 3.4. JSON result stored with the journal row and returned unchanged
@@ -402,10 +403,13 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
   const extra = conditionSql(w.conditions ?? []);
-  const related = (w.requireExisting ?? []).map(({ table: target, where }) => {
+  const related = [
+    ...(w.requireExisting ?? []).map((check) => ({ ...check, absent: false })),
+    ...(w.requireAbsent ?? []).map((check) => ({ ...check, absent: true })),
+  ].map(({ table: target, where, absent }) => {
     const predicate = conditionSql(where);
     if (predicate.sql === "") throw new Error("related-row guard needs at least one condition");
-    return { sql: ` AND EXISTS (SELECT 1 FROM ${ident(target)} WHERE ${predicate.sql.slice(5)})`, params: predicate.params };
+    return { sql: ` AND ${absent ? "NOT " : ""}EXISTS (SELECT 1 FROM ${ident(target)} WHERE ${predicate.sql.slice(5)})`, params: predicate.params };
   });
   if (w.stepUpReceiptId !== undefined && w.credentialId === null) {
     throw new Error("a step-up needs a session credential");
