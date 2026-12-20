@@ -828,6 +828,7 @@ export const customerCustomCheckoutSchema = z.discriminatedUnion("status", [
   customCheckoutIdentitySchema.extend({ status: z.literal("pending") }).strict(),
   customCheckoutIdentitySchema.extend({ status: z.literal("expired") }).strict(),
   customCheckoutIdentitySchema.extend({ status: z.literal("held") }).strict(),
+  customCheckoutIdentitySchema.extend({ status: z.literal("accepted") }).strict(),
   customCheckoutIdentitySchema.extend({ status: z.literal("rejected") }).strict(),
   customCheckoutIdentitySchema.extend({
     status: z.literal("review"),

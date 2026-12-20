@@ -104,11 +104,12 @@ it("issues only a documented exact quote and accepts its bilingual terms and war
   await db.prepare(`INSERT INTO customer_addresses (id,customer_id,label,recipient_name,contact_phone,locality_id,street_details,delivery_note,is_default)
     VALUES ('fixture-address',?, 'Fixture', 'Fixture recipient', '+992123456789','loc_dushanbe','PRIVATE STREET','PRIVATE NOTE',1),
       ('fixture-foreign-address',?, 'Other', 'Other recipient', '+992123456780','loc_dushanbe',NULL,NULL,1)`).bind(customer,stranger).run();
+  await db.prepare("UPDATE delivery_localities SET label_tj = 'A later city label', label_ru = 'A later RU label' WHERE id = 'loc_dushanbe'").run();
   const view = await call(buyerPath,customerToken.token,undefined,undefined,false);
   expect(view.status).toBe(200);
   const shown = await view.json();
   expect(shown).toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1,terms_tj:"Шартҳои санҷишӣ",
-    terms_ru:"Условия изолированного теста",recipients:[{id:"fixture-address",revision:1}]});
+    terms_ru:"Условия изолированного теста",locality_tj:"Душанбе",locality_ru:"Душанбе",recipients:[{id:"fixture-address",revision:1}]});
   expect(JSON.stringify(shown)).not.toContain("PRIVATE STREET");
   expect(JSON.stringify(shown)).not.toContain("+992123456789");
   const accept = { expected_order_revision:2,expected_quote_revision:1,policy_version:1,
@@ -124,9 +125,15 @@ it("issues only a documented exact quote and accepts its bilingual terms and war
     call(buyerPath,customerToken.token,acceptedBody,"fixture-customer-accept",false)]);
   expect(result.map((r)=>r.status)).toEqual([200,200]);
   expect((await (await call(buyerPath,customerToken.token,undefined,undefined,false)).json())).toEqual({state:"accepted"});
+  await db.prepare("UPDATE quote_versions SET expires_at = ? WHERE order_id = ?").bind(at(-1), inquiry.order.id).run();
+  const checkout = `/api/v1/customer/orders/custom-requests/${ref}/checkout`;
+  expect(await (await call(`${checkout}?decisions=1`,customerToken.token,undefined,undefined,false)).json())
+    .toEqual({status:"accepted",public_ref:ref,item_label:"Isolated goods",quantity:2});
+  expect(await (await call(checkout,customerToken.token,undefined,undefined,false)).json()).toMatchObject({status:"expired"});
+  expect((await call(`${checkout}?decisions=1`,strangerToken.token,undefined,undefined,false)).status).toBe(404);
   await db.prepare("UPDATE customer_addresses SET recipient_name = 'A later change', revision = 3 WHERE id = 'fixture-address'").run();
-  expect(await db.prepare("SELECT recipient_name, street_details, delivery_note FROM accepted_order_address_snapshots WHERE order_id = ?")
-    .bind(inquiry.order.id).first()).toEqual({recipient_name:"Fixture recipient",street_details:null,delivery_note:null});
+  expect(await db.prepare("SELECT recipient_name, street_details, delivery_note, locality_label_tj, locality_label_ru FROM accepted_order_address_snapshots WHERE order_id = ?")
+    .bind(inquiry.order.id).first()).toEqual({recipient_name:"Fixture recipient",street_details:null,delivery_note:null,locality_label_tj:"Душанбе",locality_label_ru:"Душанбе"});
   expect(await db.prepare("SELECT count(*) n FROM custom_quote_checkout_acceptances").first("n")).toBe(1);
   expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
   expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(0);

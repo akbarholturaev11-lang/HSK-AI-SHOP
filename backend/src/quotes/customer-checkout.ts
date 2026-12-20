@@ -49,7 +49,7 @@ export async function readCustomerCheckoutAgreement(db: D1Database, p: Principal
   if (bound) return { state: "accepted" } as const;
   const context = await db.prepare(`SELECT o.revision AS order_revision, q.quote_revision, policy.version AS policy_version,
     policy.seller_legal_name, policy.terms_tj, policy.terms_ru, binding.delivery_locality_id,
-    locality.label_tj AS locality_tj, locality.label_ru AS locality_ru, binding.pickup_point_name, binding.pickup_point_address,
+    binding.pickup_city_label_tj AS locality_tj, binding.pickup_city_label_ru AS locality_ru, binding.pickup_point_name, binding.pickup_point_address,
     binding.earliest_delivery_days, binding.latest_delivery_days, binding.delivery_deadline_at
     ${consentContext} WHERE ${eligible}`).bind(...guardParams(p, ref)).first<{
       order_revision: number; quote_revision: number; policy_version: number; seller_legal_name: string;
@@ -103,9 +103,11 @@ export async function acceptCustomerReviewedQuote(db: D1Database, p: Principal, 
     // details because this flow is warehouse pickup, not doorstep delivery.
     db.prepare(`INSERT INTO accepted_order_address_snapshots (order_id, customer_id, source_address_id, label, recipient_name, contact_phone,
       locality_id, locality_label_tj, locality_label_ru, street_details, delivery_note, captured_at)
-      SELECT o.id, o.customer_id, addr.id, 'warehouse_pickup', addr.recipient_name, addr.contact_phone, locality.id, locality.label_tj, locality.label_ru,
+      SELECT o.id, o.customer_id, addr.id, 'warehouse_pickup', addr.recipient_name, addr.contact_phone,
+        binding.delivery_locality_id, binding.pickup_city_label_tj, binding.pickup_city_label_ru,
         NULL, NULL, ? FROM orders o JOIN customer_addresses addr ON addr.customer_id = o.customer_id AND addr.id = ? AND addr.revision = ?
-      JOIN delivery_localities locality ON locality.id = addr.locality_id WHERE ${applied}`).bind(at, v.recipient_address_id, v.recipient_address_revision, id, key),
+      JOIN custom_quote_checkout_bindings binding ON binding.order_id = o.id AND binding.quote_revision = o.active_quote_revision
+        AND binding.delivery_locality_id = addr.locality_id WHERE ${applied}`).bind(at, v.recipient_address_id, v.recipient_address_revision, id, key),
     db.prepare(`INSERT INTO custom_quote_checkout_acceptances (quote_id, order_id, customer_id, order_snapshot_id, policy_version,
       selected_address_revision, displayed_locale, accepted_at, operation_key)
       SELECT q.id, o.id, o.customer_id, o.id, binding.policy_version, ?, ?, ?, ? FROM orders o

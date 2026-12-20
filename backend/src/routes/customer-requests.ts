@@ -114,6 +114,8 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
             q.status AS quote_status, q.expires_at, q.quoted_total_tjs_minor, q.currency,
             q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor,
             EXISTS (SELECT 1 FROM custom_quote_checkout_bindings a WHERE a.quote_id = q.id AND a.order_id = o.id) AS agreement_configured,
+            EXISTS (SELECT 1 FROM custom_quote_checkout_acceptances a WHERE a.quote_id = q.id AND a.order_id = o.id
+              AND a.customer_id = o.customer_id AND q.accepted_at IS NOT NULL) AS agreement_accepted,
             (SELECT e.event_type FROM order_material_events e WHERE e.order_id = o.id
               AND e.event_type IN ('quote_held_by_owner', 'quote_rejected_by_owner', 'quote_issued', 'quote_reissued')
               ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1) AS owner_decision
@@ -126,17 +128,22 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     order_ref: string; order_status: string; inquiry_description: string; quantity: number;
     quote_revision: number | null; quote_status: string | null; expires_at: string | null; offered_quantity: number | null;
     quoted_total_tjs_minor: number | null; currency: string | null;
-    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null; owner_decision: string | null; agreement_configured: number;
+    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null; owner_decision: string | null; agreement_configured: number; agreement_accepted: number;
   }>();
   if (row === null) return fail(c, "not_found");
   const decisionStates = c.req.query("decisions") === "1";
+  const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
+  // An expired offer cannot be newly accepted. But its already committed
+  // consent is historical evidence and must never look expired or payable.
+  if (decisionStates && row.agreement_accepted === 1) {
+    return c.json({ ...identity, status: "accepted" } satisfies CustomerCustomCheckout, 200);
+  }
   if (decisionStates && row.order_status === "cancelled" && row.owner_decision === "quote_rejected_by_owner") {
     return c.json({ public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity, status: "rejected" } satisfies CustomerCustomCheckout, 200);
   }
   if (!["inquiry_submitted", "quote_pending", "quote_ready", "awaiting_payment", "expired"].includes(row.order_status)) {
     return fail(c, "state_conflict");
   }
-  const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
   const deadline = row.expires_at === null ? NaN : Date.parse(row.expires_at);
   let result: CustomerCustomCheckout;
   if (decisionStates && row.order_status === "quote_pending" && row.owner_decision === "quote_held_by_owner") {

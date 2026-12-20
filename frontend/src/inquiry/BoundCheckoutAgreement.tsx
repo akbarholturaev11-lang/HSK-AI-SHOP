@@ -6,7 +6,7 @@ import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { CheckoutFrame } from "./CheckoutFrame";
 
-const copy = {
+const agreementCopy = {
   tj: { heading:"Тасдиқи фармоиш", terms:"Шартҳои фармоиш", read:"Хондани шартҳо", consent:"Ман ба шартҳои ин фармоиш розӣ ҳастам",
     supplier:"Фурӯшанда", route:"Гирифтан аз анбор", recipient:"Қабулкунанда", select:"Қабулкунандаро интихоб кунед",
     add:"Суроғаҳо ва қабулкунандагон", addNote:"Сабти қабулкунандаро барои ҳамин шаҳр интихоб ё илова кунед.",
@@ -30,32 +30,35 @@ const agreement = z.discriminatedUnion("state", [z.object({state:z.literal("avai
 type Agreement = z.infer<typeof agreement>;
 const acceptResult = z.object({state:z.literal("accepted"),order_revision:revision}).strict();
 
-export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher }: {
+export function AcceptedCheckoutAgreement({ lang, support }: { lang: Lang; support: () => void }) {
+  const t = agreementCopy[lang];
+  return <div className="space-y-4 py-8" data-testid="bound-quote-accepted">
+    <h2 className="text-xl font-bold">{t.accepted}</h2><p>{t.noPay}</p>
+    <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+  </div>;
+}
+
+export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher, refreshQuote }: {
   quote: Extract<CustomerCustomCheckout,{status:"review"}>; costs:ReactNode; lang: Lang; back: () => void; support: () => void;
-  addressesPage?: (() => void) | undefined; fetcher:typeof fetch;
+  addressesPage?: (() => void) | undefined; fetcher:typeof fetch; refreshQuote:()=>void;
 }) {
-  const t = copy[lang];
-  const [attempt,setAttempt] = useState(0);
-  const [result,setResult] = useState<{attempt:number; agreement:Agreement}>();
+  const t = agreementCopy[lang];
+  const [value,setValue] = useState<Agreement | null>(null);
   const path = `/api/v1/customer/orders/custom-requests/${encodeURIComponent(quote.public_ref)}/agreement`;
-  const value = result?.attempt === attempt ? result.agreement : null;
   useEffect(() => {
     const controller = new AbortController();
     void withCustomerReadDeadline(controller.signal, async (signal) => {
       const response = await fetcher(path,{cache:"no-store",credentials:"same-origin",signal});
       const read = response.ok ? agreement.parse(await response.json()) : { state:"unavailable" as const };
-      if (!controller.signal.aborted) setResult({attempt, agreement:read.state === "available" && read.quote_revision !== quote.quote_revision
-        ? {state:"unavailable"} : read});
-    }).catch(() => { if (!controller.signal.aborted) setResult({attempt,agreement:{state:"unavailable"}}); });
+      if (!controller.signal.aborted) setValue(read.state === "available" && read.quote_revision !== quote.quote_revision ? {state:"unavailable"} : read);
+    }).catch(() => { if (!controller.signal.aborted) setValue({state:"unavailable"}); });
     return () => controller.abort();
-  },[attempt,path,quote.quote_revision,fetcher]);
-  if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version])}
+  },[path,quote.quote_revision,fetcher]);
+  if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version,lang])}
     quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
-    refresh={() => setAttempt((n) => n + 1)} done={() => setResult({attempt,agreement:{state:"accepted"}})} />;
+    refresh={refreshQuote} done={refreshQuote} />;
   return <CheckoutFrame lang={lang} title={t.heading} back={back}>
-    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <div className="space-y-4 py-8">
-      <h2 className="text-xl font-bold">{t.accepted}</h2><p>{t.noPay}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
-    </div> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</button></div>}
+    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} support={support} /> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button></div>}
   </CheckoutFrame>;
 }
 
@@ -64,7 +67,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   back:()=>void; support:()=>void; openAddresses?: (() => void) | undefined; path:string; fetcher:typeof fetch;
   refresh:()=>void; done:()=>void;
 }) {
-  const t = copy[lang];
+  const t = agreementCopy[lang];
   const [showTerms,setShowTerms] = useState(false);
   const [address,setAddress] = useState("");
   const [consent,setConsent] = useState(false);

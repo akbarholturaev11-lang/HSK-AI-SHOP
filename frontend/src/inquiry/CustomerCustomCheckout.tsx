@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
-import { BoundCheckoutAgreement } from "./BoundCheckoutAgreement";
+import { AcceptedCheckoutAgreement, BoundCheckoutAgreement } from "./BoundCheckoutAgreement";
 import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
 import {
   checkoutFetch, effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview,
@@ -366,8 +366,11 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
   const [clock, setClock] = useState(() => Date.now());
   const read: PreviewResult = access === "owner" && value?.ref === ref && value.revision === revision ? value.result
     : { status: access === "guest" ? "unauthorized" : access === "error" ? "error" : "loading" };
-  const quote = read.status === "ready" ? effectiveQuoteState(read.quote, Math.max(clock, Date.now())) : null;
-  const quoteDeadline = quote?.status === "review" ? quote.deadline : null;
+  const rawQuote = read.status === "ready" ? read.quote : null;
+  const boundReview = rawQuote?.status === "review" && rawQuote.agreement_configured === true;
+  const quote = rawQuote && !boundReview ? effectiveQuoteState(rawQuote, Math.max(clock, Date.now())) : rawQuote;
+  const quoteDeadline = rawQuote?.status === "review" ? rawQuote.deadline : null;
+  const deadlineReloads = useRef(new Set<string>());
 
   useEffect(() => {
     if (access !== "owner") return;
@@ -387,17 +390,29 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       const wait = Date.parse(quoteDeadline) - Date.now();
-      if (wait <= 0) setClock(Date.now());
-      else timer = setTimeout(tick, Math.min(wait, 2_147_000_000));
+      if (wait <= 0) {
+        if (boundReview) {
+          // Re-read bound state at cutoff; the device clock cannot erase
+          // a server-committed acceptance whose response is still in flight.
+          const key = `${ref}:${quoteDeadline}`;
+          if (!deadlineReloads.current.has(key)) {
+            deadlineReloads.current.add(key);
+            setRevision((next) => next + 1);
+          }
+        } else setClock(Date.now());
+      } else timer = setTimeout(tick, Math.min(wait, 2_147_000_000));
     };
     tick();
     return () => clearTimeout(timer);
-  }, [quoteDeadline]);
+  }, [quoteDeadline, boundReview, ref]);
 
+  if (quote?.status === "accepted") return <CheckoutFrame lang={lang} title={t.ready} back={back}>
+    <AcceptedCheckoutAgreement lang={lang} support={support} />
+  </CheckoutFrame>;
   if (quote?.status === "review") {
     const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);
     if (quote.agreement_configured) return <BoundCheckoutAgreement key={scope} quote={quote} costs={<CheckoutQuoteCosts quote={quote} lang={lang} />} lang={lang} back={back} support={support}
-      addressesPage={addressesPage} fetcher={fetcher} />;
+      addressesPage={addressesPage} fetcher={fetcher} refreshQuote={() => setRevision((n) => n + 1)} />;
     return <CheckoutReviewScope key={scope} quote={quote} lang={lang} t={t} back={back} support={support}
       addressesPage={addressesPage} fetcher={fetcher}/>;
   }

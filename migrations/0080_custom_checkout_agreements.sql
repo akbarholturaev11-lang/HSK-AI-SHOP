@@ -74,6 +74,8 @@ CREATE TABLE custom_quote_checkout_bindings (
   carrier_version INTEGER NOT NULL CHECK (carrier_version >= 1),
   coverage_id TEXT NOT NULL REFERENCES carrier_locality_coverage(id),
   coverage_revision INTEGER NOT NULL CHECK (coverage_revision >= 1),
+  pickup_city_label_tj TEXT NOT NULL CHECK (length(trim(pickup_city_label_tj)) BETWEEN 1 AND 80),
+  pickup_city_label_ru TEXT NOT NULL CHECK (length(trim(pickup_city_label_ru)) BETWEEN 1 AND 80),
   pickup_point_name TEXT NOT NULL CHECK (length(trim(pickup_point_name)) BETWEEN 2 AND 120),
   pickup_point_address TEXT NOT NULL CHECK (length(trim(pickup_point_address)) BETWEEN 3 AND 240),
   earliest_delivery_days INTEGER NOT NULL CHECK (earliest_delivery_days >= 1),

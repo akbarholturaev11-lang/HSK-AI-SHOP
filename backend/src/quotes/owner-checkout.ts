@@ -159,9 +159,9 @@ export async function issueOwnerReviewedQuote(db: D1Database, p: Principal, ref:
       .bind(quote, nextQuote, at, at, p.ref, key, ...issueParams),
     db.prepare(`INSERT INTO custom_quote_checkout_bindings (quote_id, order_id, quote_revision, source_review_id, policy_version,
         delivery_locality_id, locality_link_revision, carrier_locality_id, carrier_locality_revision, carrier_id, carrier_version,
-        coverage_id, coverage_revision, pickup_point_name, pickup_point_address, earliest_delivery_days, latest_delivery_days, delivery_deadline_at)
+        coverage_id, coverage_revision, pickup_city_label_tj, pickup_city_label_ru, pickup_point_name, pickup_point_address, earliest_delivery_days, latest_delivery_days, delivery_deadline_at)
       SELECT q.id, q.order_id, q.quote_revision, review.id, policy.version, locality.id, map.revision, loc.id, loc.revision, cs.id, cs.version,
-        cov.id, cov.revision, cov.pickup_point_name, cov.pickup_point_address, cs.eta_min_days, cs.eta_max_days,
+        cov.id, cov.revision, locality.label_tj, locality.label_ru, cov.pickup_point_name, cov.pickup_point_address, cs.eta_min_days, cs.eta_max_days,
         strftime('%Y-%m-%dT%H:%M:%fZ', q.expires_at, '+' || cs.eta_max_days || ' days')
       FROM quote_versions q JOIN custom_checkout_source_reviews review ON review.id = ? AND review.draft_id = q.draft_id
       JOIN custom_checkout_policy_versions policy ON policy.version = ? ${customCheckoutRouteJoins}
