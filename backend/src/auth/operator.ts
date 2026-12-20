@@ -204,37 +204,41 @@ export async function finishRegistration(
   }
   if (!result.verified) return false;
   const { credential } = result.registrationInfo;
-  // Consume the grant and store the passkey together; a second use of the
-  // same grant inserts nothing.
-  // The grant must still be unexpired at commit, not only when it was read.
-  // A passkey id that is already registered fails the insert, which rolls
-  // the whole batch back, so the grant stays unused.
-  let consumed: D1Result | undefined;
+  // Consume and store in one transaction. Only this batch's successful
+  // UPDATE can authorize the immediately following INSERT; a previous
+  // consumption timestamp is not proof that this batch won.
   try {
-    [consumed] = await db.batch([
-    db
-      .prepare("UPDATE operator_enrollment_grants SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ?")
-      .bind(iso(now), grant.id, iso(now)),
-    db
-      .prepare(
-        `INSERT INTO operator_passkeys (id, operator_id, public_key, sign_count, transports)
-         SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM operator_enrollment_grants WHERE id = ? AND consumed_at = ?)`,
-      )
-      .bind(
-        credential.id,
-        grant.operator_id,
-        isoBase64URL.fromBuffer(credential.publicKey),
-        credential.counter,
-        JSON.stringify(credential.transports ?? []),
-        grant.id,
-        iso(now),
-      ),
+    const [consumed, inserted] = await db.batch([
+      db
+        .prepare(
+          `UPDATE operator_enrollment_grants
+           SET consumed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ? AND operator_id = ? AND consumed_at IS NULL
+             AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             AND EXISTS (SELECT 1 FROM operators WHERE id = ? AND status = 'active')
+             AND EXISTS (SELECT 1 FROM auth_challenges WHERE id = ? AND grant_id = ?
+               AND purpose = 'register' AND consumed_at IS NOT NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+        )
+        .bind(grant.id, grant.operator_id, grant.operator_id, challenge.id, grant.id),
+      db
+        .prepare(
+          `INSERT INTO operator_passkeys (id, operator_id, public_key, sign_count, transports)
+           SELECT ?, ?, ?, ?, ? WHERE changes() = 1`,
+        )
+        .bind(
+          credential.id,
+          grant.operator_id,
+          isoBase64URL.fromBuffer(credential.publicKey),
+          credential.counter,
+          JSON.stringify(credential.transports ?? []),
+        ),
     ]);
+    return consumed?.meta.changes === 1 && inserted?.meta.changes === 1;
   } catch (err) {
+    // An existing passkey ID aborts and rolls the grant consumption back.
     if (isDuplicatePasskey(err)) return false;
     throw err;
   }
-  return (consumed?.meta.changes ?? 0) === 1;
 }
 
 const DUPLICATE_PASSKEY = /(UNIQUE|PRIMARY KEY) constraint failed: operator_passkeys\.id/;
