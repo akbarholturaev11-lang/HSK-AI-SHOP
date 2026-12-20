@@ -47,3 +47,27 @@ it("stores exact Dushanbe weekly actual time privately; keeps unknown and zero d
     expect(await db.prepare(`SELECT count(*) n FROM ${table}`).first("n")).toBe(0);
   }
 });
+
+
+it("shows exact owner time only in the same private completed weekly report, without storing it in a shared report or inventing economic profit",async()=>{
+  const current=await (await call(owner)).json<{week_monday:string}>();
+  const prior=new Date(current.week_monday+"T00:00:00Z");
+  prior.setUTCDate(prior.getUTCDate()-7);
+  const week=prior.toISOString().slice(0,10);
+  const saved=await call(owner,path,{week_monday:week,expected_version:0,worked_minutes:180,hourly_value_tjs_minor:3000},"fixture-report-older-week");
+  expect(saved.status).toBe(200);
+  const url="/api/v1/owner/reports/generate-reviewed",data={grain:"weekly",date:week};
+  const own=await call(owner,url,data);
+  expect(own.headers.get("Cache-Control")).toContain("no-store");
+  expect(await own.json()).toMatchObject({report:{period_key:week,owner_work_time:{source_version:1,worked_minutes:180,hourly_value_tjs_minor:3000,
+    time_cost_tjs_minor:9000,economic_profit_tjs_minor:null,is_cash_expense:false},sales:{netContributionTjsMinor:null}}});
+  expect(await (await call(other,url,data)).json()).toMatchObject({report:{owner_work_time:{
+    source_version:null,worked_minutes:null,hourly_value_tjs_minor:null,time_cost_tjs_minor:null,economic_profit_tjs_minor:null}}});
+  const daily=await (await call(owner,url,{...data,grain:"daily"})).json<{report:Record<string,unknown>}>();
+  expect(daily.report).not.toHaveProperty("owner_work_time");
+  const raw=await db.prepare("SELECT facts_json,telegram_delivery_status FROM deterministic_report_snapshots WHERE grain='weekly' AND period_key=?")
+    .bind(week).first<{facts_json:string;telegram_delivery_status:string}>();
+  expect(raw?.facts_json).not.toMatch(/hourly|owner_work_time|time_cost|9000/);
+  expect(raw?.telegram_delivery_status).toBe("NOT_SCHEDULED");
+  expect(await db.prepare("SELECT count(*) n FROM outbox_events").first("n")).toBe(0);
+});

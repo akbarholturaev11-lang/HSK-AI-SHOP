@@ -3,8 +3,11 @@ import { z } from "zod";
 import { Button } from "../../ui/Button";
 import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 const count=z.number().int().nonnegative();
-const reply=z.object({report:z.object({period_key:z.string(),grain:z.enum(["daily","weekly","monthly"]),completeness:z.enum(["complete","partial","unknown"]),generated_at:z.string(),
+const workTime=z.object({source_version:count.nullable(),worked_minutes:count.nullable(),hourly_value_tjs_minor:count.nullable(),
+  time_cost_tjs_minor:count.nullable(),economic_profit_tjs_minor:z.null(),is_cash_expense:z.literal(false)}).strict();
+const reply=z.object({report:z.object({owner_work_time:workTime.optional(),period_key:z.string(),grain:z.enum(["daily","weekly","monthly"]),completeness:z.enum(["complete","partial","unknown"]),generated_at:z.string(),
   sales:z.object({verifiedSalesCount:count,fundsReceivedCount:count,refundedCount:count,netContributionTjsMinor:z.number().int().nullable()})})});
+const tjs=(minor:number|null)=>minor===null?"—":`${(minor/100).toFixed(2)} TJS`;
 export function BuildOperationsReport({changed}:{changed:()=>void}){
   const [grain,setGrain]=useState<"daily"|"weekly"|"monthly">("daily");
   const [date,setDate]=useState(""),[pending,setPending]=useState(false),[error,setError]=useState(false);
@@ -40,7 +43,15 @@ export function BuildOperationsReport({changed}:{changed:()=>void}){
       <dt>Тасдиқланган сотув</dt><dd>{result.sales.verifiedSalesCount}</dd>
       <dt>Тушум қайдлари</dt><dd>{result.sales.fundsReceivedCount}</dd>
       <dt>Қайтаришлар</dt><dd>{result.sales.refundedCount}</dd>
-      <dt>Соф натижа</dt><dd>{result.sales.netContributionTjsMinor===null?"Тўлиқ маълумот йўқ":`${(result.sales.netContributionTjsMinor/100).toFixed(2)} TJS`}</dd>
+      <dt>Соф ҳисса</dt><dd>{result.sales.netContributionTjsMinor===null?"Тўлиқ маълумот йўқ":tjs(result.sales.netContributionTjsMinor)}</dd>
+      {result.owner_work_time&&<>
+        <dt className="col-span-2 mt-2 font-semibold">Шахсий меҳнат ҳисоби · пул чиқими эмас</dt>
+        <dt>Иш вақти</dt><dd>{result.owner_work_time.worked_minutes===null?"—":
+          `${Math.floor(result.owner_work_time.worked_minutes/60)} соат ${result.owner_work_time.worked_minutes%60} дақиқа`}</dd>
+        <dt>Соатлик қиймат</dt><dd>{tjs(result.owner_work_time.hourly_value_tjs_minor)}</dd>
+        <dt>Меҳнат қиймати</dt><dd>{tjs(result.owner_work_time.time_cost_tjs_minor)}</dd>
+        <dt>Иқтисодий фойда</dt><dd>Соф фойда ва иш ҳақи асоси тасдиқланмаган</dd>
+      </>}
     </dl>}
   </form>;
 }

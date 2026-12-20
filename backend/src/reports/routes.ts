@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
+import { readOwnerWorkTime } from "../finance/owner-time";
 import { reviewedReportPeriod } from "./owner-report-period";
 import { evaluateApprovedRevisionExperiment } from "./experiments";
 import {
@@ -89,9 +90,18 @@ ownerReports.post("/generate-reviewed",async(c)=>{
   if(!parsed.success)return fail(c,"invalid_request");
   const period=reviewedReportPeriod(parsed.data.grain,parsed.data.date);
   if(!period)return fail(c,"invalid_request");
+  // Attach only the requesting direct owner's work log, never to the
+  // shared/generated snapshot, Telegram/report workers, or finance exports.
+  // The immutable source version is selected for the exact same week.
+  const work=period.grain==="weekly"?await readOwnerWorkTime(c.env.SHOP_DB,p,period.periodKey):null;
+  const time=work?.outcome==="ok"?work.value:null;
   const report=await generateDeterministicReport(c.env.SHOP_DB,period);
   return c.json({report:{period_key:report.periodKey,grain:report.grain,completeness:report.completeness,
-    generated_at:report.generatedAt,sales:report.facts.sales}},200,{"Cache-Control":"private, no-store"});
+    generated_at:report.generatedAt,sales:report.facts.sales,...(period.grain==="weekly"?{owner_work_time:{
+      source_version:time?.version||null,worked_minutes:time?.worked_minutes??null,
+      hourly_value_tjs_minor:time?.hourly_value_tjs_minor??null,time_cost_tjs_minor:time?.time_cost_tjs_minor??null,
+      economic_profit_tjs_minor:null,is_cash_expense:false,
+    }}:{})}},200,{"Cache-Control":"private, no-store"});
 });
 
 ownerReports.get("/quotas", async (c) => {
