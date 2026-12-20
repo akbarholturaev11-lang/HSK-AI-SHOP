@@ -3,6 +3,13 @@
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate } from "../operations";
+import { priorCreate } from "../db";
+import { loadEvidence } from "../evidence/store";
+
+export const reviewedStockLotEligible=(id:"stock_lots.id"|"l.id")=>`(
+  NOT EXISTS (SELECT 1 FROM reviewed_owner_stock_intakes newlot WHERE newlot.lot_id=${id})
+  OR EXISTS (SELECT 1 FROM trusted_reviewed_stock_lots trusted WHERE trusted.lot_id=${id})
+)`;
 
 export type StockLocation =
   | "dushanbe_warehouse"
@@ -75,6 +82,7 @@ export interface PostStockLotInput {
   currency?: string;
   intakeAt: string;
   evidenceRef: string;
+  ownerCustodyProof?: string;
 }
 
 export type PostStockLotResult =
@@ -121,6 +129,25 @@ export async function postStockLot(
     return { outcome: "invalid", reason: "invalid_stock_lot_fields" };
   }
 
+  const proof=input.ownerCustodyProof;
+  const lotId = `lot_${(await digestToken(`lot:${sku}:${evidenceRef}`)).slice(0, 20)}`;
+  const payloadHash = await digestToken(JSON.stringify(["stock.lot_post", input]));
+  const operation={key:input.key,actor:principal.ref,action:"stock.lot_post",payloadHash};
+  if(proof){
+    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    const past=await priorCreate(db,"stock_lots",operation);
+    if(past?.outcome==="key_reused")return past;
+    if(past?.outcome==="replayed"){
+      const lot=await db.prepare("SELECT * FROM stock_lots WHERE id=?").bind(past.id).first<StockLotRow>();
+      return lot?{outcome:"replayed",lot}:{outcome:"conflict"};
+    }
+    const [title,custody]=await Promise.all([loadEvidence(db,evidenceRef),loadEvidence(db,proof)]);
+    if(title?.kind!=="supplier_document"||custody?.kind!=="delivery_proof"||title.owner_kind!=="owner"||custody.owner_kind!=="owner"||
+      title.owner_ref!==principal.ref||custody.owner_ref!==principal.ref||title.id===custody.id||input.location!=="dushanbe_warehouse"||
+      input.custodyState!=="sellable"||Date.parse(input.intakeAt)>Date.now()||!Number.isSafeInteger(input.qty*input.unitCostMinor)){
+      return {outcome:"blocked",reason:"exact_title_and_warehouse_evidence_required"};
+    }
+  }
   const dup = await db
     .prepare("SELECT id FROM stock_lots WHERE evidence_ref = ?")
     .bind(evidenceRef)
@@ -129,20 +156,12 @@ export async function postStockLot(
     return { outcome: "duplicate_evidence", existingLotId: dup.id };
   }
 
-  const lotId = `lot_${(await digestToken(`lot:${sku}:${evidenceRef}`)).slice(0, 20)}`;
-  const payloadHash = await digestToken(JSON.stringify(["stock.lot_post", input]));
-
   const res = await runCreate(db, {
     table: "stock_lots",
     id: lotId,
     resourceType: "stock",
     credentialId: principal.credentialId,
-    operation: {
-      key: input.key,
-      actor: principal.ref,
-      action: "stock.lot_post",
-      payloadHash,
-    },
+    operation,
     values: {
       sku,
       location: input.location,
@@ -160,12 +179,24 @@ export async function postStockLot(
       evidence_ref: evidenceRef,
       actor_ref: principal.ref,
     },
+    ...(proof?{rows:[
+      {table:"stock_movements",values:{id:`stm_${crypto.randomUUID().replace(/-/g,"")}`,movement_key:`intake-${lotId}`,lot_id:lotId,sku,
+        kind:"intake",qty:input.qty,unit_cost_minor:input.unitCostMinor,total_cost_minor:input.qty*input.unitCostMinor,
+        source_path:"a02_4",reference_id:lotId,actor_ref:principal.ref,occurred_at:input.intakeAt}},
+      {table:"reviewed_owner_stock_intakes",values:{lot_id:lotId,movement_key:`intake-${lotId}`,title_evidence_ref:evidenceRef,
+        custody_evidence_ref:proof,recorded_by:principal.ref}},
+    ]}:{}),
     audit: {
       qty: input.qty,
       unit_cost_minor: input.unitCostMinor,
       custody: input.custodyState,
     },
     result: { lotId },
+  }).catch((e:unknown)=>{
+    if(proof&&e instanceof Error&&/reviewed_owner_stock_intake_exact|UNIQUE constraint failed: (reviewed_owner_stock_intakes|stock_lots)/.test(e.message)){
+      return {outcome:"conflict"} as const;
+    }
+    throw e;
   });
 
   if (res.outcome === "applied" || res.outcome === "replayed") {
@@ -269,12 +300,12 @@ export async function allocateStockFifo(
     ? `SELECT * FROM stock_lots
        WHERE sku = ? AND location = ? AND ownership_kind = 'shop_owned'
          AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
-         AND qty_available > 0 AND intake_at <= ?
+         AND qty_available > 0 AND intake_at <= ? AND ${reviewedStockLotEligible("stock_lots.id")}
        ORDER BY intake_at ASC, id ASC`
     : `SELECT * FROM stock_lots
        WHERE sku = ? AND ownership_kind = 'shop_owned'
          AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
-         AND qty_available > 0 AND intake_at <= ?
+         AND qty_available > 0 AND intake_at <= ? AND ${reviewedStockLotEligible("stock_lots.id")}
        ORDER BY intake_at ASC, id ASC`;
 
   const lotsRes = input.location
@@ -311,7 +342,7 @@ export async function allocateStockFifo(
              ${targetCol} = ${targetCol} + ?,
              revision = revision + 1,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ? AND qty_available >= ? AND revision = ?`,
+         WHERE id = ? AND qty_available >= ? AND revision = ? AND ${reviewedStockLotEligible("stock_lots.id")}`,
       )
       .bind(take, take, lot.id, take, lot.revision)
       .run();
@@ -335,7 +366,7 @@ export async function allocateStockFifo(
         .prepare(
           `SELECT COALESCE(SUM(qty_available), 0) AS avail FROM stock_lots
            WHERE sku = ? AND ownership_kind = 'shop_owned' AND custody_state = 'sellable'
-             AND title_verified = 1 AND buyout_confirmed = 1 AND intake_at <= ?`,
+             AND title_verified = 1 AND buyout_confirmed = 1 AND intake_at <= ? AND ${reviewedStockLotEligible("stock_lots.id")}`,
         )
         .bind(sku, input.occurredAt)
         .first<{ avail: number }>();
@@ -460,7 +491,7 @@ export async function getStockPositionForA024(
   const res = await db
     .prepare(
       `SELECT * FROM stock_lots
-       WHERE sku = ? AND ownership_kind = 'shop_owned'
+       WHERE sku = ? AND ownership_kind = 'shop_owned' AND ${reviewedStockLotEligible("stock_lots.id")}
        ORDER BY intake_at ASC, id ASC`,
     )
     .bind(sku.trim())

@@ -1,3 +1,4 @@
+import { ReviewedComplementary } from "./ReviewedComplementary";
 import { useState, type ReactNode } from "react";
 import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
@@ -194,5 +195,6 @@ export function RecommendationRules({ lang, navigate, uzbek = false, hasContextB
         <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary lg:mt-auto">{t.privacy} {t.held}</p>
       </section>
     </div>
+    {uzbek && tab===0 && <ReviewedComplementary/>}
   </section>;
 }

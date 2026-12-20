@@ -83,6 +83,24 @@ ownerRead.post("/queue/custom-requests/:ref/prepare", async (c) => {
 ownerRead.get("/operations/history", async (c) => {
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
   const view = c.req.query("view") ?? "important";
+  if (view === "audit") {
+    if(c.get("principal").via==="bridge")return fail(c,"forbidden");
+    const rows=await c.env.SHOP_DB.prepare(`SELECT at AS created_at, outcome,
+      CASE WHEN action LIKE 'payment.%' OR action LIKE 'receiving.%' THEN 'payment'
+        WHEN action LIKE 'refund.%' OR action LIKE 'refunds.%' OR action LIKE 'cases.%' THEN 'returns'
+        WHEN action LIKE 'stock.%' OR action LIKE 'catalog.%' OR action LIKE 'offer.%' THEN 'products'
+        WHEN action LIKE 'carrier.%' OR action LIKE 'logistics.%' THEN 'delivery'
+        WHEN action LIKE 'marketing.%' OR action LIKE 'links.%' THEN 'marketing'
+        WHEN action LIKE 'order.%' OR action LIKE 'quote.%' THEN 'orders'
+        ELSE 'access' END AS category
+      FROM audit_events
+      WHERE action LIKE 'payment.%' OR action LIKE 'receiving.%' OR action LIKE 'refund.%' OR action LIKE 'refunds.%'
+        OR action LIKE 'cases.%' OR action LIKE 'stock.%' OR action LIKE 'catalog.%' OR action LIKE 'offer.%'
+        OR action LIKE 'carrier.%' OR action LIKE 'logistics.%' OR action LIKE 'marketing.%' OR action LIKE 'links.%'
+        OR action LIKE 'order.%' OR action LIKE 'quote.%' OR action LIKE 'auth.%' OR action LIKE 'shop.%'
+      ORDER BY id DESC LIMIT 50`).all();
+    return c.json({kind:"audit",items:rows.results},200,{"Cache-Control":"private, no-store"});
+  }
   if (view === "reports") {
     const rows = await c.env.SHOP_DB.prepare(
       `SELECT grain, period_key, timezone, completeness, telegram_delivery_status, generated_at

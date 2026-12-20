@@ -65,6 +65,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
   "locality.create": { region_type: "enum" },
   "locality.toggle": { active: "int" },
+  "recommendations.curate": { active: "int", version: "int" },
   "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
   "carrier.update": { status: "enum", version: "int" },
   "carrier.coverage_set": { active: "int" },

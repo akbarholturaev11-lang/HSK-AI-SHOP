@@ -1,3 +1,4 @@
+import { StockIntake } from "./StockIntake";
 import { useState } from "react";
 import { z } from "zod";
 import { Button } from "../../ui/Button";
@@ -33,6 +34,7 @@ function ExactStockEvidence({ lang, sku }: { lang: Lang; sku: string }) {
   const countsShown = [["Сотишга яроқли", counts.sellable], ["Банд қилинган", counts.reserved],
     ["Йўлда", counts.inbound], ["Шикастланган", counts.damaged]] as const;
   return <div className="space-y-3 rounded-xl border border-divider p-4" data-testid="exact-sku-stock-ledger" data-private-evidence>
+    <StockIntake sku={sku} changed={state.retry}/>
     {counts.lots === 0 ? <p role="status">Бу товар турига омбор партияси қайд этилмаган.</p> : <dl className="grid grid-cols-2 gap-2 text-sm">
       {countsShown.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="font-semibold">{counts.unsupported_lots === counts.lots ? "—" : value ?? "—"}</dd></div>)}
     </dl>}

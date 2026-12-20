@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
+import { reviewedReportPeriod } from "./owner-report-period";
 import { evaluateApprovedRevisionExperiment } from "./experiments";
 import {
   listOwnerAlerts,
@@ -76,6 +77,21 @@ ownerReports.post("/generate", async (c) => {
 
   const report = await generateDeterministicReport(c.env.SHOP_DB, input);
   return c.json({ report }, 200);
+});
+
+// Only the calendar day and grain come from the Admin UI. Financial input
+// completeness and costs cannot be overridden from this screen.
+ownerReports.post("/generate-reviewed",async(c)=>{
+  const p=c.get("principal");
+  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const parsed=z.object({grain:z.enum(["daily","weekly","monthly"]),date:z.string().length(10)}).strict()
+    .safeParse(await c.req.json().catch(()=>null));
+  if(!parsed.success)return fail(c,"invalid_request");
+  const period=reviewedReportPeriod(parsed.data.grain,parsed.data.date);
+  if(!period)return fail(c,"invalid_request");
+  const report=await generateDeterministicReport(c.env.SHOP_DB,period);
+  return c.json({report:{period_key:report.periodKey,grain:report.grain,completeness:report.completeness,
+    generated_at:report.generatedAt,sales:report.facts.sales}},200,{"Cache-Control":"private, no-store"});
 });
 
 ownerReports.get("/quotas", async (c) => {

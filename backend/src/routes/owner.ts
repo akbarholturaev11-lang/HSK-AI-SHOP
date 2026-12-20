@@ -62,6 +62,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { createReceivingMethod } from "../payments/instructions";
 import { readOverview } from "../overview";
+import { postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
@@ -505,7 +506,7 @@ owner.get("/skus/:skuId/stock-ledger", async (c) => {
   if (!found) return fail(c, "not_found");
   const summary = c.env.SHOP_DB.prepare(`WITH stock AS (
     SELECT l.*, EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = l.evidence_ref AND e.kind IN ('supplier_document', 'delivery_proof')
-      AND NOT ${quarantinedSql("evidence", "e.id")}) AS backed
+      AND NOT ${quarantinedSql("evidence", "e.id")}) AND ${reviewedStockLotEligible("l.id")} AS backed
     FROM stock_lots l WHERE l.sku = ? AND l.ownership_kind = 'shop_owned'
   ) SELECT COUNT(*) AS lots, COALESCE(SUM(CASE WHEN backed = 0 THEN 1 ELSE 0 END), 0) AS unsupported_lots,
     SUM(CASE WHEN custody_state = 'sellable' AND backed = 1 AND title_verified = 1 AND buyout_confirmed = 1 THEN qty_available ELSE 0 END) AS sellable,
@@ -522,6 +523,30 @@ owner.get("/skus/:skuId/stock-ledger", async (c) => {
   if (!counts) return fail(c, "internal_error");
   const rows = entries?.results ?? [];
   return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20 }, 200, { "Cache-Control": "private, no-store" });
+});
+
+const skuStockIntake=z.object({
+  title_evidence:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),custody_evidence:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+  quantity:z.number().int().min(1).max(1000),unit_cost_minor:z.number().int().min(1).max(100_000_000),
+  currency:z.enum(["TJS","CNY","USD"]),intake_at:z.string().datetime(),confirmed_shop_title_and_actual_sellable_custody:z.literal(true),
+}).strict();
+owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
+  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER)),body=skuStockIntake.safeParse(await jsonBody(c));
+  if(!id.success||!key.success||!body.success)return fail(c,"invalid_request");
+  if(!await c.env.SHOP_DB.prepare("SELECT 1 FROM skus WHERE id=?").bind(id.data).first())return fail(c,"not_found");
+  const b=body.data;
+  const r=await postStockLot(c.env.SHOP_DB,p,{key:key.data,sku:id.data,location:"dushanbe_warehouse",ownershipKind:"shop_owned",custodyState:"sellable",
+    titleVerified:true,qty:b.quantity,unitCostMinor:b.unit_cost_minor,currency:b.currency,intakeAt:b.intake_at,
+    evidenceRef:b.title_evidence,ownerCustodyProof:b.custody_evidence});
+  if(r.outcome==="applied"||r.outcome==="replayed")return c.json({lot_id:r.lot.id,quantity:r.lot.qty_initial},200,{"Cache-Control":"private,no-store"});
+  if(r.outcome==="blocked"||r.outcome==="duplicate_evidence"||r.outcome==="conflict")return fail(c,"state_conflict");
+  if(r.outcome==="invalid")return fail(c,"invalid_request");
+  if(r.outcome==="key_reused")return fail(c,"operation_key_reused");
+  if(r.outcome==="revoked")return fail(c,"unauthorized");
+  if(r.outcome==="step_up_required")return fail(c,"forbidden");
+  return fail(c,r.outcome);
 });
 
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).

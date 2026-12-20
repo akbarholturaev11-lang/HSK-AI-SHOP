@@ -402,6 +402,8 @@ export async function rankComplementaryRecommendations(
        JOIN offers o ON o.sku_id = s.id
        WHERE c.source_product_id = ?1
          AND c.active = 1
+         AND (NOT EXISTS (SELECT 1 FROM owner_reviewed_complementary_links h WHERE h.link_id=c.id)
+           OR EXISTS (SELECT 1 FROM currently_reviewed_complementary_links e WHERE e.id=c.id))
          AND p.status = 'PUBLISHED'
          AND o.status = 'PUBLISHED'
          AND o.availability_state = 'in_stock'
