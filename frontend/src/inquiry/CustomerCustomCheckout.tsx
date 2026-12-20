@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
+import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
 import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
@@ -273,7 +274,7 @@ function Review({ quote, lang, t, open, draft }: {
 }) {
   const locale = lang === "ru" ? "ru" : "tg";
   const amount = formatQuoteAmount(quote.exact_total_minor, new Intl.NumberFormat(locale));
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(new Date(quote.deadline));
+  const date = formatDushanbeTime(quote.deadline, lang);
   return <div data-quote-preview="review" className="pb-6 pt-5">
     <section className="flex min-h-20 items-start gap-4">
       <span className="grid size-20 shrink-0 place-items-center rounded-md bg-card-surface text-ink-secondary" data-quote-item-image-placeholder><QuoteSymbol name="box" className="size-8" /></span>
@@ -292,7 +293,7 @@ function Review({ quote, lang, t, open, draft }: {
     {(draft.locality || draft.recipient) && <p className="mt-3 text-sm text-ink-secondary">{t.draftNote}</p>}
     <dl className="mt-4 grid gap-2 text-sm">
       <div><dt>{t.deliveryDeadline}</dt><dd className="text-ink-secondary">{t.unconfirmed}</dd></div>
-      <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{date}</time></dd></div>
+      <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{date} (Душанбе)</time></dd></div>
       <div className="text-ink-secondary"><dt className="sr-only">{t.ref}</dt><dd>№{quote.public_ref} · {t.revision} {quote.quote_revision}</dd></div>
     </dl>
     <CheckoutQuoteCosts quote={quote} lang={lang} />

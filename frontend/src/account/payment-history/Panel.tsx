@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Lang } from "../../locales";
+import { DUSHANBE_TZ, formatDushanbeTime } from "../../locales/dushanbe-time";
 import { statusVectors } from "./vectors";
 import { defaultPaymentFetch, readPaymentHistory, type HistoryPage, type HistoryTransaction, type PaymentHistoryFilter } from "./api";
 
@@ -125,9 +126,9 @@ export function PaymentHistoryContent({ lang, filter, state, onFilter, onOpen, o
   onOpen: (movement: HistoryTransaction) => void; onMore: () => void; onRetry: () => void;
 }) {
   const t = COPY[lang];
-  const locale = lang === "ru" ? "ru" : "tg";
-  const month = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" });
-  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  const locale = lang === "ru" ? "ru-RU" : ["tg-TJ", "en-GB"];
+  const month = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", timeZone: DUSHANBE_TZ });
+  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: DUSHANBE_TZ });
   const groups = new Map<string, HistoryTransaction[]>();
   if (state.kind === "ready") for (const row of state.page.items) {
     const key = month.format(new Date(row.occurred_at));
@@ -176,7 +177,7 @@ export function PaymentHistoryDetail({ lang, transaction, onBack, onHelp, onOpen
   const t = COPY[lang];
   const outgoing = transaction.kind === "refund";
   const vector = outgoing ? statusVectors.undo : statusVectors.check;
-  const date = new Intl.DateTimeFormat(lang === "ru" ? "ru" : "tg", { dateStyle: "long", timeStyle: "short" }).format(new Date(transaction.occurred_at));
+  const date = formatDushanbeTime(transaction.occurred_at, lang);
   return <section data-payment-history-detail={transaction.kind} className="pt-2">
     <header className="flex items-center gap-2">
       <button type="button" className="grid size-11 place-items-center rounded-md border border-divider" aria-label={t.back} onClick={onBack}>‹</button>
@@ -190,7 +191,7 @@ export function PaymentHistoryDetail({ lang, transaction, onBack, onHelp, onOpen
         </svg>
       </span>
       <h3 className="mt-5 text-[24px] font-semibold">{outgoing ? t.refunded : transaction.status === "exact" ? t.paid : t[transaction.status]}</h3>
-      <time className="mt-2 block text-sm text-ink-secondary" dateTime={transaction.occurred_at}>{date}</time>
+      <time className="mt-2 block text-sm text-ink-secondary" dateTime={transaction.occurred_at}>{date} (Душанбе)</time>
       <p className={`mt-5 text-[34px] font-semibold tabular-nums ${kindColour(transaction)}`}>{displayedAmount(transaction, lang)}</p>
     </div>
     <dl className="mt-8 space-y-5 border-t border-divider pt-6 text-sm">
