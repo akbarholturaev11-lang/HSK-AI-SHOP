@@ -1,6 +1,7 @@
 // Step 11.3. C09.1 & A04.3 Warehouse release readiness, genuine carrier-required
 // identification for authorized recipients only, Salam seller-paid freight,
 // and single handover intent (PLAN S07.01b, S07.01c).
+import { customerNoticeSource } from "../notifications/sources";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
@@ -207,6 +208,8 @@ export async function prepareWarehouseRelease(
         last_reminder_at: null,
         actor_ref: principal.ref,
       },
+      ...(computedStatus === "ready_for_pickup" && mode === "self_pickup" ?
+        { events: [customerNoticeSource("ready_for_pickup")] } : {}),
       audit: { status: computedStatus, id_mode: input.requiredIdMode },
       result: {
         releaseId,
@@ -271,6 +274,9 @@ export async function prepareWarehouseRelease(
       actor_ref: principal.ref,
       updated_at: input.nowIso,
     },
+    ...(computedStatus === "ready_for_pickup" && mode === "self_pickup" &&
+      (existing.status !== "ready_for_pickup" || existing.handover_mode !== "self_pickup") ?
+      { events: [customerNoticeSource("ready_for_pickup")] } : {}),
     audit: { status: computedStatus, id_mode: input.requiredIdMode },
     result: {
       releaseId: existing.id,

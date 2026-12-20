@@ -25,6 +25,7 @@ export interface Env {
   SHOP_TELEGRAM_BOT_TOKEN?: string;
   SHOP_TELEGRAM_WEBHOOK_SECRET?: string;
   SHOP_TELEGRAM_BOT_USERNAME?: string;
+  SHOP_TELEGRAM_NOTICES_FROM?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
 }
@@ -34,7 +35,7 @@ export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-s
 
 const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
-const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME"] as const;
+const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME", "SHOP_TELEGRAM_NOTICES_FROM"] as const;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
 
 export class BindingError extends Error {
@@ -57,6 +58,7 @@ export interface TelegramSettings {
   token: string;
   webhookSecret: string;
   username: string;
+  noticesFrom?: string;
 }
 
 function readTelegram(record: Record<string, unknown>, envName: ShopEnvName): TelegramSettings | null {
@@ -69,7 +71,10 @@ function readTelegram(record: Record<string, unknown>, envName: ShopEnvName): Te
   if (typeof token !== "string" || !tokenPattern.test(token) ||
       typeof secret !== "string" || !/^[A-Za-z0-9_-]{24,256}$/.test(secret) ||
       typeof username !== "string" || !/^[A-Za-z][A-Za-z0-9_]{1,28}bot$/i.test(username)) return null;
-  return { token, webhookSecret: secret, username };
+  const cutoff = record.SHOP_TELEGRAM_NOTICES_FROM;
+  const parsed = typeof cutoff === "string" ? new Date(cutoff) : null;
+  const noticesFrom = parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString() === cutoff ? parsed.toISOString() : undefined;
+  return { token, webhookSecret: secret, username, ...(noticesFrom ? { noticesFrom } : {}) };
 }
 
 export interface BridgeSettings {

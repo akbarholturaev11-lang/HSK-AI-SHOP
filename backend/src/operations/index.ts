@@ -8,6 +8,7 @@
 //   - one audit row and the operation's outbox events commit only for the
 //     winner. A losing, refused or failed operation leaves none of them.
 // Routes use these, never guardedWrite or guardedCreate directly.
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../notifications/sources";
 import { auditInsert } from "../audit";
 import {
   guardedCreate,
@@ -32,6 +33,7 @@ const EVENT_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "payment.funds_confirmed": { status: "enum", amount_minor: "int", excess_minor: "int", is_late: "int" },
   "procurement.preparation_ready": { contract_kind: "enum", amount_minor: "int" },
   "marketing.publish_requested": { material_version: "int", destination_count: "int" },
+  [SHOP_CUSTOMER_NOTICE_SOURCE]: { kind: "enum" },
 };
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;
 export const EVENT_TYPES: readonly string[] = Object.keys(EVENT_FIELDS);

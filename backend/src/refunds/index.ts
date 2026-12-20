@@ -2,6 +2,7 @@
 // entitlement-driven refund payout intents (12.2 Salam / 12.3 Custom agency),
 // actual manual transfer confirmation, duplicate evidence guard, and deletion
 // workflow notification when obligations end (PLAN L669-685, L759; S08.03a).
+import { customerNoticeSource } from "../notifications/sources";
 import {
   resolveAccountObligationAndFinalizeDeletion,
   type ResolveObligationResult,
@@ -612,6 +613,7 @@ export async function confirmManualTransfer(
       obligations_ended: ended ? 1 : 0,
       actor_ref: principal.ref,
     },
+    events: [customerNoticeSource("refund_completed")],
     audit: { amount_minor: row.amount_minor, obligations_ended: ended ? 1 : 0 },
     result: { intentId: row.id, status: "verified_refund" },
   });

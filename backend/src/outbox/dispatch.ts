@@ -18,6 +18,7 @@
 // as PENDING and nothing is sent.
 import { EVENT_TYPES } from "../operations";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../notifications/sources";
 import { CUSTOM_SOURCING_EVENT } from "./custom-sourcing";
 
 export const CHANNELS = ["telegram", "web", "instagram"] as const;
@@ -49,6 +50,7 @@ export const RESOLVERS: Record<string, Resolver> = {
   "payment.funds_confirmed": () => [],
   "procurement.preparation_ready": () => [],
   "marketing.publish_requested": () => [],
+  [SHOP_CUSTOMER_NOTICE_SOURCE]: () => [], // handled only by the dedicated projector, never by generic planning
 };
 
 export interface Delivery {
@@ -138,9 +140,9 @@ export async function planDeliveries(
 ): Promise<number> {
   const events = await db
     .prepare(
-      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL AND event_type <> ? ORDER BY id LIMIT ?",
+      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL AND event_type NOT IN (?, ?) ORDER BY id LIMIT ?",
     )
-    .bind(CUSTOM_SOURCING_EVENT, limit)
+    .bind(CUSTOM_SOURCING_EVENT, SHOP_CUSTOMER_NOTICE_SOURCE, limit)
     .all<OutboxEventRow>();
   let planned = 0;
   for (const event of events.results) {

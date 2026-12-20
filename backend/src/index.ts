@@ -3,6 +3,7 @@
 // sign-in, owner session cookies, same-origin writes, pause and step-up.
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import { projectCommittedShopOrderNotices } from "./notifications/order-projector";
 import { dispatchShopBotNotifications } from "./bot/notification-sender";
 import { BindingError, validateEnv, type Env } from "./env";
 import { health } from "./health";
@@ -193,6 +194,11 @@ app.onError((err, c) => {
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
-    if (config.telegram) await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin);
+    if (config.telegram?.noticesFrom) {
+      const now = new Date();
+      if (now.toISOString() < config.telegram.noticesFrom) return;
+      await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
+      await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });
+    }
   },
 });

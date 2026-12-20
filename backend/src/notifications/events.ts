@@ -53,6 +53,8 @@ export interface EmitCustomerNotificationInput {
   resourceType: "order" | "quote" | "refund" | "product" | "support";
   resourceId: string;
   targetRoute: string;
+  // A destination selected after the business event must not receive its old notice.
+  bindingVerifiedBy?: string;
   /** Optional custom localized copy; defaults to canonical bilingual template. */
   copy?: Partial<LocalizedNotificationCopy>;
 }
@@ -417,7 +419,8 @@ export async function emitCommittedCustomerNotification(
 
   if (consentAllowed && eventRow.planned_at === null) {
     const readiness = await checkNotificationReadiness(db, input.customerId);
-    if (readiness.ready && readiness.activeBinding !== null) {
+    if (readiness.ready && readiness.activeBinding !== null &&
+      (!input.bindingVerifiedBy || readiness.activeBinding.verifiedAt <= input.bindingVerifiedBy)) {
       const boundRecipient = encodeBoundRecipient({
         customerId: input.customerId,
         bindingId: readiness.activeBinding.id,

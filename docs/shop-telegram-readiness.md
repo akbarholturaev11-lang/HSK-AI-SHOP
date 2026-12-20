@@ -34,12 +34,27 @@ never adds a login method, confirms payment, or submits an order.
   a Google-only code returning to the original shop browser), disable, and
   check one selected external notice plus independent unread Inbox. Operator
   audit still needs Telegram Mini App host launch, actual approved lifecycle
-  event producers, owner alerts, effective on-device delivery, and a reviewed
-  dispatcher trigger before claiming end-to-end transaction notification
+  operator entry points into guarded lifecycle producers, owner alerts, effective
+  on-device delivery, and a reviewed trigger before claiming transaction notification
   readiness. Never make a real purchase/refund as part of this check.
 
-The scheduled handler drains only already-planned customer Telegram events
-once a separately authorized trigger is configured. A Telegram confirmed
+The existing outbox records customer notice candidates atomically on actual
+quote issuance/renewal, exact committed verified funds, confirmed purchase,
+evidenced parcel dispatch or later tracked ETA, verified pickup readiness and
+confirmed manual refund. It does not infer offer interest, owner alerts, an
+order-level complete shipment from one parcel, or cash receipt from an
+uploaded screenshot. The live operator routes do not invoke those guarded
+domain procedures on this PR base; do not create new operator payment, refund
+or cargo authority as a setup shortcut. External placement requires verified
+Shop ownership and an eligible destination already verified by the time of
+the business event.
+
+The scheduled handler consumes the bounded outbox and drains customer
+Telegram events only when a separately authorized trigger is configured and
+`SHOP_TELEGRAM_NOTICES_FROM` is set as an encrypted Worker binding to the
+approved UTC activation cutoff (full ISO timestamp, e.g.
+`2026-12-31T00:00:00.000Z`). It never backfills older source events. Do not
+configure the cutoff or trigger just to test a first `/start`. A Telegram confirmed
 failure never marks Inbox read. An ambiguous network result is left unknown
 and not blindly retried. To stop activity, remove only the Shop webhook and
 its trigger and retire the Shop configuration; do not touch either parent

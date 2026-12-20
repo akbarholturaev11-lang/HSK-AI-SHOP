@@ -35,11 +35,12 @@ export function createShopBotNotificationSender(
         JOIN customer_notification_guard g ON g.customer_id = p.customer_id AND g.active_binding_id = b.id
         JOIN customers c ON c.id = p.customer_id AND c.status = 'active'
         JOIN customer_inbox_notifications n ON n.outbox_event_id = ? AND n.customer_id = p.customer_id
+        JOIN outbox_events e ON e.id = n.outbox_event_id AND (? IS NULL OR e.created_at >= ?)
         WHERE p.customer_id = ? AND b.id = ? AND b.destination_key = ? AND b.status = 'active'
           AND b.channel = 'telegram' AND g.binding_revision = ? AND b.binding_revision = g.binding_revision
           AND p.status = 'confirmed' AND p.consent_confirmed = 1 AND p.telegram_chat_id = p.telegram_user_id
           AND n.event_type = ?
-      `).bind(delivery.event_id, recipient.customerId, recipient.bindingId, recipient.destinationKey, recipient.bindingRevision, delivery.event_type)
+      `).bind(delivery.event_id, settings.noticesFrom ?? null, settings.noticesFrom ?? null, recipient.customerId, recipient.bindingId, recipient.destinationKey, recipient.bindingRevision, delivery.event_type)
         .first<{ telegram_chat_id: string }>();
       if (!route || !/^[1-9]\d{0,19}$/.test(route.telegram_chat_id)) return { status: "suppressed", code: "destination_missing" };
 

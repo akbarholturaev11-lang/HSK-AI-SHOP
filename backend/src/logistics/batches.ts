@@ -1,5 +1,6 @@
 // Step 11.2. A04.2 Cargo batch & parcel evidence, custody/quantity tracking,
 // kit completeness, and verified tracking vs schematic ETA (S09.03a, S09.03b, S07.01a).
+import { customerNoticeSource } from "../notifications/sources";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
@@ -515,6 +516,14 @@ export async function recordParcelMilestone(
     }
   }
 
+  // Do not equate booking or a standalone ETA estimate with a physical dispatch.
+  const carrierEvidence = Boolean(input.evidenceRef?.trim() || input.trackingCode?.trim() || parcel.evidence_ref || parcel.tracking_code);
+  const notice = !carrierEvidence ? null :
+    input.kind === "dispatch" && parcel.dispatched_at === null ? customerNoticeSource("parcel_dispatched") :
+    input.kind === "tracking_update" && parcel.dispatched_at !== null && parcel.eta_at && input.revisedEtaAt &&
+        Date.parse(input.revisedEtaAt) > Date.parse(parcel.eta_at)
+      ? customerNoticeSource("delivery_delayed") : null;
+
   const payloadHash = await digestToken(JSON.stringify(["logistics.parcel_event", input]));
   const res = await runUpdate(db, {
     table: "cargo_parcels",
@@ -529,6 +538,7 @@ export async function recordParcelMilestone(
       payloadHash,
     },
     set,
+    ...(notice ? { events: [notice] } : {}),
     audit: { kind: input.kind, custody_state: nextState },
     result: { parcelId: parcel.id, custodyState: nextState, revision: input.expectedRevision + 1 },
   });

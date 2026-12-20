@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import app from "../src/index";
+import type { Env } from "../src/env";
+import { submitCustomInquiry } from "../src/inquiry/submit";
+import { issueQuoteVersion } from "../src/quotes/issue";
 import { issueCredential } from "../src/auth/credentials";
 import { resolveOrCreateLocalOwner, CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
 import { computeTelegramWebAppHash } from "../src/bot/launch";
@@ -195,6 +198,41 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(after.externalDispatchId).toBe(first.externalDispatchId);
     expect(after.externalPlanned).toBe(false);
     expect((await dispatchShopBotNotifications(db, settings, ORIGIN)).sent).toBe(0);
+  });
+
+  it("uses a winning verified quote as the scheduled Inbox/Telegram source, with no cutoff no send", async () => {
+    const owner = await customer("quote", 9602);
+    const response = await browser(`${api}/pair/start`, owner.token, {});
+    const { start_payload } = await response.json() as { start_payload: string };
+    await webhook(startBody(1, 9602, `/start ${start_payload}`, "tj"));
+    await webhook(callback(2, 9602, calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? ""));
+    const inquiry = await submitCustomInquiry(db, {
+      customerId: owner.id, intentKey: "shop_bot_real_quote_fixture", originHost: "browser",
+      description: "Дафтари хушнависӣ", quantity: 1,
+    });
+    expect(inquiry.ok).toBe(true);
+    if (!inquiry.ok) throw new Error("fixture requires a verified destination");
+    const quote = await issueQuoteVersion(db, {
+      orderId: inquiry.order.id, actorType: "owner", actorId: "fixture-owner",
+      operationKey: "shop_bot_quote_notice_verified_fixture",
+      sourceEvidenceRef: "fixture-listing-reference", sourceUnitCostMinor: 1900,
+      sourceCurrency: "CNY", costVerified: true, quotedTotalTjsMinor: 4900,
+    });
+    expect(quote.ok).toBe(true);
+    calls.length = 0;
+    const controller = { scheduledTime: Date.now(), cron: "* * * * *", noRetry() {} } as ScheduledController;
+    await app.scheduled(controller, env as unknown as Env);
+    expect(calls).toHaveLength(0);
+    expect(await getUnreadBellCount(db, owner.id)).toBe(0);
+
+    const activeEnv = { ...env, SHOP_TELEGRAM_NOTICES_FROM: new Date(Date.now() - 60_000).toISOString() } as unknown as Env;
+    await app.scheduled(controller, activeEnv);
+    await app.scheduled(controller, activeEnv);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body.chat_id).toBe("9602");
+    expect(await getUnreadBellCount(db, owner.id)).toBe(1);
+    expect(await db.prepare("SELECT state FROM dispatch_deliveries").first("state")).toBe("SENT");
+    expect((await browser("/api/v1/customer/inbox", owner.token)).status).toBe(200);
   });
 
   it("checks signed Mini App launch at the Worker and refuses to switch an existing browser owner", async () => {
