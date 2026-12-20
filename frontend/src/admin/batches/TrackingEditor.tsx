@@ -10,7 +10,7 @@ export function TrackingEditor({ path, initial, revision, saved }: { path: strin
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<"unknown" | "conflict" | "invalid" | null>(null);
   const busy = useRef(false);
-  const attempt = useRef<{ code: string; stamp: string; key: string } | null>(null);
+  const attempt = useRef<{ code: string; key: string } | null>(null);
   const dirty = tracking.trim() !== (initial ?? "");
   const canLeave = useCallback(() => !busy.current && (!dirty || window.confirm("Кузатув рақамини сақламасдан чиқасизми?")), [dirty]);
   useAdminLeaveGuard(dirty || pending, canLeave);
@@ -19,12 +19,12 @@ export function TrackingEditor({ path, initial, revision, saved }: { path: strin
     if (busy.current || !dirty || result === "conflict") return;
     const code = tracking.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{1,79}$/.test(code)) { setResult("invalid"); return; }
-    if (attempt.current?.code !== code) attempt.current = { code, stamp: new Date().toISOString(), key: newOperationKey() };
+    if (attempt.current?.code !== code) attempt.current = { code, key: newOperationKey() };
     busy.current = true; setPending(true); setResult(null);
     try {
       const response = await fetch(path, { method: "POST", cache: "no-store", credentials: "same-origin",
         headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: attempt.current.key },
-        body: JSON.stringify({ expected_revision: revision, tracking_code: code, observed_at: attempt.current.stamp }),
+        body: JSON.stringify({ expected_revision: revision, tracking_code: code }),
       });
       if (response.status === 401) window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
       if (response.status === 409) { setResult("conflict"); return; }

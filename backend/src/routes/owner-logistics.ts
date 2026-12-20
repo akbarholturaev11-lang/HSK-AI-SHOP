@@ -113,7 +113,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
 const trackingObservation = z.object({
   expected_revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   tracking_code: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{1,79}$/),
-  observed_at: z.string().datetime({ offset: false }),
+  observed_at: z.string().datetime({ offset: false }).optional(),
 }).strict();
 
 ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/tracking", async (c) => {
@@ -122,8 +122,10 @@ ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/tracking", async 
   const batch = c.req.param("batch"), parcel = c.req.param("parcel");
   const parsed = trackingObservation.safeParse(await jsonBody(c));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
-  if (!batchRef.test(batch) || !parcelRef.test(parcel) || !key.success || !parsed.success ||
-      Date.parse(parsed.data.observed_at) > Date.now()) return fail(c, "invalid_request");
+  if (!batchRef.test(batch) || !parcelRef.test(parcel) || !key.success || !parsed.success) return fail(c, "invalid_request");
+  const now = new Date();
+  const observed = parsed.data.observed_at === undefined ? now : new Date(parsed.data.observed_at);
+  if (!Number.isFinite(observed.getTime()) || observed > now) return fail(c, "invalid_request");
   const current = await c.env.SHOP_DB.prepare(`SELECT evidence_ref, booked_at FROM cargo_parcels WHERE id = ? AND batch_id = ?`)
     .bind(parcel, batch).first<{ evidence_ref: string | null; booked_at: string }>();
   if (!current) return fail(c, "not_found");
@@ -131,10 +133,12 @@ ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/tracking", async 
   if (!proof || proof.kind !== "delivery_proof" || proof.owner_kind !== "owner" || proof.owner_ref !== principal.ref) {
     return fail(c, "state_conflict");
   }
-  if (Date.parse(parsed.data.observed_at) < Date.parse(current.booked_at)) return fail(c, "invalid_request");
+  if (observed.getTime() < Date.parse(current.booked_at)) return fail(c, "invalid_request");
   const result = await recordParcelMilestone(c.env.SHOP_DB, principal, {
     key: key.data, parcelId: parcel, expectedRevision: parsed.data.expected_revision, kind: "tracking_update",
-    occurredAt: parsed.data.observed_at, trackingCode: parsed.data.tracking_code, verifiedTrackingProof: proof.id,
+    occurredAt: observed.toISOString(), trackingCode: parsed.data.tracking_code,
+    verifiedTrackingProof: proof.id, verifiedTrackingBatch: batch,
+    serverRecordedTracking: parsed.data.observed_at === undefined,
   });
   if (result.outcome === "applied" || result.outcome === "replayed") return c.json({ revision: result.revision }, 200);
   if (result.outcome === "invalid") return fail(c, "invalid_request");

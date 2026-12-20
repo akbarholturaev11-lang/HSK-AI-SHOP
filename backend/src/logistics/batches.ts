@@ -420,6 +420,8 @@ export interface RecordParcelMilestoneInput {
   revisedEtaAt?: string;
   freezeEstimate?: boolean;
   verifiedTrackingProof?: string;
+  verifiedTrackingBatch?: string;
+  serverRecordedTracking?: boolean;
 }
 
 export type RecordParcelMilestoneResult =
@@ -442,18 +444,21 @@ export async function recordParcelMilestone(
   const parcel = await db
     .prepare("SELECT * FROM cargo_parcels WHERE id = ?")
     .bind(input.parcelId)
-    .first<CargoParcelRow>();
+    .first<CargoParcelRow & { updated_at: string }>();
   if (parcel === null) return { outcome: "not_found" };
 
   if (input.verifiedTrackingProof !== undefined &&
       (input.kind !== "tracking_update" || principal.kind !== "owner" || principal.via === "bridge" ||
-        input.verifiedTrackingProof !== parcel.evidence_ref || input.evidenceRef !== undefined)) {
+        input.verifiedTrackingProof !== parcel.evidence_ref || input.verifiedTrackingBatch !== parcel.batch_id ||
+        input.evidenceRef !== undefined || input.revisedEtaAt !== undefined || input.freezeEstimate !== undefined)) {
     return { outcome: "conflict" };
   }
 
+  const recordedAt = new Date().toISOString();
   const set: Record<string, string | number | null> = {
     actor_ref: principal.ref,
-    updated_at: input.occurredAt,
+    updated_at: input.verifiedTrackingProof === undefined ? input.occurredAt
+      : recordedAt < parcel.updated_at ? parcel.updated_at : recordedAt,
   };
   let nextState: CustodyState = parcel.custody_state;
 
@@ -531,7 +536,11 @@ export async function recordParcelMilestone(
         Date.parse(input.revisedEtaAt) > Date.parse(parcel.eta_at)
       ? customerNoticeSource("delivery_delayed") : null;
 
-  const payloadHash = await digestToken(JSON.stringify(["logistics.parcel_event", input]));
+  // An automatically generated server timestamp is not part of the caller's
+  // request. Keep one idempotency receipt across lost-response retries.
+  const operationBody = input.verifiedTrackingProof && input.serverRecordedTracking
+    ? { ...input, occurredAt: null } : input;
+  const payloadHash = await digestToken(JSON.stringify(["logistics.parcel_event", operationBody]));
   const res = await runUpdate(db, {
     table: "cargo_parcels",
     id: parcel.id,
@@ -545,7 +554,15 @@ export async function recordParcelMilestone(
       payloadHash,
     },
     ...(input.verifiedTrackingProof === undefined ? {} : {
-      conditions: [{ column: "evidence_ref", op: "=" as const, value: input.verifiedTrackingProof }],
+      conditions: [
+        { column: "evidence_ref", op: "=" as const, value: input.verifiedTrackingProof },
+        { column: "batch_id", op: "=" as const, value: parcel.batch_id },
+        // Never apply an older carrier observation over a newer one, even
+        // with a current revision. runUpdate resolves exact replay first.
+        ...(parcel.tracking_updated_at === null
+          ? [{ column: "tracking_updated_at", op: "is_null" as const }]
+          : [{ column: "tracking_updated_at", op: "<=" as const, value: input.occurredAt }]),
+      ],
       requireExisting: [{ table: "evidence_objects", where: [
         { column: "id", op: "=" as const, value: input.verifiedTrackingProof },
         { column: "kind", op: "=" as const, value: "delivery_proof" },

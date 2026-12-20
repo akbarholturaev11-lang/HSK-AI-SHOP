@@ -109,6 +109,29 @@ it("reads verified owner-only logistics without exposing evidence, pickup creden
     expect((await updateTracking({ ...same, tracking_code: "WRONG-REVISION" }, "fixture_tracking_stale_01")).status).toBe(409);
     expect(await db.prepare(`SELECT tracking_code, custody_state, released_at from cargo_parcels WHERE id = ?`).bind(parcel).first())
       .toEqual({ tracking_code: same.tracking_code, custody_state: "arrived_unreleased", released_at: null });
+    const afterFirst = await db.prepare("SELECT tracking_updated_at FROM cargo_parcels WHERE id = ?")
+      .bind(parcel).first<{ tracking_updated_at: string }>();
+    expect(afterFirst?.tracking_updated_at).toBe(same.observed_at);
+    const staleProvider = { expected_revision: 2, tracking_code: "STALE-CARRIER-REF",
+      observed_at: new Date(Date.parse(same.observed_at) - 1).toISOString() };
+    expect((await updateTracking(staleProvider, "fixture_tracking_old_observation")).status).toBe(409);
+    expect((await updateTracking({ ...staleProvider, observed_at: new Date(Date.now() + 60_000).toISOString() },
+      "fixture_tracking_future_report")).status).toBe(400);
+    // The actual UI never supplies its device clock; the server records a fresh
+    // time and a same-key retry retains the first timestamp, not the retry's.
+    const operatorUpdate = { expected_revision: 2, tracking_code: "SERVER-CARRIER-REF" };
+    const manualKey = "fixture_tracking_server_clock_01";
+    const start = Date.now();
+    expect(await (await updateTracking(operatorUpdate, manualKey)).json()).toEqual({ revision: 3 });
+    const readTracking = () => db.prepare(`SELECT tracking_code, tracking_updated_at, updated_at, revision,
+      custody_state, released_at FROM cargo_parcels WHERE id = ?`).bind(parcel).first<{ tracking_updated_at: string; updated_at: string }>();
+    const committed = await readTracking();
+    expect(committed).toMatchObject({ tracking_code: "SERVER-CARRIER-REF", revision: 3, custody_state: "arrived_unreleased", released_at: null });
+    expect(Date.parse(committed?.tracking_updated_at ?? "")).toBeGreaterThanOrEqual(start);
+    expect(Date.parse(committed?.updated_at ?? "")).toBeGreaterThanOrEqual(Date.parse(committed?.tracking_updated_at ?? ""));
+    expect(await (await updateTracking(operatorUpdate, manualKey)).json()).toEqual({ revision: 3 });
+    expect(await (await updateTracking(same)).json()).toEqual({ revision: 2 });
+    expect(await readTracking()).toEqual(committed);
     expect(await db.prepare("SELECT count(*) AS n FROM outbox_events").first()).toEqual({ n: 0 });
     await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
       INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,booked_at,actor_ref,last_operation_key)

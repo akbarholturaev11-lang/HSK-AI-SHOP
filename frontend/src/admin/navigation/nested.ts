@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { requestAdminLeave } from "./leave";
 import { useAdminBackGesture } from "./gesture";
 import { copyReadOnlyPresentation, type AdminFrame } from "./history";
 
@@ -12,7 +13,7 @@ export function useNestedAdminReadBack(enabled: boolean, key: string, depth: num
   const restore = useRef<number | null>(null);
   const previous = useCallback(() => enabled && !pending.current ? frames.current.get(depth - 1) ?? null : null, [depth, enabled]);
   const back = useCallback(() => {
-    if (depth === 0 || pending.current) return false;
+    if (depth === 0 || pending.current || !requestAdminLeave()) return false;
     if (enabled) {
       pending.current = true;
       const frame = frames.current.get(depth - 1);
