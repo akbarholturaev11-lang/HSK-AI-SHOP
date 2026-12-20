@@ -71,7 +71,8 @@ async function approveContracts(collect:boolean) {
     VALUES ('loc_dushanbe',?,?,?,1,1)`).bind(locality, link, owner).run();
 }
 
-it.each([false,true])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (collect) => {
+it.each(["unconfigured","partial_excess","exact"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
+  const collect = mode !== "unconfigured";
   await seedEvidence();
   const inquiry = await submitCustomInquiry(db, { customerId: customer, intentKey: "inquiry-contract-checkout-fixture",
     originHost: "browser", description: "Isolated goods", quantity: 2 });
@@ -192,16 +193,37 @@ it.each([false,true])("binds documented exact quote, terms and warehouse recipie
     expect(await db.prepare("SELECT count(*) AS n FROM bank_reconciliation_transactions").first("n")).toBe(0);
     const reviewPath=`/api/v1/owner/custom-commerce/payments/${ref}/bank-review`;
     const bank=await (await call(reviewPath,login.token)).json() as {instruction:{instruction_id:string;revision:number}};
-    const partial={expected_revision:bank.instruction.revision,statement_evidence:statement,bank_reference:"SYNTHETIC-PARTIAL-01",amount_minor:5000,received_at:now(),
+    const partial={expected_revision:bank.instruction.revision,statement_evidence:statement,bank_reference:"SYNTHETIC-FIRST-01",amount_minor:mode==="exact"?8100:5000,received_at:now(),
       receiving_version:2,account_suffix:"3141",actual_bank_entry_verified:true};
     expect((await call(reviewPath,login.token,partial,"fixture-no-match-native")).status).toBe(403);
     const bankApprovalHeader=await proof("payment.reconcile_bank",bank.instruction.instruction_id,partial);
-    const paid=await call(reviewPath,login.token,partial,"fixture-actual-bank-partial",true,bankApprovalHeader);
-    expect(await paid.json()).toMatchObject({status:"partial_shortfall",total_received_minor:5000,shortfall_minor:3100,paid_amount_verified:false,ledger_recorded:true,purchase_or_transfer_authorized:false});
-    expect(await (await call(reviewPath,login.token,partial,"fixture-actual-bank-partial",true,bankApprovalHeader)).json()).toMatchObject({status:"partial_shortfall",total_received_minor:5000});
-    const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",amount_minor:3600,received_at:now()};
+    if(mode==="exact"){
+      // Synthetic infrastructure fault at the last receipt-posting insert:
+      // there must be no verified funds, audit/journal/step-up consumption,
+      // cash entry or transaction left behind after the failing batch.
+      await db.prepare(`CREATE TRIGGER fixture_reject_ledger BEFORE INSERT ON ledger_entries
+        BEGIN SELECT RAISE(ABORT,'fixture rollback'); END`).run();
+      const fault=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
+      expect(fault.status).toBe(500);
+      expect(await db.prepare("SELECT count(*) n FROM bank_reconciliation_transactions").first("n")).toBe(0);
+      expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(0);
+      expect(await db.prepare("SELECT count(*) n FROM operation_journal WHERE operation_key = 'fixture-actual-bank-first'").first("n")).toBe(0);
+      expect(await db.prepare("SELECT funds_certainty FROM payable_intentions").first("funds_certainty")).toBe("uncertain");
+      expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+      await db.prepare("DROP TRIGGER fixture_reject_ledger").run();
+    }
+    const paid=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
+    const outcome={status:mode==="exact"?"exact":"partial_shortfall",total_received_minor:partial.amount_minor,
+      shortfall_minor:mode==="exact"?0:3100,paid_amount_verified:mode==="exact",ledger_recorded:true,purchase_or_transfer_authorized:false};
+    expect(await paid.json()).toMatchObject(outcome);
+    expect(await (await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader)).json()).toMatchObject(outcome);
+    expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
+      .toEqual({state:mode==="exact"?"verified":"review",can_submit_receipt:mode!=="exact"});
+    const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",
+      amount_minor:mode==="exact"?500:3600,received_at:now()};
     const excessNative=await proof("payment.reconcile_bank",bank.instruction.instruction_id,excess);
-    expect(await (await call(reviewPath,login.token,excess,"fixture-actual-bank-excess",true,excessNative)).json()).toMatchObject({status:"excess_overpaid",total_received_minor:8600,excess_minor:500,paid_amount_verified:false});
+    expect(await (await call(reviewPath,login.token,excess,"fixture-actual-bank-excess",true,excessNative)).json())
+      .toMatchObject({status:"excess_overpaid",total_received_minor:8600,excess_minor:500,paid_amount_verified:false});
     expect(await db.prepare("SELECT procurement_authorized, salam_formed FROM payment_instructions").first()).toEqual({procurement_authorized:0,salam_formed:0});
     expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(2);
   }
@@ -216,6 +238,6 @@ it.each([false,true])("binds documented exact quote, terms and warehouse recipie
     .bind(inquiry.order.id).first()).toEqual({recipient_name:"Fixture recipient",street_details:null,delivery_note:null,locality_label_tj:"Душанбе",locality_label_ru:"Душанбе"});
   expect(await db.prepare("SELECT count(*) n FROM custom_quote_checkout_acceptances").first("n")).toBe(1);
   expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(collect?1:0);
-  expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(collect?5:0);
+  expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(mode==="exact"?4:collect?5:0);
   expect(await db.prepare("SELECT count(*) n FROM dispatch_deliveries").first("n")).toBe(0);
 });

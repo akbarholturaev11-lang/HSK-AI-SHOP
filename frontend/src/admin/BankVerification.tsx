@@ -7,7 +7,7 @@ import { useAdminLeaveGuard } from "./navigation/leave";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
 
 const positive=z.number().int().positive();
-const exact=z.object({instruction_id:z.string(),revision:positive,receiving_version:positive,currency:z.literal("TJS"),expected_minor:positive,account_suffix:z.string().length(4)}).strict();
+const exact=z.object({instruction_id:z.string(),revision:positive,receiving_version:positive,currency:z.literal("TJS"),issued_at:z.string().datetime(),expected_minor:positive,account_suffix:z.string().length(4)}).strict();
 const schema=z.object({instruction:exact.nullable()}).strict();
 const inp="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-divider bg-paper px-3 text-base";
 const labels={exact:"Маблағ аниқ мос",partial_shortfall:"Қисман тушган маблағ",excess_overpaid:"Ортиқча тушган маблағ",late_preserved:"Кеч тушган маблағ қайд этилди"} as const;
@@ -40,9 +40,13 @@ function Form({reference,client,item,onSaved,onRefresh}:{reference:string;client
   const frozen=pending||error==="unknown"||error==="conflict";
   async function submit(e:FormEvent){
     e.preventDefault();if(busy.current||!file||!details.verified||error==="conflict")return;
-    const received=new Date(details.received), minor=Number(details.amount);
+    // Bank statements are entered in labeled Dushanbe time (UTC+05).
+    // Never interpret the fields in the operator device timezone.
+    const raw=details.received.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/)?.[0];
+    const received=new Date(raw?`${raw}:00`.slice(0,19)+"+05:00":"");
+    const minor=Number(details.amount);
     if(!/^[A-Za-z0-9._ /:-]{4,120}$/.test(details.bank.trim())||details.suffix.trim()!==item.account_suffix||
-      !Number.isSafeInteger(minor)||minor<=0||!Number.isFinite(received.getTime())||received.getTime()>Date.now()||file.size>10*1024*1024)return setError("invalid");
+      !Number.isSafeInteger(minor)||minor<=0||!Number.isFinite(received.getTime())||received.getTime()<Date.parse(item.issued_at)||file.size>10*1024*1024)return setError("invalid");
     busy.current=true;setPending(true);setError(null);
     try{
       if(doc.current?.file!==file)doc.current={file,key:newOperationKey(),ref:null};
@@ -66,7 +70,7 @@ function Form({reference,client,item,onSaved,onRefresh}:{reference:string;client
       <label className="lg:col-span-2">Банк кўчирмаси<input required type="file" className={inp} accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e)=>setFile(e.target.files?.[0]??null)}/></label>
       <label>Банк амали рақами<input required className={inp} minLength={4} maxLength={120} value={details.bank} onChange={(e)=>setDetails({...details,bank:e.target.value})}/></label>
       <label>Тушган сумма (дирам)<input required min="1" type="number" inputMode="numeric" className={inp} value={details.amount} onChange={(e)=>setDetails({...details,amount:e.target.value})}/></label>
-      <label>Банкда тушган вақт<input required type="datetime-local" className={inp} value={details.received} onChange={(e)=>setDetails({...details,received:e.target.value})}/></label>
+      <label>Банкда тушган вақт (Душанбе, UTC+05)<input required type="datetime-local" step="1" className={inp} value={details.received} onChange={(e)=>setDetails({...details,received:e.target.value})}/></label>
       <label>Ҳисобнинг охирги 4 белгиси<input required className={inp} minLength={4} maxLength={4} value={details.suffix} onChange={(e)=>setDetails({...details,suffix:e.target.value})}/></label>
       <label className="flex gap-2 lg:col-span-2"><input type="checkbox" required checked={details.verified} onChange={(e)=>setDetails({...details,verified:e.target.checked})}/>
         Ушбу ҳақиқий тушумни банк кўчирмасида ва шу ҳисобда кўрдим</label>

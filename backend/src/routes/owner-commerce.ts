@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
-import { commitMatchedReceipt } from "../payments/commit";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
 import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
 import { issueOwnerReviewedQuote, readOwnerQuoteCheckoutReadiness, recordOwnerQuoteSourceReview } from "../quotes/owner-checkout";
@@ -222,7 +221,7 @@ ownerCommerce.get("/custom-commerce/payments/:ref/bank-review", async (c) => {
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   if (!ref.success) return fail(c, "not_found");
   const instruction = await c.env.SHOP_DB.prepare(`SELECT p.id AS instruction_id, p.revision, p.receiving_method_version AS receiving_version,
-      p.currency, p.exact_amount_tjs_minor AS expected_minor, substr(p.snap_account_or_card,-4) AS account_suffix
+      p.currency, p.issued_at, p.exact_amount_tjs_minor AS expected_minor, substr(p.snap_account_or_card,-4) AS account_suffix
     FROM payment_instructions p JOIN orders o ON o.order_ref = p.order_ref
     WHERE p.order_ref = ? AND p.screen_code = 'C07' AND o.order_kind = 'custom_inquiry'`)
     .bind(ref.data).first();
@@ -253,16 +252,11 @@ ownerCommerce.post("/custom-commerce/payments/:ref/bank-review", async (c) => {
     ownerApproval:{receipt:proof,expectedRevision:body.data.expected_revision,body:body.data},
   });
   if (result.outcome === "applied" || result.outcome === "replayed") {
-    // The exact bank statement authorizes factual liability recording. It
-    // cannot authorize contract formation, supplier spending, transfer or refund.
-    const committed = await commitMatchedReceipt(c.env.SHOP_DB,p,{
-      bankTxId:result.txId, contractKind:"custom_agency", evidenceRef:body.data.statement_evidence, effectiveAt:body.data.received_at,
-      itemEligibility:{halalAndPermitted:false,noRibaDeceptionOrPaidChance:false}, operationKey:`bank-ledger-${result.txId}`,
-    });
-    const booked = committed.outcome === "applied" || committed.outcome === "replayed" || committed.outcome === "already_committed";
+    // The bank fact and protected receipt postings have already committed
+    // in one guarded operation; there is no second write or premature success.
     return c.json({ status:result.reconciliationStatus,
       total_received_minor:result.confirmedTotalMinor, due_minor:result.expectedDueMinor, shortfall_minor:result.shortfallMinor,
-      excess_minor:result.excessMinor, paid_amount_verified:result.intentSettled, ledger_recorded:booked,
+      excess_minor:result.excessMinor, paid_amount_verified:result.intentSettled, ledger_recorded:true,
       purchase_or_transfer_authorized:false }, 200, { "Cache-Control": "private, no-store" });
   }
   switch(result.outcome){

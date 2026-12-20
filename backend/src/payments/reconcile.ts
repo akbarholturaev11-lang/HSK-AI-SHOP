@@ -28,7 +28,9 @@ import { payloadHash as stepUpPayloadHash } from "../auth/operator";
 import { quarantinedSql } from "../recovery/gates";
 import type { Principal } from "../auth/policy";
 import { journalEntry, type DependentInsert } from "../db";
-import { runCreate, runUpdate, storedResult } from "../operations";
+import { runCreate, runUpdate, storedResult, type OutboxEvent } from "../operations";
+import { customerNoticeSource } from "../notifications/sources";
+import { matchedReceiptPostings } from "./receipt-postings";
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -389,6 +391,8 @@ export async function reconcileActualBankReceipt(
         const journal = await db.prepare("SELECT result, payload_hash FROM operation_journal WHERE operation_key = ?")
           .bind(input.operationKey).first<{ result: string; payload_hash: string }>();
         if (!journal) return { outcome: "conflict" };
+        if (approval && !await db.prepare(`SELECT 1 FROM payment_receipt_commits WHERE bank_tx_id = ? AND funds_protected = 1`)
+          .bind(existingTx.id).first()) return { outcome: "conflict" };
         if (exactApprovalHash && exactApprovalHash !== journal.payload_hash) return { outcome: "key_reused" };
         const result = JSON.parse(journal.result) as Omit<
           Extract<ReconcileBankReceiptResult, { outcome: "applied" | "replayed" }>,
@@ -472,6 +476,7 @@ export async function reconcileActualBankReceipt(
     ? 0
     : Math.max(0, input.amountMinor - appliedToIntentMinor);
   const newConfirmedTotalMinor = priorConfirmedMinor + input.amountMinor;
+  if (!Number.isSafeInteger(newConfirmedTotalMinor)) return { outcome: "invalid", reason: "invalid_confirmed_total" };
 
   let reconciliationStatus: ReconciliationStatus;
   if (isLate) reconciliationStatus = "late_preserved";
@@ -569,6 +574,24 @@ export async function reconcileActualBankReceipt(
     };
     if (custom) {
       const { values, ...effect } = cmd;
+      const bookings: DependentInsert[] = [];
+      const bookedEvents: OutboxEvent[] = [];
+      if (approval && proof) {
+        const { cashEntryId, liabilityEntryId, excessEntryId, rows } = matchedReceiptPostings({
+          id:txId, amount_minor:input.amountMinor, applied_to_intent_minor:appliedToIntentMinor,
+          excess_minor:excessMinor, is_late:isLate ? 1 : 0, currency:inst.currency,
+        }, inst.order_ref,"custom_agency",proof.evidenceRef,principal.ref,input.receivedAt,input.operationKey);
+        bookings.push(...rows, {table:"payment_receipt_commits",values:{
+          id:newId("prc"), bank_tx_id:txId, instruction_id:inst.id, contract_kind:"custom_agency",
+          ledger_cash_entry_id:cashEntryId, ledger_liability_entry_id:liabilityEntryId, ledger_excess_entry_id:excessEntryId,
+          funds_protected:1, formation_or_authority_valid:0, item_eligibility_valid:0, procurement_task_id:null,
+          block_reason:isLate ? "late_funds_not_reformed" : shortfallMinor > 0 ? "insufficient_funds_shortfall" : "missing_custom_agency_authority",
+          automated_spend_executed:0, actor_ref:principal.ref, last_operation_key:input.operationKey,
+        }});
+        bookedEvents.push({type:"payment.funds_confirmed",payload:{status:reconciliationStatus,amount_minor:input.amountMinor,
+          excess_minor:excessMinor,is_late:isLate ? 1 : 0}});
+        if (canSettleIntent && reconciliationStatus === "exact") bookedEvents.push(customerNoticeSource("funds_confirmed"));
+      }
       res = await runUpdate(db, {
         ...effect, table: "payment_instructions", id: inst.id, expectedRevision: inst.revision,
         ...(approval && proof ? { stepUpReceiptId:approval.receipt,
@@ -581,7 +604,8 @@ export async function reconcileActualBankReceipt(
         rows: [{
           table: "bank_reconciliation_transactions",
           values: { ...values, id: txId, last_operation_key: input.operationKey },
-        }, ...dependents],
+        }, ...dependents, ...bookings],
+        events:bookedEvents,
         updates: [{
           table: "payable_intentions",
           set: { funds_certainty: "actual_received" },

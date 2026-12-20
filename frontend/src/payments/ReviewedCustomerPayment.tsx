@@ -10,7 +10,7 @@ const shape = z.discriminatedUnion("state",[
   z.object({state:z.literal("ready")}).strict(),z.object({state:z.literal("unavailable"),can_submit_receipt:z.boolean().optional()}).strict(),
   z.object({state:z.literal("review"),can_submit_receipt:z.boolean()}).strict(),z.object({state:z.literal("verified"),can_submit_receipt:z.literal(false)}).strict(),
   z.object({state:z.literal("payable"),orderRef:z.string(),bankName:z.string(),recipientName:z.string(),accountOrCard:z.string(),
-    exactAmountTjsMinor:z.number().int().positive(),currency:z.literal("TJS"),expiresAt:z.string(),receiving_version:z.number().int().positive(),can_submit_receipt:z.boolean()}).strict(),
+    exactAmountTjsMinor:z.number().int().positive(),currency:z.literal("TJS"),expiresAt:z.string().datetime(),receiving_version:z.number().int().positive(),can_submit_receipt:z.boolean()}).strict(),
 ]);
 const resubmit = z.object({state:z.literal("review")}).strict();
 const langCopy = {
@@ -29,27 +29,85 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const [copied,setCopied]=useState(false);
   const inFlight=useRef(false);
   const prepareKey=useRef<string|null>(null);
+  const freshnessEpoch=useRef(0);
   const pendingFile=useRef<{file:File;uploadKey:string;attachKey:string;evidence:string|null}|null>(null);
   const fileInput=useRef<HTMLInputElement>(null);
   useEffect(()=>{
+    function recheck(){
+      freshnessEpoch.current++;
+      setCopied(false);
+      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
+      if(document.visibilityState!=="hidden")refresh((n)=>n+1);
+    }
+    document.addEventListener("visibilitychange",recheck);
+    window.addEventListener("pageshow",recheck);
+    window.addEventListener("focus",recheck);
+    return ()=>{
+      document.removeEventListener("visibilitychange",recheck);
+      window.removeEventListener("pageshow",recheck);
+      window.removeEventListener("focus",recheck);
+    };
+  },[]);
+  useEffect(()=>{
+    if(document.visibilityState==="hidden")return;
     const controller=new AbortController();
+    const expected=freshnessEpoch.current;
     void withCustomerReadDeadline(controller.signal,async(signal)=>{
-      const result=await fetcher(path,{cache:"no-store",credentials:"same-origin",signal});
-      const data=result.ok?shape.parse(await result.json()):{state:"unavailable" as const};
-      if(!controller.signal.aborted)setView(data.state==="payable"&&data.orderRef!==orderRef?{state:"unavailable"}:data);
-    }).catch(()=>{if(!controller.signal.aborted)setView({state:"unavailable"});});
+      const data=await freshView(path,orderRef,fetcher,signal);
+      if(!controller.signal.aborted&&expected===freshnessEpoch.current&&document.visibilityState!=="hidden")setView(data);
+    }).catch(()=>{
+      if(!controller.signal.aborted&&expected===freshnessEpoch.current)setView({state:"unavailable"});
+    });
     return ()=>controller.abort();
   },[path,fetcher,orderRef,attempt]);
+  const expiresAt=view?.state==="payable"?view.expiresAt:null;
+  useEffect(()=>{
+    if(!expiresAt)return;
+    let timer:number;
+    const expire=()=>{
+      const remaining=Date.parse(expiresAt)-Date.now();
+      if(remaining>0){timer=window.setTimeout(expire,Math.min(remaining,2_147_483_647));return;}
+      freshnessEpoch.current++;
+      setCopied(false);
+      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
+      if(document.visibilityState!=="hidden")refresh((n)=>n+1);
+    };
+    expire();
+    return ()=>window.clearTimeout(timer);
+  },[expiresAt]);
+  async function copyAccount(expectedAccount:string){
+    if(inFlight.current||document.visibilityState==="hidden")return;
+    const expected=freshnessEpoch.current;
+    async function checked(){
+      const data=await withCustomerReadDeadline(new AbortController().signal,(signal)=>freshView(path,orderRef,fetcher,signal));
+      if(expected!==freshnessEpoch.current||document.visibilityState==="hidden")throw new Error("view_changed");
+      setView(data);
+      if(data.state!=="payable"||data.accountOrCard!==expectedAccount||Date.parse(data.expiresAt)<=Date.now())throw new Error("not_payable");
+      return data.accountOrCard;
+    }
+    try{
+      // Initiate writing during the click (Safari can require activation) but
+      // supply its bytes only after exact fresh server confirmation.
+      if(typeof ClipboardItem==="function"&&navigator.clipboard?.write){
+        const item=new ClipboardItem({"text/plain":checked().then((value)=>new Blob([value],{type:"text/plain"}))});
+        await navigator.clipboard.write([item]);
+      }else await navigator.clipboard.writeText(await checked());
+      if(expected===freshnessEpoch.current)setCopied(true);
+    }catch{
+      if(expected===freshnessEpoch.current)refresh((n)=>n+1);
+    }
+  }
   async function prepare(){
     if(inFlight.current)return;
     inFlight.current=true;setPending(true);setAlert(null);prepareKey.current??=crypto.randomUUID();
+    const expected=freshnessEpoch.current;
     try{
       const result=await fetcher(path,{method:"POST",cache:"no-store",credentials:"same-origin",body:"{}",
         headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:prepareKey.current}});
       if(!result.ok)throw new Error("uncertain");
       const data=shape.parse(await result.json());
-      if(data.state==="payable"&&data.orderRef!==orderRef)throw new Error("mismatch");
-      setView(data);
+      if(expected===freshnessEpoch.current&&document.visibilityState!=="hidden")setView(fresh(data,orderRef));
+      else if(document.visibilityState!=="hidden")refresh((n)=>n+1);
     }catch{setAlert("payment");}
     finally{inFlight.current=false;setPending(false);}
   }
@@ -84,11 +142,22 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
         allowExistingReceipt={hasReceiptControl} showUnavailableGate={view?.state!=="review"&&view?.state!=="verified"}
         {...(hasReceiptControl ? {onUploadReceipt:()=>{if(!inFlight.current)fileInput.current?.click();}} : {})}/>}
     {view?.state==="review"&&<p className="text-sm">{t.noRepeat}</p>}
-    {payable&&<button type="button" className="min-h-11 text-cinnabar-dark" onClick={()=>void navigator.clipboard.writeText(payable.accountOrCard).then(()=>setCopied(true)).catch(()=>null)}>{copied?t.copied:t.copy}</button>}
+    {payable&&<button type="button" className="min-h-11 text-cinnabar-dark" onClick={()=>void copyAccount(payable.accountOrCard)}>{copied?t.copied:t.copy}</button>}
     {hasReceiptControl&&<input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
       onChange={(event)=>{const file=event.target.files?.[0];event.target.value="";if(file)void upload(file);}}/>}
     {alert&&<p role="alert">{alert==="receipt"?t.receiptFailed:t.failed}</p>}
     {alert==="receipt"&&pendingFile.current&&<button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>{if(pendingFile.current)void upload(pendingFile.current.file);}}>{t.check}</button>}
     <button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>refresh((n)=>n+1)}>{t.check}</button>
   </div>;
+}
+
+function fresh(data:z.infer<typeof shape>,ref:string):z.infer<typeof shape>{
+  if(data.state!=="payable")return data;
+  if(data.orderRef!==ref)return {state:"unavailable"};
+  return Date.parse(data.expiresAt)>Date.now()?data:{state:"unavailable",can_submit_receipt:true};
+}
+
+async function freshView(path:string,ref:string,fetcher:typeof fetch,signal:AbortSignal){
+  const result=await fetcher(path,{cache:"no-store",credentials:"same-origin",signal});
+  return result.ok?fresh(shape.parse(await result.json()),ref):{state:"unavailable" as const};
 }
