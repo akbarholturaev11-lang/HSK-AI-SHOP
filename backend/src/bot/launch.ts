@@ -21,7 +21,8 @@ export type MiniAppLaunchError =
   | "clock_skew_exceeded"
   | "launch_replayed"
   | "account_deleted"
-  | "revoked_epoch";
+  | "revoked_epoch"
+  | "owner_switch_required";
 
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,120}$/;
 
@@ -96,6 +97,7 @@ export interface VerifyMiniAppLaunchInput {
   shopBotSecret: string;
   /** Optional explicit signed-out flag from the host surface. */
   respectSignedOut?: boolean;
+  activeShopCustomerId?: string | null;
   /** Optional override start_param if not present inside initData. */
   startParam?: string | null;
 }
@@ -169,6 +171,7 @@ export async function verifyMiniAppLaunch(
   }
 
   const params = new URLSearchParams(raw);
+  if (new Set(params.keys()).size !== [...params.keys()].length) return failLaunch("malformed_init_data");
   const receivedHash = params.get("hash");
   const authDateRaw = params.get("auth_date");
   const userJson = params.get("user");
@@ -210,6 +213,7 @@ export async function verifyMiniAppLaunch(
     ) {
       return failLaunch("malformed_init_data", destination);
     }
+    if (typeof parsedUser.id === "number" && !Number.isSafeInteger(parsedUser.id)) return failLaunch("malformed_init_data", destination);
     const idStr = String(parsedUser.id);
     if (!/^\d{1,20}$/.test(idStr)) {
       return failLaunch("malformed_init_data", destination);
@@ -220,7 +224,7 @@ export async function verifyMiniAppLaunch(
   }
 
   // Atomic single-use replay check.
-  const proofDigest = await digestToken(raw);
+  const proofDigest = await digestToken(expectedHash);
   const expiresAtIso = new Date((authDate + MAX_LAUNCH_AGE_SECONDS) * 1000).toISOString();
   const consumed = await db
     .prepare(
@@ -288,6 +292,10 @@ export async function verifyMiniAppLaunch(
       signedOutPreserved: false,
       errorCode: null,
     };
+  }
+
+  if (input.activeShopCustomerId && input.activeShopCustomerId !== active.customer_id) {
+    return failLaunch("owner_switch_required", destination);
   }
 
   const issued = await issueCredential(db, {

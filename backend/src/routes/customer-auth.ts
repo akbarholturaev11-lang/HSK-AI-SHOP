@@ -24,6 +24,7 @@ import {
   recordCustomerAcknowledgements,
   type CurrentLegalDocs,
 } from "../auth/terms";
+import { verifyMiniAppLaunch } from "../bot/launch";
 import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
 const startBodySchema = z
@@ -37,6 +38,11 @@ const startBodySchema = z
     prompt_none: z.boolean().optional(),
   })
   .strict();
+
+const miniAppLaunchBody = z.object({
+  init_data: z.string().min(1).max(8192),
+  respect_signed_out: z.boolean().optional(),
+}).strict();
 
 const acknowledgementsBodySchema = z
   .object({
@@ -68,6 +74,28 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     await next();
     c.header("Cache-Control", REQUIRED_CALLBACK_HEADERS.cacheControl);
     c.header("Referrer-Policy", REQUIRED_CALLBACK_HEADERS.referrerPolicy);
+  });
+
+  router.post("/miniapp/launch", async (c) => {
+    if (!sameOriginWrite(c) || c.req.header("Authorization")) return fail(c, "forbidden");
+    const telegram = c.get("config").telegram;
+    if (!telegram) return fail(c, "forbidden");
+    const body = miniAppLaunchBody.safeParse(await jsonBody(c, 16_384));
+    if (!body.success) return fail(c, "invalid_request");
+    const activeSession = await lookupCustomerSession(c.env.SHOP_DB, getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null);
+    const result = await verifyMiniAppLaunch(c.env.SHOP_DB, {
+      rawInitData: body.data.init_data,
+      shopBotSecret: telegram.token,
+      respectSignedOut: body.data.respect_signed_out === true,
+      activeShopCustomerId: activeSession?.customerId ?? null,
+    });
+    if (!result.ok) return fail(c, result.errorCode === "owner_switch_required" ? "state_conflict" : "unauthorized");
+    if (result.authenticated) {
+      setCookie(c, CUSTOMER_SESSION_COOKIE, result.sessionToken, {
+        path: "/", secure: true, httpOnly: true, sameSite: "Strict", maxAge: CUSTOMER_SESSION_TTL_SECONDS,
+      });
+    }
+    return c.json({ authenticated: result.authenticated, destination: result.destination });
   });
 
   // POST /api/v1/auth/start

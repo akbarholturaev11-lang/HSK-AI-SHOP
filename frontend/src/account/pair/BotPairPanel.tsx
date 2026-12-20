@@ -87,6 +87,8 @@ export interface BotPairPanelProps {
   onChangeReturnCode?: (value: string) => void;
   onSubmitReturnCode?: () => void;
   onRetry?: () => void;
+  onCheckPair?: () => void;
+  busy?: boolean;
   onBack?: () => void;
 }
 
@@ -97,6 +99,8 @@ export function BotPairPanel({
   onChangeReturnCode,
   onSubmitReturnCode,
   onRetry,
+  onCheckPair,
+  busy,
   onBack,
 }: BotPairPanelProps) {
   const t = PAIR_COPY[locale];
@@ -130,7 +134,7 @@ export function BotPairPanel({
       ) : null}
 
       {state.step === "idle" ? (
-        <button type="button" onClick={onStartPair} data-b013-action="start">
+        <button type="button" onClick={onStartPair} disabled={busy} data-b013-action="start">
           {t.startBtn}
         </button>
       ) : null}
@@ -138,9 +142,15 @@ export function BotPairPanel({
       {state.step === "awaiting_bot" || state.step === "awaiting_return_code" ? (
         <div>
           {deepLink ? (
-            <a href={deepLink} data-b013-action="open_bot">
+            <a href={deepLink} target="_blank" rel="noreferrer" data-b013-action="open_bot">
               {t.openBotBtn}
             </a>
+          ) : null}
+
+          {state.step === "awaiting_bot" && onCheckPair ? (
+            <button type="button" disabled={busy} onClick={onCheckPair} className="block min-h-11 text-cinnabar-dark">
+              {locale === "ru" ? "Проверить подключение" : "Пайвастро санҷед"}
+            </button>
           ) : null}
 
           {state.step === "awaiting_return_code" ? (
@@ -157,7 +167,7 @@ export function BotPairPanel({
               </label>
               <button
                 type="button"
-                disabled={!canSubmitCode}
+                disabled={!canSubmitCode || busy}
                 onClick={onSubmitReturnCode}
                 data-b013-action="confirm_code"
               >

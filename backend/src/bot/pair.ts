@@ -11,6 +11,7 @@
 //   NEVER adds a login method to customer_identities.
 // - For Google-only owners, the bot returns a separate one-use pairing code
 //   that must be confirmed inside the original signed-in Shop context.
+import { quarantinedSql } from "../recovery/gates";
 import { digestToken, resolveCredential } from "../auth/credentials";
 import {
   checkNotificationReadiness,
@@ -136,8 +137,8 @@ export async function startBotChatPairing(
     .prepare(
       `INSERT INTO shop_bot_pair_challenges (
          id, customer_id, purpose, mode, start_token_digest, expected_revision,
-         status, consent_confirmed, created_at, expires_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+         status, consent_confirmed, created_at, expires_at, initiating_credential_id
+       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
     )
     .bind(
       challengeId,
@@ -148,6 +149,7 @@ export async function startBotChatPairing(
       readiness.bindingRevision,
       nowIso,
       expiresAt,
+      principal.credentialId,
     )
     .run();
 
@@ -208,6 +210,7 @@ interface PairChallengeRow {
   destination_key: string | null;
   expires_at: string;
   consumed_at: string | null;
+  initiating_credential_id: string | null;
 }
 
 /**
@@ -234,7 +237,7 @@ export async function handleBotPairUpdate(
 
   const tgUserId = input.telegramUserId.trim();
   const tgChatId = input.telegramChatId.trim();
-  if (!NUMERIC_TG_ID.test(tgUserId) || !NUMERIC_TG_ID.test(tgChatId)) {
+  if (!NUMERIC_TG_ID.test(tgUserId) || tgUserId !== tgChatId) {
     return { ok: false, errorCode: "invalid_telegram_ids" };
   }
 
@@ -257,7 +260,7 @@ export async function handleBotPairUpdate(
   const challenge = await db
     .prepare(
       `SELECT id, customer_id, purpose, mode, expected_revision, status,
-              pending_binding_id, destination_key, expires_at, consumed_at
+              pending_binding_id, destination_key, expires_at, consumed_at, initiating_credential_id
        FROM shop_bot_pair_challenges
        WHERE start_token_digest = ?`,
     )
@@ -282,6 +285,13 @@ export async function handleBotPairUpdate(
       .run();
     return { ok: false, errorCode: "invalid_or_expired_challenge" };
   }
+
+  const browserStillActive = await db.prepare(
+    `SELECT c.id FROM auth_credentials c
+     WHERE c.id = ? AND c.principal_kind = 'customer' AND c.principal_ref = ?
+       AND c.revoked_at IS NULL AND c.expires_at > ? AND NOT ${quarantinedSql("credential", "c.id")}`,
+  ).bind(challenge.initiating_credential_id, challenge.customer_id, nowIso).first();
+  if (!browserStillActive) return { ok: false, errorCode: "invalid_or_expired_challenge" };
 
   const destinationKey = await hashNotificationDestination("telegram", tgChatId);
 
@@ -500,7 +510,7 @@ export async function confirmGoogleOnlyPairCode(
   const challenge = await db
     .prepare(
       `SELECT id, customer_id, purpose, mode, expected_revision, status,
-              pending_binding_id, destination_key, expires_at, consumed_at
+              pending_binding_id, destination_key, expires_at, consumed_at, initiating_credential_id
        FROM shop_bot_pair_challenges
        WHERE return_code_digest = ?`,
     )
@@ -511,7 +521,7 @@ export async function confirmGoogleOnlyPairCode(
     return { ok: false, errorCode: "invalid_return_code" };
   }
 
-  if (challenge.customer_id !== principal.ref) {
+  if (challenge.customer_id !== principal.ref || challenge.initiating_credential_id !== principal.credentialId) {
     return { ok: false, errorCode: "owner_mismatch" };
   }
 

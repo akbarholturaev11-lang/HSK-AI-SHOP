@@ -1,0 +1,220 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Miniflare } from "miniflare";
+import app from "../src/index";
+import { issueCredential } from "../src/auth/credentials";
+import { resolveOrCreateLocalOwner, CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
+import { computeTelegramWebAppHash } from "../src/bot/launch";
+import { dispatchShopBotNotifications } from "../src/bot/notification-sender";
+import { emitCommittedCustomerNotification, getUnreadBellCount } from "../src/notifications/events";
+import { checkNotificationReadiness } from "../src/notifications/channels";
+import { TELEGRAM_SECRET_HEADER } from "../src/routes/telegram-webhook";
+import { applyMigrations, localD1, testEnvBindings } from "./helpers";
+
+const ORIGIN = "https://shop.hskai.example";
+const URL = "/api/v1/webhooks/telegram";
+const TOKEN = "test-shop-nonroutable";
+const SECRET = "offline-shop-webhook-fixture";
+const USERNAME = "hsk_test_shop_bot";
+type BotCall = { url: string; body: { text: string; chat_id?: string; callback_query_id?: string;
+  reply_markup?: { inline_keyboard: Array<Array<{ text: string; url?: string; callback_data?: string }>> } } };
+
+describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => {
+  let mf: Miniflare;
+  let db: D1Database;
+  let calls: BotCall[];
+  let env: Record<string, unknown>;
+
+  beforeEach(async () => {
+    ({ mf, db } = await localD1());
+    await applyMigrations(db);
+    calls = [];
+    const network = globalThis.fetch.bind(globalThis);
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.startsWith("https://api.telegram.org/")) return network(input, init);
+      if (!url.startsWith(`https://api.telegram.org/bot${TOKEN}/`)) throw new Error("wrong test token");
+      calls.push({ url, body: JSON.parse(String(init?.body)) });
+      return Response.json({ ok: true, result: url.endsWith("/sendMessage") ? { message_id: 25 } : true });
+    });
+    env = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN,
+      SHOP_TELEGRAM_BOT_TOKEN: TOKEN, SHOP_TELEGRAM_WEBHOOK_SECRET: SECRET, SHOP_TELEGRAM_BOT_USERNAME: USERNAME });
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await mf?.dispose();
+  });
+
+  const startBody = (update_id: number, id: number, text: string, language = "tg", chatType = "private") => ({
+    update_id, message: { from: { id, language_code: language }, chat: { id, type: chatType }, text },
+  });
+  const callback = (update_id: number, id: number, data: string, chatId = id) => ({
+    update_id, callback_query: { id: `callback_${update_id}`, data, from: { id, language_code: "ru" },
+      message: { chat: { id: chatId, type: "private" } } },
+  });
+  function webhook(body: object, secret: string | null = SECRET, bindings = env) {
+    return app.request(ORIGIN + URL, { method: "POST", body: JSON.stringify(body), headers: {
+      "Content-Type": "application/json", ...(secret ? { [TELEGRAM_SECRET_HEADER]: secret } : {}),
+    } }, bindings);
+  }
+  function browser(path: string, token: string, body?: object, origin = ORIGIN) {
+    return app.request(ORIGIN + path, { headers: {
+      Cookie: `${CUSTOMER_SESSION_COOKIE}=${token}`, Origin: origin, "Content-Type": "application/json",
+    }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }, env);
+  }
+  async function customer(handle: string, id?: number) {
+    const owner = await resolveOrCreateLocalOwner(db, {
+      issuerSub: `shop_${handle}`, verifiedTelegramSub: id ? `tg_verified_${id}` : null,
+      revocationEpoch: 1, accountStatus: "active", activeShopCustomerId: null, explicitSwitchConfirmed: false,
+      acknowledgementsAccepted: true, termsVersion: "2026-12-17", privacyVersion: "2026-12-17",
+    });
+    if (!owner.customerId) throw new Error("test account missing");
+    const { token } = await issueCredential(db, { kind: "customer", ref: owner.customerId, ttlSeconds: 3600 });
+    return { id: owner.customerId, token };
+  }
+  const api = "/api/v1/customer/bot";
+
+  it("keeps default Worker and storefront healthy without a bot, rejects invalid webhook proof before use", async () => {
+    const missing = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN, SHOP_TELEGRAM_BOT_TOKEN: TOKEN });
+    expect((await app.request(ORIGIN + "/api/v1/health", {}, missing)).status).toBe(200);
+    expect((await webhook(startBody(1, 450, "/start"), SECRET, missing)).status).toBe(403);
+    expect((await webhook(startBody(1, 450, "/start"), null)).status).toBe(401);
+    expect((await webhook(startBody(1, 450, "/start"), "wrong")).status).toBe(401);
+    expect((await app.request(ORIGIN + URL, { method: "GET" }, env)).status).toBe(405);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("sends five localized menu links, never binds a plain Start, ignores duplicate/group and foreign bot names", async () => {
+    for (const [update, id, language] of [[1, 450, "ru"], [2, 451, "tg"]] as const) {
+      const response = await webhook(startBody(update, id, "/start", language));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+    await webhook(startBody(1, 450, "/start", "ru"));
+    await webhook(startBody(3, 450, "/start", "ru", "group"));
+    await webhook(startBody(4, 450, "/start@other_bot", "ru"));
+    await webhook(startBody(5, 450, "/start signin_012345", "ru", "supergroup"));
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.body.chat_id).toBe("450");
+    expect(calls[0]?.body.reply_markup?.inline_keyboard.map((row) => row[0]?.url)).toEqual(
+      ["/ru", "/ru/orders", "/ru/order", "/ru/support", "/ru/settings"].map((path) => ORIGIN + path),
+    );
+    expect(calls[1]?.body.text).toContain("Хуш омадед");
+    expect(await db.prepare("SELECT count(*) n FROM shop_bot_pair_challenges").first("n")).toBe(0);
+  });
+
+  it("binds only after explicit same-owner consent, never leaks its destination, and revokes with a revision", async () => {
+    const original = await customer("same", 4501);
+    expect((await browser(`${api}/pair/start`, original.token, {}, "https://other.example")).status).toBe(403);
+    const start = await browser(`${api}/pair/start`, original.token, {});
+    expect(start.status).toBe(201);
+    const challenge = await start.json() as { start_payload: string; challenge_id: string; mode: string };
+    expect(challenge.mode).toBe("same_telegram_owner");
+    await webhook(startBody(1, 4501, `/start ${challenge.start_payload}`, "ru"));
+    expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
+    const data = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    expect(data).toMatch(/^pair:yes:/);
+    await webhook(callback(2, 9999, data, 4501));
+    expect(calls).toHaveLength(1);
+    await webhook(callback(3, 9999, data));
+    expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
+    const result = await webhook(callback(4, 4501, data));
+    expect(await result.json()).toEqual({ ok: true });
+    expect(calls.at(-1)?.body.text).toContain("Telegram подключён");
+    const sent = calls.length;
+    await webhook(callback(4, 4501, data));
+    expect(calls).toHaveLength(sent);
+    const status = await browser(`${api}/pair/status?challenge_id=${challenge.challenge_id}`, original.token);
+    expect(await status.json()).toEqual({ status: "confirmed", binding_revision: 1 });
+    expect((await browser(`${api}/binding/revoke`, original.token, { binding_revision: 2 })).status).toBe(409);
+    expect((await browser(`${api}/binding/revoke`, original.token, { binding_revision: 1 })).status).toBe(200);
+    expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
+    expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(original.id).first("n")).toBe(1);
+  });
+
+  it("Google-only one-time code goes to Telegram only; same account in another browser cannot confirm", async () => {
+    const owner = await customer("google");
+    const other = await issueCredential(db, { kind: "customer", ref: owner.id, ttlSeconds: 3600 });
+    const started = await browser(`${api}/pair/start`, owner.token, {});
+    const { start_payload } = await started.json() as { start_payload: string };
+    await webhook(startBody(1, 5577, `/start ${start_payload}`, "ru"));
+    const data = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    const response = await webhook(callback(2, 5577, data));
+    expect(await response.json()).toEqual({ ok: true });
+    const code = calls.at(-1)?.body.text.match(/BPC-[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
+    expect(code).toBeTruthy();
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
+    expect((await browser(`${api}/pair/confirm`, other.token, { return_code: code })).status).toBe(403);
+    expect((await browser(`${api}/pair/confirm`, owner.token, { return_code: code })).status).toBe(200);
+    expect((await browser(`${api}/pair/confirm`, owner.token, { return_code: code })).status).toBe(409);
+    expect((await checkNotificationReadiness(db, owner.id)).activeBinding?.channel).toBe("telegram");
+    expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(owner.id).first("n")).toBe(0);
+  });
+
+  it("dispatches one redacted notice; opt-out/rebind cannot replay to a new destination, blocked and unknown preserve Inbox", async () => {
+    const owner = await customer("dispatch", 9401);
+    const response = await browser(`${api}/pair/start`, owner.token, {});
+    const { start_payload } = await response.json() as { start_payload: string };
+    await webhook(startBody(1, 9401, `/start ${start_payload}`));
+    const data = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    await webhook(callback(2, 9401, data));
+    calls.length = 0;
+    const settings = { token: TOKEN, webhookSecret: SECRET, username: USERNAME };
+    const ready = { operationKey: "dispatch_fixture_quote_01", actor: "fixture", eventType: "quote.ready" as const,
+      customerId: owner.id, resourceType: "quote" as const, resourceId: "private_fixture_reference", targetRoute: "/orders/fixture" };
+    const first = await emitCommittedCustomerNotification(db, ready);
+    const replay = await emitCommittedCustomerNotification(db, ready);
+    expect(replay.externalDispatchId).toBe(first.externalDispatchId);
+    expect(replay.externalPlanned).toBe(false);
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN)).sent).toBe(1);
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN)).sent).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body.chat_id).toBe("9401");
+    expect(JSON.stringify(calls[0]?.body)).not.toContain("private_fixture_reference");
+    expect(calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.url).toBe(ORIGIN + "/notifications");
+
+    const unknown = await emitCommittedCustomerNotification(db, { ...ready, operationKey: "dispatch_fixture_quote_02" });
+    const interrupted = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline fixture"));
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN, { fetch: interrupted })).unknown).toBe(1);
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN, { fetch: interrupted })).sent).toBe(0);
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(await db.prepare("SELECT state FROM dispatch_deliveries WHERE id = ?").bind(unknown.externalDispatchId).first("state")).toBe("UNKNOWN");
+
+    await emitCommittedCustomerNotification(db, { ...ready, operationKey: "dispatch_fixture_quote_03" });
+    const blocked = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: false, error_code: 403 }, { status: 403 }));
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN, { fetch: blocked })).failed).toBe(1);
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
+    expect(await getUnreadBellCount(db, owner.id)).toBe(3);
+
+    const rebinding = await browser(`${api}/pair/start`, owner.token, {});
+    const next = await rebinding.json() as { start_payload: string };
+    calls.length = 0;
+    await webhook(startBody(3, 9401, `/start ${next.start_payload}`));
+    await webhook(callback(4, 9401, calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? ""));
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(true);
+    const after = await emitCommittedCustomerNotification(db, ready);
+    expect(after.externalDispatchId).toBe(first.externalDispatchId);
+    expect(after.externalPlanned).toBe(false);
+    expect((await dispatchShopBotNotifications(db, settings, ORIGIN)).sent).toBe(0);
+  });
+
+  it("checks signed Mini App launch at the Worker and refuses to switch an existing browser owner", async () => {
+    const owner = await customer("mini", 9993);
+    const other = await customer("browser");
+    const init = async () => {
+      const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 9993 }),
+        query_id: crypto.randomUUID() });
+      p.set("hash", await computeTelegramWebAppHash(p, TOKEN));
+      return p;
+    };
+    const path = "/api/v1/auth/miniapp/launch";
+    const ownerProof = await init();
+    expect((await browser(path, other.token, { init_data: ownerProof.toString() })).status).toBe(409);
+    const own = await init();
+    const launched = await browser(path, owner.token, { init_data: own.toString() });
+    expect(launched.status).toBe(200);
+    expect(launched.headers.get("Set-Cookie")).toContain("HttpOnly");
+    expect(await launched.json()).toEqual({ authenticated: true, destination: "/" });
+    own.sort();
+    expect((await browser(path, owner.token, { init_data: own.toString() })).status).toBe(401);
+  });
+});

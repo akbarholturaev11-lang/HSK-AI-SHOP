@@ -64,6 +64,7 @@ export interface EmitCustomerNotificationResult {
     | "customer_not_found"
     | "customer_deleted"
     | "invalid_operation_key"
+    | "operation_conflict"
     | "unsafe_target_route"
     | "promotional_blocked_for_restricted";
   outboxEventId: number | null;
@@ -349,16 +350,20 @@ export async function emitCommittedCustomerNotification(
 
   const eventRow = await db
     .prepare(
-      `SELECT id FROM outbox_events
+      `SELECT id, payload, planned_at FROM outbox_events
        WHERE operation_key = ? AND event_type = ?`,
     )
     .bind(input.operationKey, input.eventType)
-    .first<{ id: number }>();
+    .first<{ id: number; payload: string; planned_at: string | null }>();
 
   if (eventRow === null) {
     throw new Error("failed to materialize outbox_events row");
   }
 
+  if (eventRow.payload !== payload) {
+    return { ok: false, errorCode: "operation_conflict", outboxEventId: null, inboxNotificationId: null,
+      inboxCreated: false, externalDispatchId: null, externalChannel: null, externalPlanned: false };
+  }
   const eventKey = `${input.operationKey}:${input.eventType}`;
   const candidateInboxId = randomId("inb_");
 
@@ -408,11 +413,9 @@ export async function emitCommittedCustomerNotification(
       ? settings.promotionalNotificationsEnabled
       : settings.orderNotificationsEnabled;
 
-  let externalDispatchId: string | null = null;
-  let externalChannel: NotificationChannel | null = null;
   let externalPlanned = false;
 
-  if (consentAllowed) {
+  if (consentAllowed && eventRow.planned_at === null) {
     const readiness = await checkNotificationReadiness(db, input.customerId);
     if (readiness.ready && readiness.activeBinding !== null) {
       const boundRecipient = encodeBoundRecipient({
@@ -433,7 +436,9 @@ export async function emitCommittedCustomerNotification(
           `INSERT OR IGNORE INTO dispatch_deliveries (
              id, event_id, recipient, channel, operation_key,
              next_attempt_at, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM outbox_events WHERE id = ? AND planned_at IS NULL)
+             AND NOT EXISTS (SELECT 1 FROM dispatch_deliveries WHERE event_id = ?)`,
         )
         .bind(
           candidateDeliveryId,
@@ -444,20 +449,12 @@ export async function emitCommittedCustomerNotification(
           nowIso,
           nowIso,
           nowIso,
+          eventRow.id,
+          eventRow.id,
         )
         .run();
 
       externalPlanned = (deliveryInsert.meta.changes ?? 0) === 1;
-      const existingDelivery = await db
-        .prepare(
-          `SELECT id, channel FROM dispatch_deliveries
-           WHERE event_id = ? AND recipient = ? AND channel = ?`,
-        )
-        .bind(eventRow.id, boundRecipient, readiness.activeBinding.channel)
-        .first<{ id: string; channel: NotificationChannel }>();
-
-      externalDispatchId = existingDelivery?.id ?? candidateDeliveryId;
-      externalChannel = existingDelivery?.channel ?? readiness.activeBinding.channel;
     }
   }
 
@@ -469,6 +466,12 @@ export async function emitCommittedCustomerNotification(
     )
     .bind(nowIso, eventRow.id)
     .run();
+
+  const existingDelivery = await db.prepare(
+    "SELECT id, channel FROM dispatch_deliveries WHERE event_id = ? ORDER BY created_at, id LIMIT 1",
+  ).bind(eventRow.id).first<{ id: string; channel: NotificationChannel }>();
+  const externalDispatchId = existingDelivery?.id ?? null;
+  const externalChannel = existingDelivery?.channel ?? null;
 
   return {
     ok: true,

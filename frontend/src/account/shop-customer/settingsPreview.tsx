@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { ShopTelegramBinding } from "../pair/ShopTelegramBinding";
 import { withCustomerReadDeadline } from "../customerRead";
 import type { Lang } from "../../locales";
 import type { ShopCustomerSession } from "./session";
@@ -11,6 +12,7 @@ const schema = z.object({
     order_notifications_enabled: z.boolean(),
     promotional_notifications_enabled: z.boolean(),
   }).strict(),
+  telegram_pairing_available: z.literal(true).optional(),
   destination: z.discriminatedUnion("status", [
     z.object({ status: z.literal("not_verified") }).strict(),
     z.object({ status: z.literal("verified_destination"), channel: z.enum(["web", "telegram"]), verified_at: z.iso.datetime() }).strict(),
@@ -127,7 +129,7 @@ export function AccountSettingsDetails({ lang, logout, busy, enabled }: {
   </section>;
 }
 
-export function AccountChannelDetails({ lang, state, retry }: { lang: Lang; state: SettingsPreviewState; retry: () => void }) {
+export function AccountChannelDetails({ lang, state, retry, ownerKey }: { lang: Lang; state: SettingsPreviewState; retry: () => void; ownerKey?: string | undefined }) {
   const t = LABELS[lang];
   const kind = state.kind === "ready" && state.data.destination.status === "verified_destination" ? state.data.destination.channel : null;
   return <section data-shop-account-settings="channel" className="pt-4">
@@ -140,7 +142,9 @@ export function AccountChannelDetails({ lang, state, retry }: { lang: Lang; stat
         {kind === channel && <p className="mt-1 text-xs text-jade-ink">{settingsChannelLabel(lang, state)}</p>}
       </div>)}
     </div>
-    <ShopSettingsSnapshot lang={lang} state={state} retry={retry} />
+    {ownerKey && state.kind === "ready" && state.data.telegram_pairing_available ?
+      <ShopTelegramBinding key={ownerKey} lang={lang} active={kind === "telegram"} onChanged={retry} /> :
+      <ShopSettingsSnapshot lang={lang} state={state} retry={retry} />}
     <p className="mt-3 text-xs leading-5 text-ink-secondary">{t.boundary}</p>
     <p className="mt-3 text-sm leading-5">{t.inbox}</p>
   </section>;
