@@ -27,6 +27,13 @@ export const CATALOG_FLAGS = {
 } as const;
 
 export type Surface = "shop" | "parent";
+export type LaklakLinkPolicy = "direct_product_only";
+
+// Only the official marketplace's canonical product routes, not seller,
+// search or redirect endpoints. Match the raw string, so URL normalization
+// cannot admit credentials, ports, fragments, queries or encoded segments.
+export const isDirectLaklakProductUrl = (url: string | null): url is string =>
+  url !== null && /^https:\/\/laklak\.tj\/(?:tg|ru|en)\/products\/[1-9][0-9]{0,11}(?![\s\S])/.test(url);
 
 // Channels a surface may show, from release flags. Unknown or false is off.
 export function enabledChannels(flags: Readonly<Record<string, boolean>>, surface: Surface): ReadonlySet<Channel> {
@@ -83,6 +90,7 @@ export interface PublicProduct {
 export interface ProjectionOptions {
   now?: Date;
   channels: ReadonlySet<Channel>;
+  laklakLinks?: LaklakLinkPolicy | undefined;
 }
 
 interface OfferRow {
@@ -104,21 +112,24 @@ const fresh = (r: OfferRow, now: string) => r.observed_at !== null && r.expires_
 const verifiedZero = (r: OfferRow, now: string) => fresh(r, now) && (r.availability_state === "out_of_stock" || (r.availability_state === "in_stock" && r.available_qty === 0));
 const verifiedStock = (r: OfferRow, now: string) => fresh(r, now) && r.availability_state === "in_stock" && r.available_qty !== 0;
 
-function laklakOffer(r: OfferRow, now: string): PublicOffer {
-  const isFresh = fresh(r, now);
+function laklakOffer(r: OfferRow, now: string, linkPolicy?: LaklakLinkPolicy): PublicOffer {
+  // Stock belongs to an eligible listing, not just to a stored offer row.
+  const acceptedDestination = linkPolicy !== "direct_product_only" || isDirectLaklakProductUrl(r.destination_ref);
+  const isFresh = acceptedDestination && fresh(r, now);
   const availability: PublicAvailability = isFresh ? (verifiedZero(r, now) ? "out_of_stock" : r.availability_state) : "unknown";
-  const linkable = verifiedStock(r, now) && r.destination_ref !== null && r.price_tjs_minor !== null && r.price_tjs_minor > 0;
+  const destination = acceptedDestination ? r.destination_ref : null;
+  const linkable = availability === "in_stock" && destination !== null && r.price_tjs_minor !== null && r.price_tjs_minor > 0;
   return {
     offer_id: r.id,
     channel: "laklak",
     sold_by: "laklak",
-    price_tjs_minor: r.price_tjs_minor,
+    price_tjs_minor: acceptedDestination ? r.price_tjs_minor : null,
     availability,
     ...(availability === "in_stock" && r.available_qty !== null ? { available_qty: r.available_qty } : {}),
-    observed_at: r.observed_at,
-    stale_after: r.expires_at,
+    observed_at: acceptedDestination ? r.observed_at : null,
+    stale_after: acceptedDestination ? r.expires_at : null,
     fresh: isFresh,
-    action: linkable ? { kind: "link_out", url: r.destination_ref as string } : null,
+    action: linkable ? { kind: "link_out", url: destination } : null,
   };
 }
 
@@ -149,17 +160,17 @@ function chinaOffer(r: OfferRow): PublicOffer {
 }
 
 // The public view of one SKU's offers, with the primary action.
-export function projectSku(rows: readonly OfferRow[], channels: ReadonlySet<Channel>, newOrdersPaused: boolean, now: string): Pick<PublicSku, "offers" | "primary" | "route_reason"> {
+export function projectSku(rows: readonly OfferRow[], channels: ReadonlySet<Channel>, newOrdersPaused: boolean, now: string, laklakLinks?: LaklakLinkPolicy): Pick<PublicSku, "offers" | "primary" | "route_reason"> {
   const local = rows.find((r) => r.channel === "laklak" && r.status === "PUBLISHED" && channels.has("laklak"));
   const china = rows.find(
     (r) => r.channel === "china" && r.status === "PUBLISHED" && channels.has("china") && !newOrdersPaused && chinaEligible(r, now),
   );
   const offers: PublicOffer[] = [];
-  const l = local === undefined ? null : laklakOffer(local, now);
+  const l = local === undefined ? null : laklakOffer(local, now, laklakLinks);
   if (l !== null) offers.push(l);
   if (china !== undefined) offers.push(chinaOffer(china));
   if (l?.action) return { offers, primary: "laklak" };
-  if (local !== undefined && verifiedZero(local, now)) {
+  if (l?.availability === "out_of_stock") {
     return china === undefined ? { offers, primary: null } : { offers, primary: "china", route_reason: "local_stockout" };
   }
   return { offers, primary: china === undefined ? null : "china" };
@@ -197,7 +208,7 @@ export async function publicProduct(db: D1Database, slug: string, options: Proje
         .bind(s.id)
         .all<OfferRow>()
     ).results;
-    out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, paused, now) });
+    out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, paused, now, options.laklakLinks) });
   }
   return {
     product_id: product.id,

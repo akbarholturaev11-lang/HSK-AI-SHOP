@@ -39,9 +39,11 @@ describe("2.2 runtime bindings", () => {
       validateEnv(testEnvBindings({ RELEASE_FLAGS: JSON.stringify({ china_checkout: true }) })),
     ).toThrow(BindingError);
   });
-  it("permits only the explicit standalone LakLak fixture flag on loopback test bindings", () => {
+  it("permits the ambient LakLak flag only for the isolated loopback fixture", () => {
     const laklak = '{"catalog.laklak":true}';
-    expect(validateEnv(testEnvBindings({ RELEASE_FLAGS: laklak })).releaseFlags).toEqual({ "catalog.laklak": true });
+    expect(validateEnv(testEnvBindings({ RELEASE_FLAGS: laklak }))).toMatchObject({
+      releaseFlags: { "catalog.laklak": true }, guestShopLaklak: false,
+    });
     for (const override of [
       { SHOP_ENV: "local" },
       { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN },
@@ -171,6 +173,15 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
   it("accepts the verified account and isolated resource descriptor but not as local config", () => {
     expect(() => validateProductionWranglerConfig(config, resources)).not.toThrow();
     expect(() => validateWranglerConfig(config)).toThrow(BindingError);
+  });
+
+  it("admits only the reviewed guest LakLak flag in the production descriptor validation", () => {
+    expect(() => validateProductionWranglerConfig({
+      ...config, vars: { ...config.vars, RELEASE_FLAGS: '{"catalog.laklak":true}' },
+    }, resources)).not.toThrow();
+    expect(() => validateProductionWranglerConfig({
+      ...config, vars: { ...config.vars, RELEASE_FLAGS: '{"catalog.laklak":true,"catalog.china":true}' },
+    }, resources)).toThrow(BindingError);
   });
 
   it.each([

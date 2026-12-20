@@ -3,7 +3,8 @@
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
 import { listHomeCatalog, getPublicProductDetail, searchPublicCatalog } from "../catalog/list";
-import { fail, type AppEnv } from "../http";
+import { CATALOG_FLAGS, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
+import { fail, type AppContext, type AppEnv } from "../http";
 
 const CATEGORY_SLUG = /^[a-z][a-z0-9-]{1,47}$/;
 const PRODUCT_SLUG = /^[a-z0-9][a-z0-9-]{1,79}$/;
@@ -15,6 +16,22 @@ function parseNonNegInt(raw: string | undefined): number | null | "invalid" {
   return Number.parseInt(raw, 10);
 }
 
+function catalogSurface(c: AppContext): Surface | "invalid" {
+  const param = c.req.query("surface");
+  return param === undefined || param === "shop" ? "shop" : param === "parent" ? "parent" : "invalid";
+}
+
+function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true): {
+  surface: Surface;
+  flags: Readonly<Record<string, boolean>>;
+  laklakLinks?: LaklakLinkPolicy;
+} {
+  const { releaseFlags, guestShopLaklak } = c.get("config");
+  return guestShopLaklak && surface === "shop" && allowGuestLaklak
+    ? { surface, flags: { [CATALOG_FLAGS.laklak]: true }, laklakLinks: "direct_product_only" }
+    : { surface, flags: releaseFlags };
+}
+
 export const publicCatalog = new Hono<AppEnv>();
 
 publicCatalog.get("/home", async (c) => {
@@ -22,14 +39,11 @@ publicCatalog.get("/home", async (c) => {
   if (categoryParam !== undefined && categoryParam !== "" && !CATEGORY_SLUG.test(categoryParam)) {
     return fail(c, "invalid_request");
   }
-  const surfaceParam = c.req.query("surface");
-  if (surfaceParam !== undefined && surfaceParam !== "shop" && surfaceParam !== "parent") {
-    return fail(c, "invalid_request");
-  }
+  const surface = catalogSurface(c);
+  if (surface === "invalid") return fail(c, "invalid_request");
 
   const data = await listHomeCatalog(c.env.SHOP_DB, {
-    flags: c.get("config").releaseFlags,
-    surface: surfaceParam === "parent" ? "parent" : "shop",
+    ...catalogOptions(c, surface),
     category: categoryParam && categoryParam !== "" ? categoryParam : null,
   });
 
@@ -42,6 +56,8 @@ publicCatalog.get("/search", async (c) => {
   const q = c.req.query("q") ?? "";
   if (q.length > 160) return fail(c, "invalid_request");
 
+  const surface = catalogSurface(c);
+  if (surface === "invalid") return fail(c, "invalid_request");
   const modeParam = c.req.query("mode");
   if (modeParam !== undefined && modeParam !== "laklak" && modeParam !== "china") {
     return fail(c, "invalid_request");
@@ -65,7 +81,7 @@ publicCatalog.get("/search", async (c) => {
   }
 
   const data = await searchPublicCatalog(c.env.SHOP_DB, {
-    flags: c.get("config").releaseFlags,
+    ...catalogOptions(c, surface, modeParam !== "china"),
     mode: modeParam === "china" ? "china" : "laklak",
     query: q,
     category: categoryParam && categoryParam !== "" ? categoryParam : null,
@@ -84,14 +100,11 @@ publicCatalog.get("/products/:slug", async (c) => {
   const slug = c.req.param("slug");
   if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
 
-  const surfaceParam = c.req.query("surface");
-  if (surfaceParam !== undefined && surfaceParam !== "shop" && surfaceParam !== "parent") {
-    return fail(c, "invalid_request");
-  }
+  const surface = catalogSurface(c);
+  if (surface === "invalid") return fail(c, "invalid_request");
 
   const data = await getPublicProductDetail(c.env.SHOP_DB, slug, {
-    flags: c.get("config").releaseFlags,
-    surface: surfaceParam === "parent" ? "parent" : "shop",
+    ...catalogOptions(c, surface),
   });
   if (data === null) return fail(c, "not_found");
 
