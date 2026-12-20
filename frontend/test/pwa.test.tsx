@@ -3,8 +3,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   C146InstallGuide,
   detectPwaEnvironment,
@@ -41,12 +42,63 @@ describe("7.13 C14.6 PWA manifest, safe public shell and install guidance", () =
 
     const swSource = readFileSync(join(PUBLIC_DIR, "sw.js"), "utf8");
     expect(swSource).toContain("PRIVATE_PREFIXES");
-    expect(swSource).toContain("/api/");
+    expect(swSource).toContain('"/api"');
+    expect(swSource).toContain('"/notifications"');
     expect(swSource).toContain("/profile");
     expect(swSource).toContain("/orders");
     expect(swSource).toContain("/inbox");
     expect(swSource).toContain("/checkout");
     expect(swSource).toContain("/admin");
+  });
+
+  it("starts without precaching, keeps foreign caches, and uses cached public HTML only after network failure", async () => {
+    type WorkerEvent = {
+      request?: { method: string; url: string; headers: { has: (key: string) => boolean } };
+      waitUntil?: (work: Promise<unknown>) => void;
+      respondWith?: (response: Promise<Response>) => void;
+    };
+    const handlers = new Map<string, (event: WorkerEvent) => void>();
+    const makeResponse = (body: string, control = "public") => {
+      const response = new Response(body, { headers: { "Cache-Control": control } });
+      Object.defineProperty(response, "type", { value: "basic" });
+      return response;
+    };
+    const fetcher = vi.fn().mockResolvedValue(makeResponse("new home"));
+    const cache = { match: vi.fn(async () => makeResponse("cached home")), put: vi.fn(async () => undefined) };
+    const caches = {
+      open: vi.fn(async () => cache), keys: vi.fn(async () => ["other-app", "hsk-shop-public-shell-v1", "hsk-shop-public-shell-v2"]),
+      delete: vi.fn(async () => true),
+    };
+    runInNewContext(readFileSync(join(PUBLIC_DIR, "sw.js"), "utf8"), {
+      self: { location: { origin: SHOP_ORIGIN }, clients: { claim: () => Promise.resolve() }, skipWaiting: () => Promise.resolve(),
+        addEventListener: (name: string, fn: (event: WorkerEvent) => void) => handlers.set(name, fn) },
+      caches, URL, Response, fetch: fetcher,
+    });
+    const deferred: Promise<unknown>[] = [];
+    const waitUntil = (work: Promise<unknown>) => { deferred.push(work); };
+    handlers.get("install")?.({ waitUntil });
+    await Promise.all(deferred);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(caches.open).not.toHaveBeenCalled();
+    handlers.get("activate")?.({ waitUntil });
+    await Promise.all(deferred);
+    expect(caches.delete).toHaveBeenCalledExactlyOnceWith("hsk-shop-public-shell-v1");
+    const req = (path: string) => ({ method: "GET", url: SHOP_ORIGIN + path, headers: { has: () => false } });
+    const response = vi.fn<(result: Promise<Response>) => void>();
+    handlers.get("fetch")?.({ request: req("/ru/notifications"), respondWith: response, waitUntil });
+    handlers.get("fetch")?.({ request: req("/api/v1/auth/session"), respondWith: response, waitUntil });
+    handlers.get("fetch")?.({ request: req("/?secret=retired"), respondWith: response, waitUntil });
+    expect(response).not.toHaveBeenCalled();
+    handlers.get("fetch")?.({ request: req("/"), respondWith: response, waitUntil });
+    const fresh = response.mock.calls[0]?.[0];
+    expect(fresh).toBeDefined();
+    expect(await (await fresh)?.text()).toBe("new home");
+    expect(cache.match).not.toHaveBeenCalled();
+    fetcher.mockRejectedValueOnce(new Error("offline"));
+    handlers.get("fetch")?.({ request: req("/"), respondWith: response, waitUntil });
+    const fallback = response.mock.calls[1]?.[0];
+    expect(fallback).toBeDefined();
+    expect(await (await fallback)?.text()).toBe("cached home");
   });
 
   it("keeps all private, authenticated, and API routes strictly out of caches", () => {
@@ -82,6 +134,9 @@ describe("7.13 C14.6 PWA manifest, safe public shell and install guidance", () =
       "/profile/orders",
       "/orders/ord_123",
       "/inbox",
+      "/ru/orders/HSK-20261220-AB1234",
+      "/ru/notifications",
+      "/ru/addresses",
       "/checkout",
       "/payments/rcpt_1",
       "/admin",

@@ -1,114 +1,140 @@
+import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { Lang } from "./access/copy";
-import { useOwnerRead } from "./OwnerReadSections";
+import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
 
-const quoteSchema = z.object({ items: z.array(z.object({
-  order_ref: z.string(), label: z.string(), quantity: z.number().int(), quote_revision: z.number().int(),
-  quote_status: z.string().nullable(), currency: z.string().nullable(), total_minor: z.number().nullable(),
-  expires_at: z.string().nullable(), draft_status: z.string().nullable(), cost_verified: z.number().nullable(),
-}).strict()).max(50) }).strict();
+const paymentStates = ["awaiting_transfer", "receipt_submitted_pending_owner", "verified_paid", "expired_unpaid"] as const;
+const refundStates = ["approved_pending", "transfer_in_progress", "unknown_reconciling", "verified_refund", "failed"] as const;
 const paymentSchema = z.object({ items: z.array(z.object({
-  order_ref: z.string(), currency: z.string(), due_minor: z.number(), payment_state: z.string(),
-  verified_minor: z.number().nullable(),
+  order_ref: z.string(), currency: z.literal("TJS"), due_minor: z.number().int().nonnegative(), payment_state: z.enum(paymentStates),
+  verified_minor: z.number().int().nonnegative().nullable(), expires_at: z.string(), received_at: z.string().nullable(),
 }).strict()).max(50) }).strict();
 const refundSchema = z.object({ items: z.array(z.object({
-  row_ref: z.string(), order_ref: z.string(), currency: z.string(), amount_minor: z.number(), status: z.string(),
+  order_ref: z.string(), currency: z.string(), amount_minor: z.number().int().positive(), status: z.enum(refundStates),
+  verified_at: z.string().nullable(),
 }).strict()).max(50) }).strict();
 
-type Area = "quotes" | "payments" | "refunds";
+type Area = "payments" | "refunds";
 const copy = {
   ru: {
-    quotes: "Предложения по запросам",
-    payments: "Проверенные сведения об оплате",
-    refunds: "Записи о возвратах",
-    note: "Только просмотр сохранённых данных.",
-    empty: "Пока нет сохранённых записей.",
-    fail: "Не удалось загрузить данные.",
-    loading: "Загрузка…",
-    pending: "Предложение ещё не выдано",
-    expired: "Срок предложения истёк",
-    draft: "Черновик сохранён",
-    due: "Сумма по инструкции",
-    verified: "Подтверждено банком",
-    unknown: "Нет подтверждения",
-    verifiedRefund: "Перевод подтверждён",
-    pendingRefund: "Перевод не подтверждён",
+    finance: "Финансы", payments: "Сверка оплаты", refunds: "Возврат средств", custom: "Только индивидуальные заказы",
+    list: "Последние записи", empty: "Сохранённых записей пока нет.", back: "К списку", readonly: "Только просмотр",
+    payTitle: "Сверка с операциями банка", refundTitle: "Расчёт возврата", payAside: "Проверка оплаты", refundAside: "Фактический перевод",
+    payLabels: ["Сумма по инструкции", "Подтверждено банком", "Номер банковской операции", "Последнее поступление", "Доказательство", "Инструкция действует до", "Состояние инструкции"],
+    refLabels: ["Основание", "Полученные средства", "Возвращено раньше", "Сумма по заявке", "Реквизиты получателя", "Номер перевода", "Доказательство"],
+    payStates: ["Ожидает перевода", "Чек ожидает проверки", "Оплата подтверждена", "Не оплачено в срок"],
+    refStates: ["Одобрено, перевод не подтверждён", "Перевод в процессе", "Перевод на сверке", "Перевод подтверждён", "Перевод не выполнен"],
+    payLink: "Очередь заказов", returnLink: "Дела по возвратам", history: "История уведомлений",
+    unavailable: "Не отображается", unknown: "Не подтверждено", safe: "Нет команд подтверждения, перевода или выгрузки.", agency: "Расчёт по индивидуальному заказу",
+    partial: "Частичный возврат", completed: "Завершённые", buyout: "Отдельный выкуп", all: "Все записи",
+    verifiedAt: "Дата подтверждения",
   },
   tj: {
-    quotes: "Пешниҳодҳо аз рӯи дархостҳо",
-    payments: "Далелҳои пардохт",
-    refunds: "Сабтҳои баргардониш",
-    note: "Танҳо дидани маълумоти сабтшуда.",
-    empty: "Ҳоло сабт мавҷуд нест.",
-    fail: "Маълумот бор нашуд.",
-    loading: "Боргирӣ…",
-    pending: "Пешниҳод ҳоло омода нест",
-    expired: "Мӯҳлати пешниҳод ба охир расид",
-    draft: "Лоиҳа нигоҳ дошта шуд",
-    due: "Маблағ аз рӯи дастур",
-    verified: "Бонк тасдиқ кард",
-    unknown: "Тасдиқ нашудааст",
-    verifiedRefund: "Интиқол тасдиқ шуд",
-    pendingRefund: "Интиқол тасдиқ нашудааст",
+    finance: "Молия", payments: "Санҷиши пардохт", refunds: "Баргардонии маблағ", custom: "Танҳо фармоишҳои инфиродӣ",
+    list: "Сабтҳои охирин", empty: "Ҳоло сабт мавҷуд нест.", back: "Ба рӯйхат", readonly: "Танҳо барои дидан",
+    payTitle: "Муқоиса бо амалиёти бонк", refundTitle: "Ҳисоби маблағи баргардонӣ", payAside: "Санҷиши пардохт", refundAside: "Интиқоли воқеӣ",
+    payLabels: ["Маблағ аз рӯи дастур", "Бонк тасдиқ кард", "Рақами амалиёти бонк", "Воридоти охирин", "Далел", "Муҳлати дастур", "Ҳолати дастур"],
+    refLabels: ["Асос", "Маблағи гирифташуда", "Қаблан баргашта", "Маблағ аз рӯи дархост", "Реквизитҳои қабулкунанда", "Рақами интиқол", "Далел"],
+    payStates: ["Интизори интиқол", "Расид санҷида мешавад", "Пардохт тасдиқ шуд", "Дар муҳлат пардохт нашуд"],
+    refStates: ["Қабул шуд, интиқол тасдиқ нашудааст", "Интиқол дар ҷараён", "Интиқол санҷида мешавад", "Интиқол тасдиқ шуд", "Интиқол иҷро нашуд"],
+    payLink: "Навбати фармоишҳо", returnLink: "Парвандаҳои баргардонӣ", history: "Таърихи огоҳиҳо",
+    unavailable: "Намоиш дода намешавад", unknown: "Тасдиқ нашудааст", safe: "Тасдиқ, интиқол ё зеркашӣ аз ин экран анҷом дода намешавад.", agency: "Ҳисоби фармоиши инфиродӣ",
+    partial: "Қисман", completed: "Анҷомёфта", buyout: "Хариди алоҳида", all: "Ҳамаи сабтҳо",
+    verifiedAt: "Санаи тасдиқ",
   },
 } as const;
-const amount = (value: number, currency: string) => `${(value / 100).toFixed(2)} ${currency}`;
 
-function Quotes({ lang }: { lang: Lang }) {
-  const state = useOwnerRead("/api/v1/owner/custom-commerce/quotes", quoteSchema);
+const amount = (value: number | null, currency: string) => value == null || !/^(TJS|CNY|USD)$/.test(currency) ? "—" : `${(value / 100).toFixed(2)} ${currency}`;
+const displayDate = (stamp: string | null, lang: Lang) => stamp && Number.isFinite(Date.parse(stamp))
+  ? new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : ["tg-TJ", "en-GB"], { dateStyle: "short", timeStyle: "short", hourCycle: "h23", timeZone: "Asia/Dushanbe" }).format(new Date(stamp)) + " (UTC+5)" : "—";
+type Props = { lang: Lang; navigate?: ((path: string) => void) | undefined };
+
+function Payments({ lang, navigate }: Props) {
+  const state = useOwnerRead("/api/v1/owner/custom-commerce/payments", paymentSchema, 12_000);
+  const [selected, select] = useState<number>();
   const t = copy[lang];
-  return <ReadSection lang={lang} area="quotes" state={state.status} count={state.status === "ready" ? state.data.items.length : 0}>
-    {state.status === "ready" && state.data.items.map((row) => {
-      const expiry = row.expires_at === null ? NaN : Date.parse(row.expires_at);
-      const expired = row.quote_status === "expired" || (Number.isFinite(expiry) && expiry <= Date.now());
-      const valid = (row.quote_status === "issued" || row.quote_status === "accepted") &&
-        !expired && row.currency === "TJS" && row.total_minor !== null && Number.isFinite(expiry);
-      return <li key={row.order_ref} className="rounded-lg border border-divider p-4">
-        <strong>{row.label}</strong><p>{row.order_ref} · {row.quantity}</p>
-        {valid && row.currency !== null && row.total_minor !== null
-          ? <p>{amount(row.total_minor, row.currency)} · v{row.quote_revision} · {row.expires_at}</p>
-          : <p>{expired ? t.expired : row.draft_status ? t.draft : t.pending}</p>}
-      </li>;
-    })}
-  </ReadSection>;
+  const items = state.status === "ready" ? state.data.items : [];
+  const row = selected === undefined ? undefined : items[selected];
+  function label(item: z.infer<typeof paymentSchema>["items"][number]) {
+    return item.payment_state === "verified_paid" && item.verified_minor === null ? t.unknown : (t.payStates[paymentStates.indexOf(item.payment_state)] ?? t.unknown);
+  }
+  return <Workspace area="payments" lang={lang} navigate={navigate} reference={row?.order_ref} back={() => select(undefined)}
+    loading={state.status === "loading"}
+    body={state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={5} /> :
+      items.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
+        items.map((item, i) => <EvidenceButton key={i} id={item.order_ref} label={label(item)} open={() => select(i)} />)}
+    values={row && [amount(row.due_minor, row.currency), amount(row.verified_minor, row.currency), "—", displayDate(row.received_at, lang),
+      row.verified_minor === null ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang), label(row)]}
+    status={row && label(row)} />;
 }
-
-function Payments({ lang }: { lang: Lang }) {
-  const state = useOwnerRead("/api/v1/owner/custom-commerce/payments", paymentSchema);
+function Refunds({ lang, navigate }: Props) {
+  const state = useOwnerRead("/api/v1/owner/custom-commerce/refunds", refundSchema, 12_000);
+  const [selected, select] = useState<number>();
+  const [onlyVerified, setVerified] = useState(false);
   const t = copy[lang];
-  return <ReadSection lang={lang} area="payments" state={state.status} count={state.status === "ready" ? state.data.items.length : 0}>
-    {state.status === "ready" && state.data.items.map((row) => <li key={row.order_ref} className="rounded-lg border border-divider p-4">
-      <strong>{row.order_ref}</strong>
-      <p>{t.due}: {amount(row.due_minor, row.currency)}</p>
-      <p>{t.verified}: {row.verified_minor === null ? t.unknown : amount(row.verified_minor, row.currency)}</p>
-    </li>)}
-  </ReadSection>;
+  const items = state.status === "ready" ? state.data.items : [];
+  const row = selected === undefined ? undefined : items[selected];
+  const evidence = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" &&
+    item.verified_at !== null && Number.isFinite(Date.parse(item.verified_at));
+  const visible = items.map((item, index) => ({ item, index })).filter(({ item }) => !onlyVerified || evidence(item));
+  const label = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" && !evidence(item)
+    ? t.refStates[2] : (t.refStates[refundStates.indexOf(item.status)] ?? t.unknown);
+  return <Workspace area="refunds" lang={lang} navigate={navigate} reference={row?.order_ref} back={() => select(undefined)}
+    loading={state.status === "loading"}
+    tabs={!row && <button type="button" aria-pressed={onlyVerified} onClick={() => setVerified(!onlyVerified)} className="min-h-10 rounded-[10px] bg-paper-raised px-3 text-sm font-medium">{onlyVerified ? t.all : t.completed}</button>}
+    body={state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={5} /> :
+      visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
+        visible.map(({ item, index }) => <EvidenceButton key={index} id={item.order_ref} label={label(item)} open={() => select(index)} />)}
+    values={row && [t.agency, "—", "—", amount(row.amount_minor, row.currency), "—", "—", evidence(row) ? t.refStates[3] : t.unknown]}
+    status={row && label(row)} extra={row && evidence(row) ? `${t.verifiedAt}: ${displayDate(row.verified_at, lang)}` : undefined} />;
 }
-
-function Refunds({ lang }: { lang: Lang }) {
-  const state = useOwnerRead("/api/v1/owner/custom-commerce/refunds", refundSchema);
-  const t = copy[lang];
-  return <ReadSection lang={lang} area="refunds" state={state.status} count={state.status === "ready" ? state.data.items.length : 0}>
-    {state.status === "ready" && state.data.items.map((row) => <li key={row.row_ref} className="rounded-lg border border-divider p-4">
-      <strong>{row.order_ref}</strong><p>{amount(row.amount_minor, row.currency)}</p>
-      <p>{row.status === "verified_refund" ? t.verifiedRefund : t.pendingRefund}</p>
-    </li>)}
-  </ReadSection>;
+function EvidenceButton({ id, label, open }: { id: string; label: string; open: () => void }) {
+  return <button type="button" onClick={open} className="flex min-h-[66px] w-full flex-wrap items-center justify-between gap-2 border-b border-divider px-2 py-3 text-left">
+    <strong>{id}</strong><span className="text-sm text-ink-secondary">{label}</span>
+  </button>;
 }
-
-function ReadSection({ lang, area, state, count, children }: {
-  lang: Lang; area: Area; state: "loading" | "failed" | "ready"; count: number; children: React.ReactNode;
+function Workspace({ area, lang, navigate, reference, back, loading, body, values, status, extra, tabs }: Props & {
+  area: Area; reference?: string | undefined; back: () => void; loading: boolean; body: ReactNode;
+  values?: string[] | undefined; status?: string | undefined; extra?: string | undefined; tabs?: ReactNode;
 }) {
   const t = copy[lang];
-  return <section data-testid={`custom-commerce-${area}`} className="space-y-4">
-    <header><h2 className="text-lg font-semibold">{t[area]}</h2><p className="text-sm text-muted">{t.note}</p></header>
-    {state === "loading" ? <p role="status">{t.loading}</p>
-      : state === "failed" ? <p role="alert">{t.fail}</p>
-      : count === 0 ? <p>{t.empty}</p>
-      : <ul className="space-y-2">{children}</ul>}
+  const isPayment = area === "payments";
+  const labels = isPayment ? t.payLabels : t.refLabels;
+  const panel = "min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 lg:min-h-[664px]";
+  const nav = (path: string, label: string, className?: string) => <a className={className} href={path} onClick={(e) => {
+    if (!navigate || e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault(); navigate(path);
+  }}>{label}</a>;
+  return <section data-testid={`custom-commerce-${area}`}>
+    <p className="min-h-5 text-sm leading-5 text-ink-secondary">{nav("/admin/finance", t.finance)}{` / ${t.custom}`}{reference ? ` / ${reference}` : ""}</p>
+    <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
+      <h1 className="min-w-0 break-words text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t[area]}{reference && ` ${reference}`}</h1>
+      {nav(isPayment ? "/admin/queue" : "/admin/returns", isPayment ? t.payLink : t.returnLink,
+        "inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]")}
+    </header>
+    <div className="mt-[32px] flex min-w-0 items-center gap-2.5 overflow-x-auto">
+      <span className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-ink px-4 text-sm font-medium text-paper-raised">{reference ? t[area] : t.list}</span>
+      {reference && <button type="button" onClick={back} className="min-h-10 shrink-0 rounded-[10px] bg-paper-raised px-3 text-sm">{t.back}</button>}
+      {!isPayment && [t.buyout, t.partial].map((label) => <span key={label} title={t.unavailable} aria-disabled="true" className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-paper-raised px-3 text-sm text-ink-secondary">{label} · —</span>)}{tabs}
+    </div>
+    <div className={`mt-[26px] grid gap-5 ${reference ? "lg:grid-cols-[674fr_380fr]" : ""}`}>
+      <section data-testid="finance-reconciliation-panel" aria-busy={loading || undefined} className={panel}>
+        <h2 className="text-[19px] font-bold leading-[27px]">{reference ? isPayment ? t.payTitle : t.refundTitle : t.list}</h2>
+        {reference && values ?
+          <dl className="mt-[21px] divide-y divide-divider">{labels.map((label, i) => <div key={label} className="grid min-h-[81px] items-center gap-2 py-3 sm:grid-cols-[220px_1fr]">
+            <dt className="text-sm text-ink-secondary">{label}</dt><dd className="flex min-h-12 min-w-0 items-center break-words rounded-[10px] bg-paper px-3.5 font-semibold" title={values[i] === "—" ? t.unavailable : undefined}>{values[i]}</dd>
+          </div>)}</dl> : <div className="mt-4">{body}</div>}
+      </section>
+      {reference && <aside className={panel}>
+        <h2 className="text-[19px] font-bold leading-[27px]">{isPayment ? t.payAside : t.refundAside}</h2>
+        <p className="mt-4 font-semibold">{status}</p>{extra && <p className="mt-3 text-sm">{extra}</p>}
+        <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{t.readonly}. {t.safe}</p>
+        {!isPayment && nav("/admin/alerts", t.history, "mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark")}
+      </aside>}
+    </div>
   </section>;
 }
 
-export function CustomCommerceEvidence({ lang, area }: { lang: Lang; area: Area }) {
-  return area === "quotes" ? <Quotes lang={lang} /> : area === "payments" ? <Payments lang={lang} /> : <Refunds lang={lang} />;
+export function CustomCommerceEvidence({ lang, area, navigate }: Props & { area: Area }) {
+  return area === "payments" ? <Payments lang={lang} navigate={navigate} /> : <Refunds lang={lang} navigate={navigate} />;
 }

@@ -1144,6 +1144,93 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/settings:
+    get:
+      operationId: readShopCustomerSettingsPreview
+      summary: Read own Shop settings and verified destination kind, without changing preferences or contacting a provider.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Private settings projection. Verification does not establish current device permission or delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [preferences, destination]
+                properties:
+                  preferences:
+                    type: object
+                    additionalProperties: false
+                    required: [source, locale, order_notifications_enabled, promotional_notifications_enabled]
+                    properties:
+                      source: {type: string, enum: [defaults, saved]}
+                      locale: {type: string, enum: [tj, ru]}
+                      order_notifications_enabled: {type: boolean}
+                      promotional_notifications_enabled: {type: boolean}
+                  destination:
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [status]
+                        properties:
+                          status: {type: string, const: not_verified}
+                      - type: object
+                        additionalProperties: false
+                        required: [status, channel, verified_at]
+                        properties:
+                          status: {type: string, const: verified_destination}
+                          channel: {type: string, enum: [web, telegram]}
+                          verified_at: {type: string, format: date-time}
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox:
+    get:
+      operationId: readCustomerInbox
+      summary: View 50 recent owner-scoped website Inbox notifications without changing read state.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: filter
+          in: query
+          schema: {type: string, enum: [all, orders, offers], default: all}
+      responses:
+        "200":
+          description: Private website Inbox. No provider data, and restricted accounts see only order obligations.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, unread_count, has_more, scope]
+                properties:
+                  unread_count: {type: integer, minimum: 0}
+                  has_more: {type: boolean}
+                  scope: {type: string, enum: [complete, orders_only]}
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, category, title_tj, body_tj, title_ru, body_ru, created_at, unread, destination]
+                      properties:
+                        id: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+                        category: {type: string, enum: [orders, offers]}
+                        title_tj: {type: string, minLength: 1, maxLength: 160}
+                        body_tj: {type: string, minLength: 1, maxLength: 400}
+                        title_ru: {type: string, minLength: 1, maxLength: 160}
+                        body_ru: {type: string, minLength: 1, maxLength: 400}
+                        created_at: {type: string, format: date-time}
+                        unread: {type: boolean}
+                        destination: {type: string, enum: ["/orders", "/"]}
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   /api/v1/customer/orders/custom-requests:
     get:
       operationId: listCustomerCustomRequests
@@ -1229,6 +1316,69 @@ paths:
                 $ref: "#/components/schemas/OwnerLakLakSnapshot"
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/catalog/jobs:
+    get:
+      operationId: ownerReadCatalogJobs
+      summary: Read a bounded owner-only page of catalog agent jobs without executing or changing jobs.
+      description: Unknown external effects appear in the attention group. Non-catalog jobs and private checkpoint, lease and credential details are excluded.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: view, in: query, schema: {enum: [waiting, attention, finished], default: waiting}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 20000, multipleOf: 20, default: 0}}
+      responses:
+        "200":
+          description: Current durable states and optional catalog titles.
+          headers:
+            Cache-Control: {schema: {const: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_offset]
+                properties:
+                  next_offset: {type: [integer, "null"], minimum: 0, maximum: 20000}
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, kind, target_kind, target_ref, title_tj, title_ru, state, external_effect_state, owner_holding, updated_at]
+                      properties:
+                        id: {type: string}
+                        kind: {type: string}
+                        target_kind: {enum: [product, sku, offer, source, bundle, category, intake]}
+                        target_ref: {type: string}
+                        title_tj: {type: [string, "null"]}
+                        title_ru: {type: [string, "null"]}
+                        state: {enum: [QUEUED, RUNNING, RETRY_WAIT, BLOCKED, SUCCEEDED, FAILED, CANCELLED]}
+                        external_effect_state: {enum: [NONE, PENDING, UNKNOWN, DONE]}
+                        owner_holding: {type: boolean}
+                        updated_at: {type: string}
+        "400": {description: Invalid group or pagination.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/carrier-directory:
+    get:
+      operationId: ownerReadCarrierDirectory
+      summary: Read configured carrier service and locality coverage without enabling any service.
+      description: Bounded twenty-service pages with up to forty listed coverage points per service. Excludes carrier contacts, actor IDs and evidence references.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 20000, multipleOf: 20, default: 0}}
+        - {name: archive, in: query, schema: {type: string, enum: ["0", "1"], default: "0"}}
+      responses:
+        "200":
+          description: Configured data, not an offer or externally verified price.
+          headers:
+            Cache-Control: {schema: {const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OwnerCarrierDirectory"}
+        "400": {description: Invalid pagination or archive selection.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
   /api/v1/owner/queue/custom-requests:
     get:
       summary: Read up to 50 recorded, open custom requests; no quote, jobs, or notifications are created.
@@ -1286,6 +1436,57 @@ paths:
         "403": {description: Not an authorized same-origin owner.}
         "404": {description: No eligible recorded request and outbox pair.}
         "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/finance/settings:
+    get:
+      summary: Read the saved owner finance policy values without exposing internal evidence or changing them
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200":
+          description: Saved settings version, budget, reserve, min and target margins and effective time, or null when no version is saved
+        "401":
+          description: No owner session
+        "403":
+          description: Owner authority required
+  /api/v1/owner/operations/history:
+    get:
+      summary: Read stored operator alerts, report metadata, or latest quota measurements
+      parameters:
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [important, all, telegram, agent, reports, quotas]
+      responses:
+        "200":
+          description: Bounded selected record type, separate delivery/acknowledgment/resolve state; no raw external identifiers
+        "403":
+          description: Owner authority required
+  /api/v1/owner/recommendations/demand:
+    get:
+      summary: Read actual bounded demand evidence for a selected period
+      parameters:
+        - in: query
+          name: periodStart
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: periodEnd
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: searchSourceStatus
+          schema:
+            type: string
+            enum: [ok, unavailable]
+      responses:
+        "200":
+          description: Supported demand evidence with explicit unavailable sources, not unique-person conversion
+        "403":
+          description: Owner authority required
   /api/v1/owner/custom-commerce/quotes:
     get:
       operationId: ownerReadCustomQuoteEvidence
@@ -1295,24 +1496,264 @@ paths:
         "200": {description: Stored quote or partial draft states; private evidence is not returned.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/purchases:
+    get:
+      summary: Read bounded owner procurement preparation and recorded purchase evidence
+      responses:
+        "200":
+          description: Current tasks and evidence; unknown spend is not represented as a purchase
+        "403":
+          description: Owner authority required
+  /api/v1/owner/logistics/batches:
+    get:
+      summary: Read a page of recorded owner cargo batches
+      parameters:
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 20000
+      responses:
+        "200":
+          description: Up to 20 batches and page continuation without private recipient data
+        "403":
+          description: Owner authority required
+  /api/v1/owner/logistics/batches/{batch}:
+    get:
+      summary: Read a recorded batch and bounded parcel list
+      parameters:
+        - in: path
+          name: batch
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 20000
+      responses:
+        "200":
+          description: Existing batch facts, cost only with matching carrier evidence, up to 30 parcel summaries
+        "403":
+          description: Owner authority required
+        "404":
+          description: Batch not available
+  /api/v1/owner/logistics/batches/{batch}/parcels/{parcel}:
+    get:
+      summary: Read matching warehouse handover and receipt evidence without changing custody
+      parameters:
+        - in: path
+          name: batch
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: parcel
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Parcel evidence and verified custody facts, no raw recipient details or credentials
+        "403":
+          description: Owner authority required
+        "404":
+          description: No matching parcel in this batch
   /api/v1/owner/custom-commerce/payments:
     get:
       operationId: ownerReadCustomPaymentEvidence
       summary: Read up to 50 Custom instructions and amounts verified from bank records, not screenshots.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       responses:
-        "200": {description: Redacted instruction and bank match amounts; no receiving credentials or original receipts.}
+        "200": {description: Redacted instruction amount and expiry, same-currency bank match total and latest received timestamp, null when not verified; no receiving credentials or original receipts.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/return-cases:
+    get:
+      summary: Read recorded Shop return cases separately from refund movement
+      parameters:
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [active, history]
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 980
+            multipleOf: 20
+      responses:
+        "200":
+          description: Up to 20 cases with no raw customer identifiers and no assumption of an unconfirmed transfer
+        "403":
+          description: Owner authority required
   /api/v1/owner/custom-commerce/refunds:
     get:
       operationId: ownerReadCustomRefundEvidence
       summary: Read up to 50 Custom refund statuses; authorization is not a verified payout.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       responses:
-        "200": {description: Redacted authorized amount and transfer state; no recipient, destination, or bank evidence.}
+        "200": {description: Redacted requested amount and transfer state; confirmation time only with matching verified evidence. No internal refund ID, recipient, destination, or bank evidence.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/customer/orders/records:
+    get:
+      summary: Read the owning customer's recent active or historical Shop orders
+      description: Returns up to 50 items with public references and server order/logistics/payment status only. An open remedy or unconfirmed receipt is never shown as completed. No receipt amounts, address, evidence or carrier access credentials.
+      parameters:
+        - name: tab
+          in: query
+          schema: { type: string, enum: [active, history], default: active }
+      responses:
+        "200":
+          description: Recent owner-scoped orders and whether additional orders exist
+        "400":
+          description: Invalid tab
+        "401":
+          description: Customer session required
+        "404":
+          description: Customer order access unavailable
+  /api/v1/customer/orders/records/{ref}:
+    get:
+      summary: Read the owning customer's order tracking facts
+      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null; no simulated GPS or private evidence is included.
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string, pattern: "^HSK-[A-Z0-9-]{4,28}$" }
+      responses:
+        "200":
+          description: Owned order and accepted parcel tracking facts
+        "401":
+          description: Customer session required
+        "404":
+          description: Record unavailable or not owned
+
+  /api/v1/customer/returns:
+    get:
+      summary: Read an owning customer's current or historical return cases
+      description: Shows amounts only when actual transfer evidence and verification time exist; no bank destination, evidence references or mutation authority. At most 50 cases.
+      parameters:
+        - name: tab
+          in: query
+          schema: { type: string, enum: [active, history], default: active }
+      responses:
+        "200":
+          description: Recent cases and list limit indicator
+        "400":
+          description: Invalid tab
+        "401":
+          description: Customer session required
+        "404":
+          description: Customer recovery access unavailable
+
+  /api/v1/customer/addresses:
+    get:
+      summary: Read this customer's masked saved-address directory
+      description: Active customer only. Up to 50 address entries, verified locality presence, safe masked phone, no mutation.
+      responses:
+        "200":
+          description: Owner-scoped address rows and bounded-page indicator
+        "401":
+          description: Customer session required
+        "404":
+          description: Directory unavailable for this account
+  /api/v1/customer/favorites:
+    get:
+      summary: Read this customer's saved products
+      description: Bounded keyset page with offer display eligibility from shared projections. Offers remain unavailable if flags or freshness do not support them.
+      responses:
+        "200":
+          description: Current customer favorites and continuation cursor
+        "401":
+          description: Customer session required
+        "404":
+          description: Favorite access unavailable
+  /api/v1/customer/favorites/marks:
+    get:
+      summary: Read favorite markers for at most 48 requested public product slugs
+      parameters:
+        - in: query
+          name: slug
+          schema:
+            type: array
+            maxItems: 48
+            items:
+              type: string
+      responses:
+        "200":
+          description: Only the owning customer's saved markers and public slugs
+        "401":
+          description: Customer session required
+        "404":
+          description: Favorites unavailable for this account
+  /api/v1/customer/favorites/products/{slug}:
+    parameters:
+      - in: path
+        name: slug
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Idempotently save the currently public product for the verified current account
+      responses:
+        "200":
+          description: Saved marker with stable favorite ID
+        "403":
+          description: Customer role and same-origin Shop request required
+        "404":
+          description: Product not published or Favorites unavailable for the account
+    delete:
+      summary: Idempotently remove this account's favorite by product slug
+      responses:
+        "200":
+          description: Whether an owned favorite was removed
+        "403":
+          description: Customer role and same-origin Shop request required
+  /api/v1/customer/favorites/{favoriteId}:
+    delete:
+      summary: Remove this account's exact favorite record even when no longer in the catalog
+      parameters:
+        - in: path
+          name: favoriteId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Whether this owning customer had that exact favorite removed
+        "403":
+          description: Customer role and same-origin Shop request required
+  /api/v1/customer/settings/deletion-status:
+    get:
+      summary: Read the current account's actual recorded Shop deletion state
+      responses:
+        "200":
+          description: Own registered pending request facts or no recorded request; never performs deletion
+        "401":
+          description: Verified customer session required
+        "404":
+          description: No eligible active or restricted Shop account
+  /api/v1/customer/payment-history:
+    get:
+      summary: Read verified Shop payments and refunds for the owning customer
+      description: Owned movements from matched bank records and verified actual transfers. Pending receipts and unconfirmed refunds are not movements. Legacy or external marketplace totals are not represented.
+      responses:
+        "200":
+          description: 20 owned movements per keyset page and a continuation cursor
+        "400":
+          description: Invalid filter or keyset cursor
+        "401":
+          description: Customer session required
+        "404":
+          description: Payment history access unavailable
+
 components:
   # Step 3.1. Opaque Bearer credential, one kind per route group
   # (owner, customer, agent, webhook=service). Used by routes as they arrive.
@@ -1419,6 +1860,54 @@ components:
             sku: {type: string}
             quantity: {type: [integer, "null"], minimum: 0}
             observed_at: {type: string}
+    OwnerCarrierDirectory:
+      type: object
+      additionalProperties: false
+      required: [items, next_offset]
+      properties:
+        next_offset: {type: [integer, "null"], minimum: 0, maximum: 20000}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, provider_name, provider_code, service_mode, status, priority, billing_basis, tariff_rate_minor, tariff_currency, min_charge_minor, eta_min_days, eta_max_days, pickup_warehouse_address, supports_last_mile, free_storage_days, paid_storage_days, has_evidence, version, coverage, coverage_has_more]
+            properties:
+              id: {type: string}
+              provider_name: {type: string}
+              provider_code: {type: string}
+              service_mode: {enum: [ordinary, air]}
+              status: {enum: [draft, active, disabled, archived]}
+              priority: {type: integer, minimum: 1}
+              billing_basis: {enum: [weight_kg, volume_m3, max_weight_or_volume, flat_parcel]}
+              tariff_rate_minor: {type: integer, minimum: 1}
+              tariff_currency: {enum: [TJS, CNY, USD]}
+              min_charge_minor: {type: integer, minimum: 0}
+              eta_min_days: {type: integer, minimum: 1}
+              eta_max_days: {type: integer, minimum: 1}
+              pickup_warehouse_address: {type: string}
+              supports_last_mile: {type: boolean}
+              free_storage_days: {type: [integer, "null"], minimum: 0}
+              paid_storage_days: {type: [integer, "null"], minimum: 0}
+              has_evidence: {type: boolean}
+              version: {type: integer, minimum: 1}
+              coverage_has_more: {type: boolean}
+              coverage:
+                type: array
+                maxItems: 40
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [locality_id, name_tj, name_ru, pickup_point_name, pickup_point_address, supports_last_mile, active]
+                  properties:
+                    locality_id: {type: string}
+                    name_tj: {type: string}
+                    name_ru: {type: string}
+                    pickup_point_name: {type: string}
+                    pickup_point_address: {type: string}
+                    supports_last_mile: {type: boolean}
+                    active: {type: boolean}
     OwnerCustomRequestQueue:
       type: object
       additionalProperties: false

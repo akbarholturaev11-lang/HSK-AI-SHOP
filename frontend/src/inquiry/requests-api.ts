@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { OrderDraft } from "../ui";
 
 const REQUESTS_API = "/api/v1/customer/orders/custom-requests";
@@ -17,22 +18,49 @@ export async function canSubmitCustomerRequest(signal?: AbortSignal): Promise<bo
   return session.authenticated === true && session.status === "active" && session.acknowledgements_accepted === true;
 }
 
-export async function sendCustomerRequest(draft: OrderDraft, key: string): Promise<CustomerRequestReceipt> {
-  const response = await fetch(REQUESTS_API, {
-    method: "POST",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({
-      intent_key: key,
-      request_text: draft.query.trim(),
-      request_quantity: draft.quantity,
-      ...(draft.notes.trim() ? { request_preferences: draft.notes.trim() } : {}),
-      ...(draft.sourceUrl.trim() ? { request_source_url: draft.sourceUrl.trim() } : {}),
-    }),
-  });
-  const result = await response.json() as CustomerRequestReceipt & { error?: { code?: string }; error_code?: string };
-  if (!response.ok) throw new Error(result.error_code ?? result.error?.code ?? "request_unavailable");
-  return result;
+const submissionReceipt = z.object({
+  public_ref: z.string().regex(/^[A-Z0-9-]{8,64}$/),
+  order_status: z.literal("inquiry_submitted"),
+  revision: z.number().int().positive(),
+  request_text: z.string().min(1).max(2000),
+  request_quantity: z.number().int().min(1).max(99),
+});
+
+export async function sendCustomerRequest(draft: OrderDraft, key: string, timeoutMs = 15_000): Promise<CustomerRequestReceipt> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(REQUESTS_API, {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify({
+        intent_key: key,
+        request_text: draft.query.trim(),
+        request_quantity: draft.quantity,
+        ...(draft.notes.trim() ? { request_preferences: draft.notes.trim() } : {}),
+        ...(draft.sourceUrl.trim() ? { request_source_url: draft.sourceUrl.trim() } : {}),
+      }),
+    });
+    const result: unknown = await response.json();
+    if (!response.ok) {
+      const error = z.object({
+        error_code: z.string().optional(),
+        error: z.object({ code: z.string().optional() }).optional(),
+      }).safeParse(result);
+      throw new Error(error.success ? error.data.error_code ?? error.data.error?.code ?? "request_unavailable" : "request_unavailable");
+    }
+    const received = submissionReceipt.safeParse(result);
+    if (!received.success) throw new Error("receipt_unconfirmed");
+    return received.data;
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error("submission_timeout", { cause: err });
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function loadCustomerRequests(signal: AbortSignal): Promise<{ requests: CustomerRequestReceipt[]; has_more: boolean }> {

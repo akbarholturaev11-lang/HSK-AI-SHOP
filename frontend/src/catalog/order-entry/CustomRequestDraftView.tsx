@@ -8,7 +8,7 @@ import { validateCustomDraft, type OrderEntryOrigin } from "./state";
 
 const DRAFT_COPY = {
   tj: {
-    heading: "Фармоиш аз Чин",
+    heading: "Дархости нарх",
     descriptionLabel: "Ном ё тавсифи мол *",
     descriptionPlaceholder: "Масалан: Планшет барои хат ё дигар моли зарурӣ",
     descriptionRequired: "Ном ё тавсифи молро нависед.",
@@ -24,12 +24,16 @@ const DRAFT_COPY = {
     eligibilityNotice:
       "Ҳама дархостҳо аз рӯи қонун, талаботи шариат, бехатарӣ, интиқол ва манбаи воқеӣ санҷида мешаванд. Моли тасдиқнашуда ба каталоги умумӣ намедарояд.",
     resultHint: "Натиҷаро дар «Дархостҳои ман» мебинед.",
-    submitCta: "Фармоиш додан",
+    submitCta: "Нархро фаҳмидан",
+    signInCta: "Ворид шудан",
     submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
+    checkingSession: "Ҳисоб санҷида мешавад…",
+    attachmentLabel: "Илова кардани акс",
+    attachmentUnavailable: "Замимаи акс ҳоло дастрас нест. Метавонед пайвандро илова кунед.",
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
   },
   ru: {
-    heading: "Заказ из Китая",
+    heading: "Запрос цены",
     descriptionLabel: "Название или описание товара *",
     descriptionPlaceholder: "Например: Планшет для письма или другой нужный товар",
     descriptionRequired: "Укажите название или описание товара.",
@@ -45,8 +49,12 @@ const DRAFT_COPY = {
     eligibilityNotice:
       "Все запросы проверяются на соответствие закону, требованиям шариата, безопасности, доставки и реальному источнику. Неодобренные товары не попадают в публичный каталог.",
     resultHint: "Результат вы увидите в «Моих запросах».",
-    submitCta: "Заказать",
+    submitCta: "Узнать цену",
+    signInCta: "Войти",
     submissionPendingNote: "Для отправки войдите в свой аккаунт.",
+    checkingSession: "Проверяем аккаунт…",
+    attachmentLabel: "Добавить фото",
+    attachmentUnavailable: "Фото пока нельзя прикрепить. Можно добавить ссылку.",
     fromNoMatchBadge: "Перенесено из поиска",
   },
 } as const;
@@ -66,6 +74,9 @@ export interface CustomRequestDraftViewProps {
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
   submissionNotice?: string;
+  submissionBlocked?: string;
+  checkingSession?: boolean;
+  onRetrySession?: () => void;
   onRequireAuth?: (draft: OrderDraft) => void;
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
   onBack: () => void;
@@ -80,6 +91,9 @@ export function CustomRequestDraftView({
   onSubmitDraft,
   submitting = false,
   submissionNotice,
+  submissionBlocked,
+  checkingSession = false,
+  onRetrySession,
   onRequireAuth,
   onChangeDraft,
   onBack,
@@ -87,24 +101,28 @@ export function CustomRequestDraftView({
   const t = getMessages(lang);
   const copy = DRAFT_COPY[lang];
   const validation = validateCustomDraft(draft);
-  const submissionWired = onSubmitDraft !== undefined;
+  const canOpenSignIn = !authenticated && onRequireAuth !== undefined;
+  const submissionWired = onSubmitDraft !== undefined || canOpenSignIn;
+  const invalidReason = validation.invalidUrl ? copy.linkInvalid : copy.descriptionRequired;
+  const disabledReason = checkingSession ? copy.checkingSession : !validation.valid ? invalidReason
+    : submissionBlocked ?? (!submissionWired ? copy.submissionPendingNote : undefined);
 
   return (
-    <div data-testid="custom-request-draft-screen" className="min-h-dvh bg-paper text-ink">
+    <div data-testid="custom-request-draft-screen" className="min-h-dvh bg-paper-raised text-ink">
       {offline && <OfflineBanner lang={lang} />}
 
-      <header className="sticky top-0 z-20 border-b border-divider bg-paper-raised pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex min-h-14 max-w-[560px] items-center gap-2 px-4 py-2">
+      <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex min-h-[72px] max-w-[560px] items-center gap-1.5 px-1.5">
           <IconButton label={t.nav.back} data-testid="custom-draft-back" onClick={onBack}>
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" />
             </svg>
           </IconButton>
-          <h1 className="text-base font-semibold text-ink">{copy.heading}</h1>
+          <h1 className="text-[22px] font-bold leading-tight text-ink">{copy.heading}</h1>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[560px] flex-col gap-5 px-4 pb-10 pt-5">
+      <main className="mx-auto flex max-w-[560px] flex-col gap-4 px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
         {origin === "no_match" && draft.query.trim() !== "" && (
           <p data-testid="custom-draft-origin-badge" className="rounded-md bg-gold-soft px-3.5 py-2 text-xs font-medium text-ink">
             {copy.fromNoMatchBadge}
@@ -116,7 +134,7 @@ export function CustomRequestDraftView({
           className="flex flex-col gap-5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!validation.valid || submitting || offline) return;
+            if (disabledReason || submitting || offline) return;
             if (!authenticated && onRequireAuth) {
               onRequireAuth(draft);
               return;
@@ -127,18 +145,19 @@ export function CustomRequestDraftView({
           }}
         >
           {/* Required product description */}
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-ink">{copy.descriptionLabel}</span>
+          <label className="flex flex-col gap-2">
+            <span className="text-[15px] font-semibold text-ink">{copy.descriptionLabel}</span>
             <textarea
               name="query"
-              rows={3}
+              rows={1}
               maxLength={2000}
               required
+              disabled={submitting}
               data-testid="custom-draft-query"
               value={draft.query}
               placeholder={copy.descriptionPlaceholder}
               onChange={(e) => onChangeDraft({ query: e.target.value })}
-              className="w-full rounded-md border border-divider bg-paper-raised px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-secondary"
+              className="min-h-12 w-full field-sizing-content resize-y rounded-md bg-card-surface px-3.5 py-3 text-[15px] text-ink placeholder:text-ink-secondary"
             />
             {validation.missingDescription && draft.query.length > 0 && (
               <span className="text-xs text-cinnabar-dark">{copy.descriptionRequired}</span>
@@ -146,8 +165,8 @@ export function CustomRequestDraftView({
           </label>
 
           {/* Quantity */}
-          <div className="flex items-center justify-between gap-3 rounded-md border border-divider bg-paper-raised px-4 py-3">
-            <span className="text-sm font-medium text-ink">{copy.quantityLabel}</span>
+          <fieldset disabled={submitting} className="mt-2 flex min-h-11 items-center justify-between gap-3 border-0">
+            <span className="text-base font-semibold text-ink">{copy.quantityLabel}</span>
             <QuantityControl
               value={draft.quantity}
               min={1}
@@ -155,15 +174,23 @@ export function CustomRequestDraftView({
               lang={lang}
               onChange={(qty) => onChangeDraft({ quantity: qty })}
             />
-          </div>
+          </fieldset>
 
           {/* Optional section */}
-          <fieldset className="flex flex-col gap-3 rounded-md border border-divider bg-paper-raised p-4">
-            <legend className="px-1 text-sm font-semibold text-ink">{copy.optionalHeading}</legend>
-            <p className="text-xs text-ink-secondary">{copy.optionalHint}</p>
-
+          <fieldset disabled={submitting} className="mt-4 flex flex-col gap-5 border-0">
+            <legend className="mb-2 text-xl font-bold text-ink">{copy.optionalHeading}</legend>
+            <p className="text-sm text-ink-secondary">{copy.optionalHint}</p>
+            <div className="flex min-h-16 items-center gap-3 rounded-md bg-card-surface p-3.5" data-testid="custom-attachment-unavailable">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 text-ink-secondary" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="m8 13 6-6a2 2 0 1 1 3 3l-7 7a4 4 0 1 1-6-6l7-7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <div>
+                <p className="text-sm font-semibold">{copy.attachmentLabel}</p>
+                <p className="text-xs text-ink-secondary">{copy.attachmentUnavailable}</p>
+              </div>
+            </div>
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-secondary">{copy.linkLabel}</span>
+              <span className="text-[15px] font-semibold text-ink">{copy.linkLabel}</span>
               <input
                 type="url"
                 maxLength={1000}
@@ -172,7 +199,7 @@ export function CustomRequestDraftView({
                 value={draft.sourceUrl}
                 placeholder={copy.linkPlaceholder}
                 onChange={(e) => onChangeDraft({ sourceUrl: e.target.value })}
-                className="min-h-11 w-full rounded-md border border-divider bg-paper px-3 text-sm text-ink placeholder:text-ink-secondary"
+                className="min-h-12 w-full rounded-md bg-card-surface px-3.5 text-[15px] text-ink placeholder:text-ink-secondary"
               />
               {validation.invalidUrl && (
                 <span data-testid="custom-draft-url-error" className="text-xs text-cinnabar-dark">
@@ -182,50 +209,39 @@ export function CustomRequestDraftView({
             </label>
 
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-secondary">{copy.specsLabel}</span>
+              <span className="text-[15px] font-semibold text-ink">{copy.specsLabel}</span>
               <textarea
                 maxLength={1000}
                 name="notes"
-                rows={2}
+                rows={1}
                 data-testid="custom-draft-notes"
                 value={draft.notes}
                 placeholder={copy.specsPlaceholder}
                 onChange={(e) => onChangeDraft({ notes: e.target.value })}
-                className="w-full rounded-md border border-divider bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-secondary"
+                className="min-h-12 w-full field-sizing-content resize-y rounded-md bg-card-surface px-3.5 py-3 text-[15px] text-ink placeholder:text-ink-secondary"
               />
             </label>
           </fieldset>
 
           {/* Truthful inquiry & S03.02a eligibility disclosures (no payment, no public catalog leak) */}
-          <div data-testid="custom-draft-disclosure" className="flex flex-col gap-1.5 rounded-md bg-card-surface px-4 py-3 text-xs text-ink-secondary">
+          <div data-testid="custom-draft-disclosure" className="flex flex-col gap-1.5 text-sm text-ink-secondary">
             <p className="font-medium text-ink">{copy.noPaymentNotice}</p>
             <p>{copy.eligibilityNotice}</p>
             <p>{copy.resultHint}</p>
           </div>
 
-          {submissionNotice && <p role="status">{submissionNotice}</p>}
-          {(() => {
-            const invalid = validation.invalidUrl ? copy.linkInvalid : copy.descriptionRequired;
-            const disabledReason = !validation.valid
-              ? invalid
-              : !submissionWired
-                ? copy.submissionPendingNote
-                : null;
-            return (
-              <Button
-                id="custom-draft-submit"
-                type="submit"
-                variant="primary"
-                data-testid="custom-draft-submit"
-                disabled={disabledReason !== null || submitting || offline}
-                aria-busy={submitting}
-                {...(disabledReason !== null ? { disabledReason } : {})}
-                className="w-full"
-              >
-                {copy.submitCta}
-              </Button>
-            );
-          })()}
+          {submissionNotice && <p role="alert" className="rounded-md bg-card-surface px-3 py-2 text-sm">{submissionNotice}</p>}
+          {onRetrySession && <Button onClick={onRetrySession}>{t.states.retry}</Button>}
+          <div className="fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+            <div className="mx-auto max-w-[528px] [&>div]:w-full">
+              <Button id="custom-draft-submit" type="submit" variant="primary" data-testid="custom-draft-submit"
+                disabled={Boolean(disabledReason) || offline}
+                pending={submitting || checkingSession}
+                {...(disabledReason ? { disabledReason } : {})}
+                className="w-full text-base font-semibold"
+              >{canOpenSignIn ? copy.signInCta : copy.submitCta}</Button>
+            </div>
+          </div>
         </form>
       </main>
     </div>

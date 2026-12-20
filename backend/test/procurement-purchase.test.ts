@@ -22,12 +22,15 @@ import {
   recordPurchaseTimeoutUnknown,
   startOwnerPurchase,
 } from "../src/procurement";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
 let owner: Principal;
 let agent: Principal;
+let ownerToken: string;
 let seq = 0;
 let poolRev = 1;
 const key = (tag: string) => `k_${tag}_${String(++seq).padStart(16, "0")}`;
@@ -106,6 +109,17 @@ async function seedReviewedCustomTask(tag: string, amountMinor: number): Promise
   expect((await acceptQuoteVersion(db, { orderId, quoteId: quote.quote.id, customerId, operationKey: key("accept"), now })).outcome)
     .toBe("accepted");
 
+  const projected = await app.request("/api/v1/owner/custom-commerce/quotes", {
+    headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}` },
+  }, testEnvBindings({ SHOP_DB: db }));
+  expect(projected.status).toBe(200);
+  const rawQuote = await projected.text();
+  expect(rawQuote).not.toContain(termsEvidence);
+  expect(JSON.parse(rawQuote)).toMatchObject({ items: [{
+    order_ref: orderRef, quote_status: "accepted", quote_revision: 1, currency: "TJS",
+    total_minor: amountMinor, source_unit_cost_minor: 6900, source_currency: "TJS",
+    shipping_estimate_tjs_minor: 100, service_fee_tjs_minor: 3000,
+  }] });
   const issued = await issuePaymentInstruction(db, owner, {
     key: key("actual_c07"), screenCode: "C07", orderRef, expectedPoolRevision: (await computeAvailableCapacity(db)).pool_revision,
     consentAccepted: true, eligible: true, exactAmountTjsMinor: amountMinor, destinationLocalityId: locality.id,
@@ -198,6 +212,7 @@ beforeEach(async () => {
   await seedOperators(db, ["akbarshoh"]);
   const ownerCred = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
   const agentCred = await issueCredential(db, { kind: "agent", ref: "agent_1", ttlSeconds: 3600 });
+  ownerToken = ownerCred.token;
   const o = await resolveCredential(db, ownerCred.token);
   const a = await resolveCredential(db, agentCred.token);
   if (!o || !a) throw new Error("failed to resolve credentials");
@@ -361,6 +376,20 @@ describe("Step 11.1 A03.3 source comparison, owner-only manual purchase, timeout
     expect(unk.outcome).toBe("applied");
     if (unk.outcome !== "applied") return;
 
+    const path = "/api/v1/owner/custom-commerce/purchases";
+    const env = testEnvBindings({ SHOP_DB: db });
+    expect((await app.request(path, {}, env)).status).toBe(401);
+    const read = await app.request(path, { headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}` } }, env);
+    expect(read.status).toBe(200);
+    const raw = await read.text();
+    expect(raw).not.toContain("supplier://");
+    expect(raw).not.toContain("Yiwu cargo bay");
+    expect(raw).not.toContain(evSrc);
+    expect(JSON.parse(raw)).toMatchObject({ items: [{
+      order_ref: "ORD_TIMEOUT_SALAM", task_status: "ready_to_purchase", supplier_platform: "taobao", quantity: 2,
+      attempt_status: "outcome_unknown", approved_ceiling_minor: 8000, approved_currency: "CNY",
+      actual_cost_minor: null, purchased_at: null,
+    }] });
     const secondBuy = await startOwnerPurchase(db, owner, {
       taskId,
       sourceId: src.sourceId,

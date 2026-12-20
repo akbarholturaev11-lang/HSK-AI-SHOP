@@ -14,7 +14,9 @@ import {
   updateFinanceSettings,
 } from "../src/finance/capacity";
 import { postAgencyPrincipalReceipt, postCustomerAdvance, postLedgerEntry } from "../src/finance/ledger";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 const T1 = "2026-12-18T10:00:00.000Z";
 const T2 = "2026-12-18T11:00:00.000Z";
@@ -335,4 +337,29 @@ describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
     expect(stress.reserve_breached).toBe(true);
     expect(stress.shortfall_minor).toBe(200_00);
   });
+});
+
+it("shows only the saved owner finance settings, without defaults, notes or actor references", async () => {
+  const path = "/api/v1/owner/finance/settings";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const ownerCredential = await issueCredential(db, { kind: "owner", ref: owner.ref, ttlSeconds: 3600 });
+  const agentCredential = await issueCredential(db, { kind: "agent", ref: agent.ref, ttlSeconds: 3600, scopes: ["catalog.prepare"] });
+  const get = (token?: string) => app.request(path, { headers: token ? { Cookie: `${OWNER_COOKIE}=${token}` } : {} }, env);
+  expect((await get()).status).toBe(401);
+  expect((await get(agentCredential.token)).status).toBe(403);
+  const empty = await get(ownerCredential.token);
+  expect(empty.headers.get("Cache-Control")).toBe("no-store");
+  expect(await empty.json()).toEqual({settings:null});
+  expect((await updateFinanceSettings(db, owner, {
+    key: key("finance_snapshot"), expectedVersion: 0, budgetTjsMinor: 0, protectedReserveTjsMinor: null,
+    minMarginBps: 2600, targetMarginBps: 3500, note: "private-synthetic-note", effectiveAt: T2,
+  })).outcome).toBe("applied");
+  const raw = await (await get(ownerCredential.token)).text();
+  expect(raw).not.toMatch(/private-synthetic-note|akbarshoh|fin_settings/);
+  expect(JSON.parse(raw)).toEqual({settings:{
+    version:1, budget_tjs_minor:0, protected_reserve_tjs_minor:null,
+    min_margin_bps:2600, target_margin_bps:3500, effective_at:T2,
+  }});
+  const response = await app.request(path,{method:"POST",headers:{ Cookie:`${OWNER_COOKIE}=${ownerCredential.token}`, Origin:"http://localhost:5173" }},env);
+  expect(response.status).toBe(404);
 });

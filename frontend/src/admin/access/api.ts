@@ -3,6 +3,8 @@
 // reads, and the server rejects writes from any other origin.
 import {
   errorEnvelopeSchema,
+  adminOverviewSchema,
+  type AdminOverview,
   OPERATION_KEY_HEADER,
   ownerMeSchema,
   pauseStateSchema,
@@ -60,7 +62,7 @@ export function newOperationKey(): string {
 export function createClient(deps: ClientDeps) {
   async function call<T>(
     path: string,
-    init: { method: "GET" | "POST"; body?: unknown; headers?: Record<string, string> },
+    init: { method: "GET" | "POST"; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal },
     schema: z.ZodType<T>,
   ): Promise<T> {
     let res: Response;
@@ -68,6 +70,7 @@ export function createClient(deps: ClientDeps) {
       res = await deps.fetch(`/api/v1${path}`, {
         method: init.method,
         credentials: "same-origin",
+        ...(init.signal ? { signal: init.signal, cache: "no-store" } : {}),
         headers: {
           Accept: "application/json",
           ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -103,6 +106,10 @@ export function createClient(deps: ClientDeps) {
 
   return {
     newKey: deps.newKey,
+
+    overview(signal: AbortSignal): Promise<AdminOverview> {
+      return call("/owner/overview", { method: "GET", signal }, adminOverviewSchema);
+    },
 
     me(): Promise<OwnerMe> {
       return call("/owner/me", { method: "GET" }, ownerMeSchema);

@@ -412,7 +412,7 @@ describe("Custom request — real Worker router and isolated D1", () => {
     expect(await readFunds()).toMatchObject({ funds_certainty: "none", order_capital_applied_minor: 0, reservation_id: null });
     expect((await computeAvailableCapacity(db)).outstanding_commitments_minor).toBe(0);
     expect((await summarizeLedger(db, { currency: "TJS" })).agency_principal_liability_minor).toBe(0);
-    expect(await (await ownerRead("payments")).json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null }] });
+    expect(await (await ownerRead("payments")).json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null, received_at: null, expires_at: payment.instruction.expires_at }] });
 
     const submission = { key: "fixture-c07-screenshot", instructionId: payment.instruction.id,
       evidenceRef: "ev_test_customer_image", receiptFingerprint: "fixture-screenshot-shape", submittedBy: customerPrincipal.ref };
@@ -511,8 +511,10 @@ describe("Custom request — real Worker router and isolated D1", () => {
     const ledger = await summarizeLedger(db, { currency: "TJS" });
     expect(ledger.agency_principal_liability_minor).toBe(Math.min(scenario.payment, 17100));
     expect((await computeAvailableCapacity(db)).verified_discretionary_liquidity_minor).toBe(0);
-    const paymentRows = await (await ownerRead("payments")).text();
-    expect(JSON.parse(paymentRows)).toMatchObject({ items: [{ order_ref: ref, verified_minor: scenario.payment }] });
+    const paymentResponse = await ownerRead("payments");
+    expect(paymentResponse.headers.get("cache-control")).toBe("no-store");
+    const paymentRows = await paymentResponse.text();
+    expect(JSON.parse(paymentRows)).toMatchObject({ items: [{ order_ref: ref, verified_minor: scenario.payment, received_at: bankInput.receivedAt }] });
     expect(paymentRows).not.toMatch(/fixture-number|fixture-bank-proof|Fixture Merchant/);
 
     const refundCase = await openReturnCase(db, customerPrincipal, {
@@ -541,9 +543,11 @@ describe("Custom request — real Worker router and isolated D1", () => {
       key: "fixture-refund-approve-01", caseId, customerId: "cust_http_1",
       destinationVersion: 1, entitlement: entitlement.entitlement,
     })).outcome).toBe("applied");
-    const refunds = await (await ownerRead("refunds")).text();
-    expect(JSON.parse(refunds)).toMatchObject({ items: [{ order_ref: ref, amount_minor: 7000, status: "approved_pending" }] });
-    expect(refunds).not.toMatch(/Fixture Refund|fixture-refund-only-number|Customer Fixture|cust_http_1/);
+    const refundResponse = await ownerRead("refunds");
+    expect(refundResponse.headers.get("cache-control")).toBe("no-store");
+    const refunds = await refundResponse.text();
+    expect(JSON.parse(refunds)).toMatchObject({ items: [{ order_ref: ref, amount_minor: 7000, status: "approved_pending", verified_at: null }] });
+    expect(refunds).not.toMatch(/Fixture Refund|fixture-refund-only-number|Customer Fixture|cust_http_1|row_ref/);
     const expiry = await processExpiredQuote(db, {
       orderId: order.id, quoteId: issued.quote.id, workerId: "fixture-expiry-worker",
       now: new Date(Date.parse(issued.quote.expiresAt) + 2000),

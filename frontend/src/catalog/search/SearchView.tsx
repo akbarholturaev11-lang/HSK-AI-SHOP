@@ -10,7 +10,6 @@ import type { PublicCategory, PublicSearchResponse, PublicSearchSort } from "@hs
 import { getMessages, type Lang } from "../../locales";
 import {
   AsyncBlock,
-  Button,
   FilterChip,
   IconButton,
   OfflineBanner,
@@ -61,6 +60,8 @@ export interface SearchViewProps {
   pendingFavoriteIds?: ReadonlySet<string>;
   onBack: () => void;
   onQueryChange: (next: string) => void;
+  onCommitQuery?: (query: string) => void;
+  editingFilters?: SearchFilters;
   onClearQuery: () => void;
   onSwitchMode: (mode: SearchMode) => void;
   onOpenFilterSheet: () => void;
@@ -93,6 +94,8 @@ export function SearchView({
   pendingFavoriteIds,
   onBack,
   onQueryChange,
+  onCommitQuery,
+  editingFilters,
   onClearQuery,
   onSwitchMode,
   onOpenFilterSheet,
@@ -116,20 +119,20 @@ export function SearchView({
   const resultCards = (response?.items ?? []).map((card) => toProductCardItem(card, lang, favoriteIds));
   const similarCards = (response?.similar_items ?? []).map((card) => toProductCardItem(card, lang, favoriteIds));
   const showRecentHistory =
-    context.query.trim() === "" && fetchStatus === "idle" && recentSearches.length > 0;
+    context.query.trim() === "" && !filtersActive && recentSearches.length > 0;
 
   return (
-    <div data-testid="search-screen" data-search-mode={context.mode} className="min-h-dvh bg-paper text-ink">
+    <div data-testid="search-screen" data-search-mode={context.mode} className="min-h-dvh bg-paper-raised text-ink">
       {offline && <OfflineBanner lang={lang} />}
 
       {/* Top bar: accessible Back + remaining-width SearchField with inline trailing X */}
       <header
         data-testid="search-header"
-        className="sticky top-0 z-20 border-b border-divider bg-paper-raised pt-[env(safe-area-inset-top)]"
+        className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]"
       >
-        <div className="mx-auto flex max-w-[1200px] items-center gap-2 px-4 py-2 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1200px] items-center gap-1.5 pl-1.5 pr-4 pt-4 sm:px-6 lg:px-8">
           <IconButton label={t.nav.back} data-testid="search-back" onClick={onBack}>
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" />
             </svg>
           </IconButton>
@@ -139,39 +142,33 @@ export function SearchView({
               lang={lang}
               onChange={onQueryChange}
               onClear={onClearQuery}
+              {...(onCommitQuery ? { onCommit: onCommitQuery } : {})}
             />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-        {/* Source mode selector (LakLak default / China verified catalog) + Filter trigger */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label={t.search.placeholder} className="flex items-center gap-2">
-            <FilterChip
-              label={t.search.modeLaklak}
-              selected={context.mode === "laklak"}
-              onClick={() => onSwitchMode("laklak")}
-            />
-            <FilterChip
-              label={t.search.modeChina}
-              selected={context.mode === "china"}
-              onClick={() => onSwitchMode("china")}
-            />
+      <main className="mx-auto flex max-w-[1200px] flex-col gap-3 px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-2">
+          <div role="group" aria-label={t.search.placeholder} className="grid min-h-12 grid-cols-2 gap-1 rounded-md bg-card-surface px-1 py-0.5">
+            {([{ mode: "laklak", label: t.search.modeLaklak }, { mode: "china", label: t.search.modeChina }] as const).map(({ mode, label }) => (
+              <button key={mode} type="button" aria-pressed={context.mode === mode} onClick={() => onSwitchMode(mode)}
+                className={`min-h-11 rounded-[9px] px-1 text-base font-semibold ${context.mode === mode ? "bg-paper-raised text-cinnabar-dark" : "text-ink-secondary"}`}>
+                {label}
+              </button>
+            ))}
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              data-testid="search-filter-button"
-              onClick={onOpenFilterSheet}
-            >
+          <button type="button" data-testid="search-filter-button" onClick={onOpenFilterSheet} aria-haspopup="dialog"
+            className="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 text-left">
+            <span className="inline-flex items-center gap-2 text-base font-medium">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16l-6 7v5l-4 2v-7z" /></svg>
               {filtersActive ? copy.activeFilterMark : t.search.filter}
-            </Button>
-            <span data-testid="search-sort-label" className="text-xs text-ink-secondary">
+            </span>
+            <span data-testid="search-sort-label" className="inline-flex items-center gap-2 text-sm text-ink-secondary">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M8 18V5m-4 4 4-4 4 4m4-3v13m-4-4 4 4 4-4" /></svg>
               {currentSortLabel(lang, context.filters.sort)}
             </span>
-          </div>
+          </button>
         </div>
 
         {/* C02.1 ∅ Recent searches when query is empty */}
@@ -246,7 +243,7 @@ export function SearchView({
         open={filterSheetOpen}
         lang={lang}
         categories={categories}
-        filters={context.filters}
+        filters={editingFilters ?? context.filters}
         onChange={onFiltersChange}
         onReset={onResetFilters}
         onApply={onApplyFilters}

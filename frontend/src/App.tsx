@@ -1,17 +1,21 @@
+import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
+import { useFavoriteActions } from "./account/favorites/favoriteActions";
+import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
 // customer storefront routes with live SEO head synchronization (TJ primary, RU /ru/*).
 import {
   API_VERSION,
   type PublicCatalogCard,
+  type PublicHomeResponse,
   type PublicCategory,
   type PublicProductDetailResponse,
   type PublicSearchResponse,
 } from "@hsk-ai-shop/shared";
-import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminApp, ENROLL_PATH } from "./admin/AdminApp";
-import { createClient, newOperationKey } from "./admin/access/api";
-import { createHomeClient, HomeView } from "./catalog/home";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "./admin/access/api";
+import { AdminRouteSkeleton } from "./admin/access/entry";
+export { takeGrant } from "./admin/access/entry";
+import { createHomeClient, HomeView, toProductCardItem } from "./catalog/home";
 import {
   applyNoMatchPrefill,
   closeCustomRequestDraft,
@@ -31,14 +35,21 @@ import {
   setQuantity,
   type ProductSelectionState,
 } from "./catalog/product";
+import { createPublicReadCache } from "./catalog/public-read";
+import { CatalogSelectionReview } from "./catalog/product/CatalogSelectionReview";
+import { ProductRouteState, type ProductRouteAvailability } from "./catalog/product/ProductRouteState";
+import { readCatalogDraft, rememberCatalogDraft, selectCatalogDraft } from "./catalog/product/catalog-draft";
 import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalog/search";
 import { C052InquirySubmitted } from "./inquiry";
-import { CustomerRequestList } from "./inquiry/CustomerRequestList";
-import { CustomerCheckout } from "./inquiry/CustomerCustomCheckout";
-import { canSubmitCustomerRequest, sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
-import { customDraftFingerprint, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
+import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
+import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
+import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
+import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
+import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, saveLang, type Lang } from "./locales";
-import { C111Profile } from "./profile";
+import {
+  parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
+} from "./account/shop-customer";
 import {
   buildCategorySeo,
   buildHomeSeo,
@@ -52,10 +63,14 @@ import {
   useSeoHead,
   type ClientSeoMeta,
 } from "./seo";
-import { C155Support, type SupportFaqEntry } from "./support";
 import {
   createInitialSessionState,
   CustomerNav,
+  OfflineBanner,
+  IconButton,
+  ListRowSkeleton,
+  ProductGrid,
+  ProductGridSkeleton,
   defaultSearchFilters,
   type BlockState,
   type NavTab,
@@ -64,6 +79,56 @@ import {
 } from "./ui";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
+const CustomerCheckout = lazy(() => import("./inquiry/CustomerCustomCheckout").then(({ CustomerCheckout }) => ({ default: CustomerCheckout })));
+const BrowserAdmin = lazy(() => import("./admin/BrowserAdmin"));
+const InboxRoutePanel = lazy(() => import("./inbox/InboxRoutePanel").then(({ InboxRoutePanel }) => ({ default: InboxRoutePanel })));
+const ShopAddressBookRoute = lazy(() => import("./account/address-book/ShopAddressBookRoute").then(({ ShopAddressBookRoute }) => ({ default: ShopAddressBookRoute })));
+const ShopFavoritesRoute = lazy(() => import("./account/favorites/ShopFavoritesRoute").then(({ ShopFavoritesRoute }) => ({ default: ShopFavoritesRoute })));
+const ReturnHistory = lazy(() => import("./account/return-history/ReturnHistory").then(({ ReturnHistory }) => ({ default: ReturnHistory })));
+const PaymentHistoryPanel = lazy(() => import("./account/payment-history/Panel").then(({ PaymentHistoryPanel }) => ({ default: PaymentHistoryPanel })));
+
+type PrivateFrameProps = { lang: Lang; title: string; onBack: () => void; grid?: boolean; navigation?: ReactNode };
+
+function PrivateScreenFrame({ lang, title, grid, navigation, onBack, mode }: PrivateFrameProps & {
+  mode: "loading" | "offline" | "failed";
+}) {
+  const width = grid ? "max-w-[1200px]" : "max-w-[1000px]";
+  return <div className="min-h-dvh bg-paper-raised text-ink" aria-busy={mode === "loading"}>
+    <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
+      <div className={`mx-auto flex min-h-[72px] items-center gap-1.5 px-1.5 sm:px-5 ${width}`}>
+        <IconButton label={lang === "ru" ? "Назад" : "Бозгашт"} onClick={onBack}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+        </IconButton>
+        <h1 className="text-[22px] font-bold leading-tight">{title}</h1>
+      </div>
+    </header>
+    <main className={`mx-auto px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 ${width} ${grid ? "pt-1.5" : "pt-5"}`}>
+      {mode === "offline" ? <OfflineBanner lang={lang} /> : mode === "failed" ? <SplitRouteError lang={lang} />
+        : grid ? <>
+          <div className="flex min-h-11 gap-2" aria-hidden="true">
+            {[90, 108, 96].map((size) => <span key={size} className="mt-1 h-9 rounded-full bg-card-surface" style={{ width: size }} />)}
+          </div>
+          <div className="mt-[26px]"><ProductGridSkeleton count={2} lang={lang} /></div>
+        </> : <ListRowSkeleton rows={2} lang={lang} />}
+    </main>
+    {navigation}
+  </div>;
+}
+
+function PrivateSplitScreen({ offline, children, ...frame }: PrivateFrameProps & { offline: boolean; children: ReactNode }) {
+  if (offline) return <PrivateScreenFrame {...frame} mode="offline" />;
+  return <RouteLoadBoundary loading={<PrivateScreenFrame {...frame} mode="loading" />}
+    failed={<PrivateScreenFrame {...frame} mode="failed" />}>{children}</RouteLoadBoundary>;
+}
+
+function SplitRouteError({ lang }: { lang: Lang }) {
+  return <section role="alert" className="rounded-md bg-card-surface p-4 text-sm">
+    <p>{lang === "ru" ? "Не удалось открыть раздел." : "Бахш кушода нашуд."}</p>
+    <button type="button" className="min-h-11 font-semibold text-cinnabar-dark" onClick={() => window.location.reload()}>
+      {lang === "ru" ? "Перезагрузить" : "Аз нав бор кардан"}
+    </button>
+  </section>;
+}
 
 type HskLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -75,6 +140,8 @@ export type StorefrontRoute =
   | { kind: "product"; basePath: string; slug: string; lang: Lang }
   | { kind: "order"; basePath: string; lang: Lang }
   | { kind: "orders"; basePath: string; lang: Lang }
+  | { kind: "order-record"; basePath: string; ref: `HSK-${string}`; lang: Lang }
+  | { kind: "catalog-review"; basePath: string; lang: Lang }
   | { kind: "checkout"; basePath: string; ref: string; lang: Lang }
   | { kind: "support"; basePath: string; lang: Lang }
   | { kind: "profile"; basePath: string; lang: Lang };
@@ -110,8 +177,11 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   if (basePath === "/order") {
     return { kind: "order", basePath, lang };
   }
+  if (basePath === "/orders/catalog/checkout") return { kind: "catalog-review", basePath, lang };
   const checkoutMatch = /^\/orders\/([A-Z0-9-]{8,64})\/checkout$/.exec(basePath);
   if (checkoutMatch?.[1]) return { kind: "checkout", basePath, ref: checkoutMatch[1], lang };
+  const orderRef = /^\/orders\/(HSK-[A-Z0-9-]{4,28})$/.exec(basePath)?.[1];
+  if (orderRef?.startsWith("HSK-")) return { kind: "order-record", basePath, ref: orderRef as `HSK-${string}`, lang };
   if (basePath === "/orders") {
     return { kind: "orders", basePath, lang };
   }
@@ -130,91 +200,6 @@ export function buildStorefrontPath(basePath: string, lang: Lang): string {
   return clean;
 }
 
-const PUBLIC_SUPPORT_FAQ: Record<Lang, SupportFaqEntry[]> = {
-  tj: [
-    {
-      id: "delivery",
-      question: "Молҳо ба Тоҷикистон дар чанд рӯз мерасанд?",
-      answer: "Молҳои дар фурӯш дар LakLak фавран дастрасанд. Пешфармоиш аз Чин одатан 25–35 рӯзро мегирад.",
-    },
-    {
-      id: "currency",
-      question: "Нархҳо бо кадом асъор нишон дода мешаванд?",
-      answer: "Ҳамаи нархҳои тасдиқшуда бо сомонӣ (TJS) пеш аз пардохт нишон дода мешаванд.",
-    },
-    {
-      id: "custom",
-      question: "Чӣ тавр моли дилхоҳро аз Чин фармоиш диҳам?",
-      answer: "Дар бахши «Фармоиш додан» ном ё пайванди молро фиристед — мо нархи ниҳоиро бо TJS ҳисоб карда мефиристем.",
-    },
-  ],
-  ru: [
-    {
-      id: "delivery",
-      question: "Сколько занимает доставка в Таджикистан?",
-      answer: "Товары в наличии на LakLak доступны сразу. Предзаказ из Китая обычно занимает 25–35 дней.",
-    },
-    {
-      id: "currency",
-      question: "В какой валюте указаны цены?",
-      answer: "Все подтверждённые цены указаны в сомони (TJS) до оплаты.",
-    },
-    {
-      id: "custom",
-      question: "Как заказать нужный товар из Китая?",
-      answer: "Отправьте название или ссылку в разделе «Заказать» — мы проверим наличие и пришлём точный расчёт в TJS.",
-    },
-  ],
-};
-
-// Reads the enrollment grant from the fragment once and removes it from the
-// address bar, so the single-use link does not stay in history.
-export function takeGrant(loc: { hash: string }, replace: (url: string) => void, path: string): string | null {
-  const m = /^#grant=([A-Za-z0-9_-]{10,200})$/.exec(loc.hash);
-  if (loc.hash !== "") replace(path);
-  return m?.[1] ?? null;
-}
-
-function BrowserAdmin({ initialPath }: { initialPath: string }) {
-  const [path, setPath] = useState(initialPath);
-  const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
-  const adminSeo = useMemo(() => buildPrivateRouteSeo(origin, path, "tj"), [origin, path]);
-  useSeoHead(adminSeo);
-
-  const [grant] = useState(() =>
-    initialPath === ENROLL_PATH ? takeGrant(window.location, (u) => window.history.replaceState(null, "", u), initialPath) : null,
-  );
-  const client = useMemo(
-    () =>
-      createClient({
-        fetch: window.fetch.bind(window),
-        newKey: newOperationKey,
-        ceremonies: {
-          authenticate: (optionsJSON) => startAuthentication({ optionsJSON }),
-          register: (optionsJSON) => startRegistration({ optionsJSON }),
-        },
-      }),
-    [],
-  );
-  const navigate = useMemo(
-    () => (p: string) => {
-      window.history.replaceState(null, "", p);
-      setPath(p);
-    },
-    [],
-  );
-  return (
-    <AdminApp
-      client={client}
-      path={path}
-      grant={grant}
-      supported={browserSupportsWebAuthn()}
-      storage={window.localStorage}
-      navigate={navigate}
-    />
-  );
-}
-
 function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [path, setPath] = useState(initialPath);
   const route = useMemo(() => parseStorefrontRoute(path), [path]);
@@ -226,19 +211,94 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const lang: Lang = route.lang === "ru" ? "ru" : preferredLang;
   const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
 
-  const navigate = useCallback((nextPath: string) => {
-    if (typeof window !== "undefined" && window.location.pathname + window.location.search !== nextPath) {
-      window.history.pushState(null, "", nextPath);
-    }
-    setPath(nextPath);
+  const [offline, setOffline] = useState(() => typeof window !== "undefined" && navigator.onLine === false);
+  const addressDetail = route.kind === "profile" ? /^\/addresses\/([A-Za-z0-9_-]{10,64})$/.exec(route.basePath)?.[1] ?? null : null;
+  const accountPath = route.kind === "profile" || route.kind === "support"
+    ? addressDetail ? "/addresses" : parseShopAccountPath(route.basePath) : null;
+  const [resumeAccountPath, setResumeAccountPath] = useState<AccountReturnPath>();
+  const [sessionStarted, setSessionStarted] = useState(false);
+  const sessionWasOpened = useRef(false);
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const refreshCustomerSession = useCallback(() => {
+    setSessionStarted(true);
+    setSessionRevision((r) => r + 1);
   }, []);
+  const customerSession = useShopCustomerSession(sessionStarted && !offline, sessionRevision);
+  const orderSession: ShopOrdersSession = offline || customerSession.kind === "unavailable" ? { status: "error" }
+    : customerSession.kind === "customer" ? { status: "signed-in", ownerKey: customerSession.ownerKey ?? String(sessionRevision) }
+      : customerSession.kind === "guest" ? { status: "guest" } : { status: "loading" };
+  const activeOrdersTab = parseOrdersTab(new URLSearchParams(path.split("?")[1]).get("tab"));
+  const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
+  const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
+  const requiresSession = accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
+    route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout";
+  useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
+  useEffect(() => {
+    if (requiresSession) setSessionStarted(true);
+  }, [requiresSession]);
+  const currentPath = useRef(initialPath);
+  const scrollPositions = useRef(new Map<string, number>());
+  const previousProductList = useRef<string | null>(null);
+  const previousSearchPath = useRef<string | null>(null);
+  const previousCatalogProduct = useRef<string | null>(null);
+
+  const saveScroll = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const key = currentPath.current;
+    scrollPositions.current.delete(key);
+    scrollPositions.current.set(key, window.scrollY);
+    if (scrollPositions.current.size > 32) {
+      const first = scrollPositions.current.keys().next().value;
+      if (first !== undefined) scrollPositions.current.delete(first);
+    }
+  }, []);
+
+  const navigate = useCallback((nextPath: string, replace = false) => {
+    if (nextPath === currentPath.current) return;
+    saveScroll();
+    if (typeof window !== "undefined") {
+      if (replace) window.history.replaceState(null, "", nextPath);
+      else window.history.pushState({ shopPrevious: currentPath.current }, "", nextPath);
+    }
+    currentPath.current = nextPath;
+    setPath(nextPath);
+  }, [saveScroll]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onPopState = () => setPath(window.location.pathname + window.location.search);
+    const previousMode = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    const onPopState = () => {
+      const next = window.location.pathname + window.location.search;
+      // With manual restoration the old layout is still present at popstate.
+      saveScroll();
+      currentPath.current = next;
+      setPath(next);
+    };
+    const updateOffline = () => {
+      setOffline(!navigator.onLine);
+      if (navigator.onLine && sessionWasOpened.current) setSessionRevision((n) => n + 1);
+    };
+    let hiddenAt = 0;
+    const visibility = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 60_000 && sessionWasOpened.current) {
+        hiddenAt = 0;
+        setSessionRevision((n) => n + 1);
+      }
+    };
     window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+    window.addEventListener("online", updateOffline);
+    window.addEventListener("offline", updateOffline);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.history.scrollRestoration = previousMode;
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("online", updateOffline);
+      window.removeEventListener("offline", updateOffline);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [saveScroll]);
 
   const homeClient = useMemo(
     () => createHomeClient({ fetch: (...args) => fetch(...args) }),
@@ -253,14 +313,23 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     [],
   );
 
+  const reads = useMemo(() => ({
+    home: createPublicReadCache<PublicHomeResponse>(),
+    search: createPublicReadCache<PublicSearchResponse>(),
+    product: createPublicReadCache<PublicProductDetailResponse>(),
+  }), []);
+  const retryKey = useRef({ home: false, search: false, product: false });
+
   // Home / Catalog state
   const [categories, setCategories] = useState<readonly PublicCategory[]>([]);
   const [laklakItems, setLaklakItems] = useState<readonly PublicCatalogCard[]>([]);
   const [recommendations, setRecommendations] = useState<readonly PublicCatalogCard[]>([]);
-  const [hasVerifiedLaklakStock, setHasVerifiedLaklakStock] = useState(true);
+  const [hasVerifiedLaklakStock, setHasVerifiedLaklakStock] = useState(false);
   const [homeState, setHomeState] = useState<BlockState>("loading");
+  const [homeLoadedKey, setHomeLoadedKey] = useState<string | null>(null);
   const [homeReloadTick, setHomeReloadTick] = useState(0);
   const [homeSearchDraft, setHomeSearchDraft] = useState("");
+  const [recentSearches, setRecentSearches] = useState<readonly string[]>([]);
 
   // Search / HSK state
   const [searchContext, setSearchContext] = useState<SearchContext>(() => ({
@@ -268,42 +337,88 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     mode: "laklak",
     filters: defaultSearchFilters(),
   }));
+  const [debouncedQuery, setDebouncedQuery] = useState(searchContext.query);
   const [searchStatus, setSearchStatus] = useState<SearchFetchStatus>("idle");
   const [searchResponse, setSearchResponse] = useState<PublicSearchResponse | null>(null);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [editingFilters, setEditingFilters] = useState(defaultSearchFilters);
   const [searchReloadTick, setSearchReloadTick] = useState(0);
 
   // Product detail state
   const [product, setProduct] = useState<PublicProductDetailResponse | null>(null);
   const [productSelection, setProductSelection] = useState<ProductSelectionState | null>(null);
-  const [productStatus, setProductStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [productStatus, setProductStatus] = useState<ProductRouteAvailability | "ready">("loading");
+  const [productScope, setProductScope] = useState("");
+  const [productReloadTick, setProductReloadTick] = useState(0);
+  const [catalogDraft, setCatalogDraft] = useState(readCatalogDraft);
+  const productSlug = route.kind === "product" ? route.slug : route.kind === "catalog-review" ? catalogDraft?.slug : undefined;
+  const productReadScope = productSlug ? `${route.kind}:${productSlug}` : "";
+  const currentProduct = productScope === productReadScope && product?.slug === productSlug ? product : null;
+  const loadingProduct = productScope !== productReadScope || (productStatus === "ready" && !currentProduct) ? "loading" : productStatus;
+  const category = route.kind === "home" ? route.category : null;
+  const homeSurface = route.kind === "home" || route.kind === "order";
+  const visibleHomeState = homeLoadedKey === (category ?? "") ? homeState : "loading";
+  const customerRecommendations = accountPath !== null && [
+    "/profile", "/favorites", "/returns", "/payments", "/addresses", "/notifications", "/support",
+  ].includes(accountPath);
+  const catalogMetadataNeeded = homeSurface || route.kind === "search" || route.kind === "hsk" || customerRecommendations || route.kind === "orders" || route.kind === "order-record";
 
   // Order entry state
   const [savedRequest] = useState(readRequestDraft);
+  const [draftOwner, bindDraftOwner] = useState(savedRequest?.ownerKey ?? null);
+  const draftMatchesOwner = !draftOwner || (ownerKey !== null && draftOwner === ownerKey);
   const [orderEntryState, setOrderEntryState] = useState(() => createOrderEntryState({
     ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null,
   }));
-  const emptyFavorites = useMemo(() => new Set<string>(), []);
-  const [canSubmitDraft, setCanSubmitDraft] = useState(false);
+  const canSubmitDraft = draftMatchesOwner && ownerKey !== null && customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted && !offline;
+  const guestSignIn = customerSession.kind === "guest";
   const [submittingDraft, setSubmittingDraft] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
-  const [requestReceipt, setRequestReceipt] = useState<CustomerRequestReceipt>();
+  const [receivedRequest, setRequestReceipt] = useState<{ ownerKey: string; receipt: CustomerRequestReceipt }>();
+  const requestReceipt = ownerKey !== null && receivedRequest?.ownerKey === ownerKey ? receivedRequest.receipt : undefined;
+  const [favoriteIntent, setFavoriteIntent] = useState<{ id: string; path: string }>();
+  const favoriteOwner = customerSession.kind === "customer" && customerSession.status === "active" && !offline ? customerSession.ownerKey : null;
+  const visibleFavoritesRecommendations = customerRecommendations && accountPath !== "/payments" && accountPath !== "/returns";
+  const favorites = useFavoriteActions(favoriteOwner ?? null,
+    route.kind === "home" && visibleHomeState === "ready" ? [...laklakItems, ...recommendations]
+      : (route.kind === "search" || route.kind === "hsk") && searchStatus === "ready" && (route.kind === "hsk" || debouncedQuery === searchContext.query.trim()) ? (searchResponse?.items.length ? searchResponse.items : searchResponse?.similar_items ?? [])
+      : route.kind === "product" && currentProduct ? [currentProduct, ...currentProduct.similar_items]
+      : visibleHomeState === "ready" && ((route.kind === "order" && !orderEntryState.draftOpen && !requestReceipt) || visibleFavoritesRecommendations || route.kind === "orders" || route.kind === "order-record") ? recommendations
+      : []);
+  const displayedFavoritePending = favoriteIntent?.path === path ? new Set([...favorites.pendingIds, favoriteIntent.id]) : favorites.pendingIds;
+  const changeFavorite = (productId: string, saved: boolean) => { void favorites.toggle(productId, saved); };
+  const activeDraftOwner = useRef(ownerKey);
+  activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedRequest?.intent ?? null);
   const isSending = useRef(false);
-  useEffect(() => { saveRequestDraft(orderEntryState.draft, nextIntent.current); }, [orderEntryState.draft]);
+  useEffect(() => {
+    if (draftMatchesOwner) saveRequestDraft(orderEntryState.draft, nextIntent.current, undefined, draftOwner);
+  }, [orderEntryState.draft, draftOwner, draftMatchesOwner]);
+  useEffect(() => {
+    if (!draftOwner || (customerSession.kind !== "guest" && (ownerKey === null || ownerKey === draftOwner))) return;
+    const cleared = createOrderEntryState(createInitialSessionState());
+    saveRequestDraft(cleared.draft, null);
+    clearRequestDraftResume();
+    nextIntent.current = null;
+    bindDraftOwner(null);
+    setRequestReceipt(undefined);
+    setSubmitError(undefined);
+    setOrderEntryState((previous) => ({ ...cleared, draftOpen: previous.draftOpen }));
+  }, [customerSession.kind, draftOwner, ownerKey]);
 
   useEffect(() => {
-    if (route.kind !== "order" || !orderEntryState.draftOpen) return;
-    const controller = new AbortController();
-    setCanSubmitDraft(false);
-    void canSubmitCustomerRequest(controller.signal)
-      .then((active) => { if (!controller.signal.aborted) setCanSubmitDraft(active); })
-      .catch(() => { if (!controller.signal.aborted) setCanSubmitDraft(false); });
-    return () => controller.abort();
-  }, [route.kind, orderEntryState.draftOpen]);
+    if (route.kind === "order" && (orderEntryState.draftOpen || draftOwner)) setSessionStarted(true);
+  }, [route.kind, orderEntryState.draftOpen, draftOwner]);
+  useEffect(() => {
+    if (route.kind !== "order" || !consumeRequestDraftResume()) return;
+    const stored = readRequestDraft();
+    if (!stored || stored.ownerKey) return;
+    setOrderEntryState((previous) => openCustomRequestDraft({ ...previous, draft: stored.draft }));
+    nextIntent.current = stored.intent;
+  }, [route.kind]);
 
   const submitDraft = useCallback(async (draft: OrderDraft) => {
-    if (isSending.current || !canSubmitDraft) return;
+    if (isSending.current || !canSubmitDraft || ownerKey === null) return;
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
@@ -312,107 +427,173 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       if (nextIntent.current?.fingerprint !== fingerprint) {
         nextIntent.current = { fingerprint, key: crypto.randomUUID() };
       }
-      saveRequestDraft(draft, nextIntent.current);
+      bindDraftOwner(ownerKey);
+      saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
       const receipt = await sendCustomerRequest(draft, nextIntent.current.key);
-      setRequestReceipt(receipt);
-      setOrderEntryState(createOrderEntryState(createInitialSessionState()));
+      if (activeDraftOwner.current !== ownerKey) return;
+      setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
+      bindDraftOwner(null);
+      const cleared = createOrderEntryState(createInitialSessionState());
+      saveRequestDraft(cleared.draft, null);
+      setOrderEntryState(cleared);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "request_unavailable");
+      if (activeDraftOwner.current === ownerKey) setSubmitError(err instanceof Error ? err.message : "request_unavailable");
     } finally {
       isSending.current = false;
       setSubmittingDraft(false);
     }
-  }, [canSubmitDraft]);
+  }, [canSubmitDraft, ownerKey]);
 
-  // Load Home / Order catalog data
+  // Use one bounded, storefront-scoped public cache, shared by Home/Order and
+  // direct Search for category metadata. It never reads or caches an account API.
   useEffect(() => {
-    if (route.kind !== "home" && route.kind !== "order") return;
-    let cancelled = false;
-    setHomeState("loading");
-    const category = route.kind === "home" ? route.category : null;
-    homeClient
-      .fetchHome({ category, surface: "shop" })
-      .then((res) => {
-        if (cancelled) return;
-        setCategories(res.categories);
-        setLaklakItems(res.laklak_items);
-        setRecommendations(res.recommendations);
-        setHasVerifiedLaklakStock(res.has_verified_laklak_stock);
-        setHomeState("ready");
-      })
-      .catch(() => {
-        if (!cancelled) setHomeState("error");
-      });
-    return () => {
-      cancelled = true;
+    if (!catalogMetadataNeeded) return;
+    let active = true;
+    const key = category ?? "";
+    const cached = reads.home.peek(key);
+    setHomeLoadedKey(key);
+    const apply = (res: PublicHomeResponse) => {
+      setCategories(res.categories);
+      setLaklakItems(res.laklak_items);
+      setRecommendations(res.recommendations);
+      setHasVerifiedLaklakStock(res.has_verified_laklak_stock);
+      setHomeState("ready");
     };
-  }, [homeClient, route.kind, route.kind === "home" ? route.category : null, homeReloadTick]);
-
-  // Sync HSK route query into search context
-  useEffect(() => {
-    if (route.kind === "hsk") {
-      setSearchContext((prev) => ({ ...prev, query: `HSK ${route.level}` }));
+    if (cached) apply(cached);
+    else setHomeState(offline ? "error" : "loading");
+    if (!offline) {
+      const revalidate = retryKey.current.home;
+      retryKey.current.home = false;
+      void reads.home.read(key, () => homeClient.fetchHome({ category, surface: "shop" }), revalidate)
+        .then((res) => { if (active) apply(res); })
+        .catch(() => { if (active && !cached) setHomeState("error"); });
     }
+    return () => { active = false; };
+  }, [homeClient, reads, catalogMetadataNeeded, category, homeReloadTick, offline]);
+
+  useEffect(() => {
+    if (route.kind !== "hsk") return;
+    const query = `HSK ${route.level}`;
+    setSearchContext((prev) => ({ ...prev, query }));
+    setDebouncedQuery(query);
   }, [route.kind, route.kind === "hsk" ? route.level : null]);
 
-  // Load Search / HSK results
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(searchContext.query.trim()), searchContext.query === "" ? 0 : 240);
+    return () => window.clearTimeout(timer);
+  }, [searchContext.query]);
+
+  const saveSearchTerm = useCallback((term: string) => {
+    const clean = term.trim().slice(0, 160);
+    if (clean) setRecentSearches((prev) => [clean, ...prev.filter((item) => item.toLocaleLowerCase() !== clean.toLocaleLowerCase())].slice(0, 5));
+  }, []);
+
   useEffect(() => {
     if (route.kind !== "search" && route.kind !== "hsk") return;
-    let cancelled = false;
-    setSearchStatus("loading");
-    const query = route.kind === "hsk" ? `HSK ${route.level}` : searchContext.query;
-    searchClient
-      .search({
-        query,
-        mode: searchContext.mode,
-        category: searchContext.filters.category,
-        minPriceTjs: searchContext.filters.minPriceTjs,
-        maxPriceTjs: searchContext.filters.maxPriceTjs,
-        inStockOnly: searchContext.filters.inStockOnly,
-        sort: searchContext.filters.sort,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setSearchResponse(res);
-        setSearchStatus("ready");
-      })
-      .catch(() => {
-        if (!cancelled) setSearchStatus("error");
-      });
-    return () => {
-      cancelled = true;
+    let active = true;
+    const query = route.kind === "hsk" ? `HSK ${route.level}` : debouncedQuery;
+    // The input renders live while typing; do not request intermediate prefixes.
+    if (route.kind === "search" && query !== searchContext.query.trim()) return;
+    const params = {
+      query, mode: searchContext.mode, category: searchContext.filters.category,
+      minPriceTjs: searchContext.filters.minPriceTjs, maxPriceTjs: searchContext.filters.maxPriceTjs,
+      inStockOnly: searchContext.filters.inStockOnly, sort: searchContext.filters.sort,
     };
+    const key = JSON.stringify(params);
+    const cached = reads.search.peek(key);
+    if (cached) {
+      setSearchResponse(cached);
+      setSearchStatus("ready");
+    } else {
+      setSearchResponse(null);
+      setSearchStatus(offline ? "error" : "loading");
+    }
+    if (!offline) {
+      const revalidate = retryKey.current.search;
+      retryKey.current.search = false;
+      void reads.search.read(key, () => searchClient.search(params), revalidate)
+        .then((res) => {
+          if (!active) return;
+          setSearchResponse(res);
+          setSearchStatus("ready");
+        }).catch(() => { if (active && !cached) setSearchStatus("error"); });
+    }
+    return () => { active = false; };
   }, [
-    searchClient,
-    route.kind,
-    route.kind === "hsk" ? route.level : null,
-    searchContext.query,
-    searchContext.mode,
-    searchContext.filters,
-    searchReloadTick,
+    searchClient, reads, route.kind, route.kind === "hsk" ? route.level : null, debouncedQuery,
+    searchContext.query, searchContext.mode, searchContext.filters, searchReloadTick, offline,
   ]);
 
-  // Load Product detail
   useEffect(() => {
-    if (route.kind !== "product") return;
-    let cancelled = false;
-    setProductStatus("loading");
-    productClient
-      .fetchProduct(route.slug, "shop")
-      .then((res) => {
-        if (cancelled) return;
-        setProduct(res);
-        setProductSelection(createInitialProductState(res));
-        setProductStatus("ready");
-      })
-      .catch(() => {
-        if (!cancelled) setProductStatus("error");
-      });
-    return () => {
-      cancelled = true;
+    if (!productSlug) return;
+    let active = true;
+    const review = route.kind === "catalog-review";
+    setProductScope(productReadScope);
+    const cached = review ? undefined : reads.product.peek(productSlug);
+    const apply = (res: PublicProductDetailResponse) => {
+      setProduct(res);
+      if (!review) {
+        setProductSelection((prev) => {
+          if (prev?.productId === res.product_id && res.skus.some((sku) => sku.sku_id === prev.selectedSkuId)) return prev;
+          const restored = catalogDraft?.productId === res.product_id ? catalogDraft : undefined;
+          const initial = createInitialProductState(res, restored);
+          const sku = res.skus.find((item) => item.sku_id === restored?.skuId);
+          return sku?.offers.some((item) => item.channel === "china") ? { ...initial, selectedChannel: "china" } : initial;
+        });
+      }
+      setProductStatus("ready");
     };
-  }, [productClient, route.kind, route.kind === "product" ? route.slug : null]);
+    if (cached) apply(cached);
+    else {
+      setProduct(null);
+      setProductStatus(offline ? "error" : "loading");
+    }
+    if (!offline) {
+      const revalidate = review || retryKey.current.product;
+      retryKey.current.product = false;
+      void reads.product.read(productSlug, () => productClient.fetchProduct(productSlug, "shop"), revalidate)
+        .then((res) => { if (active) apply(res); })
+        .catch((err: unknown) => {
+          if (!active) return;
+          if (err instanceof ApiError && err.status === 404) {
+            setProduct(null);
+            setProductStatus("missing");
+          } else if (!cached) setProductStatus("error");
+        });
+    }
+    return () => { active = false; };
+  }, [productClient, reads, productSlug, productReadScope, route.kind, catalogDraft, productReloadTick, offline]);
+
+  const restoredPath = useRef("");
+  useEffect(() => {
+    if (typeof window === "undefined" || restoredPath.current === path) return;
+    if ((homeSurface && visibleHomeState === "loading") ||
+        ((route.kind === "search" || route.kind === "hsk") && searchStatus === "loading") ||
+        ((route.kind === "product" || route.kind === "catalog-review") && loadingProduct === "loading")) {
+      if (!scrollPositions.current.has(path)) window.scrollTo(0, 0);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo(0, scrollPositions.current.get(path) ?? 0);
+      restoredPath.current = path;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [path, route.kind, homeSurface, visibleHomeState, searchStatus, loadingProduct]);
+
+  const retryHome = () => { retryKey.current.home = true; setHomeReloadTick((n) => n + 1); };
+  const retrySearch = () => { retryKey.current.search = true; setSearchReloadTick((n) => n + 1); };
+  const retryProduct = () => { retryKey.current.product = true; setProductReloadTick((n) => n + 1); };
+  const goBackFrom = (fallback: string, allowed: readonly StorefrontRoute["kind"][]) => {
+    const prior: unknown = typeof window === "undefined" ? undefined : window.history.state?.shopPrevious;
+    if (typeof prior === "string" && prior.startsWith("/") && !prior.startsWith("//") &&
+        allowed.includes(parseStorefrontRoute(prior).kind)) {
+      window.history.back();
+    } else navigate(fallback, true);
+  };
+  const backFromProduct = () => {
+    goBackFrom(previousProductList.current ?? buildStorefrontPath("/", lang), ["home", "search", "hsk", "order", "product", "catalog-review"]);
+  };
 
   // Build route-specific SEO head metadata and synchronize <head>
   const seoMeta: ClientSeoMeta | null = useMemo(() => {
@@ -436,7 +617,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       }
       // The Edge may already have the right product metadata; do not replace
       // it with a home canonical while the product is still loading.
-      return productStatus === "error" ? buildPrivateRouteSeo(origin, path, lang) : null;
+      return productStatus === "error" || productStatus === "missing" ? buildPrivateRouteSeo(origin, path, lang) : null;
     }
     if (route.kind === "order") {
       return buildOrderSeo(origin, lang);
@@ -444,7 +625,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     if (route.kind === "support") {
       return buildSupportSeo(origin, lang);
     }
-    if (route.kind === "profile" || route.kind === "orders" || route.kind === "checkout" || route.kind === "search") {
+    if (route.kind === "profile" || route.kind === "orders" || route.kind === "order-record" || route.kind === "catalog-review" || route.kind === "checkout" || route.kind === "search") {
       return buildPrivateRouteSeo(origin, buildStorefrontPath(route.basePath, lang), lang);
     }
     return buildHomeSeo(origin, lang);
@@ -462,6 +643,42 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     },
     [navigate, route],
   );
+
+  const navigateAccount: AccountNavigation = (target, resume) => {
+    if (target === "/auth") setResumeAccountPath(resume);
+    navigate(buildStorefrontPath(target, lang));
+  };
+  const requestFavoriteSession = (id: string) => {
+    if (offline) return;
+    if (customerSession.kind === "guest") {
+      navigateAccount("/auth", "/favorites"); return;
+    }
+    if (customerSession.kind === "customer" && customerSession.status === "restricted") {
+      navigateAccount("/favorites"); return;
+    }
+    setFavoriteIntent({ id, path });
+    if (customerSession.kind === "unavailable") refreshCustomerSession();
+    else setSessionStarted(true);
+  };
+  useEffect(() => {
+    if (!favoriteIntent) return;
+    if (favoriteIntent.path !== path || offline || favorites.error) { setFavoriteIntent(undefined); return; }
+    if (customerSession.kind === "guest") {
+      setFavoriteIntent(undefined);
+      navigateAccount("/auth", "/favorites");
+      return;
+    }
+    if (customerSession.kind === "customer" && customerSession.status === "restricted") {
+      setFavoriteIntent(undefined); navigateAccount("/favorites"); return;
+    }
+    if (customerSession.kind === "unavailable") { setFavoriteIntent(undefined); return; }
+    if (!favoriteOwner || favorites.pendingIds.has(favoriteIntent.id)) return;
+    setFavoriteIntent(undefined);
+    // The icon was not yet known when tapped. An explicit save action may
+    // save, but must not turn into removing a previously saved product.
+    if (!favorites.ids.has(favoriteIntent.id)) void favorites.toggle(favoriteIntent.id, true);
+  }, [favoriteIntent, path, offline, customerSession.kind, favoriteOwner, favorites, navigateAccount]);
+
 
   const handleSelectTab = useCallback(
     (tab: NavTab) => {
@@ -482,9 +699,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       ];
       const matched = pool.find((item) => item.product_id === idOrSlug || item.slug === idOrSlug);
       const slug = matched?.slug ?? idOrSlug;
+      if (route.kind !== "product") previousProductList.current = currentPath.current;
       navigate(buildStorefrontPath(`/p/${slug}`, lang));
     },
-    [laklakItems, recommendations, searchResponse, product, lang, navigate],
+    [laklakItems, recommendations, searchResponse, product, lang, navigate, route.kind],
   );
 
   const handleShareProduct = useCallback(() => {
@@ -500,40 +718,65 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     }
   }, [lang, origin, product]);
 
-  const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
-    homeState === "error" ? "error" : homeState === "ready" ? "ready" : "loading";
+  const customerCatalogRecommendations = visibleHomeState === "loading" ? <ProductGridSkeleton count={2} lang={lang} />
+    : recommendations.length > 0 ? <ProductGrid
+      items={recommendations.map((item) => toProductCardItem(item, lang, favorites.ids))}
+      lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={displayedFavoritePending}
+      showFavorite={accountPath !== "/payments" && accountPath !== "/returns"}
+      onToggleFavorite={changeFavorite} onRequireAuth={requestFavoriteSession} /> : undefined;
+  const openOrderRecord = (ref: string) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}`, lang));
 
+  const orderRecommendationsStatus: OrderEntryRecommendationsStatus =
+    visibleHomeState === "error" ? "error" : visibleHomeState === "ready" ? "ready" : "loading";
+
+  const backFromAddress = () => goBackFrom(buildStorefrontPath(addressDetail ? "/addresses" : "/profile", lang), ["profile", "checkout"]);
+  const backFromReturns = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "support", "order", "orders", "order-record", "home", "product"]);
+  const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
+  const backFromCheckout = () => navigate(buildStorefrontPath("/orders?tab=requests", lang));
+  const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
     <div data-testid="app-shell" data-api={API_VERSION} className="min-h-dvh bg-paper-raised">
+      {favorites.error && <div role="alert" className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl bg-card-surface p-3 text-sm shadow-md">
+        <span>{favorites.error === "write" ? (lang === "ru" ? "Изменение избранного не подтверждено." : "Тағйироти писандидаҳо тасдиқ нашуд.") : (lang === "ru" ? "Не удалось проверить избранное." : "Писандидаҳо санҷида нашуданд.")}</span>
+        <button type="button" className="min-h-11 px-2 font-semibold text-cinnabar-dark" onClick={favorites.retry}>{lang === "ru" ? "Обновить избранное" : "Навсозии писандидаҳо"}</button>
+      </div>}
       {route.kind === "home" && (
         <HomeView
           lang={lang}
-          authenticated={false}
+          authenticated={Boolean(favoriteOwner)}
+          offline={offline}
           searchQuery={homeSearchDraft}
           categories={categories}
           activeCategory={route.category}
-          laklakState={homeState}
+          laklakState={visibleHomeState}
           laklakItems={laklakItems}
           hasVerifiedLaklakStock={hasVerifiedLaklakStock}
-          recommendationsState={homeState}
+          recommendationsState={visibleHomeState}
           recommendations={recommendations}
-          favoriteIds={emptyFavorites}
+          favoriteIds={favorites.ids}
+          pendingFavoriteIds={displayedFavoritePending}
           onChangeLang={handleChangeLang}
-          onOpenInbox={() => navigate(buildStorefrontPath("/profile", lang))}
-          onRequireAuth={() => navigate(buildStorefrontPath("/profile", lang))}
+          onOpenInbox={() => navigateAccount("/notifications")}
+          onRequireAuth={(reason, id) => { if (reason === "favorite" && id) requestFavoriteSession(id); else navigateAccount("/auth", "/notifications"); }}
           onSearchChange={setHomeSearchDraft}
           onSearchSubmit={(query) => {
+            previousSearchPath.current = currentPath.current;
             setSearchContext((prev) => ({ ...prev, query }));
+            setDebouncedQuery(query.trim());
+            saveSearchTerm(query);
             navigate(buildStorefrontPath("/search", lang));
           }}
           onSelectCategory={(slug) =>
             navigate(buildStorefrontPath(slug ? `/catalog/${slug}` : "/", lang))
           }
-          onSelectHskLevel={(level) => navigate(buildStorefrontPath(`/hsk/${level}`, lang))}
+          onSelectHskLevel={(level) => {
+            previousSearchPath.current = currentPath.current;
+            navigate(buildStorefrontPath(`/hsk/${level}`, lang));
+          }}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
-          onRetryLaklak={() => setHomeReloadTick((n) => n + 1)}
-          onRetryRecommendations={() => setHomeReloadTick((n) => n + 1)}
+          onToggleFavorite={changeFavorite}
+          onRetryLaklak={retryHome}
+          onRetryRecommendations={retryHome}
           onSelectTab={handleSelectTab}
         />
       )}
@@ -541,45 +784,66 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       {(route.kind === "search" || route.kind === "hsk") && (
         <SearchView
           lang={lang}
-          authenticated={false}
+          authenticated={Boolean(favoriteOwner)}
+          offline={offline}
+          recentSearches={recentSearches}
           context={searchContext}
           categories={categories}
-          fetchStatus={searchStatus}
+          fetchStatus={route.kind === "search" && debouncedQuery !== searchContext.query.trim() ? "loading" : searchStatus}
           response={searchResponse}
           filterSheetOpen={filterSheetOpen}
-          favoriteIds={emptyFavorites}
-          onBack={() => navigate(buildStorefrontPath("/", lang))}
+          editingFilters={editingFilters}
+          favoriteIds={favorites.ids}
+          pendingFavoriteIds={displayedFavoritePending}
+          onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
           onSwitchMode={(mode) => setSearchContext((prev) => ({ ...prev, mode }))}
-          onOpenFilterSheet={() => setFilterSheetOpen(true)}
+          onOpenFilterSheet={() => { setEditingFilters(searchContext.filters); setFilterSheetOpen(true); }}
           onCloseFilterSheet={() => setFilterSheetOpen(false)}
-          onFiltersChange={(filters) => setSearchContext((prev) => ({ ...prev, filters }))}
-          onResetFilters={() => setSearchContext((prev) => ({ ...prev, filters: defaultSearchFilters() }))}
-          onApplyFilters={() => setFilterSheetOpen(false)}
-          onRetry={() => setSearchReloadTick((n) => n + 1)}
+          onFiltersChange={setEditingFilters}
+          onResetFilters={() => {
+            if (filterSheetOpen) setEditingFilters(defaultSearchFilters());
+            else setSearchContext((prev) => ({ ...prev, filters: defaultSearchFilters() }));
+          }}
+          onApplyFilters={() => {
+            setSearchContext((prev) => ({ ...prev, filters: editingFilters }));
+            setFilterSheetOpen(false);
+          }}
+          onRetry={retrySearch}
+          onSelectRecent={(query) => {
+            setSearchContext((prev) => ({ ...prev, query }));
+            setDebouncedQuery(query.trim());
+            saveSearchTerm(query);
+          }}
+          onClearRecent={() => setRecentSearches([])}
+          onCommitQuery={(query) => { saveSearchTerm(query); setDebouncedQuery(query.trim()); }}
           onContinueToCustom={(query) => {
+            saveSearchTerm(query);
             setOrderEntryState((prev) => applyNoMatchPrefill(prev, query));
             navigate(buildStorefrontPath("/order", lang));
           }}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
-          onRequireAuth={() => navigate(buildStorefrontPath("/profile", lang))}
+          onToggleFavorite={changeFavorite}
+          onRequireAuth={requestFavoriteSession}
         />
       )}
 
       {route.kind === "product" &&
-        (productStatus === "ready" && product && productSelection ? (
+        (currentProduct && productSelection?.productId === currentProduct.product_id ? (
           <ProductDetailView
             lang={lang}
-            authenticated={false}
-            product={product}
+            authenticated={Boolean(favoriteOwner)}
+            product={currentProduct}
+            offline={offline}
             state={productSelection}
-            favoriteIds={emptyFavorites}
-            onBack={() => navigate(buildStorefrontPath("/", lang))}
+            favoriteIds={favorites.ids}
+            favoritePending={displayedFavoritePending.has(currentProduct.product_id)}
+            pendingFavoriteIds={displayedFavoritePending}
+            onBack={backFromProduct}
             onShare={handleShareProduct}
-            onToggleFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
-            onRequireAuth={() => navigate(buildStorefrontPath("/profile", lang))}
+            onToggleFavorite={changeFavorite}
+            onRequireAuth={(reason, id) => { if (reason === "favorite") requestFavoriteSession(id); else navigateAccount("/auth", "/order"); }}
             onSelectChannel={(ch) => setProductSelection((prev) => (prev ? selectChannel(prev, ch) : prev))}
             onOpenVariantSheet={() =>
               setProductSelection((prev) => (prev ? { ...prev, sheetOpen: true } : prev))
@@ -588,15 +852,22 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
               setProductSelection((prev) => (prev ? { ...prev, sheetOpen: false } : prev))
             }
             onSelectAttribute={(k, v) =>
-              setProductSelection((prev) => (prev ? selectAttribute(prev, product, k, v) : prev))
+              setProductSelection((prev) => (prev ? selectAttribute(prev, currentProduct, k, v) : prev))
             }
             onSelectPack={(qty) =>
-              setProductSelection((prev) => (prev ? selectPackQty(prev, product, qty) : prev))
+              setProductSelection((prev) => (prev ? selectPackQty(prev, currentProduct, qty) : prev))
             }
             onChangeQuantity={(qty) =>
               setProductSelection((prev) => (prev ? setQuantity(prev, qty) : prev))
             }
-            onContinueChina={() => navigate(buildStorefrontPath("/order", lang))}
+            onContinueChina={(intent) => {
+              const draft = selectCatalogDraft(currentProduct.slug, intent);
+              rememberCatalogDraft(draft);
+              setCatalogDraft(draft);
+              setProductSelection((prev) => prev ? { ...prev, sheetOpen: false } : prev);
+              previousCatalogProduct.current = currentPath.current;
+              navigate(buildStorefrontPath("/orders/catalog/checkout", lang));
+            }}
             onOpenGallery={(index) =>
               setProductSelection((prev) => (prev ? { ...prev, galleryOpen: true, galleryIndex: index } : prev))
             }
@@ -609,19 +880,19 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             onOpenSimilarProduct={openProductByIdOrSlug}
           />
         ) : (
-          <main className="mx-auto max-w-[1200px] px-4 py-8 text-sm text-ink-secondary">
-            {productStatus === "error"
-              ? lang === "ru"
-                ? "Товар не найден."
-                : "Мол ёфт нашуд."
-              : lang === "ru"
-                ? "Загрузка..."
-                : "Боргирӣ..."}
-          </main>
+          <ProductRouteState lang={lang} state={loadingProduct === "ready" ? "loading" : loadingProduct}
+            onBack={backFromProduct} onRetry={retryProduct} offline={offline} />
         ))}
 
+      {route.kind === "catalog-review" && (
+        <CatalogSelectionReview draft={catalogDraft} product={currentProduct} loadingState={loadingProduct} lang={lang}
+          offline={offline}
+          onBack={() => goBackFrom(previousCatalogProduct.current ?? buildStorefrontPath(catalogDraft ? `/p/${catalogDraft.slug}` : "/", lang), ["product"])}
+          onSupport={() => navigate(buildStorefrontPath("/support", lang))} onRetry={retryProduct} />
+      )}
+
       {route.kind === "order" && (requestReceipt ? (
-        <main className="mx-auto max-w-[560px] px-4 py-6">
+        <main className="bg-paper-raised">
           <C052InquirySubmitted
             locale={lang}
             orderRef={requestReceipt.public_ref}
@@ -632,86 +903,154 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
               setRequestReceipt(undefined);
               navigate(buildStorefrontPath(to, lang));
             }}
-            onNewInquiry={() => {
-              setRequestReceipt(undefined);
-              setOrderEntryState((prev) => openCustomRequestDraft(prev));
-            }}
           />
         </main>
       ) : (
         <OrderEntryView
           lang={lang}
           authenticated={canSubmitDraft}
-          entryState={orderEntryState}
+          offline={offline}
+          entryState={draftMatchesOwner ? orderEntryState : {
+            ...createOrderEntryState(createInitialSessionState()), draftOpen: orderEntryState.draftOpen,
+          }}
           recommendationsStatus={orderRecommendationsStatus}
           recommendations={recommendations}
-          favoriteIds={emptyFavorites}
+          favoriteIds={favorites.ids}
+          favoritePendingIds={displayedFavoritePending}
+          favoritesAuthenticated={Boolean(favoriteOwner)}
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
           onOpenCustomDraft={() => {
             setSubmitError(undefined);
             setOrderEntryState((prev) => openCustomRequestDraft(prev));
           }}
-          onCloseCustomDraft={() => setOrderEntryState((prev) => closeCustomRequestDraft(prev))}
-          onChangeDraft={(patch) => setOrderEntryState((prev) => updateCustomDraft(prev, patch))}
+          onCloseCustomDraft={() => {
+            if (orderEntryState.origin === "no_match" && previousSearchPath.current) {
+              setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+              goBackFrom(buildStorefrontPath("/search", lang), ["search", "hsk"]);
+            } else setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+          }}
+          onChangeDraft={(patch) => { if (draftMatchesOwner) setOrderEntryState((prev) => updateCustomDraft(prev, patch)); }}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
+          {...(draftMatchesOwner && guestSignIn && !offline ? { onRequireAuthForDraft: (draft: OrderDraft) => {
+            saveRequestDraft(draft, nextIntent.current);
+            markRequestDraftResume();
+            navigateAccount("/auth", "/order");
+          } } : {})}
+          checkingSession={!offline && (!draftMatchesOwner || customerSession.kind === "idle" || customerSession.kind === "loading")}
+          {...(customerSession.kind === "unavailable" && !offline ? { onRetrySession: refreshCustomerSession,
+            submissionBlocked: lang === "ru" ? "Не удалось проверить аккаунт. Черновик сохранён." : "Ҳисоб санҷида нашуд. Пешнавис нигоҳ дошта шуд.",
+          } : {})}
+          {...(customerSession.kind === "customer" && !canSubmitDraft && !offline ? { submissionBlocked: lang === "ru"
+            ? "С этого аккаунта пока нельзя отправить запрос. Черновик сохранён." : "Аз ин ҳисоб ҳоло дархост фиристода намешавад. Пешнавис нигоҳ дошта шуд." } : {})}
           submitting={submittingDraft}
           {...(submitError ? { submissionNotice: submitError === "reachability_required"
-            ? (lang === "ru" ? "Подключите проверенный канал уведомлений." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед.")
-            : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
-          onRetryRecommendations={() => setHomeReloadTick((n) => n + 1)}
+            ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
+            : submitError === "submission_timeout" || submitError === "receipt_unconfirmed"
+              ? (lang === "ru" ? "Отправка не подтверждена. Проверьте «Мои запросы» или повторите отправку без изменения черновика." : "Фиристодан тасдиқ нашуд. «Дархостҳои ман»-ро санҷед ё пешнависи бетағйирро дубора фиристед.")
+              : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
+          onRetryRecommendations={retryHome}
           onOpenProduct={openProductByIdOrSlug}
-          onToggleFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
-          onRequireAuthForFavorite={() => navigate(buildStorefrontPath("/profile", lang))}
+          onToggleFavorite={changeFavorite}
+          onRequireAuthForFavorite={requestFavoriteSession}
         />
       ))}
 
-      {route.kind === "orders" && (
-        <CustomerRequestList lang={lang} onBack={() => navigate(buildStorefrontPath("/profile", lang))}
-          onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))} />
+      {route.kind === "orders" && <>
+        {offline && <OfflineBanner lang={lang} />}
+        <ShopOrdersRoute lang={lang} tab={activeOrdersTab} session={orderSession}
+          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "order", "home"])}
+          onSelectTab={(tab) => navigate(buildStorefrontPath(tab === "active" ? "/orders" : `/orders?tab=${tab}`, lang), true)}
+          onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))}
+          onSignIn={() => navigateAccount("/auth", "/orders")} onRetrySession={refreshCustomerSession}
+          records={activeOrdersTab === "requests" ? {} : { [activeOrdersTab]:
+            <OrderRecordPanel lang={lang} state={myOrderRecords.state} onRetry={myOrderRecords.retry} onOpen={openOrderRecord} /> }}
+          recommendations={customerCatalogRecommendations}
+          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
+        />
+      </>}
+
+      {route.kind === "order-record" && (
+        <OrderTrackingView lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
+          onBack={() => goBackFrom(buildStorefrontPath("/orders", lang), ["orders"])}
+          onRetrySession={refreshCustomerSession} onSignIn={() => navigateAccount("/auth", `/orders/${route.ref}`)}
+          recommendations={customerCatalogRecommendations && <section className="mt-8">
+            <h2 className="mb-3 text-xl font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>{customerCatalogRecommendations}
+          </section>} />
       )}
 
-      {route.kind === "checkout" && (
-        <CustomerCheckout key={route.ref} ref={route.ref} lang={lang}
-          back={() => navigate(buildStorefrontPath("/orders?tab=requests", lang))}
-          support={() => navigate(buildStorefrontPath("/support", lang))} />
+      {route.kind === "checkout" && (offline ? <CheckoutFrame lang={lang} back={backFromCheckout}><OfflineBanner lang={lang} /></CheckoutFrame>
+        : <RouteLoadBoundary key={route.ref}
+          loading={<CheckoutFrame lang={lang} back={backFromCheckout}><CheckoutLoading label={lang === "ru" ? "Загрузка предложения…" : "Боргирии пешниҳод…"} /></CheckoutFrame>}
+          failed={<CheckoutFrame lang={lang} back={backFromCheckout}><SplitRouteError lang={lang} /></CheckoutFrame>}>
+        <CustomerCheckout key={`${route.ref}:${ownerKey ?? "unverified"}:${sessionRevision}`} ref={route.ref} lang={lang}
+          access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
+          signIn={() => navigateAccount("/auth", "/orders")} retrySession={refreshCustomerSession}
+          back={backFromCheckout}
+          support={() => navigate(buildStorefrontPath("/support", lang))}
+          addressesPage={() => navigateAccount("/addresses")} />
+        </RouteLoadBoundary>
       )}
 
-      {route.kind === "support" && (
-        <main className="mx-auto max-w-[900px] px-4 py-6 pb-24">
-          <C155Support
-            locale={lang}
-            isAuthenticated={false}
-            telegramChatUnavailable={true}
-            telegramBotUrl="#support-web"
-            faq={PUBLIC_SUPPORT_FAQ[lang]}
-            onBack={() => navigate(buildStorefrontPath("/", lang))}
-            onSignInForPrivateSupport={() => navigate(buildStorefrontPath("/profile", lang))}
-          />
-          <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
-        </main>
-      )}
-
-      {route.kind === "profile" && (
-        <main className="mx-auto max-w-[900px] px-4 py-6 pb-24">
-          <C111Profile
-            locale={lang}
-            account={{ isAuthenticated: false }}
-            onSelectShortcut={(resolution) => {
-              if (resolution.targetPath === "/support" || resolution.targetPath?.startsWith("/orders")) {
-                navigate(buildStorefrontPath(resolution.targetPath, lang));
-              }
-            }}
-          />
-          <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
-        </main>
-      )}
+      {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}
+        title={addressDetail ? (lang === "ru" ? "Адрес" : "Суроға") : (lang === "ru" ? "Адреса" : "Суроғаҳо")}
+        onBack={backFromAddress} navigation={!addressDetail && customerNavigation}>
+        <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession} onBack={backFromAddress}
+          onOpenAddress={(id) => navigate(buildStorefrontPath(`/addresses/${encodeURIComponent(id)}`, lang))}
+          onSignIn={() => navigateAccount("/auth", "/addresses")} onRetrySession={refreshCustomerSession}
+          recommendations={customerCatalogRecommendations} navigation={customerNavigation} />
+      </PrivateSplitScreen>}
+      {accountPath === "/favorites" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang} grid
+        title={lang === "ru" ? "Избранное" : "Писандидаҳо"} onBack={backFromFavorites} navigation={customerNavigation}>
+        <ShopFavoritesRoute lang={lang} session={orderSession} onBack={backFromFavorites}
+          canRemove={Boolean(favoriteOwner)} onRemoved={favorites.removed}
+          onOpenProduct={(slug) => {
+            previousProductList.current = currentPath.current;
+            navigate(buildStorefrontPath(`/p/${slug}`, lang));
+          }}
+          onSignIn={() => navigateAccount("/auth", "/favorites")} onRetrySession={refreshCustomerSession}
+          recommendations={customerCatalogRecommendations} navigation={customerNavigation} />
+      </PrivateSplitScreen>}
+      {accountPath && accountPath !== "/addresses" && accountPath !== "/favorites" && <>
+        {offline && <OfflineBanner lang={lang} />}
+        <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
+          navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
+          back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "checkout", "home", "product"])}
+          {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
+          payments={accountPath === "/payments" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+            <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
+              onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")}
+              recommendations={customerCatalogRecommendations && <section className="mt-10"
+                aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
+                <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
+                {customerCatalogRecommendations}
+              </section>} />
+          </RouteLoadBoundary> : undefined}
+          returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary
+            loading={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} />}
+            failed={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} failure={<SplitRouteError lang={lang} />} />}>
+            <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")}
+              onBack={backFromReturns}
+              recommendations={customerCatalogRecommendations && <section className="mt-10"
+                aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
+                <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>
+                {customerCatalogRecommendations}
+              </section>} />
+          </RouteLoadBoundary> : undefined}
+          inbox={accountPath === "/notifications" && ownerKey && customerSession.kind === "customer"
+            ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+              <InboxRoutePanel key={`${ownerKey}:${customerSession.status}:${sessionRevision}`} lang={lang} navigate={navigateAccount} />
+            </RouteLoadBoundary> : undefined}
+          recommendations={customerRecommendations && (!ownerKey || (accountPath !== "/payments" && accountPath !== "/returns")) ? customerCatalogRecommendations : undefined}
+        />
+        <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
+      </>}
     </div>
   );
 }
 
 export function App({ path = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search }: { path?: string }) {
   const route = parseStorefrontRoute(path);
-  if (route.kind === "admin") return <BrowserAdmin initialPath={route.path} />;
+  if (route.kind === "admin") return <RouteLoadBoundary loading={<AdminRouteSkeleton />} failed={<SplitRouteError lang={route.lang} />}><BrowserAdmin initialPath={route.path} /></RouteLoadBoundary>;
   return <CustomerStorefront initialPath={path} />;
 }

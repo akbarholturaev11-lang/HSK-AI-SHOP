@@ -1,0 +1,97 @@
+import { expect, it } from "vitest";
+import { ownerLogisticsBatchDetailSchema, ownerLogisticsBatchesSchema, ownerLogisticsHandoverSchema } from "@hsk-ai-shop/shared";
+import { app } from "../src/index";
+import { issueCredential } from "../src/auth/credentials";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
+
+const now = "2026-12-20T00:00:00.000Z";
+const batch = `cb_${"A".repeat(22)}`;
+const parcel = `cp_${"B".repeat(22)}`;
+const alternateBatch = `cb_${"C".repeat(22)}`;
+
+it("reads verified owner-only logistics without exposing evidence, pickup credentials or inferred payment", async () => {
+  const { mf, db } = await localD1();
+  try {
+    await applyMigrations(db);
+    await seedOperators(db, ["qa-owner"]);
+    const token = (await issueCredential(db, { kind: "owner", ref: "qa-owner", ttlSeconds: 900 })).token;
+    const customer = (await issueCredential(db, { kind: "customer", ref: "customer-fixture", ttlSeconds: 900 })).token;
+    const env = testEnvBindings({ SHOP_DB: db });
+    const read = (path: string, cookie = "__Host-hsk_shop_owner=" + token, method = "GET") =>
+      app.request("http://localhost/api/v1/owner/logistics/batches" + path, { headers: { Cookie: cookie }, method }, env);
+
+    expect((await read("", "")).status).toBe(401);
+    expect((await read("", "__Host-hsk_shop_customer=" + customer)).ok).toBe(false);
+    expect((await read("?offset=7")).status).toBe(400);
+    expect((await read("", undefined, "POST")).ok).toBe(false);
+    expect(await (await read("")).json()).toEqual({ items: [], next_offset: null });
+    await db.batch([
+      db.prepare(`INSERT INTO carrier_services
+        (id,provider_code,provider_name,service_mode,billing_basis,tariff_rate_minor,tariff_currency,eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,actor_ref,last_operation_key)
+        VALUES ('csv_fixture','carrier','Fixture carrier','ordinary','weight_kg',1200,'TJS',5,10,'Warehouse','private-carrier-contact','internal-actor','fixture-key')`),
+      db.prepare("INSERT INTO localities (id,code,name_tj,name_ru,region_type,actor_ref,last_operation_key) VALUES ('loc_fixture','city','Шаҳр','Город','city','actor','fixture-key')"),
+      db.prepare(`INSERT INTO cargo_batches
+        (id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,accepted_at,billable_cost_minor,evidence_ref,actor_ref,last_operation_key)
+        VALUES (?,'csv_fixture','BATCH-A','loc_fixture','land','accepted',?,?,0,'private-batch-proof','internal-actor','fixture-key'),
+               (?,'csv_fixture','BATCH-C','loc_fixture','land','booked',?,NULL,0,NULL,'internal-actor','fixture-key')`)
+        .bind(batch, now, now, alternateBatch, now),
+      db.prepare("INSERT INTO customers (id,status,min_revocation_epoch,created_at,updated_at) VALUES ('customer-fixture','active',0,?,?)").bind(now, now),
+      db.prepare(`INSERT INTO customer_notification_bindings (id,customer_id,channel,destination_key,evidence_kind,evidence_ref,evidence_hash,status,binding_revision)
+        VALUES ('nb_fixture_binding','customer-fixture','telegram','private-dest','telegram_private_chat','private-proof','synthetic-fixture-hash','revoked',1)`),
+      db.prepare(`INSERT INTO orders (id,order_ref,customer_id,intent_key,intent_payload_hash,order_kind,contract_model,
+        origin_host,notification_binding_id,notification_binding_revision,order_status,logistics_state,created_at,updated_at,last_operation_key)
+        VALUES ('ord_fixture_order','HSK-FIXTURE-123','customer-fixture','fixture-intent',?,'custom_inquiry','wakalah_agency','browser','nb_fixture_binding',1,'active','ready_for_collection',?,?,'fixture-key')`)
+        .bind("a".repeat(64), now, now),
+      db.prepare(`INSERT INTO order_items (id,order_id,customer_id,line_no,item_kind,quantity,inquiry_description,created_at)
+        VALUES ('oi_fixture_item','ord_fixture_order','customer-fixture',1,'custom_inquiry',3,'Fixture',?)`).bind(now),
+      db.prepare(`INSERT INTO cargo_parcels (id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,custody_state,booked_at,arrived_at,attributable_cost_minor,evidence_ref,actor_ref,last_operation_key)
+        VALUES (?,?,'HSK-FIXTURE-123','oi_fixture_item',3,2,'PARCEL-B','arrived_unreleased',?,?,1400,'private-parcel-proof','internal-actor','fixture-key')`)
+        .bind(parcel, batch, now, now),
+    ]);
+    const empty = await read(`/${batch}`);
+    expect(empty.status).toBe(200);
+    expect(empty.headers.get("Cache-Control")).toContain("no-store");
+    const detail = ownerLogisticsBatchDetailSchema.parse(await empty.json());
+    expect(detail).toMatchObject({ tracking_code: null, cost: null, accepted_at: now, arrived_at: null, has_carrier_evidence: true,
+      parcels: [{ code: "PARCEL-B", quantity: 2, custody: "arrived_unreleased", cost: { minor: 1400, currency: "TJS" } }] });
+    const index = ownerLogisticsBatchesSchema.parse(await (await read("")).json());
+    expect(index.items).toHaveLength(2);
+
+    const detailPath = `/${batch}/parcels/${parcel}`;
+    expect((await read(`/${alternateBatch}/parcels/${parcel}`)).status).toBe(404);
+    expect(ownerLogisticsHandoverSchema.parse(await (await read(detailPath)).json())).toMatchObject({
+      parcel: { arrived_at: now, tracking_code: null }, release: null, delivery: null, receipt: null,
+    });
+    await db.batch([
+      db.prepare(`INSERT INTO warehouse_releases (id,order_ref,item_ref,contract_kind,authorized_customer_ref,warehouse_name,warehouse_address,warehouse_contact,
+        required_id_mode,recipient_name,recipient_phone,carrier_qr_ref,status,handover_mode,actor_ref,last_operation_key)
+        VALUES ('release-fixture','HSK-FIXTURE-123','oi_fixture_item','custom_agency','customer-fixture','Fixture warehouse','private-address','private-contact',
+          'carrier_qr','private-name','private-phone','private-qr','delivery_requested','carrier_delivery','internal-actor','fixture-key')`),
+      db.prepare(`INSERT INTO handover_intents (id,release_id,carrier_id,mode,state,carrier_covers_destination,quoted_fee_tjs_minor,consented_fee_tjs_minor,fee_consented_at,actor_ref,last_operation_key)
+        VALUES ('intent-fixture','release-fixture','csv_fixture','carrier_delivery','delivery_consented',1,2300,2300,?,'actor','op')`).bind(now),
+      db.prepare(`INSERT INTO handover_receipts (id,release_id,authorized_customer_ref,total_units,received_units,disputed_units,status,milestone_at,actor_ref,last_operation_key)
+        VALUES ('receipt-fixture','release-fixture','customer-fixture',3,1,1,'partially_received',?,'actor','op')`).bind(now),
+    ]);
+    const raw: unknown = await (await read(detailPath)).json();
+    expect(JSON.stringify(raw)).not.toMatch(/private-|internal-actor|customer-fixture|release-fixture|receipt-fixture/);
+    expect(ownerLogisticsHandoverSchema.parse(raw)).toMatchObject({
+      release: { state: "delivery_requested", handed_over_at: null, has_evidence: false, seller_freight_paid: false },
+      delivery: { state: "delivery_consented", consent_confirmed: true, accepted_fee_minor: 2300 },
+      receipt: { status: "partially_received", received: 1, total: 3, disputed: 1 },
+    });
+    await db.prepare("UPDATE handover_intents SET state = 'dispatch_outcome_unknown' WHERE id = 'intent-fixture'").run();
+    expect(ownerLogisticsHandoverSchema.parse(await (await read(detailPath)).json())).toMatchObject({
+      delivery: { state: "dispatch_outcome_unknown", consent_confirmed: false, accepted_fee_minor: null },
+    });
+    await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
+      INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,booked_at,actor_ref,last_operation_key)
+      SELECT 'cb_'||printf('%022d',i),'csv_fixture','fixture-batch-'||i,'loc_fixture','land',?,'fixture-actor','fixture-op' FROM n`).bind(now).run();
+    const first = ownerLogisticsBatchesSchema.parse(await (await read("")).json());
+    const next = ownerLogisticsBatchesSchema.parse(await (await read(`?offset=${first.next_offset}`)).json());
+    expect(first.items).toHaveLength(20);
+    expect(first.next_offset).toBe(20);
+    expect(next.items).toHaveLength(3);
+    expect(next.next_offset).toBeNull();
+    expect(new Set([...first.items, ...next.items].map((item) => item.id)).size).toBe(23);
+  } finally { await mf.dispose(); }
+}, 15_000);

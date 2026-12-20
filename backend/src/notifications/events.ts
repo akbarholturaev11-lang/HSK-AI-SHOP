@@ -489,14 +489,14 @@ export async function emitCommittedCustomerNotification(
 export async function getUnreadBellCount(
   db: D1Database,
   customerId: string,
+  category?: InboxCategory,
 ): Promise<number> {
-  const row = await db
-    .prepare(
-      `SELECT COUNT(*) AS n
-       FROM customer_inbox_notifications
-       WHERE customer_id = ? AND read_at IS NULL`,
-    )
-    .bind(customerId)
+  const statement = db.prepare(
+    `SELECT COUNT(*) AS n
+     FROM customer_inbox_notifications
+     WHERE customer_id = ? AND read_at IS NULL${category === undefined ? "" : " AND category = ?"}`,
+  );
+  const row = await (category === undefined ? statement.bind(customerId) : statement.bind(customerId, category))
     .first<{ n: number }>();
 
   return row?.n ?? 0;
@@ -508,6 +508,7 @@ export async function listInboxNotifications(
     customerId: string;
     filter?: InboxFilter;
     limit?: number;
+    countCategory?: InboxCategory;
   },
 ): Promise<{
   items: InboxNotificationItem[];
@@ -556,7 +557,7 @@ export async function listInboxNotifications(
       delivery_channel: NotificationChannel | null;
     }>();
 
-  const unreadCount = await getUnreadBellCount(db, input.customerId);
+  const unreadCount = await getUnreadBellCount(db, input.customerId, input.countCategory);
 
   return {
     unreadCount,

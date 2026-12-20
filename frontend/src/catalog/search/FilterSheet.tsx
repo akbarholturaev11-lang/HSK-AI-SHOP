@@ -1,6 +1,7 @@
 // Step 6.3: C02.2 Filter and sort sheet (responsive-and-states.md §2).
 // Bottom sheet on phone/tablet, centered dialog (max 480px) on desktop.
 // Sheet X closes ONLY the sheet (S04.02b); never navigates out of search.
+import { useEffect, useRef } from "react";
 import type { PublicCategory, PublicSearchSort } from "@hsk-ai-shop/shared";
 import { getMessages, type Lang } from "../../locales";
 import { Button, FilterChip, IconButton, type SearchFilters } from "../../ui";
@@ -19,6 +20,7 @@ const FILTER_COPY = {
     sortPriceDesc: "Қиматтар",
     reset: "Пок кардан",
     apply: "Нишон додан",
+    invalidRange: "Нархи камтарин набояд аз нархи баландтарин зиёд бошад.",
   },
   ru: {
     title: "Фильтр и сортировка",
@@ -33,6 +35,7 @@ const FILTER_COPY = {
     sortPriceDesc: "Дороже",
     reset: "Сбросить",
     apply: "Показать",
+    invalidRange: "Цена «От» не может быть больше цены «До».",
   },
 } as const;
 
@@ -76,27 +79,26 @@ export function FilterSheet({
   onApply,
   onClose,
 }: FilterSheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current;
+    if (open && node && !node.open) node.showModal();
+    return () => { if (node?.open) node.close(); };
+  }, [open]);
   if (!open) return null;
   const t = getMessages(lang);
   const copy = FILTER_COPY[lang];
+  const badRange = filters.minPriceTjs !== null && filters.maxPriceTjs !== null && filters.minPriceTjs > filters.maxPriceTjs;
 
   return (
-    <div
-      data-testid="filter-sheet-backdrop"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 lg:items-center lg:p-4"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="filter-sheet-title"
-        data-testid="filter-sheet"
-        className="w-full max-w-[480px] rounded-t-lg bg-paper-raised p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-ink lg:rounded-lg lg:pb-5"
-      >
+    <dialog ref={dialog} aria-labelledby="filter-sheet-title" data-testid="filter-sheet"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[min(85dvh,620px)] w-full max-w-none overflow-y-auto rounded-t-[16px] bg-paper-raised text-ink backdrop:bg-ink/40 lg:inset-0 lg:m-auto lg:max-w-[480px] lg:rounded-[16px]">
+      <div data-testid="filter-sheet-backdrop" className="px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3.5 lg:pb-5">
+        <div aria-hidden="true" className="mx-auto mb-3 h-1 w-9 rounded-full bg-divider lg:hidden" />
         <div className="flex items-center justify-between gap-2">
-          <h2 id="filter-sheet-title" className="text-base font-semibold">
+          <h2 id="filter-sheet-title" className="text-xl font-bold">
             {copy.title}
           </h2>
           <IconButton label={t.nav.close} data-testid="filter-sheet-close" onClick={onClose}>
@@ -178,16 +180,18 @@ export function FilterSheet({
           </fieldset>
         </div>
 
+        {badRange && <p role="alert" className="mt-2 text-sm text-cinnabar-dark">{copy.invalidRange}</p>}
+
         {/* Subordinate Reset + single dominant primary Apply */}
         <div className="mt-6 grid grid-cols-2 gap-2">
           <Button variant="secondary" data-testid="filter-reset" onClick={onReset}>
             {copy.reset}
           </Button>
-          <Button variant="primary" data-testid="filter-apply" onClick={onApply}>
+          <Button variant="primary" data-testid="filter-apply" disabled={badRange} onClick={onApply}>
             {copy.apply}
           </Button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

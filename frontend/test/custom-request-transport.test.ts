@@ -1,0 +1,54 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { consumeRequestDraftResume, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "../src/inquiry/request-draft-storage";
+import { sendCustomerRequest } from "../src/inquiry/requests-api";
+
+afterEach(() => vi.unstubAllGlobals());
+const draft = { query: "Synthetic writing tablet", notes: "blue", quantity: 2, sourceUrl: "https://supplier.example/tablet", updatedAt: 1000 };
+
+it("keeps only a time-limited content-less marker separate from the tab's draft", () => {
+  const raw = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => raw.get(key) ?? null,
+    setItem: (key: string, value: string) => { raw.set(key, value); },
+    removeItem: (key: string) => { raw.delete(key); },
+    get length() { return raw.size; },
+    clear: () => { raw.clear(); },
+    key: (index: number) => [...raw.keys()][index] ?? null,
+  } satisfies Storage;
+  saveRequestDraft(draft, null, storage);
+  markRequestDraftResume(storage, 1000);
+  expect(raw.get("hsk_shop_custom_resume_v1")).toBe("1801000");
+  expect(consumeRequestDraftResume(storage, 1001)).toBe(true);
+  expect(consumeRequestDraftResume(storage, 1001)).toBe(false);
+  expect(readRequestDraft(storage)?.draft).toEqual(draft);
+  markRequestDraftResume(storage, 1000);
+  expect(consumeRequestDraftResume(storage, 1801001)).toBe(false);
+});
+
+it("sends only the authoritative single intent and validates a real acknowledgement", async () => {
+  const result = { public_ref: "HSK-FIXTURE-C051", order_status: "inquiry_submitted", revision: 1, request_text: draft.query, request_quantity: 2 };
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 201 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ reference: "not a receipt" }), { status: 200 }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await sendCustomerRequest(draft, "explicit-fixture-intent")).toEqual(result);
+  const [path, opts] = fetcher.mock.calls[0] as [string, RequestInit];
+  expect(path).toBe("/api/v1/customer/orders/custom-requests");
+  expect(opts.credentials).toBe("same-origin");
+  expect(opts.method).toBe("POST");
+  expect(new Headers(opts.headers).get("Idempotency-Key")).toBe("explicit-fixture-intent");
+  expect(JSON.parse(String(opts.body))).toEqual({
+    intent_key: "explicit-fixture-intent", request_text: draft.query, request_quantity: 2,
+    request_preferences: "blue", request_source_url: draft.sourceUrl,
+  });
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  expect(fetcher).toHaveBeenCalledTimes(2); // Only two separate explicit calls.
+});
+
+it("surfaces timeout for reconciliation without an implicit retry", async () => {
+  const fetcher = vi.fn((_url: string, options: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(new Error("AbortError")));
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", 5)).rejects.toThrow("submission_timeout");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

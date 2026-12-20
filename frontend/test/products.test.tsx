@@ -163,7 +163,7 @@ describe("4.6 products client & TJ/RU copy", () => {
     expect(JSON.stringify(PRODUCTS_COPY)).not.toMatch(/[ўЎʻʼ]/);
   });
 
-  it("renders both channel editors, pending evidence, and conflict alert", () => {
+  it("keeps existing channel editors while hiding private/stale source facts and exposing pending evidence", () => {
     const html = renderToString(
       <ProductDetailView
         product={detail}
@@ -177,7 +177,13 @@ describe("4.6 products client & TJ/RU copy", () => {
     );
     expect(html).toContain(PRODUCTS_COPY.tj.channelLaklak);
     expect(html).toContain(PRODUCTS_COPY.tj.channelChina);
-    expect(html).toContain("1688:item-8801");
+    expect(html).toContain("1688");
+    expect(html).not.toContain("item-8801");
+    expect(html).not.toContain("var-1");
+    expect(html).toContain("Таҳрири маҳсулот");
+    expect(html).toContain("Нарх ва манбаъ");
+    expect(html).not.toContain("15.00 CNY");
+    expect(html).not.toContain("85.00 TJS"); // expired despite server freshness flag
     expect(html).toContain("catalog.prepare_offer");
     expect(html).toContain(PRODUCTS_COPY.tj.conflict);
     expect(html).toContain(PRODUCTS_COPY.tj.laklakReadOnlyNote);

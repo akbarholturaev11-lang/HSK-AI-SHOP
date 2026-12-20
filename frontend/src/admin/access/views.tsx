@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../../ui/Button";
-import { BlockMessage, Card } from "../../ui/Card";
+import { BlockMessage } from "../../ui/Card";
 import { Logo } from "../../ui/Logo";
 import { LANGS, COPY, type Copy, type Lang } from "./copy";
 
@@ -119,15 +119,12 @@ export function EnrollView({
 }
 
 function Row({ label, value, action }: { label: string; value: ReactNode; action?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider py-3 first:border-t-0 first:pt-0">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-ink">{label}</p>
-        <div className="text-sm text-ink-secondary">{value}</div>
-      </div>
-      {action}
+  return <div className="grid min-h-[88px] items-center gap-2 border-b border-divider py-3 last:border-b-0 sm:grid-cols-[220px_minmax(0,1fr)]">
+    <p className="text-sm font-medium text-ink">{label}</p>
+    <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-3 break-words rounded-[10px] bg-paper p-2.5 text-sm text-ink">
+      <div className="min-w-0 grow">{value}</div>{action}
     </div>
-  );
+  </div>;
 }
 
 function StateBadge({ paused, copy }: { paused: boolean; copy: Copy }) {
@@ -157,6 +154,7 @@ export function AccessView({
   onResume,
   onRetry,
   onSignOut,
+  navigate,
 }: {
   copy: Copy;
   me: OwnerMe;
@@ -168,6 +166,7 @@ export function AccessView({
   onResume: (scope: PauseScope) => void;
   onRetry: () => void;
   onSignOut: () => void;
+  navigate?: ((path: string) => void) | undefined;
 }) {
   const byScope = new Map((pauses ?? []).map((p) => [p.scope, p]));
   const scopeLabel = (s: PauseScope) => (s === "new_orders" ? copy.scopeNewOrders : copy.scopeAutomation);
@@ -182,95 +181,76 @@ export function AccessView({
     offline: copy.offline,
   };
 
+  const statusKnown = SCOPES.every((scope) => byScope.has(scope)) && message !== "error" && message !== "offline" && message !== "no_permission";
+  const nav = (path: string, label: string, className?: string) => <a className={className} href={path} onClick={(e) => {
+    if (!navigate || e.button || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    e.preventDefault(); navigate(path);
+  }}>{label}</a>;
+  const chip = "inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-paper-raised px-4 text-sm font-medium";
+  const service = "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark";
+
   return (
-    <main className="mx-auto w-full max-w-[1360px] px-4 py-6 sm:px-8">
-      <p className="whitespace-pre text-xs text-ink-secondary">{copy.breadcrumb}</p>
-      <h1 className="mt-1 mb-6 text-2xl font-semibold text-ink">{copy.title}</h1>
-      {message !== null && (
-        <div className="mb-4">
-          <BlockMessage
-            text={messageText[message]}
-            {...(message === "error" || message === "offline"
-              ? { action: <Button onClick={onRetry}>{copy.retry}</Button> }
-              : {})}
-          />
-        </div>
-      )}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-6">
-          <h2 className="sr-only">{copy.accessAndService}</h2>
-          <Card title={copy.accessControl} labelledBy="access-control">
-            <Row
-              label={copy.owner}
-              value={
-                <>
-                  {copy.verifiedAccount}
-                  {me.display_name !== null && <> · {me.display_name}</>}
-                </>
-              }
-            />
+    <main data-testid="shop-settings" className="mx-auto w-full max-w-[1360px] px-4 pb-9 pt-7 sm:px-8">
+      <p className="min-h-5 whitespace-pre-wrap text-sm leading-5 text-ink-secondary">{copy.breadcrumb}</p>
+      <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{copy.title}</h1>
+        {nav("/admin/alerts", copy.historyLink, "inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]")}
+      </header>
+      <div className="mt-[32px] flex min-w-0 gap-2.5 overflow-x-auto">
+        <span className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-ink px-4 text-sm font-medium text-paper-raised">{copy.accessTab}</span>
+        <a href="#settings-services" className={chip}>{copy.servicesTab}</a>
+        {nav("/admin/alerts", copy.notificationsTab, chip)}
+        <a href="#settings-pauses" className={chip}>{copy.pause}</a>
+      </div>
+      <div className="mt-[26px] grid gap-5 lg:grid-cols-[674fr_380fr]">
+        <section data-testid="shop-settings-access" aria-labelledby="access-and-service" className="min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 lg:min-h-[664px]">
+          <h2 id="access-and-service" className="text-[19px] font-bold leading-[27px]">{copy.accessAndService}</h2>
+          <div className="mt-[21px]">
+            <Row label={copy.owner} value={<>{copy.verifiedAccount}{me.display_name !== null && <> · {me.display_name}</>}</>} />
             <Row label={copy.agent} value={copy.agentScope} />
-          </Card>
-          <Card title={copy.stopWork} labelledBy="stop-work">
-            {pauses === null && message === null && (
-              <div aria-busy="true" aria-label={copy.loading} className="h-24 rounded-md bg-card-surface" />
-            )}
-            {pauses !== null &&
-              SCOPES.map((scope) => {
-                const p = byScope.get(scope);
-                if (p === undefined) return null;
-                return (
-                  <Row
-                    key={scope}
-                    label={scopeLabel(scope)}
-                    value={
-                      <>
-                        <StateBadge paused={p.active} copy={copy} />
-                        {p.active && <p className="mt-1 text-xs">{copy.resumeHint}</p>}
-                      </>
-                    }
-                    action={
-                      p.active ? (
-                        <Button pending={busy === scope} disabled={busy !== null} onClick={() => onResume(scope)}>
-                          {copy.resume}
-                        </Button>
-                      ) : (
-                        <Button pending={busy === scope} disabled={busy !== null} onClick={() => onPause(scope)}>
-                          {copy.pause}
-                        </Button>
-                      )
-                    }
-                  />
-                );
-              })}
-            <Row
-              label={copy.signIn}
-              value={copy.passkey}
-              action={
-                <Button pending={signingOut} onClick={onSignOut}>
-                  {copy.signOut}
-                </Button>
-              }
-            />
-            <Row label={copy.financeStepUp} value={copy.required} />
-          </Card>
-        </div>
-        <Card title={copy.status} labelledBy="shop-status">
-          {pauses !== null && (
-            <div className="flex flex-col gap-3">
-              {pausedLines.length === 0 ? (
-                <p className="text-sm font-medium text-jade-ink">{copy.shopActive}</p>
-              ) : (
-                pausedLines.map((line) => (
-                  <p key={line} className="text-sm font-medium text-gold-ink">
-                    {line}
-                  </p>
-                ))
-              )}
-              <p className="text-sm text-ink-secondary">{copy.pauseNote}</p>
+            <div id="settings-services" className="scroll-mt-6">
+              <Row label={copy.financeHeading} value={nav("/admin/finance-settings", copy.financeLink, service)} />
+              <Row label={copy.deliveryHeading} value={nav("/admin/carriers", copy.carriersLink, service)} />
+              <Row label={copy.campaignHeading} value={nav("/admin/product-codes", copy.codesLink, service)} />
             </div>
-          )}
-        </Card>
+            <section id="settings-pauses" aria-labelledby="stop-work" className="scroll-mt-6">
+              <h3 id="stop-work" className="mb-2 mt-4 text-sm font-semibold">{copy.stopWork}</h3>
+              {message !== null && (
+                <BlockMessage text={messageText[message]} {...(message === "error" || message === "offline"
+                  ? { action: <Button onClick={onRetry}>{copy.retry}</Button> } : {})} />
+              )}
+              {pauses === null && message === null && <div role="status" aria-busy="true" aria-label={copy.loading}>
+                {SCOPES.map((scope) => <Row key={scope} label={scopeLabel(scope)} value={<span aria-hidden="true" className="block h-4 w-28 animate-pulse rounded bg-card-surface motion-reduce:animate-none" />} />)}
+              </div>}
+              {pauses !== null && SCOPES.map((scope) => {
+                const current = byScope.get(scope);
+                if (current === undefined) return <Row key={scope} label={scopeLabel(scope)} value="—" />;
+                return <Row key={scope} label={scopeLabel(scope)} value={<>
+                  <StateBadge paused={current.active} copy={copy} />
+                  {current.active && <p className="mt-1 text-xs">{copy.resumeHint}</p>}
+                </>} action={<Button pending={busy === scope} disabled={busy !== null}
+                  onClick={() => current.active ? onResume(scope) : onPause(scope)}>{current.active ? copy.resume : copy.pause}</Button>} />;
+              })}
+            </section>
+          </div>
+        </section>
+        <section data-testid="shop-settings-status" aria-labelledby="access-control" className="min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 lg:min-h-[664px]">
+          <h2 id="access-control" className="text-[19px] font-bold leading-[27px]">{copy.accessControl}</h2>
+          <div className="mt-[13px] divide-y divide-divider">
+            <div className="min-h-[84px] py-3"><p className="text-sm text-ink-secondary">{copy.signIn}</p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-semibold">{copy.passkey}<Button pending={signingOut} onClick={onSignOut}>{copy.signOut}</Button></div></div>
+            <div className="min-h-[84px] py-3"><p className="text-sm text-ink-secondary">{copy.financeStepUp}</p><p className="mt-2 font-semibold">{copy.required}</p></div>
+            <div className="min-h-[84px] py-3"><p className="text-sm text-ink-secondary">{copy.historyLink}</p><p className="mt-2 text-sm">{copy.historyUnavailable}</p></div>
+            <div className="min-h-[84px] py-3"><p className="text-sm text-ink-secondary">{copy.status}</p>
+              <div className="mt-2 space-y-2" aria-live="polite">
+                {pausedLines.map((line) => <p key={line} className="text-sm font-semibold text-gold-ink">{line}</p>)}
+                {statusKnown && pausedLines.length === 0 && <p className="text-sm font-semibold text-jade-ink">{copy.shopActive}</p>}
+                {!statusKnown && <p className="text-sm">{pauses === null && message === null ? copy.loading : copy.statusUnknown}</p>}
+              </div>
+            </div>
+          </div>
+          <p className="mt-6 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{copy.pauseNote}</p>
+        </section>
       </div>
     </main>
   );
