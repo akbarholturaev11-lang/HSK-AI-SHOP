@@ -195,7 +195,11 @@ export async function postStockLot(
       custody: input.custodyState,
     },
     result: { lotId },
-  }).catch((e:unknown)=>{
+  }).catch(async(e:unknown)=>{
+    if(exactPack&&e instanceof Error&&e.message.includes("guarded create lost without a known reason")){
+      const winner=await db.prepare("SELECT id FROM stock_lots WHERE id=? AND evidence_ref=?").bind(lotId,evidenceRef).first<{id:string}>();
+      if(winner)return {outcome:"duplicate_evidence",existingLotId:winner.id} as const;
+    }
     if(e instanceof Error&&((proof&&/reviewed_owner_stock_intake_exact|UNIQUE constraint failed: (reviewed_owner_stock_intakes|stock_lots)/.test(e.message))
       ||(exactPack&&/stock_fifo_slice_conflict|UNIQUE constraint failed: (stock_lots|stock_movements|stock_exact_pack_provenance)/.test(e.message)))){
       return {outcome:"conflict"} as const;

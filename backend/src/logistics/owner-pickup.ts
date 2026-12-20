@@ -56,7 +56,9 @@ export async function registerReviewedPickup(db:D1Database,p:Principal,batch:str
     if(result.outcome==="key_reused")return {outcome:"operation_key_reused"} as const;
     return {outcome:result.outcome};
   }catch(e:unknown){
-    if(e instanceof Error&&/reviewed_pickup_(exact|order_changed)|UNIQUE constraint failed/.test(e.message))return {outcome:"state_conflict"} as const;
+    if(e instanceof Error&&(/reviewed_pickup_(exact|order_changed)|UNIQUE constraint failed/.test(e.message)||
+      (e.message.includes("guarded create lost without a known reason")
+        &&await db.prepare("SELECT 1 FROM warehouse_releases WHERE id=?").bind(id).first())))return {outcome:"state_conflict"} as const;
     throw e;
   }
 }

@@ -293,6 +293,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
       const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
         occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
+      expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:ready},"fixture-not-handover-evidence")).status).toBe(409);
       await db.prepare(`CREATE TRIGGER fixture_quarantine_at_actual_handover BEFORE UPDATE OF status ON warehouse_releases
         WHEN NEW.status='handed_over' BEGIN
         INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
