@@ -1,9 +1,12 @@
 // Owner-only read projections for the existing Custom commerce sections.
 // No publish, acceptance, payment/reconciliation or refund action lives here.
 import { Hono } from "hono";
+import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
+import { REJECTION_REASON_CODES, rejectReceiptSubmission } from "../payments/reconcile";
+import { quarantinedSql } from "../recovery/gates";
 import { fail, jsonBody, type AppEnv } from "../http";
 
 export const ownerCommerce = new Hono<AppEnv>();
@@ -104,6 +107,58 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
   );
   const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
+});
+
+// A06.2: exact Custom instruction receipts; a customer attachment is not bank evidence.
+ownerCommerce.get("/custom-commerce/payments/:ref/receipts", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  if (!ref.success) return fail(c, "invalid_request");
+  const rows = await c.env.SHOP_DB.prepare(`SELECT r.id, r.revision, r.status, r.submitted_at, valid.id AS evidence_id,
+      (SELECT reason_code FROM receipt_rejections j WHERE j.receipt_submission_id = r.id
+       ORDER BY j.rejected_at DESC, j.id DESC LIMIT 1) AS reason_code
+    FROM payment_instruction_receipts r JOIN payment_instructions p ON p.id = r.instruction_id
+    JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = r.submitted_by
+    LEFT JOIN evidence_objects valid ON valid.id = r.evidence_ref AND valid.kind = 'payment_receipt'
+      AND valid.owner_kind = 'customer' AND valid.owner_ref = o.customer_id
+      AND NOT ${quarantinedSql("evidence", "valid.id")}
+    WHERE o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND p.screen_code = 'C07'
+    ORDER BY r.submitted_at DESC, r.id DESC LIMIT 21`).bind(ref.data).all();
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ receipts: rows.results.slice(0, 20), more: rows.results.length > 20 }, 200);
+});
+
+const rejectEvidenceBody = z.object({
+  expected_revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  reason_code: z.enum(REJECTION_REASON_CODES),
+}).strict();
+
+ownerCommerce.post("/custom-commerce/payments/:ref/receipts/:id/reject", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const id = z.string().regex(/^prs_[a-zA-Z0-9_-]{10,60}$/).safeParse(c.req.param("id"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = rejectEvidenceBody.safeParse(await jsonBody(c));
+  if (!ref.success || !id.success || !key.success || !body.success) return fail(c, "invalid_request");
+  const sameCustomer = await c.env.SHOP_DB.prepare(`SELECT 1 FROM payment_instruction_receipts r
+    JOIN payment_instructions p ON p.id = r.instruction_id
+    JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = r.submitted_by
+    WHERE r.id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND p.screen_code = 'C07'`)
+    .bind(id.data, ref.data).first();
+  if (!sameCustomer) return fail(c, "not_found");
+  const r = await rejectReceiptSubmission(c.env.SHOP_DB, principal, {
+    receiptSubmissionId: id.data, expectedRevision: body.data.expected_revision,
+    reasonCode: body.data.reason_code, operationKey: key.data,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({
+    receipt_id: r.receiptSubmissionId, proof_of_no_funds: r.proofOfNoFunds, cancelled: r.cancelled,
+  }, 200);
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  return fail(c, r.outcome);
 });
 
 ownerCommerce.get("/return-cases", async (c) => {

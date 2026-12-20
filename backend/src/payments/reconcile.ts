@@ -25,7 +25,7 @@
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
-import type { DependentInsert } from "../db";
+import { journalEntry, type DependentInsert } from "../db";
 import { runCreate, runUpdate, storedResult } from "../operations";
 
 function newId(prefix: string): string {
@@ -122,6 +122,7 @@ export type ReconcileBankReceiptResult =
 
 export interface RejectReceiptInput {
   receiptSubmissionId: string;
+  expectedRevision?: number;
   reasonCode: RejectionReasonCode;
   resubmissionGuidanceTj?: string;
   resubmissionGuidanceRu?: string;
@@ -144,7 +145,7 @@ export type RejectReceiptResult =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
 
 export interface FlagAmbiguousInput {
   bankReference: string;
@@ -681,9 +682,11 @@ export async function rejectReceiptSubmission(
   }
 
   const sub = await db
-    .prepare("SELECT id, instruction_id FROM payment_instruction_receipts WHERE id = ?")
+    .prepare(`SELECT r.id, r.instruction_id, r.revision, p.intention_id
+      FROM payment_instruction_receipts r JOIN payment_instructions p ON p.id = r.instruction_id
+      WHERE r.id = ?`)
     .bind(input.receiptSubmissionId)
-    .first<{ id: string; instruction_id: string }>();
+    .first<{ id: string; instruction_id: string; revision: number; intention_id: string }>();
   if (!sub) return { outcome: "not_found" };
 
   const defaults = DEFAULT_RESUBMISSION_GUIDANCE[input.reasonCode];
@@ -693,30 +696,62 @@ export async function rejectReceiptSubmission(
     return { outcome: "invalid", reason: "invalid_resubmission_guidance" };
   }
 
+  const prior = await journalEntry(db, input.operationKey);
+  // Preserve the exact historical receipt from the old append-first writer
+  // when a caller retries across deployment; it is never applied twice.
+  if (prior?.resource_type === "receipt_rejections") {
+    const oldHash = await digestToken(JSON.stringify([sub.id, input.reasonCode, guidanceTj, guidanceRu]));
+    const old = await db.prepare(`SELECT id FROM receipt_rejections
+      WHERE id = ? AND receipt_submission_id = ? AND instruction_id = ? AND reason_code = ?`)
+      .bind(prior.resource_id, sub.id, sub.instruction_id, input.reasonCode).first<{ id: string }>();
+    if (!old || prior.actor !== principal.ref || prior.action !== "payment.reject_receipt" ||
+        prior.payload_hash !== oldHash) return { outcome: "key_reused" };
+    return {
+      outcome: "replayed", rejectionId: old.id, receiptSubmissionId: sub.id, instructionId: sub.instruction_id,
+      reasonCode: input.reasonCode, resubmissionGuidanceTj: guidanceTj, resubmissionGuidanceRu: guidanceRu,
+      cancelled: false, proofOfNoFunds: false, procurementAuthorized: false,
+    };
+  }
+  const revision = input.expectedRevision ?? (prior?.resource_id === sub.id ? prior.expected_revision : sub.revision);
+  if (!Number.isSafeInteger(revision) || revision < 1) return { outcome: "invalid", reason: "invalid_revision" };
   const rejectionId = newId("rrj");
-  const payloadHash = await digestToken(
-    JSON.stringify([sub.id, input.reasonCode, guidanceTj, guidanceRu]),
-  );
-
-  const res = await runCreate(db, {
-    table: "receipt_rejections",
-    id: rejectionId,
+  const payloadHash = await digestToken(JSON.stringify([sub.id, revision, input.reasonCode, guidanceTj, guidanceRu]));
+  const res = await runUpdate(db, {
+    table: "payment_instruction_receipts",
+    id: sub.id,
+    expectedRevision: revision,
     resourceType: "payment",
     credentialId: principal.credentialId,
+    conditions: [{ column: "status", op: "=", value: "pending_owner_verification" }],
+    set: { status: "rejected" },
     operation: {
       key: input.operationKey,
       actor: principal.ref,
       action: "payment.reject_receipt",
       payloadHash,
     },
-    values: {
-      receipt_submission_id: sub.id,
-      instruction_id: sub.instruction_id,
-      reason_code: input.reasonCode,
-      resubmission_guidance_tj: guidanceTj,
-      resubmission_guidance_ru: guidanceRu,
-      rejected_by: principal.ref,
-    },
+    rows: [{
+      table: "receipt_rejections",
+      values: {
+        id: rejectionId,
+        receipt_submission_id: sub.id,
+        instruction_id: sub.instruction_id,
+        reason_code: input.reasonCode,
+        resubmission_guidance_tj: guidanceTj,
+        resubmission_guidance_ru: guidanceRu,
+        rejected_by: principal.ref,
+        revision: 1,
+        last_operation_key: input.operationKey,
+      },
+    }],
+    updates: [{
+      table: "payable_intentions",
+      set: { funds_certainty: "uncertain" },
+      where: [
+        { column: "id", op: "=", value: sub.intention_id },
+        { column: "funds_certainty", op: "<>", value: "actual_received" },
+      ],
+    }],
     audit: { reason: input.reasonCode },
     result: {
       rejectionId,
@@ -729,26 +764,6 @@ export async function rejectReceiptSubmission(
   });
 
   if (res.outcome === "applied") {
-    await db
-      .prepare("UPDATE payment_instruction_receipts SET status = 'rejected' WHERE id = ?")
-      .bind(sub.id)
-      .run();
-
-    const inst = await db
-      .prepare("SELECT intention_id FROM payment_instructions WHERE id = ?")
-      .bind(sub.instruction_id)
-      .first<{ intention_id: string }>();
-    if (inst) {
-      await db
-        .prepare(
-          `UPDATE payable_intentions
-              SET funds_certainty = 'uncertain'
-            WHERE id = ? AND funds_certainty != 'actual_received'`,
-        )
-        .bind(inst.intention_id)
-        .run();
-    }
-
     return {
       outcome: "applied",
       rejectionId,
@@ -786,7 +801,7 @@ export async function rejectReceiptSubmission(
     };
   }
 
-  return { outcome: res.outcome };
+  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
 }
 
 /**

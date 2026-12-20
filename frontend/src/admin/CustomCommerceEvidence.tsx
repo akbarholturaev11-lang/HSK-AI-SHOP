@@ -1,3 +1,4 @@
+import { PaymentReceiptReview } from "./PaymentReceiptReview";
 import { useCallback, useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { Lang } from "./access/copy";
@@ -106,7 +107,8 @@ function Payments({ lang, navigate, recordRef, uzbek = false, hasContextBack = f
         }} />)}
     values={row && [amount(row.due_minor, row.currency), amount(row.verified_minor, row.currency), "—", displayDate(row.received_at, lang, uzbek),
       row.verified_minor === null ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang, uzbek), label(row)]}
-    status={row && label(row)} />;
+    status={row && label(row)}
+    review={uzbek && recordRef && row ? <PaymentReceiptReview key={recordRef} lang={lang} reference={recordRef} /> : undefined} />;
 }
 function Refunds({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
   const path = "/api/v1/owner/custom-commerce/refunds";
@@ -151,9 +153,9 @@ function EvidenceButton({ id, label, open }: { id: string; label: string; open: 
     <strong>{id}</strong><span className="text-sm text-ink-secondary">{label}</span>
   </button>;
 }
-function Workspace({ area, lang, navigate, reference, back, loading, body, values, status, extra, tabs, uzbek = false, hasContextBack = false }: Props & {
+function Workspace({ area, lang, navigate, reference, back, loading, body, values, status, extra, tabs, review, uzbek = false, hasContextBack = false }: Props & {
   area: Area; reference?: string | undefined; back: () => void; loading: boolean; body: ReactNode;
-  values?: string[] | undefined; status?: string | undefined; extra?: string | undefined; tabs?: ReactNode;
+  values?: string[] | undefined; status?: string | undefined; extra?: string | undefined; tabs?: ReactNode; review?: ReactNode;
 }) {
   const t = uzbek ? UZ : copy[lang];
   const isPayment = area === "payments";
@@ -186,7 +188,8 @@ function Workspace({ area, lang, navigate, reference, back, loading, body, value
       {reference && <aside className={panel}>
         <h2 className="text-[19px] font-bold leading-[27px]">{isPayment ? t.payAside : t.refundAside}</h2>
         <p className="mt-4 font-semibold">{status}</p>{extra && <p className="mt-3 text-sm">{extra}</p>}
-        <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{uzbek && !isPayment ? UZ.refundEvidenceOnly : `${t.readonly}. ${t.safe}`}</p>
+        <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{uzbek && !isPayment ? UZ.refundEvidenceOnly : uzbek && review ? "Тўлов фақат ҳақиқий банк амали бўйича тасдиқланади." : `${t.readonly}. ${t.safe}`}</p>
+        {review}
         {!isPayment && !uzbek && nav("/admin/alerts", t.history, "mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark")}
       </aside>}
     </div>
