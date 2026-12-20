@@ -42,9 +42,10 @@ async function buildSignedInitData(
 describe("7.9 Mini App start_param destination allowlist", () => {
   it("maps approved destinations and falls back to / for unsafe or arbitrary paths", () => {
     expect(parseMiniAppStartParam("p_hsk-writing-set")).toBe("/p/hsk-writing-set");
-    expect(parseMiniAppStartParam("orders")).toBe("/profile/orders");
-    expect(parseMiniAppStartParam("inbox")).toBe("/profile/inbox");
+    expect(parseMiniAppStartParam("orders")).toBe("/orders");
+    expect(parseMiniAppStartParam("inbox")).toBe("/notifications");
     expect(parseMiniAppStartParam("order")).toBe("/order");
+    expect(parseMiniAppStartParam("favorites")).toBe("/favorites");
     expect(parseMiniAppStartParam("https://evil.example/steal")).toBe("/");
     expect(parseMiniAppStartParam("p_../admin")).toBe("/");
     expect(parseMiniAppStartParam("p_BAD_SLUG!")).toBe("/");

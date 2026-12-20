@@ -43,6 +43,7 @@ customerSettingsPreview.get("/", async (c) => {
       promotional_notifications_enabled: settings.promotionalNotificationsEnabled,
     },
     destination,
+    ...(c.get("config").telegram ? { telegram_pairing_available: true } : {}),
   }, 200, { "Cache-Control": "private, no-store" });
 });
 customerSettingsPreview.all("/", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));

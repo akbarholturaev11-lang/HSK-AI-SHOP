@@ -17,6 +17,8 @@ import {
   issuePaymentInstruction,
 } from "../src/payments/instructions";
 import { reconcileActualBankReceipt } from "../src/payments/reconcile";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
+import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
 
 let mf: Miniflare;
@@ -235,6 +237,11 @@ describe("Step 10.8 matched-receipt ledger/outbox commit and procurement task gu
       .prepare("SELECT COUNT(*) AS n FROM outbox_events WHERE event_type = 'payment.funds_confirmed'")
       .first<{ n: number }>();
     expect(outboxFunds?.n).toBe(1);
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ?").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(1);
+    // This legacy instruction fixture has no canonical Shop order/customer, so
+    // the verified bank receipt must not fabricate a recipient or a message.
+    expect(await projectCommittedShopOrderNotices(db, new Date(), "2026-12-19T00:00:00.000Z")).toEqual({ projected: 0, withheld: 1 });
+    expect(await db.prepare("SELECT count(*) n FROM customer_inbox_notifications").first("n")).toBe(0);
 
     const task = await getProcurementTaskByInstruction(db, instructionId);
     expect(task?.status).toBe("ready_to_purchase");

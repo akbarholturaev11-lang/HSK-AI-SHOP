@@ -3,7 +3,9 @@
 // sign-in, owner session cookies, same-origin writes, pause and step-up.
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { BindingError, validateEnv } from "./env";
+import { projectCommittedShopOrderNotices } from "./notifications/order-projector";
+import { dispatchShopBotNotifications } from "./bot/notification-sender";
+import { BindingError, validateEnv, type Env } from "./env";
 import { health } from "./health";
 import { resolveCredential, tokenKind } from "./auth/credentials";
 import type { PrincipalKind } from "./auth/policy";
@@ -31,6 +33,8 @@ import { customerAddressBook } from "./routes/customer-address-book";
 import { customerInbox } from "./routes/customer-inbox";
 import { customerSettingsPreview } from "./routes/customer-settings-preview";
 import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
+import { customerBot } from "./routes/customer-bot";
+import { telegramWebhooks } from "./routes/telegram-webhook";
 import { seoRoutes } from "./seo";
 
 export const app = new Hono<AppEnv>();
@@ -71,6 +75,7 @@ app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" })
 app.route("/api/v1/catalog", publicCatalog);
 app.route("/", seoRoutes);
 app.route("/api/v1/auth", customerAuth);
+app.route("/api/v1/webhooks", telegramWebhooks);
 app.route("/api/v1/operator-auth", operatorAuth);
 app.route("/api/v1/owner-bridge", ownerBridge);
 
@@ -148,6 +153,7 @@ for (const [group, kind] of Object.entries(GROUP_KIND)) {
 app.route("/", publicLinks);
 app.route("/api/v1/owner", owner);
 app.route("/api/v1/customer/orders", customerRequests);
+app.route("/api/v1/customer/bot", customerBot);
 app.route("/api/v1/customer/inbox", customerInbox);
 app.route("/api/v1/customer/settings", customerSettingsPreview);
 app.route("/api/v1/customer/addresses", customerAddressBook);
@@ -183,4 +189,16 @@ app.onError((err, c) => {
   return fail(c, "internal_error", responseHeaders(c));
 });
 
-export default app;
+// No Cron is configured by this patch. A separately approved trigger can
+// drain only already-planned customer Telegram deliveries, never commerce.
+export default Object.assign(app, {
+  async scheduled(_controller: ScheduledController, env: Env) {
+    const config = validateEnv(env);
+    if (config.telegram?.noticesFrom) {
+      const now = new Date();
+      if (now.toISOString() < config.telegram.noticesFrom) return;
+      await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
+      await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });
+    }
+  },
+});

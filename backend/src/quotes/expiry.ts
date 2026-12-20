@@ -11,6 +11,7 @@
 //   continuation without creating a new version.
 // - Late or unresolved actual funds immediately stop renewal and place the
 //   quote in `held_unresolved_funds`.
+import { quoteNoticeSource } from "../notifications/sources";
 import { prefixedHexId } from "../lib/ids";
 import type { QuoteVersionRecord, QuoteVersionStatus } from "./issue";
 
@@ -530,6 +531,7 @@ export async function processExpiredQuote(
           renewalOpKey,
           nowIso,
         ),
+      ...await quoteNoticeSource(db, renewedId, input.workerId, nowIso),
     ]);
 
     const renewed = await db

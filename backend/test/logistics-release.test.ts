@@ -18,6 +18,7 @@ import {
   recordReceiptReminder,
   requestCarrierDelivery,
 } from "../src/logistics/release";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
 
 let mf: Miniflare;
@@ -154,6 +155,7 @@ describe("Step 11.3 C09.1 & A04.3 Warehouse release, carrier ID privacy & handov
     if (beforeReady.outcome !== "applied") throw new Error("prep failed");
     expect(beforeReady.status).toBe("pending_readiness");
     expect(beforeReady.releaseInstructionsVisible).toBe(false);
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ?").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(0);
 
     const aliEarly = await getCustomerPickupView(db, "cust_ali", "ORD-REL-1", "ITEM-1");
     expect(aliEarly.outcome).toBe("pending");
@@ -213,6 +215,8 @@ describe("Step 11.3 C09.1 & A04.3 Warehouse release, carrier ID privacy & handov
     expect(ready.outcome).toBe("applied");
     if (ready.outcome !== "applied") throw new Error("ready failed");
     expect(ready.status).toBe("ready_for_pickup");
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ? AND json_extract(payload, '$.kind') = 'ready_for_pickup'")
+      .bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(1);
 
     // Authorized customer sees pickup details
     const aliView = await getCustomerPickupView(db, "cust_ali", "ORD-REL-1", "ITEM-1");

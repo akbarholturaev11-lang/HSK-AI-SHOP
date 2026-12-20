@@ -236,7 +236,7 @@ export function ShopAccountView({
           </RouteLoadBoundary> : status}
       </>; break;
     case "/settings/notifications":
-      content = <>{!customer && status}{offline && <p role="status" className="mt-2 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета." : "Интернет нест."}</p>}<AccountChannelDetails lang={lang} state={settings.state} retry={settings.retry} />
+      content = <>{!customer && status}{offline && <p role="status" className="mt-2 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета." : "Интернет нест."}</p>}<AccountChannelDetails lang={lang} state={settings.state} retry={settings.retry} ownerKey={session.kind === "customer" ? session.ownerKey : undefined} />
         <ActionRow icon="bell" label={t.install} run={() => future("/settings/install")} /></>; break;
     case "/settings/install":
       content = <ShopIosGuide lang={lang} bell={<Icon name="bell" />} openChannels={() => future("/settings/notifications")} />; break;

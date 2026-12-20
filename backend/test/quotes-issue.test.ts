@@ -6,6 +6,9 @@ import {
   stagePendingNotificationBinding,
   verifyAndSwitchNotificationDestination,
 } from "../src/notifications/channels";
+import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
+import { getUnreadBellCount } from "../src/notifications/events";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 import { submitCustomInquiry } from "../src/inquiry";
 import {
   getQuoteDraftForOrder,
@@ -125,6 +128,7 @@ describe("9.3 A03.2 Verified quote draft and issuance", () => {
     const loaded = await getOrderIntentForCustomer(db, "cust_q93_01", inquiry.order.id);
     expect(loaded?.order.activeQuoteRevision).toBe(0);
     expect(loaded?.order.paymentState).toBe("not_started");
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ?").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(0);
   });
 
   it("lets owner resume a partial draft after runner loss and creates a new version on material change without spending", async () => {
@@ -202,6 +206,15 @@ describe("9.3 A03.2 Verified quote draft and issuance", () => {
       expect(replayV1.outcome).toBe("replayed");
       expect(replayV1.quote.id).toBe(v1.quote.id);
     }
+
+    const checkAt = new Date("2026-12-19T10:02:00.000Z");
+    expect(await projectCommittedShopOrderNotices(db, checkAt, BASE_NOW.toISOString())).toEqual({ projected: 1, withheld: 0 });
+    expect(await projectCommittedShopOrderNotices(db, checkAt, BASE_NOW.toISOString())).toEqual({ projected: 0, withheld: 0 });
+    expect(await getUnreadBellCount(db, "cust_q93_02")).toBe(1);
+    expect(await getUnreadBellCount(db, "cust_other")).toBe(0);
+    expect(await db.prepare(
+      "SELECT count(*) n FROM dispatch_deliveries d JOIN outbox_events e ON e.id = d.event_id WHERE e.event_type = 'quote.ready'",
+    ).first("n")).toBe(1);
 
     // 4. Material change issues v2 without spending or mutating payment_state.
     const v2 = await issueQuoteVersion(db, {

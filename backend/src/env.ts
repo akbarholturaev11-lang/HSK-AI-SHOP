@@ -21,6 +21,11 @@ export interface Env {
   // A public key is not a secret.
   PARENT_ADMIN_ORIGIN?: string;
   PARENT_BRIDGE_PUBLIC_KEY?: string;
+  // Dedicated Shop Worker secrets; never use parent or marketing credentials.
+  SHOP_TELEGRAM_BOT_TOKEN?: string;
+  SHOP_TELEGRAM_WEBHOOK_SECRET?: string;
+  SHOP_TELEGRAM_BOT_USERNAME?: string;
+  SHOP_TELEGRAM_NOTICES_FROM?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
 }
@@ -30,6 +35,7 @@ export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-s
 
 const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
+const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME", "SHOP_TELEGRAM_NOTICES_FROM"] as const;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
 
 export class BindingError extends Error {
@@ -45,6 +51,30 @@ export interface ValidatedEnv {
   rpId: string;
   // Step 4.5. null while the owner bridge is off.
   bridge: BridgeSettings | null;
+  telegram: TelegramSettings | null;
+}
+
+export interface TelegramSettings {
+  token: string;
+  webhookSecret: string;
+  username: string;
+  noticesFrom?: string;
+}
+
+function readTelegram(record: Record<string, unknown>, envName: ShopEnvName): TelegramSettings | null {
+  const token = record.SHOP_TELEGRAM_BOT_TOKEN;
+  const secret = record.SHOP_TELEGRAM_WEBHOOK_SECRET;
+  const username = record.SHOP_TELEGRAM_BOT_USERNAME;
+  // Missing, partial or malformed settings disable the bot only; storefront and Inbox remain available.
+  // Local/test use a non-routable synthetic token only, never a real BotFather token.
+  const tokenPattern = envName === "production" ? /^\d{5,16}:[A-Za-z0-9_-]{30,80}$/ : /^test-shop-[A-Za-z0-9_-]{6,50}$/;
+  if (typeof token !== "string" || !tokenPattern.test(token) ||
+      typeof secret !== "string" || !/^[A-Za-z0-9_-]{24,256}$/.test(secret) ||
+      typeof username !== "string" || !/^[A-Za-z][A-Za-z0-9_]{1,28}bot$/i.test(username)) return null;
+  const cutoff = record.SHOP_TELEGRAM_NOTICES_FROM;
+  const parsed = typeof cutoff === "string" ? new Date(cutoff) : null;
+  const noticesFrom = parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString() === cutoff ? parsed.toISOString() : undefined;
+  return { token, webhookSecret: secret, username, ...(noticesFrom ? { noticesFrom } : {}) };
 }
 
 export interface BridgeSettings {
@@ -63,7 +93,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   for (const name of Object.keys(record)) {
     // No live credential may be injected into a local or test Worker.
-    if (SECRET_NAME.test(name)) throw new BindingError(`unexpected credential binding ${name}`);
+    if (SECRET_NAME.test(name) && !(TELEGRAM_KEYS as readonly string[]).includes(name)) throw new BindingError(`unexpected credential binding ${name}`);
   }
   const envName = record["SHOP_ENV"];
   if (typeof envName !== "string" || !ALLOWED_ENVS.includes(envName as ShopEnvName)) {
@@ -71,18 +101,19 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
   const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
+  const telegram = readTelegram(record, envName as ShopEnvName);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS], "production binding");
     // Only these resources are currently reviewed for production. Issuer,
     // bridge and provider credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, releaseFlags, origin, rpId, bridge: null };
+    return { env: raw as Env, envName, releaseFlags, origin, rpId, bridge: null, telegram };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge };
+  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge, telegram };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {

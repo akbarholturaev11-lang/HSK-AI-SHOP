@@ -37,7 +37,7 @@ describe("7.12 B01.3 bot chat pairing UI", () => {
     expect(buildBotPairDeepLink("hsk_ai_shop_bot", "signin_1234567890abcdef")).toBeNull();
     expect(
       buildBotPairDeepLink("hsk_ai_shop_bot", "pair_0123456789abcdef0123456789abcdef"),
-    ).toBe("tg://resolve?domain=hsk_ai_shop_bot&start=pair_0123456789abcdef0123456789abcdef");
+    ).toBe("https://t.me/hsk_ai_shop_bot?start=pair_0123456789abcdef0123456789abcdef");
 
     state = startBotPairFlow(state, {
       mode: "google_only_return_code",

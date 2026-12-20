@@ -18,6 +18,7 @@
 // as PENDING and nothing is sent.
 import { EVENT_TYPES } from "../operations";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../notifications/sources";
 import { CUSTOM_SOURCING_EVENT } from "./custom-sourcing";
 
 export const CHANNELS = ["telegram", "web", "instagram"] as const;
@@ -49,6 +50,7 @@ export const RESOLVERS: Record<string, Resolver> = {
   "payment.funds_confirmed": () => [],
   "procurement.preparation_ready": () => [],
   "marketing.publish_requested": () => [],
+  [SHOP_CUSTOMER_NOTICE_SOURCE]: () => [], // handled only by the dedicated projector, never by generic planning
 };
 
 export interface Delivery {
@@ -68,7 +70,8 @@ export interface Delivery {
 
 export type SendOutcome =
   | { status: "sent"; receipt: string }
-  | { status: "retryable"; code: string }
+  | { status: "retryable"; code: string; retryAfterMs?: number }
+  | { status: "suppressed"; code: string }
   | { status: "failed"; code: string };
 
 export type LookupOutcome = { status: "sent"; receipt: string } | { status: "not_sent" } | { status: "unknown" };
@@ -91,6 +94,8 @@ export interface DispatchOptions {
   batch?: number;
   sendTimeoutMs?: number;
   stuckAfterMs?: number;
+  // Scope a channel worker to its owned, already planned event family.
+  existingEventTypes?: readonly string[];
 }
 
 export const DEFAULT_BATCH = 25;
@@ -135,9 +140,9 @@ export async function planDeliveries(
 ): Promise<number> {
   const events = await db
     .prepare(
-      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL AND event_type <> ? ORDER BY id LIMIT ?",
+      "SELECT id, operation_key, event_type, resource_type, resource_id, payload FROM outbox_events WHERE planned_at IS NULL AND event_type NOT IN (?, ?) ORDER BY id LIMIT ?",
     )
-    .bind(CUSTOM_SOURCING_EVENT, limit)
+    .bind(CUSTOM_SOURCING_EVENT, SHOP_CUSTOMER_NOTICE_SOURCE, limit)
     .all<OutboxEventRow>();
   let planned = 0;
   for (const event of events.results) {
@@ -174,16 +179,19 @@ function inList(channels: readonly Channel[]): string {
   return channels.map(() => "?").join(", ");
 }
 
-export async function dueDeliveries(db: D1Database, channels: readonly Channel[], now: Date, limit: number): Promise<Delivery[]> {
-  if (channels.length === 0) return [];
+export async function dueDeliveries(db: D1Database, channels: readonly Channel[], now: Date, limit: number,
+  eventTypes?: readonly string[],
+): Promise<Delivery[]> {
+  if (channels.length === 0 || eventTypes?.length === 0) return [];
+  const extra = eventTypes ? ` AND e.event_type IN (${eventTypes.map(() => "?").join(", ")})` : "";
   const rows = await db
     .prepare(
       // Step 3.8: no new send while a restore keeps workers locked, and never
       // for a quarantined delivery. Reconciling UNKNOWN deliveries goes on.
       `${DELIVERY_SELECT} WHERE d.state = 'PENDING' AND d.next_attempt_at <= ? AND d.channel IN (${inList(channels)})
-       AND NOT ${WORKERS_LOCKED_SQL} AND NOT ${quarantinedSql("delivery", "d.id")} ORDER BY d.next_attempt_at, d.id LIMIT ?`,
+       AND NOT ${WORKERS_LOCKED_SQL} AND NOT ${quarantinedSql("delivery", "d.id")}${extra} ORDER BY d.next_attempt_at, d.id LIMIT ?`,
     )
-    .bind(iso(now), ...channels, limit)
+    .bind(iso(now), ...channels, ...(eventTypes ?? []), limit)
     .all<Delivery>();
   return rows.results;
 }
@@ -228,10 +236,14 @@ export async function complete(db: D1Database, d: Delivery, token: string, outco
     stmt = db
       .prepare(`UPDATE dispatch_deliveries SET state = 'UNKNOWN', last_error_code = 'bad_receipt', ${clear} ${fence}`)
       .bind(iso(now), d.id, token);
+  } else if (outcome.status === "suppressed") {
+    stmt = db
+      .prepare(`UPDATE dispatch_deliveries SET state = 'SUPPRESSED', last_error_code = ?, ${clear} ${fence}`)
+      .bind(safeCode(outcome.code), iso(now), d.id, token);
   } else if (outcome.status === "retryable" && attempts < d.max_attempts) {
     stmt = db
       .prepare(`UPDATE dispatch_deliveries SET state = 'PENDING', next_attempt_at = ?, last_error_code = ?, ${clear} ${fence}`)
-      .bind(iso(later(now, backoffMs(attempts))), safeCode(outcome.code), iso(now), d.id, token);
+      .bind(iso(later(now, Math.max(backoffMs(attempts), Math.min(7 * 24 * 60 * 60 * 1_000, outcome.retryAfterMs ?? 0)))), safeCode(outcome.code), iso(now), d.id, token);
   } else if (outcome.status === "retryable" || outcome.status === "failed") {
     stmt = db
       .prepare(`UPDATE dispatch_deliveries SET state = 'FAILED', last_error_code = ?, ${clear} ${fence}`)
@@ -246,13 +258,18 @@ export async function complete(db: D1Database, d: Delivery, token: string, outco
 
 // SENDING rows older than the timeout became orphans (crash, restart,
 // lost worker). They go to UNKNOWN, never back to PENDING.
-export async function expireStuck(db: D1Database, now: Date, stuckAfterMs: number, limit: number): Promise<number> {
+export async function expireStuck(db: D1Database, now: Date, stuckAfterMs: number, limit: number,
+  scope?: { channels: readonly Channel[]; eventTypes: readonly string[] },
+): Promise<number> {
+  if (scope && (!scope.channels.length || !scope.eventTypes.length)) return 0;
+  const extra = scope ? ` AND channel IN (${inList(scope.channels)}) AND event_id IN
+    (SELECT id FROM outbox_events WHERE event_type IN (${scope.eventTypes.map(() => "?").join(", ")}))` : "";
   const res = await db
     .prepare(
       `UPDATE dispatch_deliveries SET state = 'UNKNOWN', last_error_code = 'interrupted', claim_token = NULL, sending_since = NULL, revision = revision + 1, updated_at = ?
-       WHERE id IN (SELECT id FROM dispatch_deliveries WHERE state = 'SENDING' AND sending_since <= ? ORDER BY sending_since, id LIMIT ?)`,
+       WHERE id IN (SELECT id FROM dispatch_deliveries WHERE state = 'SENDING' AND sending_since <= ?${extra} ORDER BY sending_since, id LIMIT ?)`,
     )
-    .bind(iso(now), iso(later(now, -stuckAfterMs)), limit)
+    .bind(iso(now), iso(later(now, -stuckAfterMs)), ...(scope?.channels ?? []), ...(scope?.eventTypes ?? []), limit)
     .run();
   return res.meta.changes;
 }
@@ -318,12 +335,16 @@ export async function runDispatch(db: D1Database, opts: DispatchOptions): Promis
   const channels = CHANNELS.filter((c) => opts.senders[c] !== undefined);
   const summary: DispatchSummary = { expired: 0, reconciled: 0, planned: 0, sent: 0, retried: 0, failed: 0, unknown: 0, suppressed: 0 };
 
-  summary.expired = await expireStuck(db, now, opts.stuckAfterMs ?? DEFAULT_STUCK_AFTER_MS, batch);
+  const eventTypes = opts.existingEventTypes;
+  if (eventTypes?.length === 0) return summary;
+  summary.expired = await expireStuck(db, now, opts.stuckAfterMs ?? DEFAULT_STUCK_AFTER_MS, batch,
+    eventTypes ? { channels, eventTypes } : undefined);
 
   if (channels.length > 0) {
+    const extra = eventTypes ? ` AND e.event_type IN (${eventTypes.map(() => "?").join(", ")})` : "";
     const unknown = await db
-      .prepare(`${DELIVERY_SELECT} WHERE d.state = 'UNKNOWN' AND d.channel IN (${inList(channels)}) ORDER BY d.updated_at, d.id LIMIT ?`)
-      .bind(...channels, batch)
+      .prepare(`${DELIVERY_SELECT} WHERE d.state = 'UNKNOWN' AND d.channel IN (${inList(channels)})${extra} ORDER BY d.updated_at, d.id LIMIT ?`)
+      .bind(...channels, ...(eventTypes ?? []), batch)
       .all<Delivery>();
     for (const d of unknown.results) {
       const sender = opts.senders[d.channel];
@@ -339,9 +360,9 @@ export async function runDispatch(db: D1Database, opts: DispatchOptions): Promis
     }
   }
 
-  summary.planned = await planDeliveries(db, opts.resolvers ?? RESOLVERS, now, batch);
+  if (!eventTypes) summary.planned = await planDeliveries(db, opts.resolvers ?? RESOLVERS, now, batch);
 
-  for (const d of await dueDeliveries(db, channels, now, batch)) {
+  for (const d of await dueDeliveries(db, channels, now, batch, eventTypes)) {
     const sender = opts.senders[d.channel];
     if (sender === undefined) continue;
     if (opts.eligible && !(await opts.eligible(d))) {
@@ -362,6 +383,7 @@ export async function runDispatch(db: D1Database, opts: DispatchOptions): Promis
     await complete(db, d, token, outcome, now);
     if (outcome.status === "sent") summary.sent += 1;
     else if (outcome.status === "unknown") summary.unknown += 1;
+    else if (outcome.status === "suppressed") summary.suppressed += 1;
     else if (outcome.status === "retryable" && d.attempts + 1 < d.max_attempts) summary.retried += 1;
     else summary.failed += 1;
   }

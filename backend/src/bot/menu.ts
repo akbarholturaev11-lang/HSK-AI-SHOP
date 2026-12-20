@@ -130,11 +130,11 @@ export function buildB011StartMenu(
       greeting:
         "Добро пожаловать в HSK AI Shop! Выберите нужный раздел — все заказы и настройки синхронизируются с сайтом.",
       buttons: [
-        { id: "open_store", label: "Открыть магазин", route: "/", url: `${origin}/` },
-        { id: "my_orders", label: "Мои заказы", route: "/orders", url: `${origin}/orders` },
-        { id: "order_product", label: "Заказать товар", route: "/order", url: `${origin}/order` },
-        { id: "support", label: "Поддержка", route: "/support", url: `${origin}/support` },
-        { id: "settings", label: "Настройки", route: "/settings", url: `${origin}/settings` },
+        { id: "open_store", label: "Открыть магазин", route: "/", url: `${origin}/ru` },
+        { id: "my_orders", label: "Мои заказы", route: "/orders", url: `${origin}/ru/orders` },
+        { id: "order_product", label: "Заказать товар", route: "/order", url: `${origin}/ru/order` },
+        { id: "support", label: "Поддержка", route: "/support", url: `${origin}/ru/support` },
+        { id: "settings", label: "Настройки", route: "/settings", url: `${origin}/ru/settings` },
       ],
       duplicatesCatalogOrCheckout: false,
     };
@@ -291,14 +291,18 @@ async function resolveVerifiedTelegramCallerCustomerId(
   telegramChatId: string,
   telegramUserSub?: string | null,
 ): Promise<string | null> {
-  const destKey = await hashNotificationDestination("telegram", `chat:${telegramChatId}`);
+  const [destKey, legacyKey] = await Promise.all([
+    hashNotificationDestination("telegram", telegramChatId),
+    hashNotificationDestination("telegram", `chat:${telegramChatId}`),
+  ]);
   const binding = await db
     .prepare(
       `SELECT customer_id
        FROM customer_notification_bindings
-       WHERE channel = 'telegram' AND destination_key = ? AND status = 'active'`,
+       WHERE channel = 'telegram' AND destination_key IN (?, ?) AND status = 'active'
+       ORDER BY destination_key = ? DESC`,
     )
-    .bind(destKey)
+    .bind(destKey, legacyKey, destKey)
     .first<{ customer_id: string }>();
 
   if (binding !== null) return binding.customer_id;

@@ -97,7 +97,7 @@ describe("8.4 B01.1 Bot menu, callback ownership/dedupe, and C15.5 web support",
       "settings",
     ]);
     expect(tjMenu.buttons[0]?.url).toBe("https://shop.hskai.example/");
-    expect(ruMenu.buttons[1]?.url).toBe("https://shop.hskai.example/orders");
+    expect(ruMenu.buttons[1]?.url).toBe("https://shop.hskai.example/ru/orders");
 
     const faqTj = getPublicSupportFaq("tj");
     const faqRu = getPublicSupportFaq("ru");

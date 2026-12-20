@@ -24,6 +24,7 @@ import {
 } from "../src/procurement";
 import { app } from "../src/index";
 import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
@@ -330,6 +331,7 @@ describe("Step 11.1 A03.3 source comparison, owner-only manual purchase, timeout
       operationKey: key("confirm_buy"),
     });
     expect(confirmed.outcome).toBe("applied");
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ? AND json_extract(payload, '$.kind') = 'purchased'").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(1);
     if (confirmed.outcome !== "applied") return;
     expect(confirmed.feeEarnedMinor).toBe(30_00);
     expect(confirmed.unusedPrincipalOwedMinor).toBe(10_00);

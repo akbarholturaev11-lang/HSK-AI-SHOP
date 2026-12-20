@@ -18,6 +18,7 @@ import {
   registerRefundDestination,
   reviewRefundDestination,
 } from "../src/refunds";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
 
 let mf: Miniflare;
@@ -154,6 +155,7 @@ describe("Step 12.4 — A06.3 Refund payout execution & destination versioning",
       occurredAt: "2026-12-19T10:10:00.000Z",
     });
     expect(directConfirm).toEqual({ outcome: "blocked", reason: "transfer_must_be_initiated_first" });
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ?").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(0);
 
     // Customer changes destination -> v2 enters pending_review; initiating transfer with v1 is BLOCKED
     const dst2 = await registerRefundDestination(db, customer, {
@@ -206,6 +208,7 @@ describe("Step 12.4 — A06.3 Refund payout execution & destination versioning",
       obligationsEnded: true,
     });
     expect(confirmed.outcome).toBe("applied");
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events WHERE event_type = ? AND json_extract(payload, '$.kind') = 'refund_completed'").bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(1);
     if (confirmed.outcome !== "applied") return;
     expect(confirmed.intent.status).toBe("verified_refund");
     expect(confirmed.deletionNotification?.resolved).toBe(true);

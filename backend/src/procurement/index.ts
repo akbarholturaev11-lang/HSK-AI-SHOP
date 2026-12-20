@@ -3,6 +3,7 @@
 // cancellation race safety, and agency fee / unused principal reconciliation
 // (PLAN S09.01a, S09.02a, S01.04, S07.03a).
 
+import { customerNoticeSource } from "../notifications/sources";
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
@@ -557,6 +558,7 @@ export async function confirmActualPurchase(
       unused_principal_owed_minor: unusedPrincipalOwedMinor,
       updated_at: new Date().toISOString(),
     },
+    events: [customerNoticeSource("purchased")],
     audit: {
       actual_cost_minor: input.actualCostMinor,
       fee_earned_minor: feeEarnedMinor,

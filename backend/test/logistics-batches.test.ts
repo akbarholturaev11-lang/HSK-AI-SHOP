@@ -13,6 +13,7 @@ import {
   getOrderKitStatus,
   recordParcelMilestone,
 } from "../src/logistics/batches";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
 
 let mf: Miniflare;
@@ -257,6 +258,9 @@ describe("Step 11.2 A04.2 Cargo batch, parcel custody/quantity, kit completeness
     expect(trk.outcome).toBe("applied");
     if (trk.outcome !== "applied") throw new Error("tracking update failed");
     expect(trk.custodyState).toBe("in_transit");
+    const candidates = await db.prepare("SELECT json_extract(payload, '$.kind') AS kind FROM outbox_events WHERE event_type = ?")
+      .bind(SHOP_CUSTOMER_NOTICE_SOURCE).all<{ kind: string }>();
+    expect(candidates.results).toEqual([{ kind: "parcel_dispatched" }]); // ordinary tracking update is not a delay.
 
     // Past ETA without verified arrival -> indeterminate, < 100%, never arrived/completed
     const status = await getOrderKitStatus(db, "ORD-ETA-1", "ITEM-WATCH", T_AFTER_ETA);

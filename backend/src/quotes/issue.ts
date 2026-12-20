@@ -7,6 +7,7 @@
 // - Only owner (or system renewal in 9.4) can issue an immutable quote version.
 // - Material change creates a new quote_revision without spending or mutating
 //   payment_state, and records an append-only order_material_events entry.
+import { quoteNoticeSource } from "../notifications/sources";
 import { prefixedHexId } from "../lib/ids";
 import { evaluateSalamQuote, type EvaluateSalamQuoteInput, type QuoteBlocked } from "../pricing/quote";
 import { selectVerifiedSourceCost } from "../pricing/source";
@@ -893,6 +894,7 @@ export async function issueQuoteVersion(
       ),
   );
 
+  statements.push(...await quoteNoticeSource(db, quoteId, input.actorId, nowIso));
   await db.batch(statements);
 
   const inserted = await db

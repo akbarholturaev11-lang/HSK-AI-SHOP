@@ -60,7 +60,7 @@ export function createInitialBotPairState(input: {
 export function buildBotPairDeepLink(botHandle: string, startPayload: string | null): string | null {
   if (!BOT_HANDLE_RE.test(botHandle)) return null;
   if (!startPayload || !PAIR_PAYLOAD_RE.test(startPayload)) return null;
-  return `tg://resolve?domain=${encodeURIComponent(botHandle)}&start=${encodeURIComponent(startPayload)}`;
+  return `https://t.me/${encodeURIComponent(botHandle)}?start=${encodeURIComponent(startPayload)}`;
 }
 
 export function startBotPairFlow(

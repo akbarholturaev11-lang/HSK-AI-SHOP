@@ -13,6 +13,7 @@
 //   cancellation check; otherwise status stays 'prepared_pending_checks'.
 // - NO automated spend (automatedSpendExecuted = false, automated_spend_allowed = 0).
 
+import { customerNoticeSource } from "../notifications/sources";
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
@@ -555,6 +556,10 @@ async function commitMatchedReceiptInternal(
       },
     },
   ];
+  // A receipt upload, partial/late/held receipt or refund is not payment confirmed.
+  if (inst.payment_state === "verified_paid" && tx.reconciliation_status === "exact" && tx.is_late === 0) {
+    events.push(customerNoticeSource("funds_confirmed"));
+  }
   if (taskId && taskStatus === "ready_to_purchase") {
     events.push({
       type: "procurement.preparation_ready",
