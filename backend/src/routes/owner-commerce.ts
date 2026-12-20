@@ -1,9 +1,10 @@
 // Owner-only read projections for the existing Custom commerce sections.
 // No publish, acceptance, payment/reconciliation or refund action lives here.
 import { Hono } from "hono";
-import { ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
+import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
-import { fail, type AppEnv } from "../http";
+import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
+import { fail, jsonBody, type AppEnv } from "../http";
 
 export const ownerCommerce = new Hono<AppEnv>();
 ownerCommerce.use("*", async (c, next) => {
@@ -14,7 +15,10 @@ ownerCommerce.use("*", async (c, next) => {
 ownerCommerce.get("/custom-commerce/quotes", async (c) => {
   const decision = authorize(c.get("principal"), { action: "order.read", resource: { type: "order" } });
   if (!decision.allow) return fail(c, decision.code);
-  const rows = await c.env.SHOP_DB.prepare(
+  const refs = c.req.queries("record");
+  const exact = refs?.length === 1 ? ownerQueueRecordRefSchema.safeParse(refs[0]) : undefined;
+  if (refs !== undefined && !exact?.success) return fail(c, "invalid_request");
+  const statement = c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, i.inquiry_description AS label, i.quantity,
             o.active_quote_revision AS quote_revision,
             q.status AS quote_status, q.currency, q.quoted_total_tjs_minor AS total_minor, q.expires_at,
@@ -27,9 +31,28 @@ ownerCommerce.get("/custom-commerce/quotes", async (c) => {
        SELECT qd.id FROM quote_drafts qd WHERE qd.order_id = o.id ORDER BY qd.updated_at DESC, qd.id DESC LIMIT 1
      )
      WHERE o.order_kind = 'custom_inquiry' AND i.inquiry_description IS NOT NULL
+       ${exact?.success ? "AND o.order_ref = ?" : ""}
      ORDER BY o.created_at DESC, o.id DESC LIMIT 50`,
-  ).all();
+  );
+  const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
+});
+
+ownerCommerce.get("/custom-commerce/quotes/:ref/draft", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  if (!ref.success) return fail(c, "invalid_request");
+  const draft = await readOwnerQuoteDraft(c.env.SHOP_DB, c.get("principal"), ref.data);
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ draft }, 200);
+});
+
+ownerCommerce.post("/custom-commerce/quotes/:ref/draft", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!ref.success || !key.success) return fail(c, "invalid_request");
+  const r = await saveOwnerQuoteDraft(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
+  if (r.outcome === "saved" || r.outcome === "replayed") return c.json({ draft_revision: r.revision }, 200);
+  return fail(c, r.outcome);
 });
 
 ownerCommerce.get("/custom-commerce/purchases", async (c) => {

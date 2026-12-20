@@ -134,6 +134,12 @@ export const POLICY = {
     write: false,
     ownership: true,
   },
+  "order.save_quote_draft": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
   "payment.confirm_receipt": {
     resource: "payment",
     actors: ["owner"],

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Lang } from "./access/copy";
 import { ownerCommerceRecordPath } from "./queue-record";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
+import { QuoteDraftEditor } from "./QuoteDraftEditor";
 
 const text = z.string().nullable();
 const number = z.number().int().nonnegative().nullable();
@@ -64,7 +65,8 @@ function openRecord(area: Area, ref: string, navigate: EvidenceProps["navigate"]
 }
 function QuoteEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {
   const t = uzbek ? UZ : copy[lang];
-  const api = useOwnerRead("/api/v1/owner/custom-commerce/quotes", quoteSchema, 12_000);
+  const endpoint = "/api/v1/owner/custom-commerce/quotes";
+  const api = useOwnerRead(recordRef ? `${endpoint}?record=${encodeURIComponent(recordRef)}` : endpoint, quoteSchema, 12_000);
   const [ref, select] = useState<string>();
   const rows = api.status === "ready" ? api.data.items : [];
   const row = rows.find((item) => item.order_ref === (recordRef ?? ref));
@@ -76,6 +78,7 @@ function QuoteEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBac
       money(row.shipping_estimate_tjs_minor, row.currency), money(row.service_fee_tjs_minor, row.currency),
       row.expires_at, money(row.total_minor, row.currency)]} /> : null}
     aside={row ? <><p>{statusLabel(lang, quoteStatus(row), uzbek)}</p>
+      {uzbek && recordRef && row.quote_revision === 0 && <QuoteDraftEditor key={recordRef} reference={recordRef} lang={lang} />}
       {row.draft_status && <p>{row.cost_verified === 1 ? t.verified : t.draft}</p>}</> : null} />;
 }
 function PurchaseEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {
@@ -121,7 +124,7 @@ function Workspace({ lang, area, navigate, refValue, revision, summary, back, li
     </header>
     <div className="mt-[32px] flex flex-wrap items-center gap-2.5">
       <span className="inline-flex min-h-10 items-center rounded-[10px] bg-ink px-4 text-sm font-medium text-paper-raised">{isQuote ? t.calc : t.actual}</span>
-      {isQuote && refValue && t.extra.map((label) => <span key={label} title={t.unavailable} aria-disabled="true" className="inline-flex min-h-10 items-center rounded-[10px] bg-paper-raised px-3 text-sm text-ink-secondary">{label}</span>)}
+      {isQuote && refValue && (uzbek && revision === 0 ? t.extra.slice(0, 2) : t.extra).map((label) => <span key={label} title={t.unavailable} aria-disabled="true" className="inline-flex min-h-10 items-center rounded-[10px] bg-paper-raised px-3 text-sm text-ink-secondary">{label}</span>)}
       {refValue && !hasContextBack && <button type="button" onClick={back} className="min-h-10 rounded-[10px] bg-paper-raised px-3 text-sm font-medium">{t.browse}</button>}
     </div>
     <div className={`mt-[26px] grid gap-5 ${refValue ? "lg:grid-cols-2" : ""}`}>

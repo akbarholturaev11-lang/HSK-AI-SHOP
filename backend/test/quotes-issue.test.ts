@@ -1,7 +1,7 @@
 // Step 9.3: A03.2 verified quote draft & issuance D1 tests.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { applyMigrations, localD1 } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 import {
   stagePendingNotificationBinding,
   verifyAndSwitchNotificationDestination,
@@ -9,6 +9,8 @@ import {
 import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
 import { getUnreadBellCount } from "../src/notifications/events";
 import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
+import { app } from "../src/index";
+import { issueCredential } from "../src/auth/credentials";
 import { submitCustomInquiry } from "../src/inquiry";
 import {
   getQuoteDraftForOrder,
@@ -256,4 +258,69 @@ describe("9.3 A03.2 Verified quote draft and issuance", () => {
       "quote_reissued",
     ]);
   });
+});
+
+it("saves only an exact owner draft across concurrent, lost, stale and paused requests without any authority to issue or pay", async () => {
+  const customer = "cust_owner_q_draft";
+  await seedReachableCustomer(customer, "tg_owner_q_draft");
+  const input = { customerId: customer, originHost: "browser" as const, description: "Шартлари аниқланадиган буюртма", quantity: 2 };
+  const order = await submitCustomInquiry(db, { ...input, intentKey: "own_quote_draft_case_a" }, BASE_NOW);
+  const other = await submitCustomInquiry(db, { ...input, intentKey: "own_quote_draft_case_b" }, new Date(BASE_NOW.getTime() + 100));
+  if (!order.ok || !other.ok) throw Error("fixture");
+  await seedOperators(db, ["quote_owner"]);
+  const operator = await issueCredential(db, { kind: "owner", ref: "quote_owner", ttlSeconds: 600 });
+  const agent = await issueCredential(db, { kind: "agent", ref: "quote_draft_runner", ttlSeconds: 600, scopes: ["catalog.prepare"] });
+  const path = "/api/v1/owner/custom-commerce/quotes";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const cookie = `__Host-hsk_shop_owner=${operator.token}`;
+  const origin = "http://localhost:5173";
+  const draftPath = `${path}/${order.order.orderRef}/draft`;
+  const initial = { expected_order_revision: order.order.revision, expected_draft_revision: 0,
+    shipping_estimate_minor: 700, service_fee_minor: 300, tentative_total_minor: 4200, expiry_hours: 23 };
+  const go = (body: unknown, key: string, where = draftPath, token = cookie, requestOrigin = origin) =>
+    app.request(where, { method: "POST", headers: { Origin: requestOrigin, Cookie: token, "Content-Type": "application/json",
+      "Idempotency-Key": key }, body: JSON.stringify(body) }, env);
+  const keyed = "owner_quote_draft_idem_1234";
+  const get = (where: string) => app.request(where, { headers: { Cookie: cookie } }, env);
+  expect((await go(initial, keyed, draftPath, `__Host-hsk_shop_owner=${agent.token}`)).status).toBe(403);
+  expect((await go(initial, keyed, draftPath, cookie, "https://other.invalid")).status).toBe(403);
+  expect((await go({ ...initial, cost_verified: true }, keyed)).status).toBe(400);
+  const response = await get(draftPath);
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(await response.json()).toMatchObject({ draft: { order_revision: order.order.revision, draft_revision: 0, tentative_total_minor: null } });
+
+  const before = await db.prepare("SELECT COUNT(*) n FROM outbox_events").first();
+  const simultaneous = await Promise.all([go(initial, keyed), go(initial, keyed)]);
+  for (const won of simultaneous) {
+    expect(won.status).toBe(200);
+    expect(await won.json()).toEqual({ draft_revision: 1 });
+  }
+  expect((await go({ ...initial, tentative_total_minor: 7300 }, keyed)).status).toBe(409);
+  expect((await go(initial, keyed, `${path}/${other.order.orderRef}/draft`)).status).toBe(409);
+  expect((await go(initial, "owner_quote_draft_replaced")).status).toBe(409);
+  const settled = await get(`${path}?record=${encodeURIComponent(order.order.orderRef)}`);
+  expect(await settled.json()).toMatchObject({ items: [{ order_ref: order.order.orderRef, quote_revision: 0, draft_status: "pending_evidence" }] });
+  expect((await get(`${path}?record=${order.order.orderRef}&record=${other.order.orderRef}`)).status).toBe(400);
+  const update = { ...initial, expected_draft_revision: 1, shipping_estimate_minor: 800 };
+  const refreshed = await go(update, "owner_quote_draft_update_123");
+  expect(refreshed.status).toBe(200);
+  expect(await refreshed.json()).toEqual({ draft_revision: 2 });
+  const record = await getQuoteDraftForOrder(db, order.order.id);
+  expect(record).toMatchObject({ revision: 2, shippingEstimateTjsMinor: 800, quotedTotalTjsMinor: 4200,
+    costVerified: false, halalEligible: false, autoRenew: false, status: "pending_evidence" });
+  expect((await db.prepare("SELECT COUNT(*) n FROM quote_drafts").first())?.n).toBe(1);
+  expect((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action = 'order.save_quote_draft'").first())?.n).toBe(2);
+  expect((await db.prepare("SELECT COUNT(*) n FROM quote_versions").first())?.n).toBe(0);
+  expect((await db.prepare("SELECT COUNT(*) n FROM payment_instructions").first())?.n).toBe(0);
+  expect(await db.prepare("SELECT COUNT(*) n FROM outbox_events").first()).toEqual(before);
+  expect(await db.prepare("SELECT revision, order_status, active_quote_revision, payment_state FROM orders WHERE id = ?").bind(order.order.id).first()).toEqual({
+    revision: order.order.revision, order_status: "inquiry_submitted", active_quote_revision: 0, payment_state: "not_started",
+  });
+  await db.prepare("UPDATE shop_pauses SET active = 1 WHERE id = 'new_orders'").run();
+  const blocked = await go({ ...update, expected_draft_revision: 2 }, "owner_quote_draft_paused");
+  expect(blocked.status).toBe(409);
+  await db.prepare("UPDATE orders SET order_status = 'cancelled' WHERE id = ?").bind(order.order.id).run();
+  expect(await (await get(draftPath)).json()).toEqual({ draft: null });
+  expect((await go(initial, keyed)).status).toBe(404);
 });
