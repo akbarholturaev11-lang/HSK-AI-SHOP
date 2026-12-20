@@ -79,6 +79,27 @@ describe("3.2 access client", () => {
     expect(write?.headers["Idempotency-Key"]).toBe("b".repeat(20));
   });
 
+  it("binds the exact named MCP request to Passkey and retries a lost acknowledgement without a second prompt", async () => {
+    const expiresAt = "2026-12-21T10:00:00.000Z";
+    const response = { id: "cc8ce6cd-a5fe-40e7-a478-33596a05e479", name: "bro-shop", expires_at: expiresAt };
+    const f = fakeFetch([
+      { status: 200, json: { public_key: { challenge: "s" } } },
+      { status: 200, json: { receipt_id: "grant-receipt", expires_at: expiresAt } },
+      "network",
+      { status: 200, json: response },
+    ]);
+    const client = createClient({ fetch: f.fn, ceremonies, newKey: () => "b".repeat(20) });
+    const input = { name: "bro-shop", digest: "a".repeat(64) };
+    expect(await client.grantCatalogAgent(input)).toEqual(response);
+    expect(f.calls[0]?.body).toEqual({
+      action: "credential.grant_catalog", resource_id: input.name,
+      body: { purpose: "guarded_create", operation_key: "b".repeat(20), body: input },
+    });
+    expect(f.calls[2]?.url).toBe("/api/v1/owner/agent-access/catalog");
+    expect(f.calls[2]?.headers[STEP_UP_HEADER]).toBe("grant-receipt");
+    expect(f.calls[3]).toEqual(f.calls[2]);
+  });
+
   it("turns error envelopes and lost connections into typed failures", async () => {
     const f = fakeFetch([{ status: 409, json: { error: { code: "revision_conflict" } } }, "network"]);
     const client = createClient({ fetch: f.fn, ceremonies, newKey: () => "c".repeat(20) });

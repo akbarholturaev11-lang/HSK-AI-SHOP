@@ -4,12 +4,13 @@ import { ownerQueueRecordRef } from "./queue-record";
 // needs a signed-in owner session. A01.1 is the overview; A01.2 retains the
 // existing protected access and step-up settings.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
+import type { CatalogAgentGrant, OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../ui/Button";
 import { BlockMessage } from "../ui/Card";
 import { AdminOverviewScreen } from "./AdminOverview";
 import "./admin.css";
 import { ApiError, type AccessClient } from "./access/api";
+import { AgentAccessRow } from "./access/AgentAccessRow";
 import { COPY, initialLang, saveLang, type Lang } from "./access/copy";
 import {
   AccessView,
@@ -44,6 +45,7 @@ export interface AdminAppProps {
   client: AccessClient;
   path: string;
   grant: string | null;
+  agentGrant?: CatalogAgentGrant | null;
   supported: boolean;
   storage?: Storage | undefined;
   navigate: (path: string) => void;
@@ -85,7 +87,7 @@ export function takeSessionLoad(enrolling: boolean, skipNextLoad: { current: boo
   return true;
 }
 
-export function AdminApp({ client, path, grant, supported, storage, navigate }: AdminAppProps) {
+export function AdminApp({ client, path, grant, agentGrant = null, supported, storage, navigate }: AdminAppProps) {
   const [lang, setLang] = useState<Lang>(() => initialLang(storage));
   const copy = COPY[lang];
   const enrolling = path === ENROLL_PATH;
@@ -266,6 +268,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
               <AccessView
                 copy={copy}
                 me={screen.me}
+                agentAccess={<AgentAccessRow client={client} lang={lang} pendingGrant={agentGrant} />}
                 pauses={pauses}
                 busy={busy}
                 message={message}

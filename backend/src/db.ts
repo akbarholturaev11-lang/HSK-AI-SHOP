@@ -233,7 +233,7 @@ export async function priorCreate(
   return same ? { outcome: "replayed", id: row.resource_id, ...withResult(row.result) } : { outcome: "key_reused" };
 }
 
-export type StepUpCreateResult = CreateResult | { outcome: "step_up_required" };
+export type StepUpCreateResult = CreateResult | { outcome: "step_up_required" | "conflict" };
 export type GuardedStepUpCreate = Omit<GuardedCreate, "credentialId" | "operation"> & {
   credentialId: string;
   operation: Omit<GuardedCreate["operation"], "payloadHash">;
@@ -299,19 +299,34 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
       throw new Error(`column ${column} is managed by the guard`);
     }
   }
-  const cols = ["id", "revision", "last_operation_key", ...entries.map(([c]) => ident(c))];
+  // Auth credentials are immutable and do not have a revision column. Only
+  // the owning session's exact, single-use Passkey approval may create one
+  // through this path; its new random ID anchors the D1 batch and journal.
+  const credentialGrant = table === "auth_credentials";
+  if (credentialGrant && (receiptId === undefined || w.operation.action !== "credential.grant_catalog" ||
+      w.values.principal_kind !== "agent" || w.values.scopes !== '["catalog.prepare"]' || w.values.via !== "direct" ||
+      typeof w.values.token_digest !== "string" || !/^[a-f0-9]{64}$/.test(w.values.token_digest))) {
+    throw new Error("unsupported credential grant");
+  }
+  const marker = credentialGrant ? [w.id] : [w.id, 1, w.operation.key];
+  const cols = [...(credentialGrant ? ["id"] : ["id", "revision", "last_operation_key"]), ...entries.map(([c]) => ident(c))];
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
   const receiptCheck = receiptId === undefined ? "" : ` AND EXISTS (${CREATE_RECEIPT_CHECK})`;
-  const won = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = 1 AND last_operation_key = ?)`;
-  const wonParams: SqlValue[] = [w.id, w.operation.key];
+  // A digest cannot be reused, even after revocation or expiry.
+  const unique = credentialGrant ? " AND NOT EXISTS (SELECT 1 FROM auth_credentials WHERE token_digest = ?)" : "";
+  const uniqueParams = credentialGrant ? [w.values.token_digest as string] : [];
+  const won = credentialGrant
+    ? "EXISTS (SELECT 1 FROM auth_credentials WHERE id = ?)"
+    : `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = 1 AND last_operation_key = ?)`;
+  const wonParams: SqlValue[] = credentialGrant ? [w.id] : [w.id, w.operation.key];
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO ${table} (${cols.join(", ")}) SELECT ${cols.map(() => "?").join(", ")}
-         WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)${guard.sql}${receiptCheck}`,
+         WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)${unique}${guard.sql}${receiptCheck}`,
       )
-      .bind(w.id, 1, w.operation.key, ...entries.map(([, v]) => v), w.id, ...guard.params, ...receiptParams),
+      .bind(...marker, ...entries.map(([, v]) => v), w.id, ...uniqueParams, ...guard.params, ...receiptParams),
     db
       .prepare(
         `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision, result)
@@ -353,6 +368,10 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
   if (receiptId !== undefined &&
       (await db.prepare(CREATE_RECEIPT_CHECK).bind(...receiptParams).first()) === null) {
     return { outcome: "step_up_required" };
+  }
+  if (credentialGrant &&
+      await db.prepare("SELECT 1 FROM auth_credentials WHERE token_digest = ?").bind(...uniqueParams).first()) {
+    return { outcome: "conflict" };
   }
   throw new Error("guarded create lost without a known reason");
 }

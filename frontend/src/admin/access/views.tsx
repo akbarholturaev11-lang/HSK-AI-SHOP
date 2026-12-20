@@ -146,6 +146,7 @@ const SCOPES: readonly PauseScope[] = ["new_orders", "automation"];
 export function AccessView({
   copy,
   me,
+  agentAccess,
   pauses,
   busy,
   message,
@@ -158,6 +159,7 @@ export function AccessView({
 }: {
   copy: Copy;
   me: OwnerMe;
+  agentAccess?: ReactNode;
   pauses: PauseState[] | null;
   busy: PauseScope | null;
   message: AccessMessage;
@@ -207,7 +209,7 @@ export function AccessView({
           <h2 id="access-and-service" className="text-[19px] font-bold leading-[27px]">{copy.accessAndService}</h2>
           <div className="mt-[21px]">
             <Row label={copy.owner} value={<>{copy.verifiedAccount}{me.display_name !== null && <> · {me.display_name}</>}</>} />
-            <Row label={copy.agent} value={copy.agentScope} />
+            <Row label={copy.agent} value={<>{copy.agentScope}{agentAccess}</>} />
             <div id="settings-services" className="scroll-mt-6">
               <Row label={copy.financeHeading} value={nav("/admin/finance-settings", copy.financeLink, service)} />
               <Row label={copy.deliveryHeading} value={nav("/admin/carriers", copy.carriersLink, service)} />

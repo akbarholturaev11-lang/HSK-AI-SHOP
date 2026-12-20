@@ -2,6 +2,9 @@
 // step-up. Same-origin only: the session is an HttpOnly cookie the page never
 // reads, and the server rejects writes from any other origin.
 import {
+  catalogAgentCredentialSchema,
+  type CatalogAgentCredential,
+  type CatalogAgentGrant,
   errorEnvelopeSchema,
   adminOverviewSchema,
   type AdminOverview,
@@ -137,6 +140,39 @@ export function createClient(deps: ClientDeps) {
 
     async signOut(): Promise<void> {
       await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
+    },
+
+    async catalogAgents(signal?: AbortSignal): Promise<CatalogAgentCredential[]> {
+      return (await call("/owner/agent-access/catalog", { method: "GET", ...(signal ? { signal } : {}) },
+        z.object({ credentials: z.array(catalogAgentCredentialSchema) }))).credentials;
+    },
+
+    async grantCatalogAgent(body: CatalogAgentGrant): Promise<CatalogAgentCredential> {
+      const key = deps.newKey();
+      const { public_key } = await call("/owner/step-up/options", {
+        method: "POST", body: {
+          action: "credential.grant_catalog", resource_id: body.name,
+          body: { purpose: "guarded_create", operation_key: key, body },
+        },
+      }, optionsEnvelope);
+      const response = await ceremony(() =>
+        deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+      const receipt = await call("/owner/step-up/verify", { method: "POST", body: { response } }, receiptSchema);
+      const init = { method: "POST" as const, body, headers: {
+        [OPERATION_KEY_HEADER]: key, [STEP_UP_HEADER]: receipt.receipt_id,
+      } };
+      try {
+        return await call("/owner/agent-access/catalog", init, catalogAgentCredentialSchema);
+      } catch (error) {
+        // Recover a dropped acknowledgement with the same approved operation.
+        if (!(error instanceof ApiError) || (error.code !== "network" && error.code !== "bad_response")) throw error;
+        return call("/owner/agent-access/catalog", init, catalogAgentCredentialSchema);
+      }
+    },
+
+    async revokeCatalogAgent(id: string): Promise<void> {
+      await call(`/owner/agent-access/catalog/${encodeURIComponent(id)}/revoke`,
+        { method: "POST" }, z.object({ revoked: z.literal(true) }));
     },
 
     // Pausing is immediate. Resuming first proves presence with the passkey;
