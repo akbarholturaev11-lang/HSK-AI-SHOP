@@ -17,5 +17,7 @@ describe("C07.3 paid order receipt view", () => {
     expect(html).toContain(back);
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(html).not.toContain("<form");
+    expect(html).toContain("bg-cinnabar-dark");
+    expect(html).toContain(lang === "tj" ? "20 декабри 2026, соати 05:00" : "05:00");
   });
 });
