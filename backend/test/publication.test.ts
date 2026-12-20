@@ -145,7 +145,7 @@ async function seedOffer(opts: SeedEligibleOptions = {}) {
     availableQty: 25,
     observedAt: NOW.toISOString(),
     expiresAt: later(48).toISOString(),
-    ...(channel === "laklak" ? { destinationRef: opts.destinationRef ?? "https://laklak.example/item/1" } : {}),
+    ...(channel === "laklak" ? { destinationRef: opts.destinationRef ?? "https://laklak.tj/tg/products/10000001" } : {}),
     now: NOW,
   });
   if (edited.outcome !== "applied") throw new Error(`editOffer failed: ${edited.outcome}`);
@@ -436,4 +436,90 @@ describe("step 5.4 — scoped autonomous website publication", () => {
       now: NOW,
     })).toEqual({ ok: true, policyRevision: 1, contributionMarginBps: null });
   });
+  it("matches the public LakLak link, known-zero versus unknown quantity, and observation windows before dry or real publish", async () => {
+    const seeded = await seedOffer({ slug: "official-laklak-parity", channel: "laklak" });
+    const actual = (dryRun: boolean, keyId: string) => publishWebsiteOffer(db, owner, {
+      key: key(keyId), offerId: seeded.offerId, expectedRevision: seeded.offerRevision,
+      dryRun, pricePolicy: APPROVED_MARGIN_POLICY, now: NOW,
+    });
+    const validUrl = "https://laklak.tj/tg/products/10000001";
+    const validPast = new Date(+NOW - 1_000).toISOString();
+    const future = new Date(+NOW + 1_000).toISOString();
+    const late = new Date(+NOW + 3_600_000).toISOString();
+    const update = (url: string, qty: number | null, observed: string, expires: string) => db.prepare(
+      "UPDATE offers SET destination_ref = ?, available_qty = ?, observed_at = ?, expires_at = ? WHERE id = ?",
+    ).bind(url, qty, observed, expires, seeded.offerId).run();
+    for (const [label, url, qty, observed, expires, blocker] of [
+      ["external", "https://another.example/products/9281", 5, validPast, late, "missing_channel_destination"],
+      ["host-search", "https://laklak.tj/tg/search?product=10000001", 5, validPast, late, "missing_channel_destination"],
+      ["host-query", `${validUrl}?ref=42`, 5, validPast, late, "missing_channel_destination"],
+      ["zero", validUrl, 0, validPast, late, "not_available"],
+      ["future", validUrl, null, future, late, "stale_availability"],
+      ["exact-expiry", validUrl, null, validPast, NOW.toISOString(), "stale_availability"],
+    ] as const) {
+      await update(url, qty, observed, expires);
+      expect(await actual(true, `${label}-dry`)).toMatchObject({ outcome: "dry_run", evaluation: { eligible: false, blockers: expect.arrayContaining([blocker]) } });
+      expect(await actual(false, `${label}-commit`)).toMatchObject({ outcome: "blocked", evaluation: { eligible: false, blockers: expect.arrayContaining([blocker]) } });
+      expect(await db.prepare("SELECT status, revision FROM offers WHERE id = ?").bind(seeded.offerId).first()).toEqual(
+        { status: "DRAFT", revision: seeded.offerRevision });
+    }
+    // A verified in-stock observation may not carry an exact count; that is
+    // distinct from a verified count of zero.
+    await update(validUrl, null, NOW.toISOString(), late);
+    expect(await actual(true, "unknown-qty-dry")).toMatchObject({ outcome: "dry_run", evaluation: { eligible: true, blockers: [] } });
+    expect(await actual(false, "unknown-qty-commit")).toMatchObject({ outcome: "published" });
+  });
+
+  it("commits product visibility, offer visibility and the journal together or not at all", async () => {
+    const pick = await seedOffer({ slug: "atomic-website-product", channel: "laklak" });
+    const product = () => db.prepare("SELECT status, revision FROM products WHERE id = ?").bind(pick.productId).first();
+    const offer = () => db.prepare("SELECT status, revision FROM offers WHERE id = ?").bind(pick.offerId).first();
+    const startProduct = await product();
+    const startOffer = await offer();
+    const call = (k: string, revision = pick.offerRevision, pricePolicy = APPROVED_MARGIN_POLICY) =>
+      publishWebsiteOffer(db, owner, { key: k, offerId: pick.offerId, expectedRevision: revision, pricePolicy, now: NOW });
+    let changed = false;
+    const lockedKey = key("atomic-offer-conflict");
+    expect(await call(lockedKey, pick.offerRevision, async (request) => {
+      if (!changed) {
+        changed = true;
+        await db.prepare("UPDATE offers SET revision = revision + 1 WHERE id = ?").bind(pick.offerId).run();
+      }
+      return APPROVED_MARGIN_POLICY(request);
+    })).toEqual({ outcome: "conflict" });
+    expect(await product()).toEqual(startProduct);
+    expect(await offer()).toEqual({ ...startOffer, revision: pick.offerRevision + 1 });
+    expect(await db.prepare("SELECT 1 FROM operation_journal WHERE operation_key = ?").bind(lockedKey).first()).toBeNull();
+
+    const productKey = key("atomic-product-conflict");
+    expect(await call(productKey, pick.offerRevision + 1, async (request) => {
+      await db.prepare("UPDATE products SET revision = revision + 1 WHERE id = ?").bind(pick.productId).run();
+      return APPROVED_MARGIN_POLICY(request);
+    })).toEqual({ outcome: "conflict" });
+    expect(await product()).toMatchObject({ status: "DRAFT" });
+    expect(await offer()).toMatchObject({ status: "DRAFT" });
+    expect(await db.prepare("SELECT 1 FROM operation_journal WHERE operation_key = ?").bind(productKey).first()).toBeNull();
+
+    // Force failure in the *second* visibility statement: native SQLite batch
+    // rolls back the earlier offer write and its journal.
+    await db.prepare(`CREATE TRIGGER qa_reject_product_transition BEFORE UPDATE OF status ON products
+      WHEN NEW.status = 'PUBLISHED' BEGIN SELECT RAISE(ABORT, 'fixture product update rejected'); END;`).run();
+    const denied = key("atomic-trigger-conflict");
+    const productBeforeFault = await product();
+    const offerBeforeFault = await offer();
+    await expect(call(denied, pick.offerRevision + 1)).rejects.toThrow("fixture product update rejected");
+    expect(await product()).toEqual(productBeforeFault);
+    expect(await offer()).toEqual(offerBeforeFault);
+    expect(await db.prepare("SELECT 1 FROM operation_journal WHERE operation_key = ?").bind(denied).first()).toBeNull();
+    await db.prepare("DROP TRIGGER qa_reject_product_transition").run();
+
+    const finalKey = key("atomic-good-commit");
+    const success = await call(finalKey, pick.offerRevision + 1);
+    expect(success.outcome).toBe("published");
+    expect(await call(finalKey, pick.offerRevision + 1)).toMatchObject({ ...success, outcome: "replayed" });
+    expect(await product()).toMatchObject({ status: "PUBLISHED" });
+    expect(await offer()).toMatchObject({ status: "PUBLISHED", revision: pick.offerRevision + 2 });
+    expect(await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?").bind(finalKey).first()).toBeTruthy();
+  });
+
 });
