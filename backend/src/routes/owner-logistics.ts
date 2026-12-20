@@ -91,9 +91,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
                   AND dp.kind = 'delivery_proof' AND dp.owner_kind = 'owner' AND NOT ${quarantinedSql("evidence","dp.id")})))
         THEN w.revision END AS release_edit_revision,
       CASE WHEN NOT EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=w.id)
-        OR EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m
-          JOIN current_reviewed_pickup_basis basis ON basis.parcel_id=m.parcel_id
-          WHERE m.release_id=w.id AND NOT ${quarantinedSql("evidence","m.evidence_ref")})
+        OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=w.id)
         THEN 1 ELSE 0 END AS pickup_currently_supported,
       w.status AS release_state, NULLIF(trim(w.warehouse_name),'') AS warehouse_name, w.handover_mode,
       w.handed_over_at, (w.status = 'handed_over' AND NULLIF(trim(w.handover_evidence_ref),'') IS NOT NULL) AS release_has_evidence,

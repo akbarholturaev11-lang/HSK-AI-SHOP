@@ -4,7 +4,6 @@ import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
 import { hasVerifiedRequiredId } from "../logistics/release";
-import { quarantinedSql } from "../recovery/gates";
 
 const PAGE_SIZE = 50;
 const REF = /^HSK-[A-Z0-9-]{4,28}$/;
@@ -141,8 +140,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
       w.warehouse_name, w.warehouse_address, w.warehouse_contact,
       w.recipient_name, w.recipient_phone, w.carrier_qr_ref,
       CASE WHEN NOT EXISTS (SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=w.id)
-        OR EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m JOIN current_reviewed_pickup_basis basis ON basis.parcel_id=m.parcel_id
-          WHERE m.release_id=w.id AND NOT ${quarantinedSql("evidence","m.evidence_ref")})
+        OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=w.id)
         THEN 1 ELSE 0 END AS pickup_currently_supported,
       w.handover_evidence_ref, w.handed_over_at, w.salam_freight_paid_by_seller, w.contract_kind,
       d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,

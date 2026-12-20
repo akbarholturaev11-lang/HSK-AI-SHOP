@@ -145,6 +145,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "refunds.transfer_confirm": { amount_minor: "int", obligations_ended: "int" },
   // Step 13.1. Shop-owned stock lots & FIFO movements (A02.4).
   "stock.lot_post": { qty: "int", unit_cost_minor: "int", custody: "enum" },
+  "stock.fifo_allocate": { mode: "enum", qty: "int" },
   "stock.lot_freeze": { status: "enum" },
   // Step 13.3. Manual LakLak marketplace facts & commission profiles.
   "laklak.fact_ingest": { kind: "enum", channel: "enum" },

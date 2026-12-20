@@ -249,7 +249,8 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
     if(mode==="exact"){
       const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
-      for(const id of [arrived,ready]){
+      const handover=evidence("warehouse-handover");
+      for(const id of [arrived,ready,handover]){
         await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
           VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"2".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
       }
@@ -290,10 +291,22 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
         status:"ready_for_pickup",warehouse_name:"Test Pickup",identification:"phone_only",recipient_name:null,recipient_phone:"+992123456789"},receipt:null});
       expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+      const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
+        occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
+      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_actual_handover BEFORE UPDATE OF status ON warehouse_releases
+        WHEN NEW.status='handed_over' BEGIN
+        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_pickup_handover_race','rcv_c07_fixture','missing_media','evidence','${ready}','2026-12-20');
+        END`).run();
+      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-raced-proof")).status).toBe(409);
+      await db.prepare("DROP TRIGGER fixture_quarantine_at_actual_handover").run();
       await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
         VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
       expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
         status:"pending_readiness",warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-revoked-proof")).status).toBe(409);
+      expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
+      expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
     }
     if(mode!=="refund"){
     const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",

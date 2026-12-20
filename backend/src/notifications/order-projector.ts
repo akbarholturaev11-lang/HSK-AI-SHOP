@@ -1,6 +1,6 @@
 // Drain only committed order-notice source events; no purchase, refund,
 // provider action, fabricated state, backfill, or second scheduler.
-import { quarantinedSql,WORKERS_LOCKED_SQL } from "../recovery/gates";
+import { WORKERS_LOCKED_SQL } from "../recovery/gates";
 import { emitCommittedCustomerNotification, type CustomerNotificationEventType, type LocalizedNotificationCopy } from "./events";
 import { SHOP_CUSTOMER_NOTICE_SOURCE, type CustomerNoticeSource } from "./sources";
 
@@ -47,9 +47,7 @@ const TARGETS: Record<CustomerNoticeSource, ReadTarget> = {
       JOIN order_items i ON i.order_id = o.id AND i.id = p.item_ref
       WHERE p.id = ? AND p.status = 'ready_for_pickup' AND p.handover_mode = 'self_pickup'
         AND (NOT EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=p.id)
-          OR EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m
-            JOIN current_reviewed_pickup_basis basis ON basis.parcel_id=m.parcel_id
-            WHERE m.release_id=p.id AND NOT ${quarantinedSql("evidence","m.evidence_ref")}))`,
+          OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=p.id))`,
   },
   refund_completed: {
     type: "refund.completed", key: "resource_id",

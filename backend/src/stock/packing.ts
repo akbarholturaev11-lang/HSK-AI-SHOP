@@ -2,8 +2,12 @@
 // component version binding for later returns, and potential-vs-physical separation
 // (PLAN L501-512, L737; S06.01c).
 import type { Principal } from "../auth/policy";
+import { digestToken } from "../auth/credentials";
+import type { DependentInsert } from "../db";
 import {
-  allocateStockFifo,
+  MAX_FIFO_LINES,
+  planStockFifo,
+  reviewedStockLotEligible,
   postStockLot,
   type FifoAllocationLine,
   type StockLocation,
@@ -53,7 +57,7 @@ export async function computePotentialKits(
              FROM stock_lots
              WHERE sku = ? AND location = ? AND ownership_kind = 'shop_owned'
                AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
-               AND intake_at <= ?`,
+               AND intake_at <= ? AND ${reviewedStockLotEligible("stock_lots.id")}`,
           )
           .bind(sku, location, asOfIso)
           .first<{ free_qty: number }>()
@@ -63,7 +67,7 @@ export async function computePotentialKits(
              FROM stock_lots
              WHERE sku = ? AND ownership_kind = 'shop_owned'
                AND custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1
-               AND intake_at <= ?`,
+               AND intake_at <= ? AND ${reviewedStockLotEligible("stock_lots.id")}`,
           )
           .bind(sku, asOfIso)
           .first<{ free_qty: number }>();
@@ -143,30 +147,6 @@ export function parseKitPackEvidenceRef(
   return { packKey: m[1], componentVersion: ver };
 }
 
-async function rollbackConsumedComponents(
-  db: D1Database,
-  consumed: Array<{ movementKey: string; allocations: FifoAllocationLine[] }>,
-): Promise<void> {
-  for (const entry of consumed) {
-    for (const alloc of entry.allocations) {
-      await db
-        .prepare(
-          `UPDATE stock_lots
-           SET qty_available = qty_available + ?,
-               qty_consumed = qty_consumed - ?,
-               revision = revision + 1
-           WHERE id = ?`,
-        )
-        .bind(alloc.qty, alloc.qty, alloc.lotId)
-        .run();
-    }
-    await db
-      .prepare("DELETE FROM stock_movements WHERE movement_key LIKE ?")
-      .bind(`${entry.movementKey}:%`)
-      .run();
-  }
-}
-
 /**
  * Converts exact eligible Shop-owned components into physical kit stock in one atomic movement:
  * - Preserves exact cost conservation (sum of component FIFO costs === kit cost + remainder).
@@ -212,141 +192,53 @@ export async function packPhysicalKits(
     seenSkus.add(cSku);
   }
 
-  const evidenceRef = formatKitPackEvidenceRef(packKey, input.componentVersion);
-
-  // Idempotent replay check: if this pack already posted its physical kit lot, replay without double consuming
-  const existingKit = await db
-    .prepare("SELECT * FROM stock_lots WHERE evidence_ref = ?")
-    .bind(evidenceRef)
-    .first<StockLotRow>();
-  if (existingKit !== null) {
-    return {
-      outcome: "replayed",
-      kitLot: existingKit,
-      provenance: {
-        kitLotId: existingKit.id,
-        kitSku: existingKit.sku,
-        componentVersion: input.componentVersion,
-        kitQty: existingKit.qty_initial,
-        totalComponentCostMinor: existingKit.unit_cost_minor * existingKit.qty_initial,
-        kitUnitCostMinor: existingKit.unit_cost_minor,
-        costRemainderMinor: 0,
-        evidenceRef,
-        componentAllocations: [],
-        laklakStockMutated: false,
-      },
-    };
-  }
-
-  // Pre-flight check: verify every component has enough free units BEFORE consuming any component
-  const potential = await computePotentialKits(
-    db,
-    { kitSku, componentVersion: input.componentVersion, components: input.components },
-    input.occurredAt,
-    input.location,
-  );
-  for (const comp of input.components) {
-    const cSku = comp.sku.trim();
-    const required = comp.qtyPerKit * input.kitQty;
-    const avail = potential.componentFreeUnits[cSku] ?? 0;
-    if (avail < required) {
-      return {
-        outcome: "insufficient_component",
-        missingSku: cSku,
-        requiredQty: required,
-        availableQty: avail,
-      };
+  const evidenceRef=formatKitPackEvidenceRef(packKey,input.componentVersion);
+  const currency=input.currency??"TJS";
+  const fingerprint=await digestToken(JSON.stringify([kitSku,packKey,input.componentVersion,input.kitQty,input.location,currency,
+    input.components.map(c=>[c.sku.trim(),c.qtyPerKit])]));
+  const readPack=async():Promise<PackPhysicalKitsResult|null>=>{
+    const lot=await db.prepare("SELECT * FROM stock_lots WHERE evidence_ref=?").bind(evidenceRef).first<StockLotRow>();
+    if(!lot)return null;
+    if(lot.sku!==kitSku||lot.location!==input.location||lot.qty_initial!==input.kitQty||lot.currency!==currency)return {outcome:"conflict"};
+    const entry=await db.prepare("SELECT input_fingerprint,provenance_json FROM stock_exact_pack_provenance WHERE kit_lot_id=?")
+      .bind(lot.id).first<{input_fingerprint:string;provenance_json:string}>();
+    if(entry){
+      if(entry.input_fingerprint!==fingerprint)return {outcome:"conflict"};
+      return {outcome:"replayed",kitLot:lot,provenance:JSON.parse(entry.provenance_json) as KitPackProvenance};
     }
-  }
-
-  // Consume all components via FIFO; roll back completely if any component fails mid-pack
-  const consumedForRollback: Array<{ movementKey: string; allocations: FifoAllocationLine[] }> = [];
-  const componentAllocations: ComponentPackAllocation[] = [];
-  let totalComponentCostMinor = 0;
-
-  for (const comp of input.components) {
-    const cSku = comp.sku.trim();
-    const required = comp.qtyPerKit * input.kitQty;
-    const compMovementKey = `${packKey}:comp:${cSku}`;
-
-    const alloc = await allocateStockFifo(db, principal, {
-      movementKey: compMovementKey,
-      sku: cSku,
-      qty: required,
-      mode: "consume",
-      sourcePath: "manual_owner",
-      referenceId: evidenceRef,
-      occurredAt: input.occurredAt,
-      location: input.location,
-    });
-
-    if (alloc.outcome !== "applied" && alloc.outcome !== "replayed") {
-      await rollbackConsumedComponents(db, consumedForRollback);
-      if (alloc.outcome === "insufficient_stock") {
-        return {
-          outcome: "insufficient_component",
-          missingSku: cSku,
-          requiredQty: required,
-          availableQty: alloc.availableQty,
-        };
-      }
-      return { outcome: "conflict" };
-    }
-
-    consumedForRollback.push({ movementKey: compMovementKey, allocations: alloc.allocations });
-    totalComponentCostMinor += alloc.totalCostMinor;
-    componentAllocations.push({
-      sku: cSku,
-      qtyConsumed: required,
-      totalCostMinor: alloc.totalCostMinor,
-      allocations: alloc.allocations,
-    });
-  }
-
-  // Cost conservation: kitUnitCostMinor * kitQty + costRemainderMinor === totalComponentCostMinor
-  const kitUnitCostMinor = Math.floor(totalComponentCostMinor / input.kitQty);
-  const costRemainderMinor = totalComponentCostMinor - kitUnitCostMinor * input.kitQty;
-
-  const posted = await postStockLot(db, principal, {
-    key: input.key,
-    sku: kitSku,
-    location: input.location,
-    ownershipKind: "shop_owned",
-    custodyState: "sellable",
-    titleVerified: true,
-    buyoutConfirmed: true,
-    qty: input.kitQty,
-    unitCostMinor: kitUnitCostMinor,
-    currency: input.currency ?? "TJS",
-    intakeAt: input.occurredAt,
-    evidenceRef,
-  });
-
-  if (posted.outcome !== "applied" && posted.outcome !== "replayed") {
-    await rollbackConsumedComponents(db, consumedForRollback);
-    if (posted.outcome === "duplicate_evidence") {
-      return { outcome: "conflict" };
-    }
-    if (posted.outcome === "blocked" || posted.outcome === "invalid") {
-      return posted;
-    }
-    return { outcome: posted.outcome };
-  }
-
-  return {
-    outcome: posted.outcome,
-    kitLot: posted.lot,
-    provenance: {
-      kitLotId: posted.lot.id,
-      kitSku: posted.lot.sku,
-      componentVersion: input.componentVersion,
-      kitQty: input.kitQty,
-      totalComponentCostMinor,
-      kitUnitCostMinor,
-      costRemainderMinor,
-      evidenceRef,
-      componentAllocations,
-      laklakStockMutated: false,
-    },
+    // Pre-migration pack rows do not have additional stored provenance.
+    return {outcome:"replayed",kitLot:lot,provenance:{
+      kitLotId:lot.id,kitSku,componentVersion:input.componentVersion,kitQty:lot.qty_initial,totalComponentCostMinor:lot.unit_cost_minor*lot.qty_initial,
+      kitUnitCostMinor:lot.unit_cost_minor,costRemainderMinor:0,evidenceRef,componentAllocations:[],laklakStockMutated:false,
+    }};
   };
+  const prior=await readPack();if(prior)return prior;
+  const rows:DependentInsert[]=[],componentAllocations:ComponentPackAllocation[]=[];
+  let totalComponentCostMinor=0;
+  for(const component of input.components){
+    const sku=component.sku.trim(),qty=component.qtyPerKit*input.kitQty;
+    const plan=await planStockFifo(db,principal,{sku,qty,movementKey:`${packKey}:comp:${sku}`,mode:"consume",
+      sourcePath:"manual_owner",referenceId:evidenceRef,occurredAt:input.occurredAt,location:input.location},currency);
+    if(plan.outcome==="invalid")return plan;
+    if(plan.outcome==="insufficient_stock")return await readPack()??{
+      outcome:"insufficient_component",missingSku:sku,requiredQty:qty,availableQty:plan.availableQty,
+    };
+    totalComponentCostMinor+=plan.cost;
+    if(!Number.isSafeInteger(totalComponentCostMinor)||rows.length+plan.rows.length>MAX_FIFO_LINES)return {outcome:"invalid",reason:"pack_fifo_limit"};
+    rows.push(...plan.rows);
+    componentAllocations.push({sku,qtyConsumed:qty,totalCostMinor:plan.cost,allocations:plan.allocations});
+  }
+  const kitUnitCostMinor=Math.floor(totalComponentCostMinor/input.kitQty),costRemainderMinor=totalComponentCostMinor-kitUnitCostMinor*input.kitQty;
+  const provenance=(id:string):KitPackProvenance=>({kitLotId:id,kitSku,componentVersion:input.componentVersion,kitQty:input.kitQty,
+    totalComponentCostMinor,kitUnitCostMinor,costRemainderMinor,evidenceRef,componentAllocations,laklakStockMutated:false});
+  const posted=await postStockLot(db,principal,{
+    key:input.key,sku:kitSku,location:input.location,ownershipKind:"shop_owned",custodyState:"sellable",titleVerified:true,buyoutConfirmed:true,
+    qty:input.kitQty,unitCostMinor:kitUnitCostMinor,currency,intakeAt:input.occurredAt,evidenceRef,
+  },{allocations:rows,fingerprint,provenance});
+  if(posted.outcome==="applied")return {outcome:"applied",kitLot:posted.lot,provenance:provenance(posted.lot.id)};
+  if(posted.outcome==="replayed"||posted.outcome==="duplicate_evidence"||posted.outcome==="conflict")
+    return await readPack()??{outcome:"conflict"};
+  if(posted.outcome==="invalid"||posted.outcome==="blocked")return posted;
+  return {outcome:posted.outcome==="forbidden"||posted.outcome==="revoked"||posted.outcome==="paused"||
+    posted.outcome==="key_reused"||posted.outcome==="step_up_required"?posted.outcome:"conflict"};
 }

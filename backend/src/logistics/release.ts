@@ -638,6 +638,11 @@ export async function confirmPhysicalHandover(
     return { outcome: "blocked", reason: "already_handed_over" };
   }
 
+  const reviewed=await db.prepare("SELECT 1 FROM reviewed_warehouse_pickup WHERE release_id=?").bind(row.id).first();
+  if(reviewed&&(!verify||!await db.prepare(`SELECT 1 FROM supported_reviewed_pickup_releases
+    WHERE release_id=? AND parcel_id=? AND batch_id=?`).bind(row.id,verify.parcelId,verify.batchId).first())){
+    return {outcome:"blocked",reason:"reviewed_pickup_authority_unavailable"};
+  }
   if(verify && (row.revision!==input.expectedRevision || ![
     "ready_for_pickup","delivery_requested","delivery_outcome_unknown",
   ].includes(row.status)))return {outcome:"conflict"};
@@ -667,7 +672,7 @@ export async function confirmPhysicalHandover(
     audit: { mode: row.handover_mode },
     result: { status: "handed_over", revision: input.expectedRevision + 1 },
   }).catch((err:unknown)=>{
-    if(verify&&err instanceof Error&&/verified_warehouse_handover_gate|UNIQUE constraint failed: verified_warehouse_handovers/.test(err.message)){
+    if(verify&&err instanceof Error&&/verified_warehouse_handover_gate|reviewed_pickup_handover_guard|UNIQUE constraint failed: verified_warehouse_handovers/.test(err.message)){
       return {outcome:"evidence_or_custody_conflict"} as const;
     }
     throw err;
