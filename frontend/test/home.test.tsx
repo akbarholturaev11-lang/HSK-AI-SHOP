@@ -174,6 +174,21 @@ describe("6.2 C01.1 Home view and API client", () => {
     expect(html).toContain(getHomeCopy("ru").deliveryNote);
   });
 
+  it.each(["tj", "ru"] as const)("does not point to unavailable recommendations when empty (%s)", (lang) => {
+    const noop = () => undefined;
+    const render = (recommendations: PublicCatalogCard[]) => renderToString(<HomeView
+      lang={lang} authenticated={false} searchQuery="" categories={CATEGORIES} activeCategory={null}
+      laklakState="ready" laklakItems={[]} hasVerifiedLaklakStock={false}
+      recommendationsState="ready" recommendations={recommendations} favoriteIds={new Set()}
+      onChangeLang={noop} onOpenInbox={noop} onRequireAuth={noop} onSearchChange={noop}
+      onSelectCategory={noop} onOpenProduct={noop} onToggleFavorite={noop} onRetryLaklak={noop}
+      onRetryRecommendations={noop} onSelectTab={noop}
+    />);
+    expect(render([])).toContain(getHomeCopy(lang).noVerifiedLocalStockAlone);
+    expect(render([])).not.toContain(getHomeCopy(lang).noVerifiedLocalStock);
+    expect(render([CHINA_PREORDER])).toContain(getHomeCopy(lang).noVerifiedLocalStock);
+  });
+
   it("validates public home payload via createHomeClient without auth headers and maps cards cleanly", async () => {
     const payload: PublicHomeResponse = {
       generated_at: "2026-12-18T12:00:00.000Z",
