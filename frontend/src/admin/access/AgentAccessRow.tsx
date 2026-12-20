@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react";
+import type { CatalogAgentCredential, CatalogAgentGrant } from "@hsk-ai-shop/shared";
+import { Button } from "../../ui/Button";
+import type { AccessClient } from "./api";
+import type { Lang } from "./copy";
+
+const COPY = {
+  tj: {
+    empty: "Агенти фаъол нест", load: "Бор шуда истодааст…",
+    error: "Дастрасӣ тасдиқ нашуд. Аз нав кӯшиш кунед.",
+    request: "Дархости дастрасӣ ба феҳрист", approve: "Иҷозат додан",
+    revoke: "Қатъ кардан", until: "То", done: "Дастрасӣ дода шуд",
+  },
+  ru: {
+    empty: "Нет активных агентов", load: "Загрузка…",
+    error: "Доступ не подтверждён. Попробуйте снова.",
+    request: "Запрос доступа к каталогу", approve: "Разрешить",
+    revoke: "Отключить", until: "До", done: "Доступ выдан",
+  },
+} as const;
+
+export function AgentAccessRow({ client, lang, pendingGrant }: {
+  client: AccessClient; lang: Lang; pendingGrant: CatalogAgentGrant | null;
+}) {
+  const t = COPY[lang];
+  const [agents, setAgents] = useState<CatalogAgentCredential[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [approved, setApproved] = useState<string | null>(null);
+  useEffect(() => {
+    // Old/mock hosts may supply only the historical owner access methods.
+    if (typeof client.catalogAgents !== "function") return;
+    const controller = new AbortController();
+    void client.catalogAgents(controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setAgents(rows);
+    }, () => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [client]);
+  if (typeof client.catalogAgents !== "function") return null;
+
+  async function grant(pair: CatalogAgentGrant) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const row = await client.grantCatalogAgent(pair);
+      setAgents((prev) => [row, ...(prev ?? []).filter((a) => a.id !== row.id)]);
+      setApproved(pair.digest);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await client.revokeCatalogAgent(id);
+      setAgents((prev) => (prev ?? []).filter((a) => a.id !== id));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-2" data-testid="shop-agent-access">
+      {agents === null && !failed && <span role="status">{t.load}</span>}
+      {agents?.length === 0 && <span>{t.empty}</span>}
+      {agents?.map((row) => <div key={row.id} className="flex flex-wrap items-center gap-2">
+        <span>{row.name} · {t.until} <time dateTime={row.expires_at}>
+          {new Date(row.expires_at).toLocaleString(lang === "tj" ? "tg" : "ru")}
+        </time></span>
+        <Button disabled={busy} onClick={() => void revoke(row.id)}>{t.revoke}</Button>
+      </div>)}
+      {pendingGrant !== null && pendingGrant.digest !== approved && <div className="grid gap-2">
+        <p>{t.request}: <strong>{pendingGrant.name}</strong></p>
+        <Button disabled={busy} onClick={() => void grant(pendingGrant)}>{t.approve}</Button>
+      </div>}
+      {approved !== null && <p role="status">{t.done}</p>}
+      {failed && <p role="alert">{t.error}</p>}
+    </div>
+  );
+}

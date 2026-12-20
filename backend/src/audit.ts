@@ -10,6 +10,8 @@ export type AuditOutcome = "applied" | "read" | "denied";
 
 // Allowed detail keys per action, with the value shape each may hold.
 const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
+  "credential.grant_catalog": {},
+  "credential.revoke": {},
   "evidence.upload": { kind: "enum", content_type: "enum", byte_size: "int" },
   "evidence.ticket": {},
   "evidence.read": {},

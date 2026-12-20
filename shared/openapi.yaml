@@ -237,6 +237,86 @@ paths:
                 $ref: "#/components/schemas/OwnerMe"
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/agent-access/catalog:
+    get:
+      operationId: listCatalogAgentCredentials
+      summary: List the named, active Shop catalog clients without their token or fingerprint.
+      security: [{ ownerSession: [] }]
+      responses:
+        "200":
+          description: Active named credentials.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [credentials]
+                properties:
+                  credentials:
+                    type: array
+                    items: { $ref: "#/components/schemas/CatalogAgentCredential" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: grantCatalogAgentCredential
+      summary: Direct Shop owner Passkey approval of the named client's existing catalog scope.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: X-Step-Up-Receipt
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, digest]
+              properties:
+                name: { type: string, pattern: "^[a-z][a-z0-9_-]{1,39}$" }
+                digest: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "201":
+          description: Catalog access granted; the client retains the bearer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogAgentCredential" }
+        "200":
+          description: An exact approved request was replayed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogAgentCredential" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/agent-access/catalog/{id}/revoke:
+    post:
+      operationId: revokeCatalogAgentCredential
+      summary: Immediately revoke this one named catalog credential.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: This credential is revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revoked]
+                properties:
+                  revoked: { const: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/owner/pauses:
     get:
       operationId: listPauses
@@ -1911,6 +1991,14 @@ components:
             properties:
               public_key: { type: object }
   schemas:
+    CatalogAgentCredential:
+      type: object
+      additionalProperties: false
+      required: [id, name, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, pattern: "^[a-z][a-z0-9_-]{1,39}$" }
+        expires_at: { type: string, format: date-time }
     OwnerLakLakSnapshot:
       type: object
       additionalProperties: false

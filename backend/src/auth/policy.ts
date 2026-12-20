@@ -452,6 +452,13 @@ export const POLICY = {
     write: "update",
     agentScope: "catalog.prepare",
   },
+  "credential.grant_catalog": {
+    resource: "credential",
+    actors: ["owner"],
+    fields: ["name", "digest"],
+    write: "create",
+    stepUp: true,
+  },
   "credential.revoke": {
     resource: "credential",
     actors: ["owner"],

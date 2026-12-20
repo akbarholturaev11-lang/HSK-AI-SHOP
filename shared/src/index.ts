@@ -6,3 +6,5 @@ export * from "./carrier-directory";
 export * from "./owner-catalog-jobs";
 export * from "./customer-handover";
 export * from "./owner-logistics";
+
+export * from "./agent-access";
