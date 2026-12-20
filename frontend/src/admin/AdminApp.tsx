@@ -303,7 +303,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
                 onSignOut={() => void signOut()}
               />
             ) : (
-              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} showAgentDetails={showAgentDetails} orderView={orderView} onOrderView={setOrderView} demandPeriod={demandPeriod} onDemandPeriod={setDemandPeriod} hasContextBack={Boolean(onBack)} />
+              <AdminSectionWorkspace sectionId={activeSection.id} accessClient={client} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} showAgentDetails={showAgentDetails} orderView={orderView} onOrderView={setOrderView} demandPeriod={demandPeriod} onDemandPeriod={setDemandPeriod} hasContextBack={Boolean(onBack)} />
             )}
           </div>
         </div>

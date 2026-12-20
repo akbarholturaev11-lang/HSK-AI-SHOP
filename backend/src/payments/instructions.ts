@@ -19,7 +19,7 @@
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
-import type { Principal } from "../auth/policy";
+import { actorLabel, type Principal } from "../auth/policy";
 import {
   createAtomicReserveIntention,
   markIntentionFundsState,
@@ -27,7 +27,7 @@ import {
   type OrderCapitalInput,
 } from "../finance/reserve";
 import { computeAvailableCapacity } from "../finance/capacity";
-import { runCreate, runUpdate, storedResult } from "../operations";
+import { runCreate, runStepUpCreate, runUpdate, storedResult, type CreateCommand } from "../operations";
 
 export type PaymentScreenCode = "C06" | "C07";
 export type PaymentInstructionState =
@@ -74,6 +74,7 @@ export interface CreateReceivingMethodInput {
   qrEvidenceRef?: string | null;
   active?: boolean;
   verified?: boolean;
+  ownerDraftApproval?: { receipt: string; body: { bank_name: string; recipient_name: string; account_or_card: string } };
 }
 
 export interface UpdateReceivingMethodInput {
@@ -98,7 +99,8 @@ export type ReceivingOpResult =
   | { outcome: "conflict" }
   | { outcome: "revoked" }
   | { outcome: "paused" }
-  | { outcome: "key_reused" };
+  | { outcome: "key_reused" }
+  | { outcome: "step_up_required" };
 
 export interface PaymentInstructionRow {
   id: string;
@@ -254,6 +256,11 @@ export async function createReceivingMethod(
     return { outcome: "invalid", reason: "forbidden_credential_field" };
   }
 
+  const approval = input.ownerDraftApproval;
+  if (approval && (principal.via === "bridge" || input.active !== false || input.verified !== false ||
+      input.qrEvidenceRef !== undefined || input.bankLogoRef !== undefined ||
+      approval.body.bank_name !== input.bankName.trim() || approval.body.recipient_name !== input.recipientName.trim() ||
+      approval.body.account_or_card !== input.accountOrCard.trim())) return { outcome: "forbidden" };
   const activeInt = input.active === false ? 0 : 1;
   const verifiedInt = input.verified === false ? 0 : 1;
   const id = `rm_${(await digestToken(`rm:${input.key}:${input.accountOrCard}`)).slice(0, 22)}`;
@@ -271,7 +278,7 @@ export async function createReceivingMethod(
     ]),
   );
 
-  const res = await runCreate(db, {
+  const command: CreateCommand = {
     table: "receiving_methods",
     id,
     resourceType: "payment",
@@ -279,7 +286,7 @@ export async function createReceivingMethod(
     operation: {
       key: input.key,
       actor: principal.ref,
-      action: "receiving.create",
+      action: approval ? "receiving.prepare_draft" : "receiving.create",
       payloadHash,
     },
     values: {
@@ -313,7 +320,12 @@ export async function createReceivingMethod(
     ],
     audit: { active: activeInt, verified: verifiedInt, version: 1 },
     result: { id, version: 1, revision: 1 },
-  });
+  };
+  const res = approval ? await runStepUpCreate(db, {
+    ...command, credentialId: principal.credentialId,
+    operation: { key: input.key, actor: actorLabel(principal), action: "receiving.prepare_draft" },
+    stepUpReceiptId: approval.receipt, approval: { target: "shop-receiving-draft", body: approval.body },
+  }) : await runCreate(db, command);
 
   if (res.outcome === "applied") return { outcome: "applied", id, version: 1, revision: 1 };
   if (res.outcome === "replayed") {

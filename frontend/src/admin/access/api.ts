@@ -63,6 +63,7 @@ export function newOperationKey(): string {
 }
 
 export function createClient(deps: ClientDeps) {
+  let pendingReceiving: { signature: string; key: string; receipt: string } | undefined;
   async function call<T>(
     path: string,
     init: { method: "GET" | "POST"; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal },
@@ -139,6 +140,7 @@ export function createClient(deps: ClientDeps) {
     },
 
     async signOut(): Promise<void> {
+      pendingReceiving = undefined;
       await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
     },
 
@@ -167,6 +169,33 @@ export function createClient(deps: ClientDeps) {
         // Recover a dropped acknowledgement with the same approved operation.
         if (!(error instanceof ApiError) || (error.code !== "network" && error.code !== "bad_response")) throw error;
         return call("/owner/agent-access/catalog", init, catalogAgentCredentialSchema);
+      }
+    },
+
+    async saveReceivingDraft(body: { bank_name: string; recipient_name: string; account_or_card: string }): Promise<void> {
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const signature = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (value) => value.toString(16).padStart(2, "0")).join("");
+      if (!pendingReceiving || pendingReceiving.signature !== signature) {
+        pendingReceiving = undefined;
+        const key = deps.newKey();
+        const { public_key } = await call("/owner/step-up/options", { method: "POST", body: {
+          action: "receiving.prepare_draft", resource_id: "shop-receiving-draft",
+          body: { purpose: "guarded_create", operation_key: key, body },
+        } }, optionsEnvelope);
+        const challenge = await ceremony(() =>
+          deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt = await call("/owner/step-up/verify", { method: "POST", body: { response: challenge } }, receiptSchema);
+        pendingReceiving = { signature, key, receipt: receipt.receipt_id };
+      }
+      const init = { method: "POST" as const, body,
+        headers: { [OPERATION_KEY_HEADER]: pendingReceiving.key, [STEP_UP_HEADER]: pendingReceiving.receipt } };
+      const saved = z.object({ version: z.literal(1), inactive: z.literal(true) }).strict();
+      try {
+        await call("/owner/receiving-methods/drafts", init, saved);
+        pendingReceiving = undefined;
+      } catch (error) {
+        if (error instanceof ApiError && !["network", "bad_response"].includes(error.code) && error.status < 500) pendingReceiving = undefined;
+        throw error;
       }
     },
 

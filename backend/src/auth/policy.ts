@@ -140,6 +140,13 @@ export const POLICY = {
     write: "update",
     pauseScope: "new_orders",
   },
+  "receiving.prepare_draft": {
+    resource: "payment",
+    actors: ["owner"],
+    fields: ["bank_name", "recipient_name", "account_or_card"],
+    write: "create",
+    stepUp: true,
+  },
   "payment.confirm_receipt": {
     resource: "payment",
     actors: ["owner"],

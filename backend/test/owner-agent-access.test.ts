@@ -141,3 +141,41 @@ it("rejects altered requests, agent self-grants and a Passkey approval from anot
   expect((await call(base, input, headers)).status).toBe(401);
   expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'credential.grant_catalog'")).toBe(0);
 });
+
+it("saves exact inactive receiving details only after standalone Passkey; retries do not open payments", async () => {
+  const auth = await operator();
+  const other = await operator();
+  const path = "/api/v1/owner/receiving-methods/drafts";
+  const key = "fixture-private-receiving-draft-op";
+  const body = { bank_name: "Fixture Bank", recipient_name: "Fixture Receiver", account_or_card: "TEST00001234" };
+  const authHeaders = { ...auth.headers, "Idempotency-Key": key };
+  expect((await call(path, body, authHeaders)).status).toBe(403);
+
+  const options = await call("/api/v1/owner/step-up/options", {
+    action: "receiving.prepare_draft", resource_id: "shop-receiving-draft",
+    body: { purpose: "guarded_create", operation_key: key, body },
+  }, auth.headers);
+  expect(options.status).toBe(200);
+  const { public_key } = await options.json() as { public_key: Parameters<FakePasskey["assert"]>[0] };
+  const proof = await call("/api/v1/owner/step-up/verify", {
+    response: await auth.passkey.assert(public_key, origin),
+  }, auth.headers);
+  expect(proof.status).toBe(200);
+  const { receipt_id } = await proof.json() as { receipt_id: string };
+  const approved = { ...authHeaders, "X-Step-Up-Receipt": receipt_id };
+  expect((await call(path, body, { ...approved, ...other.headers })).status).toBe(403);
+  expect((await call(path, { ...body, account_or_card: "TEST00005678" }, approved)).status).toBe(403);
+  expect((await call(path, { ...body, active: true, verified: true }, approved)).status).toBe(400);
+  for (const response of await Promise.all([call(path, body, approved), call(path, body, approved)])) {
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toEqual({ version: 1, inactive: true });
+  }
+  expect(await db.prepare("SELECT COUNT(*) n, active, verified FROM receiving_methods").first()).toEqual({ n: 1, active: 0, verified: 0 });
+  expect(await db.prepare("SELECT COUNT(*) n, active, verified FROM receiving_method_versions").first()).toEqual({ n: 1, active: 0, verified: 0 });
+  expect(await db.prepare("SELECT COUNT(*) n FROM payment_instructions").first()).toEqual({ n: 0 });
+  const view = await call("/api/v1/owner/receiving-methods", undefined, auth.headers);
+  expect(view.status).toBe(200);
+  const json = await view.text();
+  expect(json).not.toMatch(/TEST00001234|Fixture Receiver/);
+  expect(JSON.parse(json)).toMatchObject({ methods: [{ account_or_card: "•••• 1234", active: false, verified: false }] });
+});

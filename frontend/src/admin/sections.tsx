@@ -1,3 +1,5 @@
+import type { AccessClient } from "./access/api";
+import { ReceivingDraftWorkspace } from "./receiving/ReceivingDraftWorkspace";
 // Operator section registry, navigation bar, and panel host for /admin/* routes.
 // Customer-facing catalog data keeps established TJ/RU locales; the admin shell is Uzbek Cyrillic.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
@@ -340,6 +342,7 @@ export function AdminSectionWorkspace({
   demandPeriod,
   onDemandPeriod,
   hasContextBack = false,
+  accessClient,
 }: {
   showAgentDetails?: boolean;
   orderView?: AdminOrderView;
@@ -347,6 +350,7 @@ export function AdminSectionWorkspace({
   demandPeriod?: DemandPeriod | undefined;
   onDemandPeriod?: ((view: DemandPeriod) => void) | undefined;
   hasContextBack?: boolean;
+  accessClient?: AccessClient;
   recordRef?: string | undefined;
   sectionId: Exclude<AdminSectionId, "settings">;
   lang: Lang;
@@ -373,7 +377,8 @@ export function AdminSectionWorkspace({
       {sectionId === "finance-settings" && (
         <FinanceSettingsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />
       )}
-      {sectionId === "receiving" && <section data-testid="receiving-unavailable" className="mx-auto max-w-[720px] rounded-2xl bg-paper-raised p-6">
+      {sectionId === "receiving" && accessClient && orderView !== undefined && <ReceivingDraftWorkspace client={accessClient} />}
+      {sectionId === "receiving" && (!accessClient || orderView === undefined) && <section data-testid="receiving-unavailable" className="mx-auto max-w-[720px] rounded-2xl bg-paper-raised p-6">
         <h1 className="text-[23px] font-bold">{orderView !== undefined ? "Банк реквизитлари" : lang === "ru" ? "Реквизиты приёма" : "Усулҳои қабули маблағ"}</h1>
         <p className="mt-3 text-sm text-ink-secondary">{orderView !== undefined ? "Бу ердан банк реквизитларини кўриб, ўзгартириб ёки фаоллаштириб бўлмайди." : lang === "ru"
           ? "Просмотр и изменение платёжных реквизитов в этом кабинете недоступны."

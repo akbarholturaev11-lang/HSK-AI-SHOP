@@ -59,6 +59,7 @@ import { runUpdate, storedResult } from "../operations";
 import { loadEvidence } from "../evidence/store";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
+import { createReceivingMethod } from "../payments/instructions";
 import { readOverview } from "../overview";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
@@ -431,6 +432,50 @@ owner.post("/intake/:id/resume", async (c) => {
   });
   if (r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
   return intakeError(c, r.outcome);
+});
+
+// A06.5 uses the existing versioned bank registry, but this route can
+// only prepare an inactive draft. No customer payment instruction can use it.
+const receivingDraftSchema = z.object({
+  bank_name: z.string().trim().min(2).max(120),
+  recipient_name: z.string().trim().min(2).max(160),
+  account_or_card: z.string().trim().min(8).max(80).regex(/^[A-Za-z0-9 .-]+$/),
+}).strict();
+
+owner.get("/receiving-methods", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  const { results } = await c.env.SHOP_DB.prepare(`SELECT id, bank_name, CASE WHEN length(account_or_card) > 4 THEN substr(account_or_card, -4) ELSE '' END AS suffix,
+      active, verified, version, revision FROM receiving_methods ORDER BY updated_at DESC, id DESC LIMIT 21`).all<{
+      id: string; bank_name: string; suffix: string; active: number; verified: number; version: number; revision: number;
+    }>();
+  return c.json({ methods: results.slice(0, 20).map((item) => ({
+    id: item.id, bank_name: item.bank_name, account_or_card: `•••• ${item.suffix}`, active: item.active === 1,
+    verified: item.verified === 1, version: item.version, revision: item.revision,
+  })), more: results.length > 20 }, 200, { "Cache-Control": "private, no-store" });
+});
+
+owner.post("/receiving-methods/drafts", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = receivingDraftSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const receipt = c.req.header(STEP_UP_HEADER);
+  if (!receipt) return fail(c, "step_up_required");
+  const auth = authorize(principal, { action: "receiving.prepare_draft", resource: { type: "payment" },
+    fields: Object.keys(body.data), operationKey: key.data });
+  if (!auth.allow) return fail(c, auth.code);
+  const r = await createReceivingMethod(c.env.SHOP_DB, principal, {
+    key: key.data, bankName: body.data.bank_name, recipientName: body.data.recipient_name,
+    accountOrCard: body.data.account_or_card, active: false, verified: false,
+    ownerDraftApproval: { receipt, body: body.data },
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ version: r.version, inactive: true }, 200);
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  return fail(c, r.outcome);
 });
 
 // A02.4: exact Shop-owned stock and movements. Never substitute LakLak
