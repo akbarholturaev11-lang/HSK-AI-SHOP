@@ -1,9 +1,10 @@
 // C13 read model. Mount only behind the existing customer credential group;
 // do not expose profile-service mutations without guarded revisions/idempotency.
 import { Hono } from "hono";
+import { customerLocalityDirectorySchema } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { fail, type AppEnv } from "../http";
-import { getProfilePreferences, listSavedAddresses } from "../profile";
+import { getProfilePreferences, listLocalities, listSavedAddresses } from "../profile";
 
 export const customerAddressBook = new Hono<AppEnv>();
 
@@ -41,4 +42,21 @@ customerAddressBook.get("/", async (c) => {
     default_locality: locality ?? null,
     default_locality_unavailable: preference.defaultLocalityId !== null && !locality,
   }, 200, { "Cache-Control": "private, no-store" });
+});
+
+// C06.2/C13 locality search: reuse the one owner-managed directory, never
+// infer carrier coverage, availability of shipments or a payable rate.
+customerAddressBook.get("/localities", async (c) => {
+  const customer = c.get("principal");
+  if (!customer) return fail(c, "unauthorized");
+  if (customer.kind !== "customer") return fail(c, "forbidden");
+  const access = await canAccessRestrictedService(c.env.SHOP_DB, customer.ref);
+  if (!access.allowed || access.minimalRecoveryOnly) return fail(c, "not_found");
+  const rows = await listLocalities(c.env.SHOP_DB, 501);
+  return c.json(customerLocalityDirectorySchema.parse({
+    localities: rows.slice(0, 500).map((row) => ({
+      id: row.id, label_tj: row.labelTj, label_ru: row.labelRu, region_tj: row.regionTj, region_ru: row.regionRu,
+    })),
+    has_more: rows.length > 500,
+  }), 200, { "Cache-Control": "private, no-store" });
 });

@@ -1,0 +1,242 @@
+// Offline browser fixture smoke; no dependency installation and no live network.
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+const requestedUrl = new URL(process.env.SHOP_FIXTURE_ORIGIN ?? "http://127.0.0.1:5413");
+assert.ok(requestedUrl.protocol === "http:" && ["127.0.0.1", "localhost"].includes(requestedUrl.hostname)
+  && requestedUrl.pathname === "/" && !requestedUrl.search && !requestedUrl.hash
+  && !requestedUrl.username && !requestedUrl.password, "fixture must run on an isolated local HTTP server");
+const OUT = process.env.SHOP_FIXTURE_OUTPUT;
+if (OUT) mkdirSync(OUT, { recursive: true });
+const BASE=requestedUrl.origin, DATE="2026-12-20T00:00:00.000Z", UNTIL="2027-01-21T00:00:00.000Z";
+const REF="HSK-FIXTURE-1234", OLD="HSK-FIXTURE-EXPIRED", OTH="HSK-FIXTURE-5555", AMOUNT=2900;
+const batch={id:"cb_AAAAAAAAAAAAAAAAAAAAAA", code:"BATCH-FIXTURE", carrier_name:"Fixture Carrier", mode:"land",state:"arrived",locality_tj:"Душанбе",locality_ru:"Душанбе"};
+const parcel={id:"cp_BBBBBBBBBBBBBBBBBBBBBB",code:"PARCEL-FIXTURE",order_ref:REF,quantity:2,custody:"arrived_unreleased",cost:null,has_evidence:true};
+const order={ref:REF,source:"custom_inquiry",title_tj:"Дафтар озмоиш",title_ru:"Тестовая тетрадь",quantity:2,status:"active",logistics:"arrived_tj",payment:"verified_paid",case_open:true,updated_at:DATE};
+const returnCase={case_ref:"cs_fixture_R48",order_ref:REF,title_tj:order.title_tj,title_ru:order.title_ru,quantity:1,reason:"other_lawful_remedy",status:"verification_pending",updated_at:DATE,verified_refund_tjs_minor:null};
+const address={id:"address_fixture_1",label:"Warehouse #1",recipient_name:"Fixture Name",masked_phone:"+992 **** 42",is_default:true,locality:{id:"loc_fixture",label_tj:"Душанбе",label_ru:"Душанбе",available:true}};
+const all = [];
+async function run(browser, size, ru) {
+ const capture = (label) => OUT && page.screenshot({path:join(OUT, `${label}-${browser.browserType().name()}-${size}-${ru?"ru":"tj"}.png`)});
+ const context=await browser.newContext({viewport:{width:size,height:846},serviceWorkers:"block", reducedMotion:"reduce"});
+ const page=await context.newPage();
+ page.setDefaultTimeout(12000);
+ let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
+ await page.clock.setFixedTime(new Date(DATE));
+ page.on("pageerror", e => errs.push(e.message));
+ await page.route("**/*", async route => {
+  const req=route.request(), u=new URL(req.url());
+  if(u.origin!==BASE) return route.abort("blockedbyclient");
+  if(!u.pathname.startsWith("/api/v1/")) return route.continue();
+  const x=u.pathname;
+  const send=json=>route.fulfill({json});
+  if(x.endsWith("/customer/orders/custom-requests") && req.method()==="POST"){
+    postKeys.push(req.headers()["idempotency-key"]);
+    return !channelReady ? route.fulfill({status:409,json:{error_code:"reachability_required"}})
+      : send({public_ref:REF,revision:1,order_status:"inquiry_submitted",request_text:"Preserved fixture draft",request_quantity:1});
+  }
+  assert.equal(req.method(),"GET","only the intercepted fixture submit may POST");
+  const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
+  if(x.endsWith("/auth/session")) return send(guest?{authenticated:false}:{authenticated:true,customer_id:"fixture-owner",status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
+  if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
+  if(x.endsWith("/owner/pauses"))return send({pauses:[]});
+  if(x.endsWith("/owner/overview"))return send({generated_at:DATE,sections:[],queue:{items:[],total:0},pauses:[]});
+  if(x.endsWith("/customer/settings"))return send({preferences:{source:"defaults",locale:ru?"ru":"tj",order_notifications_enabled:true,promotional_notifications_enabled:false},destination:channelReady?{status:"verified_destination",channel:"telegram",verified_at:DATE}:{status:"not_verified"}});
+  if(x.endsWith("/customer/addresses/localities"))return directoryOffline
+    ? route.fulfill({status:503,json:{error:{code:"unavailable"}}})
+    : send({localities:[{id:"loc_fixture_b",label_tj:"Хуҷанд",label_ru:"Худжанд",region_tj:"Суғд",region_ru:"Согдийская область"}],
+      has_more:directoryTruncated});
+  if(x.endsWith("/customer/addresses"))return send({default_locality:address.locality,default_locality_unavailable:false,addresses:[address],has_more:false});
+  if(x.endsWith("/customer/return-cases"))throw Error("Wrong boundary");
+  if(x.endsWith("/owner/return-cases"))return send({items:[{case_ref:returnCase.case_ref,order_ref:REF,quantity:1,reason_code:"other_lawful_remedy",route:"pre_receipt_remedy_review",custody_state:"in_transit",status:"unknown_reconciling",evidence_status:"unavailable_support_fallback",support_assisted:1,contract_kind:"custom_agency",title_ru:order.title_ru,title_tj:order.title_tj,line_no:1,verified_refunded_minor:null,finance_link:0}],next_offset:null});
+  if(x.endsWith("/owner/logistics/batches"))return send({items:[batch],next_offset:null});
+  if(x.endsWith("/"+batch.id)) return send({batch,tracking_code:null,accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,released_at:null,cost:null,has_carrier_evidence:true,parcels:[parcel],next_offset:null});
+  if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
+  if(x.endsWith("/owner/marketplace/laklak/summary"))return send({currency:"TJS",sale_count:1,return_count:0,settlement_count:1,gross_sales_minor:10000,returns_minor:0,known_fees_minor:100,settlements_minor:9000,receivable_minor:1000,has_unknown_fee:false,latest_financial_fact_at:DATE,latest_stock:null});
+  if(x.endsWith("/orders/records"))return send({orders:u.searchParams.get("tab")==="history"?[{...order,ref:OTH,status:"completed",logistics:"received",case_open:false}]:[order],has_more:false});
+  if(x.endsWith("/orders/records/"+REF))return send({...order,parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,payment_result:paid?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
+  if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
+  if(x.endsWith("/checkout")) {
+   const ref=x.split("/").at(-2);
+   return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...ref===OLD?{status:"expired"}:{status:"review",quote_revision:2,exact_total_minor:AMOUNT,deadline:UNTIL,currency:"TJS"}});
+  }
+  if(x.endsWith("/payment-history")){
+   const kind=u.searchParams.get("filter"); const refund={id:"fixture-refund",kind:"refund",status:"verified_refund",amount_minor:1100,order_ref:REF,currency:"TJS",occurred_at:DATE};
+   const payment={id:"fixture-payment",kind:"payment",status:"exact",amount_minor:AMOUNT,order_ref:REF,currency:"TJS",occurred_at:DATE};
+   return send({items:kind==="refunds"?[refund]:kind==="payments"?[payment]:[payment,refund],scope:"verified_shop_only",next:null});
+  }
+  return route.fulfill({status:404,json:{error:{code:"not_found"}}});
+ });
+ const get=id=>page.getByTestId(id);
+ const byText=(tj,rus,role="button")=>page.getByRole(role,{name:ru?rus:tj,exact:true});
+ const goto = async (p, admin=false) => {
+  const r=await page.goto(BASE+(ru&&!admin?"/ru":"")+p); assert.equal(r.status(),200);
+  if(admin&&ru){
+   const current=page.getByRole("button",{name:"TJ",exact:true}).filter({visible:true});
+   if(await current.count()) await current.first().click();
+  }
+ };
+ const verify = async (id, cb) => {
+  try { await cb(); all.push([browser.browserType().name(),size,ru?"ru":"tj",id,"PASS"]); }
+  catch(e) { all.push([browser.browserType().name(),size,ru?"ru":"tj",id,"FAIL",e.message.slice(0,500)]);}
+ };
+ const overflow=async()=>assert.equal(await page.evaluate(()=>globalThis.document.documentElement.scrollWidth>globalThis.innerWidth),false);
+ await verify("Admin navy / open and close",async()=>{
+  await goto("/admin",true); await get("admin-overview").waitFor();
+  assert.equal(await get("admin").evaluate(el=>globalThis.getComputedStyle(el).backgroundColor),"rgb(11, 20, 36)");
+  if(size<1024){
+   const dock=get("admin-mobile-nav"); await dock.waitFor();
+   const more=dock.locator("button"); await more.click();
+   const dialog=page.getByRole("dialog"); await dialog.waitFor();
+   assert.equal(await dialog.getByRole("link").count(),3);
+   await dialog.locator("button").click(); assert.equal(await dialog.isVisible(),false);
+   await more.click(); await dialog.locator('a[href="/admin/settings"]').click();
+   await page.waitForURL("**/admin/settings");
+   assert.equal(await dialog.isVisible(),false);
+  } else { await get("admin-section-nav").waitFor(); assert.equal(await get("admin-mobile-nav").isVisible(),false); }
+  await overflow();
+ });
+ await verify("A04.3",async()=>{
+  await goto("/admin/batches",true);
+  await page.getByRole("button",{name:/BATCH-FIXTURE/}).click();
+  await page.getByRole("button",{name:/PARCEL-FIXTURE/}).click();
+  await page.getByText("Fixture warehouse",{exact:true}).waitFor(); await overflow();
+  await capture("handover");
+ });
+ await verify("A05.1",async()=>{
+  await goto("/admin/returns",true);
+  await page.getByRole("button",{name:/cs_fixture_R48/}).click();
+  await page.getByRole("heading",{name:/cs_fixture_R48/}).waitFor();
+  assert.equal(await page.getByRole("link",{name:/выплатах|далелҳои молиявӣ/}).count(),0); await overflow();
+ });
+ await verify("A06.4",async()=>{
+  await goto("/admin/finance",true);
+  await page.getByRole("button",{name:/Хароҷот|Расходы/}).click();
+  await get("finance-evidence").waitFor(); await overflow();
+ });
+ await verify("C05.1-ok",async()=>{
+  await goto("/order"); await get("order-open-custom-cta").click();
+  await get("custom-draft-query").fill("Preserved fixture draft");
+  await get("custom-draft-submit").click();
+  await get("custom-draft-channel").click();
+  await page.waitForURL("**/settings/notifications");
+  await page.locator('[data-shop-account-settings="channel"]').waitFor();
+  channelReady=true; // Represents an independently verified binding, not a live bot call.
+  await page.goBack();
+  await get("custom-draft-channel-ready").waitFor();
+  assert.equal(await get("custom-draft-query").inputValue(),"Preserved fixture draft");
+  assert.equal(postKeys.length,1,"return must not submit automatically");
+  await get("custom-draft-submit").click();
+  await page.locator('[data-c052-action="open-requests"]').waitFor();
+  assert.equal(postKeys.length,2); assert.equal(postKeys[0],postKeys[1]);
+ });
+ await verify("C06.1 / C06.2 / C06.3",async()=>{
+  await goto("/orders/"+REF+"/checkout");
+  await byText("Шаҳр ва масир","Город и маршрут").click();
+  await page.getByRole("searchbox").waitFor();
+  await page.getByRole("searchbox").fill("хуДЖанд Согдийская");
+  await get("shop-locality-directory").locator('[data-locality-id="loc_fixture_b"]').waitFor();
+  assert.equal(await get("shop-locality-directory").locator('[data-locality-id="loc_fixture"]').count(),0);
+  await page.getByRole("searchbox").fill("Душ");
+  await page.getByText("Душанбе",{exact:true}).waitFor();
+  await byText("Бозгашт","Назад").click();
+  await byText("Маълумоти тамос","Контактные данные").click();
+  await page.getByText("Fixture Name",{exact:true}).waitFor();
+  await page.getByText("+992 **** 42",{exact:true}).waitFor();
+  await byText("Бозгашт","Назад").click();
+  assert.equal(await page.getByRole("checkbox").isDisabled(),true);
+  await overflow();
+ });
+ await verify("C06.2 / directory error, bounded no-match and retry",async()=>{
+  directoryOffline=true;
+  try {
+   await goto("/orders/"+REF+"/checkout");
+   await byText("Шаҳр ва масир","Город и маршрут").click();
+   const alert=page.getByRole("alert");
+   await alert.getByText(/Рӯйхати шаҳрҳо|Не удалось загрузить список/).waitFor();
+   const search=page.getByRole("searchbox"); await search.fill("unlisted locality");
+   assert.equal(await page.getByText(/Шаҳр ё ноҳияи мувофиқ нест|Нет подходящего города/).count(),0);
+   directoryOffline=false; directoryTruncated=true;
+   await alert.getByRole("button",{name:/Аз нав санҷидан|Проверить снова/}).click();
+   await page.getByText(/Дар қисми боршуда натиҷа ёфт нашуд|В загруженной части ничего не найдено/).waitFor();
+   assert.equal(await search.inputValue(),"unlisted locality");
+   await search.fill("Суғд");
+   await get("shop-locality-directory").locator('[data-locality-id="loc_fixture_b"]').waitFor();
+   assert.equal(await page.getByRole("button",{name:/^Пардохт|^Оплата/}).count(),0);
+  } finally { directoryOffline=false; directoryTruncated=false; }
+ });
+ await verify("C05.4 / old quote remains isolated",async()=>{
+  await goto("/orders/"+OLD+"/checkout");
+  await page.getByRole("heading",{name:/Муҳлат гузашт|Срок истёк/}).waitFor();
+  assert.equal(await page.getByRole("checkbox").count(),0);
+ });
+ await verify("C07.3 / C08.4",async()=>{
+  await goto("/orders/"+REF);
+  await get("shop-open-payment-result").click();
+  await get("shop-payment-result").getByText("29 TJS",{exact:true}).waitFor();
+  await get("shop-payment-result").getByText("Fixture method",{exact:true}).waitFor();
+  await overflow();
+  await capture("payment-result");
+  await byText("Фармоишро дидан","Посмотреть заказ").click();
+  await page.getByText("TRACK-FIXTURE",{exact:true}).waitFor();
+  paid=false; await page.reload(); await page.getByText("TRACK-FIXTURE",{exact:true}).waitFor();
+  assert.equal(await get("shop-open-payment-result").count(),0); paid=true;
+ });
+ await verify("C08.3",async()=>{
+  await goto("/orders");
+  await byText("Таърих","История").click();
+  await page.getByText(new RegExp(OTH)).waitFor();
+  assert.equal(await page.getByText(new RegExp(REF)).count(),0);
+ });
+ await verify("S04.01g / C10.4",async()=>{
+  await goto("/orders/"+REF);
+  await byText("Дидани муроҷиатҳои баргардонӣ","Посмотреть обращения о возврате").click();
+  await page.waitForURL(new RegExp("returns\\?order="+REF));
+  await byText("Дидани дархост","Посмотреть запрос").click();
+  const detail=get("shop-return-detail"); await detail.waitFor();
+  await detail.getByText(ru?"Возврат денег пока не подтверждён.":"Баргардонии маблағ ҳанӯз тасдиқ нашудааст.").waitFor();
+  assert.equal(await detail.getByText(/\+\d+ TJS/).count(),0);
+ });
+ await verify("C14.2 / C14.3-L / storefront not navy",async()=>{
+  await goto("/settings/account");
+  await page.locator('[data-shop-account-settings="account"]').waitFor();
+  assert.equal(await get("admin").count(),0);
+  await goto("/settings/about");
+  await get("shop-about-guide").waitFor(); await overflow();
+ });
+ await verify("C15.2 / C15.3 / C15.4 / C15.4-R",async()=>{
+  await goto("/payments");
+  const panel=page.locator("[data-payment-history=ready]"); await panel.waitFor();
+  assert.equal(await panel.getByRole("button").filter({hasText:/^(Ҳама|Пардохт|Бозпас|Все|Платежи|Возвраты)$/}).count(),3);
+  const payment=ru?"Платежи":"Пардохт";
+  await panel.getByRole("button",{name:payment,exact:true}).click();
+  await panel.getByRole("button",{name:/−29 TJS/}).click();
+  await page.locator("[data-payment-history-detail=payment]").waitFor();
+  await byText("Бозгашт","Назад").last().click();
+  await panel.getByRole("button",{name:ru?"Возвраты":"Бозпас",exact:true}).click();
+  await panel.getByRole("button",{name:/\+11 TJS/}).click();
+  await page.locator("[data-payment-history-detail=refund]").waitFor(); await overflow();
+ });
+ await verify("guest cannot view C07.3 / no browser errors",async()=>{
+  guest=true; await goto("/orders/"+REF);
+  await byText("Ворид шудан","Войти").waitFor();
+  assert.equal(await get("shop-open-payment-result").count(),0);
+  guest=false; assert.equal(errs.length,0,errs.join(" | "));
+ });
+ await context.close();
+}
+(async()=>{
+ const chrome = process.env.SHOP_FIXTURE_CHROME_CHANNEL ? { channel: process.env.SHOP_FIXTURE_CHROME_CHANNEL } : {};
+ const webkitOptions = process.env.SHOP_FIXTURE_WEBKIT_BIN ? { executablePath: process.env.SHOP_FIXTURE_WEBKIT_BIN } : {};
+ const c=await chromium.launch({ ...chrome, headless:true });
+ try { await run(c,390,false); await run(c,1280,true); } finally { await c.close(); }
+ const w=await webkit.launch({ ...webkitOptions, headless:true });
+ try { await run(w,390,true); } finally { await w.close(); }
+ if (OUT) writeFileSync(join(OUT,"results.json"),JSON.stringify(all,null,2)+"\n");
+ for(const x of all)console.log(x.join(" | "));
+ process.exitCode=all.some(x=>x[4]==="FAIL")?1:0;
+})().catch(e=>{console.error(e);process.exit(1)});

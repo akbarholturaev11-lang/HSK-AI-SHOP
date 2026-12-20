@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import type { CustomerCustomCheckout } from "@hsk-ai-shop/shared";
+import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
+import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
 import {
   checkoutFetch, effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview,
   type PreviewResult, type SavedPreviewResult,
@@ -28,6 +29,9 @@ const COPY = {
     search: "Шаҳр ё ноҳияро ёбед", none: "Шаҳр ё ноҳияи мувофиқ нест.", localityInactive: "Дигар дастрас нест",
     shippingChina: "Расонидан аз Чин", shippingUnknown: "Масир, нарх ва муҳлати расонидани ин фармоиш ҳанӯз тасдиқ нашудааст.",
     findSupport: "Шаҳри худро наёфтед?", savedAddresses: "Суроғаҳои сабтшуда",
+    localitiesLoading: "Шаҳрҳо ва ноҳияҳо бор мешаванд…", localitiesError: "Рӯйхати шаҳрҳо ва ноҳияҳо бор нашуд.",
+    truncated: "Танҳо қисми рӯйхат нишон дода мешавад.", partialNone: "Дар қисми боршуда натиҷа ёфт нашуд.",
+    emptyLocalities: "Ҳоло ягон шаҳр ё ноҳия дастрас нест.",
   },
   ru: {
     ready: "Подтверждение заказа", quote: "Предложение цены", expired: "Срок истёк",
@@ -48,6 +52,9 @@ const COPY = {
     search: "Найти город или район", none: "Нет подходящего города или района.", localityInactive: "Больше недоступен",
     shippingChina: "Доставка из Китая", shippingUnknown: "Маршрут, цена и срок доставки этого заказа ещё не подтверждены.",
     findSupport: "Не нашли свой город?", savedAddresses: "Сохранённые адреса",
+    localitiesLoading: "Загружаем города и районы…", localitiesError: "Не удалось загрузить список городов и районов.",
+    truncated: "Показана только часть списка.", partialNone: "В загруженной части ничего не найдено.",
+    emptyLocalities: "Пока нет доступных городов или районов.",
   },
 } as const;
 type Copy = typeof COPY[Lang];
@@ -81,26 +88,43 @@ function SavedRowsSkeleton({ label }: { label: string }) {
   </div>;
 }
 
-function SavedReadView({ type, lang, t, saved, retry, support, addressesPage }: {
+function SavedReadView({ type, lang, t, saved, retry, support, addressesPage, fetcher }: {
   type: "route" | "recipient"; lang: Lang; t: Copy; saved: SavedPreviewResult; retry: () => void; support: () => void;
   addressesPage?: (() => void) | undefined;
+  fetcher: typeof fetch;
 }) {
   const [search, setSearch] = useState("");
   const [viewedContact, viewContact] = useState<string>();
   const isRoute = type === "route";
-  const fold = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase(lang === "ru" ? "ru" : "tg");
-  const query = fold(search);
+  const [directory, setDirectory] = useState<CustomerLocalityDirectory | "error">();
+  const [directoryAttempt, setDirectoryAttempt] = useState(0);
+  useEffect(() => {
+    if (!isRoute) return;
+    const controller = new AbortController();
+    const start = setTimeout(() => {
+      void readLocalityDirectory(controller.signal, fetcher).then((rows) => {
+        if (!controller.signal.aborted) setDirectory(rows);
+      }).catch(() => { if (!controller.signal.aborted) setDirectory("error"); });
+    }, 0);
+    return () => { clearTimeout(start); controller.abort(); };
+  }, [isRoute, directoryAttempt, fetcher]);
+  const query = search.trim();
   const detail = saved.status === "ready" ? saved.data : null;
   const localName = (locality: { label_tj: string; label_ru: string }) => lang === "ru" ? locality.label_ru : locality.label_tj;
   const addresses = detail?.addresses ?? [];
   const contact = addresses.find(({ id }) => id === viewedContact) ?? addresses.find(({ is_default }) => is_default) ?? addresses[0];
-  const knownAreas = new Map<string, { label: string; available: boolean; isDefault: boolean }>();
-  if (detail?.default_locality) knownAreas.set(detail.default_locality.id, { label: localName(detail.default_locality), available: !detail.default_locality_unavailable, isDefault: true });
+  type Area = CustomerLocalityDirectory["localities"][number];
+  const knownAreas = new Map<string, Omit<Area, "region_tj" | "region_ru"> & Partial<Pick<Area, "region_tj" | "region_ru">> & { available: boolean; isDefault: boolean }>();
+  if (detail?.default_locality) knownAreas.set(detail.default_locality.id, { ...detail.default_locality, available: !detail.default_locality_unavailable, isDefault: true });
   for (const address of addresses) {
     const area = address.locality;
-    if (!knownAreas.has(area.id)) knownAreas.set(area.id, { label: localName(area), available: area.available, isDefault: false });
+    if (!knownAreas.has(area.id)) knownAreas.set(area.id, { ...area, isDefault: false });
   }
-  const areas = [...knownAreas].filter(([, row]) => fold(row.label).includes(query));
+  if (directory && directory !== "error") for (const area of directory.localities) {
+    knownAreas.set(area.id, { ...area, available: true, isDefault: area.id === detail?.default_locality?.id });
+  }
+  const areas = [...knownAreas.values()].filter((row) => matchesLocality(row, query));
+  const directoryReady = directory !== undefined && directory !== "error";
   return <section className={`pb-8 ${isRoute ? "pt-[18px]" : "pt-[30px]"}`} data-quote-side={type} data-saved-preview={saved.status}>
     {isRoute && <label className="relative flex min-h-12 items-center rounded-md bg-card-surface px-3 text-ink-secondary">
       <SearchSymbol />
@@ -108,16 +132,25 @@ function SavedReadView({ type, lang, t, saved, retry, support, addressesPage }: 
         className="min-h-12 w-full min-w-0 bg-transparent pl-3 text-[16px] text-ink" />
     </label>}
     <h2 className={`${isRoute ? "mt-[38px]" : ""} mb-[21px] text-xl font-bold leading-[27px]`}>{t.preferences}</h2>
-    {saved.status === "loading" && <SavedRowsSkeleton label={t.savedLoad} />}
+    {isRoute && directory === undefined && <SavedRowsSkeleton label={t.localitiesLoading} />}
+    {isRoute && directory === "error" && <p role="alert" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.localitiesError}
+      <button type="button" className="block min-h-11 text-cinnabar-dark" onClick={() => { setDirectory(undefined); setDirectoryAttempt((n) => n + 1); }}>{t.retry}</button></p>}
+    {saved.status === "loading" && !isRoute && <SavedRowsSkeleton label={t.savedLoad} />}
     {saved.status === "unavailable" && <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.notAvailable}</p>}
     {saved.status === "error" && <div role="alert" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{t.savedError}
       <button type="button" onClick={retry} className="block min-h-11 text-cinnabar-dark">{t.retry}</button></div>}
-    {detail && isRoute && (areas.length
-      ? <ul className="grid gap-3">{areas.map(([key, row]) => <li key={key} className={savedRow + (row.isDefault && row.available ? " bg-cinnabar-soft" : " bg-card-surface")}>
+    {isRoute && (detail || directory && directory !== "error") && (areas.length
+      ? <ul className="grid gap-3" data-testid="shop-locality-directory">{areas.map((row) => <li key={row.id} data-locality-id={row.id} className={savedRow + (row.isDefault && row.available ? " bg-cinnabar-soft" : " bg-card-surface")}>
         <QuoteSymbol name="pin" className="size-6 shrink-0 text-cinnabar-dark" />
-        <div className="min-w-0 break-words"><strong className="block">{row.label}</strong>
-          <p className="mt-1 text-[13px] text-ink-secondary">{!row.available ? t.localityInactive : row.isDefault ? t.defaultPlace : t.saved}</p></div>
-      </li>)}</ul> : <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{query ? t.none : t.emptySaved}</p>)}
+        <div className="min-w-0 break-words"><strong className="block">{localName(row)}</strong>
+          <p className="mt-1 text-[13px] text-ink-secondary">{[
+            lang === "ru" ? row.region_ru : row.region_tj,
+            !row.available ? t.localityInactive : row.isDefault ? t.defaultPlace : null,
+          ].filter(Boolean).join(" · ")}</p></div>
+      </li>)}</ul> : directoryReady && <p role="status" className="min-h-[76px] rounded-md bg-card-surface p-4 text-sm">{
+        query ? directory.has_more ? t.partialNone : t.none : t.emptyLocalities
+      }</p>)}
+    {isRoute && directory && directory !== "error" && directory.has_more && <p className="mt-2 text-sm text-ink-secondary">{t.truncated}</p>}
     {detail && !isRoute && (addresses.length
       ? <ul className="grid gap-3">{addresses.map((address) => <li key={address.id}>
         <button type="button" aria-pressed={contact?.id === address.id} onClick={() => viewContact(address.id)}
@@ -266,7 +299,7 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
     {access === "offline" ? <p role="status" className="rounded-md bg-card-surface p-4 text-sm">
       {lang === "ru" ? "Нет подключения к интернету." : "Пайвасти интернет нест."}</p>
       : view !== "review" ? <SavedReadView key={view} type={view} lang={lang} t={t} saved={saved}
-      retry={() => setSavedRevision((n) => n + 1)} support={support} addressesPage={addressesPage} />
+      retry={() => setSavedRevision((n) => n + 1)} support={support} addressesPage={addressesPage} fetcher={fetcher} />
       : quote?.status === "review" ? <Review quote={quote} lang={lang} t={t} open={(panel) => setSide({ ref, panel })} />
       : read.status === "loading" ? <CheckoutLoading label={t.loading} />
       : <section className="pb-9 pt-7" data-quote-preview={quote?.status ?? read.status}>
