@@ -23,3 +23,12 @@ export function ownerCommerceRecordPath(area: "quotes" | "purchase" | "payments"
   const ref = ownerQueueRecordRefSchema.safeParse(orderRef);
   return ref.success ? `/admin/${area}?record=${encodeURIComponent(ref.data)}` : undefined;
 }
+
+export function ownerSkuId(value: string | undefined): string | undefined {
+  return value !== undefined && /^sku_[A-Za-z0-9_-]{22}$/.test(value) ? value : undefined;
+}
+
+export function ownerSkuMediaPath(value: string | undefined): string | undefined {
+  const sku = ownerSkuId(value);
+  return sku ? `/admin/media?record=${encodeURIComponent(sku)}` : undefined;
+}

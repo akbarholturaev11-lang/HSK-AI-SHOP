@@ -21,6 +21,7 @@ import { reviewCopy, uzReviewCopy } from "./reviewCopy";
 import { AdminBackButton } from "../navigation/BackButton";
 import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
+import { ownerSkuMediaPath } from "../queue-record";
 
 export interface OfferEditorProps {
   offer: AdminOffer;
@@ -410,6 +411,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
   const [preview, setPreview] = useState(false);
   const [selected, setSelected] = useState(product.skus[0]?.id ?? "");
   const sku = product.skus.find((variant) => variant.id === selected) ?? product.skus[0];
+  const mediaPath = ownerSkuMediaPath(sku?.id);
   const title = lang === "tj" ? product.title_tj : product.title_ru;
   const description = (lang === "tj" ? product.description_tj : product.description_ru) || "—";
   const variant = sku ? `${sku.variant_key} · ${sku.pack_qty} ${t.units}` : "—";
@@ -462,7 +464,8 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
           <ProductFacts fields={[
             [t.name, title], [t.description, description], [t.group, [...product.categories.map((cat) => uzbek ? uzCategoryLabels[cat] ?? cat : cat), ...product.tags.map((tag) => `#${tag}`)].join(" · ") || "—"], [t.variants, variant], [copy.status, t.state[product.status]],
             ...(!preview ? [
-              [t.media, <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
+              [t.media, uzbek ? (mediaPath ? <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="text-cinnabar-dark underline" /> : t.noSku)
+                : <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
               [t.qr, <ProductNav go={navigate} path="/admin/product-codes" name={t.codesLink} className="text-cinnabar-dark underline" />],
             ] as const : []),
           ]} />
@@ -474,6 +477,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             <ProductFacts fields={[[t.variants, variant], [copy.status, sku.status === "ACTIVE" ? t.active : t.retired], [t.version, sku.revision],
               ...Object.entries(sku.attributes).map(([field, value]) => [field, value] as const),
             ]} />
+            {uzbek && mediaPath && <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark" />}
             {sku.sources.length > 0 && <div className="mt-4" data-testid={`sku-sources-${sku.id}`}><h3 className="font-semibold">{copy.sourcesHeading}</h3>
               <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
                 {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
@@ -643,16 +647,24 @@ function ProductsList({ client, lang, navigate, uzbek = false }: ProductsViewPro
         requestAnimationFrame(() => window.scrollTo(0, 0));
       }}>Янги товар</Button> : <ProductNav go={navigate} path="/admin/intake" name={t.add} className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]" />}
     </header>
-    <div className="mt-[32px] flex flex-wrap items-center gap-2.5">
+    {uzbek && <nav aria-label="Товар бўлимлари" className="mt-4 flex gap-2 overflow-x-auto">
+      {([
+        ["/admin/intake", "Қабул"], ["/admin/marketplace", t.stock], ["/admin/media", t.media],
+        ["/admin/product-codes", "QR кодлар"], ["/admin/catalog-jobs", t.jobs],
+      ] as const).map(([path, label]) => <ProductNav key={path} go={navigate} path={path} name={label} className={`${chip} shrink-0`} />)}
+    </nav>}
+    <div className={`flex flex-wrap items-center gap-2.5 ${uzbek ? "mt-4" : "mt-[32px]"}`}>
       <button type="button" className={`${chip} ${!term && !category && !status ? "!bg-ink !text-paper-raised" : ""}`} onClick={() => { setQuery(""); setCategory(""); setStatus(""); }}>{t.all}</button>
       <input type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)}
         className="min-h-10 min-w-0 grow rounded-[10px] bg-paper-raised px-3 text-base sm:w-[189px] sm:grow-0 sm:text-sm" />
       <select aria-label={t.status} value={status} onChange={(e) => setStatus(e.target.value)} className={chip}>
         <option value="">{t.status}</option><option value="DRAFT">{t.drafts}</option><option value="PUBLISHED">{t.published}</option><option value="UNPUBLISHED">{t.unpublished}</option>
       </select>
-      <span aria-disabled="true" title={t.held} className={`${chip} text-ink-secondary`}>{t.source} · —</span>
-      <ProductNav go={navigate} path="/admin/marketplace" name={t.stock} className={chip} />
-      <ProductNav go={navigate} path="/admin/catalog-jobs" name={t.jobs} className={chip} />
+      {!uzbek && <>
+        <span aria-disabled="true" title={t.held} className={`${chip} text-ink-secondary`}>{t.source} · —</span>
+        <ProductNav go={navigate} path="/admin/marketplace" name={t.stock} className={chip} />
+        <ProductNav go={navigate} path="/admin/catalog-jobs" name={t.jobs} className={chip} />
+      </>}
     </div>
     <section data-testid="admin-product-list-panel" aria-busy={state.status === "loading" || undefined} className="mt-[26px] min-w-0 rounded-2xl bg-paper-raised px-4 pb-5 pt-5 lg:min-h-[664px]">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
@@ -661,7 +673,7 @@ function ProductsList({ client, lang, navigate, uzbek = false }: ProductsViewPro
           <select aria-label={t.categories} value={category} onChange={(e) => setCategory(e.target.value)} className="min-h-9 max-w-full rounded-lg bg-paper-raised px-2 text-sm lg:-my-2 lg:min-h-8">
             <option value="">{t.anyCategory}</option>{categories.map((item) => <option value={item} key={item}>{uzbek ? uzCategoryLabels[item] ?? item : item}</option>)}
           </select>
-          <ProductNav go={navigate} path="/admin/media" name={t.media} className="inline-flex min-h-9 items-center text-sm font-medium text-cinnabar-dark lg:-my-2 lg:min-h-8" />
+          {!uzbek && <ProductNav go={navigate} path="/admin/media" name={t.media} className="inline-flex min-h-9 items-center text-sm font-medium text-cinnabar-dark lg:-my-2 lg:min-h-8" />}
         </div>
       </div>
       <div role="region" aria-label={t.heading} tabIndex={0} className="mt-[15px] overflow-x-auto">

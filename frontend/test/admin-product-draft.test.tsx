@@ -7,7 +7,8 @@ it("uses the real in-place admin create control, not the existing-product intake
   const html = renderToString(<AdminSectionWorkspace sectionId="products" lang="ru" orderView={{ tab: "queue", query: "" }} />);
   expect(html).toContain("Янги товар");
   expect(html).toContain("<button");
-  expect(html).not.toContain('href="/admin/intake"');
+  expect(html).toMatch(/<button[^>]*><span>Янги товар<\/span><\/button>/);
+  expect(html).toMatch(/<a[^>]*href="\/admin\/intake"[^>]*>Қабул<\/a>/);
   expect(html).not.toContain("Новый товар");
 });
 

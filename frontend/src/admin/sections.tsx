@@ -10,9 +10,11 @@ import type { DemandPeriod } from "./demand/demandRead";
 import { FinanceSettingsEvidence } from "./finance/settings/FinanceSettingsEvidence";
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
+import { IntakeEvidence } from "./intake/IntakeEvidence";
 import { MarketingMaterialsPanel } from "./marketing/MarketingMaterialsPanel";
 import { FinanceOverview } from "./finance/FinanceOverview";
 import { createMediaClient } from "./media/api";
+import { MediaEvidence } from "./media/MediaEvidence";
 import { MediaView } from "./media/MediaView";
 import { createProductsClient } from "./products/api";
 import { LakLakStock } from "./marketplace/LakLakStock";
@@ -356,11 +358,11 @@ export function AdminSectionWorkspace({
   return (
     <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings", "payments", "refunds"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} uzbek={orderView !== undefined} {...(orderView !== undefined ? { view: orderView } : {})} {...(onOrderView ? { onView: onOrderView } : {})} {...(navigate ? { navigate } : {})} />}
-      {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
+      {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "products" && <ProductsView key={recordRef ? `record:${recordRef}` : "list"} client={productsClient} lang={lang} uzbek={orderView !== undefined} navigate={navigate} recordRef={recordRef} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} uzbek={orderView !== undefined} {...(showAgentDetails === undefined ? {} : { showDetails: showAgentDetails })} />}
-      {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
-      {sectionId === "media" && <LiveMediaSection lang={lang} />}
+      {sectionId === "intake" && (orderView !== undefined ? <IntakeEvidence lang={lang} navigate={navigate} /> : <LiveIntakeSection lang={lang} />)}
+      {sectionId === "media" && (orderView !== undefined ? <MediaEvidence lang={lang} recordRef={recordRef} navigate={navigate} /> : <LiveMediaSection lang={lang} />)}
       {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
@@ -381,7 +383,7 @@ export function AdminSectionWorkspace({
           e.preventDefault(); navigate("/admin/finance");
         }}>{orderView !== undefined ? "Молияга қайтиш" : lang === "ru" ? "Назад к финансам" : "Бозгашт ба молия"}</a>
       </section>}
-      {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
+      {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} uzbek={orderView !== undefined} />}
       {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} period={demandPeriod} onPeriod={onDemandPeriod} />}
       {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}

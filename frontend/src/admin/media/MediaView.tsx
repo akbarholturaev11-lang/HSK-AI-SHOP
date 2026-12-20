@@ -51,8 +51,9 @@ function MediaCard({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const hasExplicitRights = rights === "VERIFIED_OWNED" || rights === "VERIFIED_SUPPLIER_LICENSE";
   async function submitReview(approve: boolean) {
-    if (!client) return;
+    if (!client || (approve && !hasExplicitRights)) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -61,7 +62,7 @@ function MediaCard({
         approve
           ? {
               expected_revision: item.revision,
-              rights_state: rights === "UNKNOWN" || rights === "DENIED" ? "VERIFIED_OWNED" : rights,
+              rights_state: rights,
               accuracy_state: "APPROVED",
               accuracy_blocker: null,
               alt_tj: altTj.trim() || null,
@@ -198,7 +199,7 @@ function MediaCard({
 
       {client && (
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" disabled={busy} onClick={() => void submitReview(true)}>
+          <Button variant="primary" disabled={busy || !hasExplicitRights} onClick={() => void submitReview(true)}>
             {busy ? t.saving : t.approveButton}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={() => void submitReview(false)}>
