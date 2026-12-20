@@ -171,6 +171,7 @@ export interface UpdateCarrierInput {
   evidenceRef?: string | null;
   /** New direct-owner UI activation requires genuine private cargo evidence. */
   ownerVerifiedTransition?: boolean;
+  verifiedApplicability?: {effectiveAt:string;validUntil:string|null};
 }
 
 export interface AssignCoverageInput {
@@ -388,7 +389,7 @@ export async function updateCarrierService(
   if (principal.kind !== "owner") return { outcome: "forbidden" };
   const verified = input.ownerVerifiedTransition === true;
   const verifiedHash = verified ? await digestToken(JSON.stringify(["carrier.reviewed_state",input.carrierServiceId,input.expectedRevision,
-    input.status,input.evidenceRef,input.supportsLastMile])) : null;
+    input.status,input.evidenceRef,input.supportsLastMile,input.verifiedApplicability])) : null;
   if (verified) {
     if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
     const prior=await journalEntry(db,input.key);
@@ -409,6 +410,7 @@ export async function updateCarrierService(
     if (input.status==="active") {
       const proof=input.evidenceRef?await loadEvidence(db,input.evidenceRef):null;
       if(proof?.kind!=="delivery_proof"||proof.owner_kind!=="owner"||proof.owner_ref!==principal.ref)return {outcome:"evidence_missing"};
+      if(!input.verifiedApplicability)return {outcome:"invalid",reason:"missing_carrier_applicability"};
       if(current.status!=="draft"&&current.status!=="disabled")return {outcome:"conflict"};
     } else if (input.status!=="disabled"||current.status!=="active") return {outcome:"conflict"};
   }
@@ -515,10 +517,18 @@ export async function updateCarrierService(
           actor_ref: principal.ref,
         },
       },
+      ...(verified&&nextStatus==="active"&&nextEvidence&&input.verifiedApplicability?[{
+        table:"carrier_service_reviews",values:{id:`csr_${crypto.randomUUID().replace(/-/g,"")}`,carrier_id:current.id,version:nextVersion,
+          proof_ref:nextEvidence,verified_by:principal.ref,effective_at:input.verifiedApplicability.effectiveAt,
+          valid_until:input.verifiedApplicability.validUntil},
+      }]:[]),
     ],
     operation: { key: input.key, actor: principal.ref, action: "carrier.update", payloadHash },
     audit: { status: nextStatus, version: nextVersion },
     result: { version: nextVersion },
+  }).catch((err:unknown)=>{
+    if(verified&&err instanceof Error&&err.message.includes("carrier_service_review_exact"))return {outcome:"conflict"} as const;
+    throw err;
   });
 
   if (res.outcome === "applied") return { outcome: "applied", revision: res.revision, version: nextVersion };

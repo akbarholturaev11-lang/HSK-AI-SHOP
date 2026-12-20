@@ -121,9 +121,10 @@ const locator = z.string().regex(/^loc_[A-Za-z0-9_-]{2,60}$/);
 const serviceId = z.string().regex(/^csv_[A-Za-z0-9_-]{4,60}$/);
 const proofId = z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/);
 const rev=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER-1);
+const publishedDates=z.object({effective_at:z.string().datetime(),valid_until:z.string().datetime().nullable()}).strict();
 const carrierChange=z.discriminatedUnion("status",[
   z.object({status:z.literal("active"),expected_revision:rev,evidence_ref:proofId,confirmed_documented_tariff:z.literal(true),
-    verified_last_mile:z.boolean()}).strict(),
+    verified_last_mile:z.boolean(),applicability:publishedDates}).strict(),
   z.object({status:z.literal("disabled"),expected_revision:rev}).strict(),
 ]);
 ownerCarrierDirectory.post("/carrier-directory/:id/state",async(c)=>{
@@ -134,7 +135,7 @@ ownerCarrierDirectory.post("/carrier-directory/:id/state",async(c)=>{
   const b=parsed.data;
   const r=await updateCarrierService(c.env.SHOP_DB,p,{
     key:key.data,carrierServiceId:id.data,expectedRevision:b.expected_revision,status:b.status,ownerVerifiedTransition:true,
-    ...(b.status==="active"?{evidenceRef:b.evidence_ref,supportsLastMile:b.verified_last_mile}:{}),
+    ...(b.status==="active"?{evidenceRef:b.evidence_ref,supportsLastMile:b.verified_last_mile,verifiedApplicability:{effectiveAt:b.applicability.effective_at,validUntil:b.applicability.valid_until}}:{}),
   });
   if(r.outcome==="applied"||r.outcome==="replayed")return c.json({revision:r.revision,version:r.version},200);
   if(r.outcome==="revoked")return fail(c,"unauthorized");
@@ -172,7 +173,7 @@ ownerCarrierDirectory.post("/carrier-directory/route-localities",async(c)=>{
 });
 const coverageReview = z.object({expected_revision:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER-1),carrier_version:rev,locality_id:locator,delivery_locality_id:locator,
   evidence_ref:proofId,pickup_name:z.string().trim().min(2).max(120),pickup_address:z.string().trim().min(3).max(240),
-  verified_last_mile:z.boolean(),confirmed_exact_pickup_and_locality:z.literal(true)}).strict();
+  verified_last_mile:z.boolean(),confirmed_exact_pickup_and_locality:z.literal(true),applicability:publishedDates}).strict();
 ownerCarrierDirectory.post("/carrier-directory/:id/coverage",async(c)=>{
   const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
   const id=serviceId.safeParse(c.req.param("id")),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
@@ -181,7 +182,7 @@ ownerCarrierDirectory.post("/carrier-directory/:id/coverage",async(c)=>{
   const b=parsed.data;
   const r=await createReviewedCoverage(c.env.SHOP_DB,p,{carrierId:id.data,carrierVersion:b.carrier_version,
     key:key.data,localityId:b.locality_id,destinationId:b.delivery_locality_id,proof:b.evidence_ref,pickupName:b.pickup_name,
-    pickupAddress:b.pickup_address,lastMile:b.verified_last_mile,expectedRevision:b.expected_revision});
+    pickupAddress:b.pickup_address,lastMile:b.verified_last_mile,expectedRevision:b.expected_revision,effectiveAt:b.applicability.effective_at,validUntil:b.applicability.valid_until});
   if(r.outcome==="applied"||r.outcome==="replayed")return c.json({id:r.id},200);
   if(r.outcome==="revoked")return fail(c,"unauthorized");
   if(r.outcome==="conflict")return fail(c,"revision_conflict");

@@ -120,13 +120,14 @@ it("requires typed cargo proof and explicitly links the exact covered warehouse 
     await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
       VALUES (?,?,'owner','qa-owner','application/pdf',1,?,?,?)`).bind(ref,kind,"b".repeat(64),`evidence/${ref}`,`fixture-${ref}`).run();
   }
-  const active={status:"active",expected_revision:1,evidence_ref:serviceProof,confirmed_documented_tariff:true,verified_last_mile:false};
+  const applicability={effective_at:new Date(Date.now()-60_000).toISOString(),valid_until:null};
+  const active={applicability,status:"active",expected_revision:1,evidence_ref:serviceProof,confirmed_documented_tariff:true,verified_last_mile:false};
   expect((await post(`/${id}/state`,{...active,evidence_ref:wrong},"fixture-wrong-proof")).status).toBe(409);
   expect((await post(`/${id}/state`,active,"fixture-carrier-activation","")).status).toBe(401);
   expect(await (await post(`/${id}/state`,active,"fixture-carrier-activation")).json()).toEqual({version:2,revision:2});
   expect(await (await post(`/${id}/state`,active,"fixture-carrier-activation")).json()).toEqual({version:2,revision:2});
   expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
-  const config={expected_revision:0,carrier_version:2,locality_id:loc,delivery_locality_id:"loc_dushanbe",evidence_ref:routeProof,
+  const config={applicability,expected_revision:0,carrier_version:2,locality_id:loc,delivery_locality_id:"loc_dushanbe",evidence_ref:routeProof,
     pickup_name:"Fixture Point",pickup_address:"Fixture Pickup",verified_last_mile:false,confirmed_exact_pickup_and_locality:true};
   expect((await post(`/${id}/coverage`,{...config,verified_last_mile:true},"fixture-invented-lastmile")).status).toBe(409);
   expect(await db.prepare("SELECT count(*) n FROM custom_checkout_locality_links").first("n")).toBe(0);
@@ -145,4 +146,29 @@ it("requires typed cargo proof and explicitly links the exact covered warehouse 
   expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
   expect((await post(`/${id}/coverage`,{...config,expected_revision:1,carrier_version:4},"fixture-recheck-carrier-pickup")).status).toBe(200);
   expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"available",routes:[{carrier_version:4}]});
+  await db.prepare("UPDATE custom_checkout_locality_links SET enabled=0 WHERE delivery_locality_id='loc_dushanbe'").run();
+  expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
+  await db.prepare("UPDATE custom_checkout_locality_links SET enabled=1 WHERE delivery_locality_id='loc_dushanbe'").run();
+  expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"available"});
+  const mapProof="ev_"+"M".repeat(22);
+  await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+    VALUES (?,'delivery_proof','owner','qa-owner','application/pdf',1,?,?,?)`).bind(mapProof,"e".repeat(64),"evidence/map-qa-private","fixture-map-proof").run();
+  await db.prepare("UPDATE custom_checkout_locality_links SET evidence_ref=?,revision=revision+1 WHERE delivery_locality_id='loc_dushanbe'").bind(mapProof).run();
+  expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
+  expect((await post(`/${id}/coverage`,{...config,expected_revision:2,carrier_version:4},"fixture-recheck-changed-pickup-map")).status).toBe(200);
+
+  await db.prepare(`INSERT INTO recovery_runs (id,fixture_sha256,fixture_version,backup_at,restored_at,restored_by,state,unlocked_by,unlocked_at)
+    VALUES ('rcv_fixture12',?,1,'2026-12-20','2026-12-20','qa-owner','UNLOCKED','qa-owner','2026-12-20')`).bind("a".repeat(64)).run();
+  for(const [i,proof] of [serviceProof,mapProof,routeProof].entries()){
+    const quarantine=`rq_fixture_${i}`;
+    await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+      VALUES (?,'rcv_fixture12','missing_media','evidence',?,'2026-12-20')`).bind(quarantine,proof).run();
+    expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
+    const list=carrierDirectoryPageSchema.parse(await (await route("",token)).json());
+    expect(list.items.find((row)=>row.id===id)?.coverage[0]?.active).toBe(false);
+    await db.prepare(`UPDATE recovery_quarantine SET state='RESOLVED',resolution='verified',resolved_by='qa-owner',resolved_at='2026-12-21'
+      WHERE id=?`).bind(quarantine).run();
+    expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"available"});
+  }
+
 });

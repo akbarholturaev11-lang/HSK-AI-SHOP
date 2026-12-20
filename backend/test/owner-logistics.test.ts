@@ -160,6 +160,40 @@ it("reads verified owner-only logistics without exposing evidence, pickup creden
     expect(await db.prepare("SELECT status,received_units FROM handover_receipts WHERE id='receipt-fixture'").first()).toEqual({status:"open",received_units:0});
     expect(await db.prepare("SELECT logistics_state FROM orders WHERE id='ord_fixture_order'").first("logistics_state")).toBe("ready_for_collection");
     expect(await db.prepare("SELECT count(*) n FROM outbox_events").first("n")).toBe(0);
+    const lmParcel=`cp_${"L".repeat(22)}`, lmProof="ev_"+"L".repeat(22),dispatch="ev_"+"D".repeat(22);
+    const dispatchAt=new Date(Date.parse(same.observed_at)-5000).toISOString();
+    const beforeDispatch=new Date(Date.parse(dispatchAt)-1000).toISOString();
+    for(const ev of [lmProof,dispatch])await db.prepare(`INSERT INTO evidence_objects
+      (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,'delivery_proof','owner','qa-owner','application/pdf',1,?,?,?)`).bind(ev,"c".repeat(64),`evidence/${ev}`,`fixture-${ev}`).run();
+    await db.batch([
+      db.prepare(`INSERT INTO orders (id,order_ref,customer_id,intent_key,intent_payload_hash,order_kind,contract_model,
+        origin_host,notification_binding_id,notification_binding_revision,order_status,logistics_state,payment_state,procurement_state,created_at,updated_at,last_operation_key)
+        VALUES ('ord_fixture_last_mile','HSK-TEST-LAST-MILE','customer-fixture','fixture-intent-last-mile',?,'custom_inquiry','wakalah_agency','browser',
+          'nb_fixture_binding',1,'active','out_for_delivery','verified_paid','purchased',?,?,'fixture-key')`).bind("b".repeat(64),now,now),
+      db.prepare(`INSERT INTO order_items (id,order_id,customer_id,line_no,item_kind,quantity,inquiry_description,created_at)
+        VALUES ('oi_fixture_last_mile','ord_fixture_last_mile','customer-fixture',1,'custom_inquiry',1,'Fixture',?)`).bind(now),
+      db.prepare(`INSERT INTO cargo_parcels (id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,custody_state,booked_at,released_at,evidence_ref,actor_ref,last_operation_key)
+        VALUES (?,?,'HSK-TEST-LAST-MILE','oi_fixture_last_mile',1,1,'PARCEL-LM','released_to_warehouse',?,?,?,'actor','fixture-op')`).bind(lmParcel,batch,now,now,proof),
+      db.prepare(`INSERT INTO warehouse_releases (id,order_ref,item_ref,contract_kind,authorized_customer_ref,warehouse_name,warehouse_address,
+        warehouse_contact,required_id_mode,recipient_phone,status,handover_mode,actor_ref,last_operation_key)
+        VALUES ('release-last-mile','HSK-TEST-LAST-MILE','oi_fixture_last_mile','custom_agency','customer-fixture','Fixture WH','Address',
+          'Contact','phone_only','00001','delivery_requested','carrier_delivery','actor','fixture-op')`),
+      db.prepare(`INSERT INTO handover_intents (id,release_id,carrier_id,mode,state,carrier_covers_destination,quoted_fee_tjs_minor,
+        consented_fee_tjs_minor,fee_consented_at,dispatch_evidence_ref,actor_ref,last_operation_key,updated_at)
+        VALUES ('intent-last-mile','release-last-mile','csv_fixture','carrier_delivery','delivery_dispatched',1,2300,2300,?,?,'actor','fixture-op',?)`)
+        .bind(now,dispatch,dispatchAt),
+    ]);
+    const lmPath=handoverPath.replace(parcel,lmParcel);
+    const lastMile={...handover,expected_parcel_revision:1,evidence_ref:lmProof};
+    expect((await updateTracking({...lastMile,occurred_at:beforeDispatch},"fixture-handover-predates-dispatch",lmPath)).status).toBe(409);
+    await db.prepare("UPDATE warehouse_releases SET status='ready_for_pickup',handover_mode='self_pickup' WHERE id='release-last-mile'").run();
+    await db.prepare("UPDATE orders SET logistics_state='ready_for_collection' WHERE id='ord_fixture_last_mile'").run();
+    expect((await updateTracking(lastMile,"fixture-competing-delivery-blocks-pickup",lmPath)).status).toBe(409);
+    await db.prepare("UPDATE warehouse_releases SET status='delivery_requested',handover_mode='carrier_delivery' WHERE id='release-last-mile'").run();
+    await db.prepare("UPDATE orders SET logistics_state='out_for_delivery' WHERE id='ord_fixture_last_mile'").run();
+    expect((await updateTracking(lastMile,"fixture-handover-exact-last-mile",lmPath)).status).toBe(200);
+    expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(2);
     await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
       INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,booked_at,actor_ref,last_operation_key)
       SELECT 'cb_'||printf('%022d',i),'csv_fixture','fixture-batch-'||i,'loc_fixture','land',?,'fixture-actor','fixture-op' FROM n`).bind(now).run();

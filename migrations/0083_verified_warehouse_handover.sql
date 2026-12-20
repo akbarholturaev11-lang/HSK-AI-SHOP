@@ -30,11 +30,13 @@ WHEN NOT EXISTS (
     AND NOT EXISTS (SELECT 1 FROM handover_receipts r WHERE r.release_id = w.id
       AND (r.disputed_units > 0 OR r.storage_exception_open = 1))
     AND NOT EXISTS (SELECT 1 FROM recovery_quarantine q WHERE q.state = 'OPEN' AND q.ref_type = 'evidence' AND q.ref_id = e.id)
-    AND ((w.handover_mode = 'self_pickup' AND o.logistics_state = 'ready_for_collection' AND (d.id IS NULL OR d.state = 'pickup_active'))
+    AND ((w.handover_mode = 'self_pickup' AND o.logistics_state = 'ready_for_collection' AND (d.id IS NULL OR (d.state = 'pickup_active' AND d.mode = 'self_pickup' AND d.dispatch_evidence_ref IS NULL)
+        OR (d.state = 'cancelled_verified' AND julianday(d.cancellation_verified_at) <= julianday(NEW.occurred_at))))
       OR (w.handover_mode = 'carrier_delivery' AND o.logistics_state = 'out_for_delivery'
         AND d.carrier_id = b.carrier_id AND d.mode = 'carrier_delivery' AND d.state = 'delivery_dispatched'
         AND d.carrier_covers_destination = 1 AND d.direct_to_carrier_only = 1
-        AND d.fee_consented_at IS NOT NULL AND julianday(d.fee_consented_at) <= julianday(NEW.occurred_at)
+        AND d.fee_consented_at IS NOT NULL AND julianday(d.fee_consented_at) <= julianday(d.updated_at)
+        AND julianday(d.updated_at) <= julianday(NEW.occurred_at) AND d.cancellation_verified_at IS NULL
         AND d.quoted_fee_tjs_minor = d.consented_fee_tjs_minor AND d.dispatch_evidence_ref IS NOT NULL
         AND d.dispatch_evidence_ref <> e.id
         AND EXISTS (SELECT 1 FROM evidence_objects dispatch WHERE dispatch.id = d.dispatch_evidence_ref

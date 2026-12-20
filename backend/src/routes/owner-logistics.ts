@@ -79,10 +79,13 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
         AND NOT EXISTS (SELECT 1 FROM cargo_parcels sibling WHERE sibling.order_ref = p.order_ref AND sibling.item_ref = i.id AND sibling.id <> p.id)
         AND (r.id IS NULL OR (r.disputed_units = 0 AND r.storage_exception_open = 0))
         AND ((w.handover_mode = 'self_pickup' AND w.status = 'ready_for_pickup' AND o.logistics_state = 'ready_for_collection'
-                AND (d.id IS NULL OR d.state = 'pickup_active'))
+                AND (d.id IS NULL OR (d.state = 'pickup_active' AND d.mode = 'self_pickup' AND d.dispatch_evidence_ref IS NULL)
+                  OR (d.state = 'cancelled_verified' AND d.cancellation_verified_at IS NOT NULL)))
           OR (w.handover_mode = 'carrier_delivery' AND w.status IN ('delivery_requested','delivery_outcome_unknown')
                 AND o.logistics_state = 'out_for_delivery' AND d.state = 'delivery_dispatched' AND d.carrier_covers_destination = 1
-                AND d.direct_to_carrier_only = 1 AND d.fee_consented_at IS NOT NULL AND d.quoted_fee_tjs_minor = d.consented_fee_tjs_minor
+                AND d.mode = 'carrier_delivery' AND d.direct_to_carrier_only = 1 AND d.fee_consented_at IS NOT NULL
+                AND julianday(d.fee_consented_at) <= julianday(d.updated_at) AND d.cancellation_verified_at IS NULL
+                AND d.quoted_fee_tjs_minor = d.consented_fee_tjs_minor
                 AND EXISTS (SELECT 1 FROM evidence_objects dp WHERE dp.id = d.dispatch_evidence_ref
                   AND dp.kind = 'delivery_proof' AND dp.owner_kind = 'owner' AND NOT ${quarantinedSql("evidence","dp.id")})))
         THEN w.revision END AS release_edit_revision,

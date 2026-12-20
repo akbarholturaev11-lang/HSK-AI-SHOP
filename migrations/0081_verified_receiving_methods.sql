@@ -61,6 +61,9 @@ AND NOT EXISTS (
   WHERE o.order_ref = NEW.order_ref AND o.customer_id = NEW.actor_ref AND b.carrier_id = NEW.custom_carrier_id
     AND b.carrier_version = NEW.custom_carrier_version AND b.carrier_locality_id = NEW.destination_locality_id
     AND b.delivery_deadline_at = NEW.delivery_deadline_at
+    AND (NOT EXISTS (SELECT 1 FROM carrier_service_reviews old WHERE old.carrier_id=cs.id)
+      OR EXISTS (SELECT 1 FROM current_carrier_coverage_authority e WHERE e.coverage_id=cov.id AND e.carrier_id=cs.id
+        AND e.carrier_version=cs.version AND e.delivery_locality_id=dl.id))
     AND julianday(src.valid_until) >= julianday(NEW.expires_at)
     AND term.version = (SELECT max(p.version) FROM custom_checkout_policy_versions p WHERE julianday(p.effective_at) <= julianday('now'))
     AND term.payment_collection_approved = 1 AND term.revoked_at IS NULL AND julianday(term.valid_until) >= julianday(NEW.expires_at)
