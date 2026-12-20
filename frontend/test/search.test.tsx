@@ -193,6 +193,7 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
     const productIndex = html.indexOf(`data-testid="product-card-${SIMILAR_CARD.product_id}"`);
     expect(productIndex).toBeGreaterThanOrEqual(0);
     expect(html.indexOf('data-testid="search-other-product-cta"')).toBeGreaterThan(productIndex);
+    expect(html).toContain("Дархости нарх");
     expect(html).not.toContain('data-testid="block-custom-cta-search-results"');
     const history = render(false, "");
     expect(history).toContain('data-testid="search-recent"');

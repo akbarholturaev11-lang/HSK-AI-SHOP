@@ -31,7 +31,7 @@ const SEARCH_COPY = {
     similarHeading: "Молҳои монанд",
     otherProductHeading: "Моли дигар лозим аст?",
     otherProductBody: "Номи молро фиристед. Мо нархашро дар Чин месанҷем.",
-    otherProductAction: "Фармоиш аз Чин",
+    otherProductAction: "Дархости нарх",
     clearHistory: "Пок кардан",
     activeFilterMark: "Филтр · фаъол",
   },
@@ -39,7 +39,7 @@ const SEARCH_COPY = {
     similarHeading: "Похожие товары",
     otherProductHeading: "Нужен другой товар?",
     otherProductBody: "Пришлите название товара. Мы проверим его цену в Китае.",
-    otherProductAction: "Заказ из Китая",
+    otherProductAction: "Запросить цену",
     clearHistory: "Очистить",
     activeFilterMark: "Фильтр · активен",
   },
@@ -222,6 +222,7 @@ export function SearchView({
             onRetry={onRetry}
             onResetFilters={onResetFilters}
             onCustomOrder={() => onContinueToCustom(context.query)}
+            centeredNoMatch
           >
             <ProductGrid
               items={resultCards}

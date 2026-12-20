@@ -94,6 +94,7 @@ export interface AsyncBlockProps {
   onRetry?: (operationKey?: string) => void;
   onResetFilters?: () => void;
   onCustomOrder?: () => void;
+  centeredNoMatch?: boolean;
   onCheckStatus?: () => void;
   children?: ReactNode;
 }
@@ -113,6 +114,7 @@ export function AsyncBlock({
   onRetry,
   onResetFilters,
   onCustomOrder,
+  centeredNoMatch = false,
   onCheckStatus,
   children,
 }: AsyncBlockProps) {
@@ -194,7 +196,9 @@ export function AsyncBlock({
       {state === "no_match" && (
         <div
           data-testid={`block-no-match-${blockId}`}
-          className="flex flex-col items-start gap-2 rounded-md bg-card-surface p-5 text-ink"
+          className={centeredNoMatch
+            ? "flex flex-col items-center gap-2 py-8 text-center text-ink"
+            : "flex flex-col items-start gap-2 rounded-md bg-card-surface p-5 text-ink"}
         >
           <h3 className="text-base font-semibold">{t.states.noMatchTitle}</h3>
           <p className="text-sm">{t.states.noMatchBody}</p>
@@ -203,7 +207,7 @@ export function AsyncBlock({
             <Button
               variant="primary"
               data-testid={`block-custom-cta-${blockId}`}
-              className="mt-2"
+              className={centeredNoMatch ? "mt-4 w-full" : "mt-2"}
               onClick={onCustomOrder}
             >
               {t.states.noMatchCta}
