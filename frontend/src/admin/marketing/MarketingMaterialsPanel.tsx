@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
+import { AdminBackButton } from "../navigation/BackButton";
+import { useNestedAdminReadBack } from "../navigation/nested";
 import { getMarketingCopy } from "./i18n";
 import { destinationsSchema, materialsSchema, materialViewGroup, publicationsSchema, type Material, type Publication } from "./read";
 import type { MarketingLocale } from "./types";
@@ -28,52 +30,64 @@ const tcopy = {
     schedule: "Запланировано на", receipt: "Внешнее подтверждение сохранено", reconciled: "Сверка записи",
   },
 } as const;
+const UZ = {
+  title: "Маркетинг", panel: "Материаллар", tabs: ["Қораламалар", "Текширув", "Нашр ёзувлари", "Тўсиқлар", "Архив"],
+  channel: "Каналлар", status: "Нашр ҳолати", none: "Нашр ёзуви йўқ.", dated: "Ёзувдаги нашр вақти",
+  states: { QUEUED: "Навбатда", DISPATCHING: "Юбориш бошланган", PUBLISHED: "Нашр ёзуви бор, далил етарли эмас", UNKNOWN: "Натижа номаълум", BLOCKED: "Тўсиқ бор", HELD: "Тўхтатилган", CANCELLED: "Бекор қилинган" },
+  confirmed: "Нашр тасдиқланган", read: "Фақат кўриш. Бу ердан нашр юборилмайди.",
+  materialRecord: "Нашр юборилганини канал ёзувидан текширинг.", channelNote: "Канал тасдиғи пост юборилганини билдирмайди.",
+  unknown: "Номаълум", emptyGroup: "Бу бўлимда материал йўқ.", emptyChannels: "Ҳали канал ёзуви йўқ.",
+  schedule: "Режадаги вақт", receipt: "Ташқи тасдиқ сақланган", reconciled: "Текширилган вақт",
+  voluntaryShare: "Ихтиёрий улашиш", verified: "Канал тасдиқланган", unverified: "Тасдиқланмаган",
+  review: "Материал тафсилоти", blocker: "Материалда ҳали тўсиқ бор.",
+} as const;
+
 const platform = { instagram: "Instagram", telegram: "Telegram" };
 const provider = { zernio: "Zernio", telegram_channel: "Telegram" };
 const card = "min-w-0 rounded-2xl bg-paper-raised px-4 py-5 sm:px-6";
 const chip = "min-h-10 min-w-[99px] shrink-0 rounded-[10px] px-3 text-sm font-medium whitespace-nowrap";
 const label = "text-sm font-semibold text-cinnabar-dark";
-const time = (date: string, locale: MarketingLocale) => new Date(date).toLocaleString(locale === "ru" ? "ru-RU" : "tg-TJ", { timeZone: "UTC" }) + " UTC";
+const time = (date: string, locale: MarketingLocale, uzbek = false) => new Date(date).toLocaleString(uzbek ? "uz-Cyrl-UZ" : locale === "ru" ? "ru-RU" : "tg-TJ", { timeZone: "UTC" }) + " UTC";
 
-function PublicationCard({ publication: p, locale }: { publication: Publication; locale: MarketingLocale }) {
-  const t = tcopy[locale];
+function PublicationCard({ publication: p, locale, uzbek = false }: { publication: Publication; locale: MarketingLocale; uzbek?: boolean }) {
+  const t = uzbek ? UZ : tcopy[locale];
   return <li className="space-y-1 py-3">
     <p className="font-semibold">{platform[p.channel]}{p.provider === "zernio" ? ` · ${provider[p.provider]}` : ""}</p>
     <p className={p.confirmed ? "font-semibold text-jade-ink" : "text-ink-secondary"}>{p.confirmed ? t.confirmed : t.states[p.state]}</p>
     {p.confirmed && <p className="text-sm">{t.receipt}</p>}
-    {p.publishedAt && <p className="text-sm">{t.dated}: <time dateTime={p.publishedAt}>{time(p.publishedAt, locale)}</time></p>}
-    {p.scheduledFor && !p.confirmed && <p className="text-sm">{t.schedule}: <time dateTime={p.scheduledFor}>{time(p.scheduledFor, locale)}</time></p>}
-    {p.reconciledAt && <p className="text-sm">{t.reconciled}: <time dateTime={p.reconciledAt}>{time(p.reconciledAt, locale)}</time></p>}
+    {p.publishedAt && <p className="text-sm">{t.dated}: <time dateTime={p.publishedAt}>{time(p.publishedAt, locale, uzbek)}</time></p>}
+    {p.scheduledFor && !p.confirmed && <p className="text-sm">{t.schedule}: <time dateTime={p.scheduledFor}>{time(p.scheduledFor, locale, uzbek)}</time></p>}
+    {p.reconciledAt && <p className="text-sm">{t.reconciled}: <time dateTime={p.reconciledAt}>{time(p.reconciledAt, locale, uzbek)}</time></p>}
   </li>;
 }
-function MaterialDetail({ item, locale }: { item: Material; locale: MarketingLocale }) {
-  const t = tcopy[locale];
+function MaterialDetail({ item, locale, uzbek = false }: { item: Material; locale: MarketingLocale; uzbek?: boolean }) {
+  const t = uzbek ? UZ : tcopy[locale];
   const copy = getMarketingCopy(locale);
   const state = useOwnerRead(`/api/v1/owner/marketing/materials/${encodeURIComponent(item.id)}/publications`, publicationsSchema, 8_000);
   return <section className={`${card} mt-[26px]`} data-testid="marketing-material-detail">
     <h2 className="break-words text-xl font-bold">{item.headline}</h2>
-    <p className="mt-1 text-sm text-ink-secondary">{item.locale === "tg" ? "TJ" : "RU"} · v{item.version}</p>
-    <p className="mt-4 whitespace-pre-wrap break-words text-sm">{item.bodyCopy}</p>
-    {item.isVoluntaryShare && <p className="mt-2 text-sm">{copy.voluntaryShareTag}</p>}
-    {item.blockerCode && <p className="mt-2 text-sm">{copy.blockerLabels[item.blockerCode] ?? t.unknown}</p>}
+    {!uzbek && <p className="mt-1 text-sm text-ink-secondary">{item.locale === "tg" ? "TJ" : "RU"} · v{item.version}</p>}
+    <p className="mt-4 whitespace-pre-wrap break-words text-sm" data-private-evidence>{item.bodyCopy}</p>
+    {item.isVoluntaryShare && <p className="mt-2 text-sm">{uzbek ? UZ.voluntaryShare : copy.voluntaryShareTag}</p>}
+    {item.blockerCode && <p className="mt-2 text-sm">{uzbek ? UZ.blocker : copy.blockerLabels[item.blockerCode] ?? t.unknown}</p>}
     <h3 className="mt-6 text-lg font-bold">{t.status}</h3>
     <div aria-busy={state.status === "loading" || undefined}>
-      {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3} /> :
+      {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3} uzbek={uzbek} /> :
         state.data.publications.length === 0 ? <p className="mt-2 text-sm text-ink-secondary">{t.none}</p> :
-        <ul className="mt-2 divide-y divide-divider">{state.data.publications.map(p => <PublicationCard key={p.id} publication={p} locale={locale} />)}</ul>}
+        <ul className="mt-2 divide-y divide-divider">{state.data.publications.map(p => <PublicationCard key={p.id} publication={p} locale={locale} uzbek={uzbek} />)}</ul>}
     </div>
   </section>;
 }
-function Channels({ locale }: { locale: MarketingLocale }) {
-  const t = tcopy[locale];
+function Channels({ locale, uzbek = false }: { locale: MarketingLocale; uzbek?: boolean }) {
+  const t = uzbek ? UZ : tcopy[locale];
   const c = getMarketingCopy(locale);
   const state = useOwnerRead("/api/v1/owner/marketing/destinations", destinationsSchema, 8_000);
   return <section className={`${card} mt-[26px]`} data-testid="marketing-channels">
-    <h2 className="text-[19px] font-bold">{c.channelsTitle}</h2><p className="mt-2 text-sm text-ink-secondary">{t.channelNote}</p>
-    {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3}/> :
-      state.data.destinations.length === 0 ? <p className="mt-4 text-sm">{c.emptyChannels}</p> :
+    <h2 className="text-[19px] font-bold">{uzbek ? "Канал рухсатлари" : c.channelsTitle}</h2><p className="mt-2 text-sm text-ink-secondary">{t.channelNote}</p>
+    {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3} uzbek={uzbek} /> :
+      state.data.destinations.length === 0 ? <p className="mt-4 text-sm">{uzbek ? UZ.emptyChannels : c.emptyChannels}</p> :
       <ul className="mt-3 divide-y divide-divider">{state.data.destinations.map(d => <li key={d.id} className="flex flex-wrap justify-between gap-3 py-3 text-sm">
-        <span className="break-all font-semibold">{d.handle} · {d.platform === "future_approved" ? t.unknown : platform[d.platform]}</span><span className="text-ink-secondary">{!d.enabled ? t.states.HELD : d.capabilityState === "PAUSED" ? t.states.HELD : d.capabilityState === "REVOKED" ? t.states.CANCELLED : d.capabilityState === "VERIFIED" ? c.verifiedBadge : c.unverifiedBadge}</span>
+        <span className="break-all font-semibold">{d.handle} · {d.platform === "future_approved" ? t.unknown : platform[d.platform]}</span><span className="text-ink-secondary">{!d.enabled ? t.states.HELD : d.capabilityState === "PAUSED" ? t.states.HELD : d.capabilityState === "REVOKED" ? t.states.CANCELLED : d.capabilityState === "VERIFIED" ? uzbek ? UZ.verified : c.verifiedBadge : uzbek ? UZ.unverified : c.unverifiedBadge}</span>
       </li>)}</ul>}
   </section>;
 }
@@ -116,9 +130,50 @@ function Materials({ locale }: { locale: MarketingLocale }) {
   </>;
 }
 
-export interface MarketingMaterialsPanelProps { readonly locale: MarketingLocale }
+function ShopMarketing({ locale }: { locale: MarketingLocale }) {
+  const [tab, setTab] = useState(0);
+  const [view, setView] = useState<"list" | "channels" | Material>("list");
+  const close = useCallback(() => setView("list"), []);
+  const frames = useNestedAdminReadBack(true, typeof view === "object" ? "material" : view, view === "list" ? 0 : 1, close);
+  const data = useOwnerRead("/api/v1/owner/marketing/materials", materialsSchema, 8_000);
+  const rows = data.status === "ready" ? data.data.materials.filter((item) => materialViewGroup(item) === tab) : [];
+  const lang = locale === "ru" ? "ru" : "tj";
+  return <div data-testid="shop-marketing" ref={frames.bodyRef}>
+    {view !== "list" && <AdminBackButton onBack={frames.back} />}
+    <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-[29px] font-bold leading-[42px]">{view === "list" ? UZ.title : view === "channels" ? UZ.channel : UZ.review}</h1>
+      {view === "list" && <button type="button" onClick={() => { frames.forward(); setView("channels"); }} className={`min-h-11 rounded-lg px-3 ${label}`}>{UZ.channel}</button>}
+    </header>
+    {view === "channels" ? <Channels locale={locale} uzbek /> : typeof view === "object" ? <MaterialDetail key={view.id} item={view} locale={locale} uzbek /> : (
+      <>
+        <div role="group" aria-label="Материал ҳолати" className="flex gap-2 overflow-x-auto" data-admin-no-swipe>
+          {UZ.tabs.map((status, i) => <button type="button" key={status} aria-pressed={tab === i} onClick={() => setTab(i)}
+            className={`${chip} ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}>{status}</button>)}
+        </div>
+        <section className={`${card} mt-4`} aria-busy={data.status === "loading" || undefined}>
+          <h2 className="text-xl font-bold">{UZ.panel}</h2>
+          {data.status !== "ready" ? <OwnerReadMessage lang={lang} state={data} rows={4} uzbek />
+            : rows.length === 0 ? <p role="status" className="mt-3 text-sm text-ink-secondary">{UZ.emptyGroup}</p>
+              : <ul className="mt-2 divide-y divide-divider">{rows.map((item) => <li key={item.id}>
+                <button type="button" onClick={() => { frames.forward(); setView(item); }} className="flex min-h-14 w-full flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-3 text-left hover:bg-card-surface">
+                  <span className="min-w-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">{item.headline}</span>
+                  <span className="text-xs text-ink-secondary">{UZ.tabs[tab]}</span>
+                </button>
+              </li>)}</ul>}
+          <p className="mt-3 text-sm text-ink-secondary">{UZ.read}</p>
+        </section>
+      </>
+    )}
+  </div>;
+}
 
-export function MarketingMaterialsPanel({ locale }: MarketingMaterialsPanelProps) {
+export interface MarketingMaterialsPanelProps { readonly locale: MarketingLocale; readonly uzbek?: boolean }
+
+export function MarketingMaterialsPanel({ locale, uzbek = false }: MarketingMaterialsPanelProps) {
+  return uzbek ? <ShopMarketing locale={locale} /> : <LegacyMarketing locale={locale} />;
+}
+
+function LegacyMarketing({ locale }: MarketingMaterialsPanelProps) {
   const t = tcopy[locale];
   const [channels, setChannels] = useState(false);
   return <section data-testid="shop-marketing">

@@ -10,6 +10,7 @@ import { BlockMessage } from "../ui/Card";
 import { AdminOverviewScreen } from "./AdminOverview";
 import "./admin.css";
 import type { AdminOrderView } from "./AdminOrdersWorkspace";
+import type { DemandPeriod } from "./demand/demandRead";
 import { ApiError, OWNER_SESSION_INVALID_EVENT, type AccessClient } from "./access/api";
 import { AgentAccessRow } from "./access/AgentAccessRow";
 import { ADMIN_ACCESS_UZ, initialLang } from "./access/copy";
@@ -104,6 +105,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
   const [message, setMessage] = useState<AccessMessage>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [showAgentDetails, setShowAgentDetails] = useState(false);
+  const [demandPeriod, setDemandPeriod] = useState<DemandPeriod>("week");
   const [orderView, setOrderView] = useState<AdminOrderView>({ tab: "queue", query: "" });
   // The last failed pause change, retried with the same operation key.
   const pending = useRef<{ scope: PauseScope; active: boolean; revision: number; key: string } | null>(null);
@@ -119,6 +121,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
   const sessionEnded = useCallback(() => {
     setPauses(null);
     setOrderView({ tab: "queue", query: "" });
+    setDemandPeriod("week");
     setShowAgentDetails(false);
     setScreen({ kind: "signin", notice: "session_ended", pending: false });
   }, []);
@@ -242,6 +245,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
     setSigningOut(false);
     setPauses(null);
     setOrderView({ tab: "queue", query: "" });
+    setDemandPeriod("week");
     setShowAgentDetails(false);
     setScreen({ kind: "signin", notice: null, pending: false });
   };
@@ -276,7 +280,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
           <AdminSectionNav activeId={activeSection.id} navigate={navigate} />
           <div className="shop-admin-body min-w-0" ref={bodyRef}>
             {onBack && <div className="px-4 pt-2 sm:px-8"><AdminBackButton onBack={onBack} /></div>}
-            {activeSection.id !== "carriers" && activeSection.id !== "batches" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav activeId={activeSection.id} navigate={navigate} />}
+            {activeSection.id !== "carriers" && activeSection.id !== "batches" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "demand" && activeSection.id !== "recommendation-rules" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav activeId={activeSection.id} navigate={navigate} />}
             {activeSection.id === "overview" ? (
               <AdminOverviewScreen lang={lang} uzbek client={client} navigate={navigate} onSessionEnded={sessionEnded} />
             ) : activeSection.id === "settings" ? (
@@ -299,7 +303,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
                 onSignOut={() => void signOut()}
               />
             ) : (
-              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} showAgentDetails={showAgentDetails} orderView={orderView} onOrderView={setOrderView} hasContextBack={Boolean(onBack)} />
+              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} showAgentDetails={showAgentDetails} orderView={orderView} onOrderView={setOrderView} demandPeriod={demandPeriod} onDemandPeriod={setDemandPeriod} hasContextBack={Boolean(onBack)} />
             )}
           </div>
         </div>

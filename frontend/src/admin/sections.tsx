@@ -6,6 +6,7 @@ import type { Lang } from "./access/copy";
 import { Logo } from "../ui/Logo";
 import { OperationsHistory } from "./alerts/OperationsHistory";
 import { DemandOverview, RecommendationRules } from "./demand/DemandOverview";
+import type { DemandPeriod } from "./demand/demandRead";
 import { FinanceSettingsEvidence } from "./finance/settings/FinanceSettingsEvidence";
 import { createIntakeClient } from "./intake/api";
 import { IntakeView } from "./intake/IntakeView";
@@ -334,11 +335,15 @@ export function AdminSectionWorkspace({
   showAgentDetails,
   orderView,
   onOrderView,
+  demandPeriod,
+  onDemandPeriod,
   hasContextBack = false,
 }: {
   showAgentDetails?: boolean;
   orderView?: AdminOrderView;
   onOrderView?: (view: AdminOrderView) => void;
+  demandPeriod?: DemandPeriod | undefined;
+  onDemandPeriod?: ((view: DemandPeriod) => void) | undefined;
   hasContextBack?: boolean;
   recordRef?: string | undefined;
   sectionId: Exclude<AdminSectionId, "settings">;
@@ -377,11 +382,11 @@ export function AdminSectionWorkspace({
         }}>{orderView !== undefined ? "Молияга қайтиш" : lang === "ru" ? "Назад к финансам" : "Бозгашт ба молия"}</a>
       </section>}
       {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
-      {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}
-      {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} />}
-      {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} />}
+      {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} uzbek={orderView !== undefined} />}
+      {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} period={demandPeriod} onPeriod={onDemandPeriod} />}
+      {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "alerts" && (
-        <OperationsHistory lang={lang} navigate={navigate} />
+        <OperationsHistory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />
       )}
     </main>
   );

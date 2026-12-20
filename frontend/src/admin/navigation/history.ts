@@ -6,8 +6,8 @@ import { ownerQueueRecordRef } from "../queue-record";
 
 // The first release slice handles existing read-only workspaces only. Do not
 // put editors, permission forms or confirmation ceremonies in this list.
-const READ_ONLY_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/payments", "/admin/quotes", "/admin/purchase", "/admin/returns", "/admin/refunds", "/admin/finance"]);
-const PARENT_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/returns", "/admin/finance"]);
+const READ_ONLY_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/payments", "/admin/quotes", "/admin/purchase", "/admin/returns", "/admin/refunds", "/admin/finance", "/admin/demand", "/admin/demand/rules"]);
+const PARENT_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/returns", "/admin/finance", "/admin/demand"]);
 export function supportsAdminBack(path: string): boolean {
   return READ_ONLY_PATHS.has(path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") || "/");
 }
@@ -20,7 +20,7 @@ function backsFrom(path: string): boolean {
 // input values, media, receipts, inline styles or events into the prior frame.
 // The only surviving characters are exact, fixed operator chrome allowlisted
 // below; order refs, quotes, descriptions and amounts become geometry.
-const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш", "Жўнатмалар", "Карго маълумотномаси", "Йўналиш", "Қутилар", "Ҳужжатлар", "Молия", "LakLak", "Shop", "Ҳисоб ёзувлари", "Қайтариш ҳисоби"]);
+const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш", "Жўнатмалар", "Карго маълумотномаси", "Йўналиш", "Қутилар", "Ҳужжатлар", "Молия", "LakLak", "Shop", "Ҳисоб ёзувлари", "Қайтариш ҳисоби", "Таҳлил", "Тавсия қоидалари", "Маркетинг", "Материаллар", "Каналлар"]);
 const labels = new Set(["MAIN", "DIV", "SECTION", "ARTICLE", "HEADER", "FOOTER", "NAV", "P", "H1", "H2", "H3", "H4", "SPAN", "STRONG", "SMALL", "TIME", "UL", "OL", "LI", "DL", "DT", "DD", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "HR"]);
 export function copyReadOnlyPresentation(container: HTMLElement): HTMLElement | null {
   const document = container.ownerDocument;
