@@ -288,9 +288,9 @@ describe("3.2 palette", () => {
           const selectors = [...src.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?:^|[{}])\s*([^{}]+?)\s*(?=\{)/g)];
           expect(selectors.length).toBeGreaterThan(0);
           for (const [, selector] of selectors) {
-            const scope = selector!.trim();
+            const scope = selector?.trim() ?? "";
             if (scope === "@media (width < 64rem)") continue;
-            // Ignore :is()/ :not() selector lists, but check every top-level
+            // Ignore :is() and :not() selector lists, but check every top-level
             // selector in a comma-separated rule for the operator ancestor.
             let depth = 0;
             const topLevel = [...scope].filter((character) => {
