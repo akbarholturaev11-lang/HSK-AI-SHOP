@@ -371,7 +371,7 @@ export function AdminSectionWorkspace({
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
-      {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
+      {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} uzbek={orderView !== undefined} client={accessClient} />}
       {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "finance-settings" && (

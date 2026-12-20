@@ -65,6 +65,7 @@ export function newOperationKey(): string {
 export function createClient(deps: ClientDeps) {
   let pendingReceiving: { signature: string; key: string; receipt: string } | undefined;
   let pendingReceivingChange: { signature: string; key: string; receipt?: string } | undefined;
+  let pendingRefundCheck: {signature:string;key:string;receipt:string}|undefined;
   let pendingBankCheck: { signature: string; key: string; receipt:string } | undefined;
   async function call<T>(
     path: string,
@@ -145,6 +146,7 @@ export function createClient(deps: ClientDeps) {
       pendingReceiving = undefined;
       pendingReceivingChange = undefined;
       pendingBankCheck = undefined;
+      pendingRefundCheck = undefined;
       await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
     },
 
@@ -255,6 +257,27 @@ export function createClient(deps: ClientDeps) {
       } catch(err) {
         if (err instanceof ApiError && !["network","bad_response"].includes(err.code) && err.status < 500) pendingBankCheck = undefined;
         throw err;
+      }
+    },
+
+    async reviewShopRefund(caseRef:string, intent:string|null, body:Readonly<Record<string,unknown>>){
+      const action = intent ? "refund.record_reviewed_transfer" : "refund.approve_reviewed_return";
+      const signature=JSON.stringify([caseRef,intent,body]);
+      if(!pendingRefundCheck||pendingRefundCheck.signature!==signature){
+        const key=deps.newKey();
+        const {public_key}=await call("/owner/step-up/options",{method:"POST",body:{action,resource_id:intent??caseRef,body}},optionsEnvelope);
+        const assertion=await ceremony(()=>deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt=await call("/owner/step-up/verify",{method:"POST",body:{response:assertion}},receiptSchema);
+        pendingRefundCheck={signature,key,receipt:receipt.receipt_id};
+      }
+      const endpoint=`/owner/return-cases/${encodeURIComponent(caseRef)}${intent?"/refunds/"+encodeURIComponent(intent)+"/transfer":"/refund-approval"}`;
+      try{
+        const res=await call(endpoint,{method:"POST",body,headers:{[OPERATION_KEY_HEADER]:pendingRefundCheck.key,[STEP_UP_HEADER]:pendingRefundCheck.receipt}},
+          z.object({id:z.string(),state:z.literal(intent?"verified_refund":"approved_pending"),paid:z.literal(Boolean(intent))}).strict());
+        pendingRefundCheck=undefined;return res;
+      }catch(error){
+        if(error instanceof ApiError&& !["network","bad_response"].includes(error.code)&&error.status<500)pendingRefundCheck=undefined;
+        throw error;
       }
     },
 

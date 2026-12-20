@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 import { z } from "zod";
+import type { AccessClient } from "../access/api";
+import { RefundProofControls } from "./RefundProofControls";
 import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { AdminBackButton } from "../navigation/BackButton";
@@ -37,7 +39,7 @@ const copy = {
   },
 } as const;
 
-export function ReturnCases({ lang, navigate, uzbek = false }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
+export function ReturnCases({ lang, navigate, uzbek = false, client }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean; client?:AccessClient|undefined }) {
   const t = copy[uzbek ? "uz" : lang];
   const [view, setView] = useState<"active" | "history">("active");
   const [offset, setOffset] = useState(0);
@@ -98,7 +100,9 @@ export function ReturnCases({ lang, navigate, uzbek = false }: { lang: Lang; nav
         <p className="mt-4 font-semibold">{t.states[statuses.indexOf(row.status)]}</p>
         {row.verified_refunded_minor !== null && <p className="mt-3 text-sm">{t.known}: {(row.verified_refunded_minor / 100).toFixed(2)} TJS</p>}
         {row.finance_link === 1 && <a href="/admin/refunds" onClick={(e) => link(e, "/admin/refunds")} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{t.finance}</a>}
-        <p className="mt-4 text-sm text-ink-secondary">{t.held}</p>
+        {uzbek&&client?<RefundProofControls key={row.case_ref} caseRef={row.case_ref} client={client} refreshList={()=>{
+          select(undefined);setView("history");setOffset(0);state.retry();
+        }}/> : <p className="mt-4 text-sm text-ink-secondary">{t.held}</p>}
         <p className="mt-2 text-sm text-ink-secondary">{t.external}</p>
       </aside>}
     </div>

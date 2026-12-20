@@ -9,15 +9,16 @@ import { C07ManualPayment } from "./C07ManualPayment";
 const shape = z.discriminatedUnion("state",[
   z.object({state:z.literal("ready")}).strict(),z.object({state:z.literal("unavailable"),can_submit_receipt:z.boolean().optional()}).strict(),
   z.object({state:z.literal("review"),can_submit_receipt:z.boolean()}).strict(),z.object({state:z.literal("verified"),can_submit_receipt:z.literal(false)}).strict(),
+  z.object({state:z.literal("refunded"),can_submit_receipt:z.literal(false)}).strict(),
   z.object({state:z.literal("payable"),orderRef:z.string(),bankName:z.string(),recipientName:z.string(),accountOrCard:z.string(),
     exactAmountTjsMinor:z.number().int().positive(),currency:z.literal("TJS"),expiresAt:z.string().datetime(),receiving_version:z.number().int().positive(),can_submit_receipt:z.boolean()}).strict(),
 ]);
 const resubmit = z.object({state:z.literal("review")}).strict();
 const langCopy = {
   tj:{ none:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", prepare:"Дастури пардохт",wait:"Боргирӣ…",check:"Аз нав санҷидан",
-    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptFailed:"Расид сабт нашуд. Бо ҳамон файл такрор кунед.", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст." },
+    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptFailed:"Расид сабт нашуд. Бо ҳамон файл такрор кунед.", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст.",refunded:"Баргардонии маблағ тасдиқ шуд." },
   ru:{ none:"Подтверждённых реквизитов пока нет. Не переводите деньги.", prepare:"Платёжные инструкции",wait:"Загрузка…",check:"Проверить снова",
-    failed:"Результат не подтверждён. Проверьте снова.", receiptFailed:"Квитанция не записана. Повторите с тем же файлом.", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено." },
+    failed:"Результат не подтверждён. Проверьте снова.", receiptFailed:"Квитанция не записана. Повторите с тем же файлом.", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено.",refunded:"Возврат денег подтверждён." },
 } as const;
 
 export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string;lang:Lang;fetcher:typeof fetch}) {
@@ -141,7 +142,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const payable=view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
   if(!view)return <p role="status">{t.wait}</p>;
   return <div className="space-y-3" data-testid="reviewed-customer-payment">
-    {view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending}>{t.prepare}</button>
+    {view.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending}>{t.prepare}</button>
       : view?.state==="unavailable"&&!hasReceiptControl ? <p>{t.none}</p> : <C07ManualPayment locale={lang} orderRef={orderRef} orderId={orderRef}
         instruction={payable?{receivingMethodId:"verified",receivingRevision:payable.receiving_version,methodLabel:payable.bankName,recipientName:payable.recipientName,
           accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",

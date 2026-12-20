@@ -54,6 +54,7 @@ export async function readReviewedCustomerPayment(db: D1Database, p: Principal, 
       order_payment_state:string;has_receipt:number;has_bank_record:number;has_booked_exact:number;
     }>();
   if (known) {
+    if (known.order_payment_state === "refunded") return {state:"refunded",can_submit_receipt:false} as const;
     if (known.has_receipt === 1 || known.has_bank_record === 1 || known.funds_certainty !== "none" || known.payment_state === "verified_paid") {
       return { state: known.payment_state === "verified_paid" && known.has_booked_exact === 1 ? "verified" as const : "review" as const,
         can_submit_receipt:known.payment_state !== "verified_paid" };

@@ -131,6 +131,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 12.4. Refund payout execution & destination versioning (A06.3).
   "refunds.destination_register": { version: "int" },
   "refunds.destination_review": { version: "int", status: "enum" },
+  "cases.owner_review": { status: "enum" },
+  "refund.approve_reviewed_return": { status: "enum", amount_minor: "int" },
+  "refund.record_reviewed_transfer": { status: "enum", amount_minor: "int" },
   "refunds.approve": { amount_minor: "int", source: "enum", destination_version: "int" },
   "refunds.transfer_initiate": { attempt: "int", destination_version: "int" },
   "refunds.transfer_unknown": { attempt: "int" },

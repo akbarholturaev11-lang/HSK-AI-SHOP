@@ -189,6 +189,8 @@ export const POLICY = {
     obligation: true,
     stepUp: true,
   },
+  "refund.approve_reviewed_return": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
+  "refund.record_reviewed_transfer": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
   "refund.approve": {
     resource: "refund",
     actors: ["owner"],
