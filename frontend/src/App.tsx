@@ -999,7 +999,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       </>}
 
       {route.kind === "order-record" && (
-        <OrderTrackingView lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
+        <OrderTrackingView key={`${ownerKey ?? "unverified"}:${sessionRevision}:${route.ref}`}
+          lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
           onBack={() => goBackFrom(buildStorefrontPath("/orders", lang), ["orders"])}
           onRetrySession={refreshCustomerSession} onSignIn={() => navigateAccount("/auth", `/orders/${route.ref}`)}
           onOpenReturns={(ref) => navigate(buildStorefrontPath(`/returns?order=${encodeURIComponent(ref)}`, lang))}

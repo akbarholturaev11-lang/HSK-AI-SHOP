@@ -33,6 +33,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
+ let receivedForRemedy=false, mismatchedRemedyRef=false;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
@@ -65,7 +66,9 @@ async function run(browser, size, ru) {
   if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
   if(x.endsWith("/owner/marketplace/laklak/summary"))return send({currency:"TJS",sale_count:1,return_count:0,settlement_count:1,gross_sales_minor:10000,returns_minor:0,known_fees_minor:100,settlements_minor:9000,receivable_minor:1000,has_unknown_fee:false,latest_financial_fact_at:DATE,latest_stock:null});
   if(x.endsWith("/orders/records"))return send({orders:u.searchParams.get("tab")==="history"?[{...order,ref:OTH,status:"completed",logistics:"received",case_open:false}]:[order],has_more:false});
-  if(x.endsWith("/orders/records/"+REF))return send({...order,parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,payment_result:paid?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
+  if(x.endsWith("/orders/records/"+REF))return send({...order,ref:mismatchedRemedyRef?OTH:REF,...(receivedForRemedy?{status:"completed",logistics:"received"}:{}),
+    parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,
+    payment_result:paid?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
@@ -274,6 +277,58 @@ async function run(browser, size, ru) {
   const detail=get("shop-return-detail"); await detail.waitFor();
   await detail.getByText(ru?"Возврат денег пока не подтверждён.":"Баргардонии маблағ ҳанӯз тасдиқ нашудааст.").waitFor();
   assert.equal(await detail.getByText(/\+\d+ TJS/).count(),0);
+ });
+ await verify("C10.3 / pre-receipt draft, resume and no case submission",async()=>{
+  const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
+  await goto("/orders/"+REF);
+  await launch.click();
+  await draft.getByRole("heading",{name:/Дархости баргардонӣ|Запрос на возврат/}).waitFor();
+  assert.equal(await draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/}).count(),0);
+  await draft.getByRole("radio",{name:/Таъхир ё нарасидани мол|Задержка или недоставка/}).check();
+  const note=draft.getByRole("textbox");
+  await note.fill("Synthetic timing draft");
+  assert.equal(await draft.locator('input[type="file"]').count(),0);
+  assert.equal(await draft.getByRole("button",{name:/Фиристодани дархост|Отправить запрос/}).count(),0);
+  assert.equal(await draft.getByTestId("shop-remedy-support").getAttribute("href"),ru?"/ru/support":"/support");
+  await byText("Бозгашт","Назад").click();
+  await launch.waitFor();
+  await page.waitForFunction(()=>globalThis.document.activeElement?.getAttribute("data-testid")==="shop-open-remedy-draft");
+  await launch.click(); await note.waitFor(); assert.equal(await note.inputValue(),"Synthetic timing draft");
+  await draft.getByRole("radio",{name:/^Дигар$|^Другое$/}).check();
+  assert.equal(await note.inputValue(),"");
+  assert.equal(postKeys.length,before);
+  await overflow();
+ });
+ await verify("C10.3 / received-only evidence question and no-photo support",async()=>{
+  const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
+  receivedForRemedy=true;
+  try {
+   await goto("/orders/"+REF); await launch.click();
+   assert.equal(await draft.getByRole("radio",{name:/Таъхир ё нарасидани мол|Задержка или недоставка/}).count(),0);
+   await draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/}).check();
+   await draft.getByRole("checkbox",{name:/Акс гирифта наметавонам|Не могу сделать фото/}).check();
+   await draft.getByText(/бе акс ҳам|и без фото/).waitFor();
+   assert.equal(await draft.locator('input[type="file"]').count(),0);
+   assert.equal(await draft.getByTestId("shop-remedy-support").getAttribute("href"),ru?"/ru/support":"/support");
+   await draft.getByRole("radio",{name:/^Дигар$|^Другое$/}).check();
+   assert.equal(await draft.getByRole("checkbox").count(),0);
+   assert.equal(postKeys.length,before);
+   await overflow();
+  } finally {receivedForRemedy=false;}
+ });
+ await verify("C10.3 / mismatched order and signed-out session hide draft",async()=>{
+  const launch=get("shop-open-remedy-draft");
+  mismatchedRemedyRef=true;
+  try {
+   await goto("/orders/"+REF);
+   await page.getByText(/Маълумоти фармоиш бор нашуд|Не удалось загрузить данные заказа/).waitFor();
+   assert.equal(await launch.count(),0);
+  } finally {mismatchedRemedyRef=false;}
+  guest=true;
+  try {
+   await goto("/orders/"+REF); await byText("Ворид шудан","Войти").waitFor();
+   assert.equal(await launch.count(),0);
+  } finally {guest=false;}
  });
  await verify("C14.2 / C14.3-L / storefront not navy",async()=>{
   await goto("/settings/account");

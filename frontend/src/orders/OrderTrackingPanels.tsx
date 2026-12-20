@@ -1,11 +1,17 @@
 import { customerOrderRecordsSchema, customerOrderTrackingSchema, type CustomerOrderRecord } from "@hsk-ai-shop/shared";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Lang } from "../locales";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
 import { withCustomerReadDeadline } from "../account/customerRead";
+import { ReturnHeading, ReturnSkeleton } from "../account/return-history/ReturnHistoryFrame";
+import { RouteLoadBoundary } from "../ui/RouteLoadBoundary";
+import { emptyRemedyDraft, type RemedyDraft } from "../account/return-history/remedyDraft";
 import { OrderHandoverPanel } from "./OrderHandoverPanel";
 import { PaymentResultPanel } from "./PaymentResultPanel";
 import type { ShopOrdersTab } from "./ShopOrdersRoute";
+
+const ReturnRemedyDraft = lazy(() => import("../account/return-history/ReturnRemedyDraft")
+  .then(({ ReturnRemedyDraft }) => ({ default: ReturnRemedyDraft })));
 
 function loadJson(url: string, signal: AbortSignal): Promise<unknown> {
   return withCustomerReadDeadline(signal, async (requestSignal) => {
@@ -128,13 +134,19 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
   const key = `${ownerKey}:${reference}:${attempt}`;
   const [handoverKey, setHandoverKey] = useState<string | null>(null);
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
+  const [remedyPanel, setRemedyPanel] = useState<string | null>(null);
+  const [remedyDraft, setRemedyDraft] = useState<{ scope: string; draft: RemedyDraft }>();
+  const remedyTrigger = useRef<HTMLDivElement>(null);
+  const remedyScroll = useRef(0);
   useEffect(() => {
     if (!ownerKey) return;
     const controller = new AbortController();
     const start = setTimeout(() => {
       void loadJson(`/api/v1/customer/orders/records/${encodeURIComponent(reference)}`, controller.signal)
         .then((payload) => {
-          if (!controller.signal.aborted) setRead({ key, tracking: customerOrderTrackingSchema.parse(payload) });
+          const tracking = customerOrderTrackingSchema.parse(payload);
+          if (tracking.ref !== reference) throw new Error("order_record_mismatch");
+          if (!controller.signal.aborted) setRead({ key, tracking });
         }).catch(() => {
           if (!controller.signal.aborted) setRead({ key, tracking: null, offline: !navigator.onLine });
         });
@@ -142,6 +154,27 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
     return () => { clearTimeout(start); controller.abort(); };
   }, [key, ownerKey, reference]);
   const record = sessionState === "signed-in" && read?.key === key ? read.tracking : undefined;
+  const remedyScope = record ? `${key}:${record.logistics}:${record.status}` : null;
+  if (record && remedyScope && remedyPanel === remedyScope) {
+    const closeRemedy = () => {
+      setRemedyPanel(null);
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: remedyScroll.current, behavior: "instant" });
+        remedyTrigger.current?.querySelector("button")?.focus({ preventScroll: true });
+      });
+    };
+    const fallback = (failed: boolean) => <main className="mx-auto min-h-dvh max-w-[560px] bg-paper-raised px-4">
+      <ReturnHeading lang={lang} title={lang === "ru" ? "Запрос на возврат" : "Дархости баргардонӣ"} onBack={closeRemedy} />
+      {failed ? <p role="alert" className="rounded-xl bg-card-surface p-4">{
+        lang === "ru" ? "Черновик не удалось открыть." : "Пешнавис бор нашуд."
+      }</p> : <ReturnSkeleton label={lang === "ru" ? "Загружаем черновик" : "Пешнавис бор мешавад"} />}
+    </main>;
+    return <RouteLoadBoundary loading={fallback(false)} failed={fallback(true)}>
+      <ReturnRemedyDraft order={record} lang={lang}
+        draft={remedyDraft?.scope === remedyScope ? remedyDraft.draft : emptyRemedyDraft}
+        update={(draft) => setRemedyDraft({ scope: remedyScope, draft })} onBack={closeRemedy} />
+    </RouteLoadBoundary>;
+  }
   if (record?.payment_result && paymentKey === key) return (
     <PaymentResultPanel lang={lang} refNumber={record.ref} result={record.payment_result} onBack={() => setPaymentKey(null)} />
   );
@@ -168,6 +201,12 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
         <TrackingHistory record={record} lang={lang} />
         {["arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received"].includes(record.logistics)
           && <Button className="mt-4 min-h-12 w-full" onClick={() => setHandoverKey(key)}>{lang === "ru" ? "Информация о получении" : "Тафсилоти қабул"}</Button>}
+        {remedyScope && <div ref={remedyTrigger} className="mt-3">
+          <Button data-testid="shop-open-remedy-draft" variant="secondary" className="min-h-12 w-full"
+            onClick={() => { remedyScroll.current = window.scrollY; setRemedyPanel(remedyScope); }}>
+            {lang === "ru" ? "Подготовить запрос на возврат" : "Омода кардани дархости баргардонӣ"}
+          </Button>
+        </div>}
         {recommendations}
       </>}
   </main>;
