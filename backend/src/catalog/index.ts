@@ -267,11 +267,7 @@ export async function createProduct(db: D1Database, principal: Principal, input:
   const id = newId("prd");
   const actor = actorLabel(principal);
   const operation = { key: input.key, actor, action: "product.create", payloadHash: hash };
-  if ((await journalEntry(db, input.key)) === null) {
-    const taken = await db.prepare("SELECT id FROM products WHERE slug = ?").bind(input.slug).first<{ id: string }>();
-    if (taken !== null) return { outcome: "duplicate", id: taken.id };
-  }
-  try {
+  const writeDraft = async (): Promise<ProductResult> => {
     const r = await runCreate(db, {
       table: "products",
       id,
@@ -284,9 +280,15 @@ export async function createProduct(db: D1Database, principal: Principal, input:
       rows: [categorySet(id, 1, body.category_ids, actor, now)],
     });
     return r.outcome === "applied" || r.outcome === "replayed" ? { outcome: r.outcome, productId: r.id } : lost(r.outcome);
+  };
+  try {
+    return await writeDraft();
   } catch (err) {
-    // A concurrent create took the slug first.
     if (/UNIQUE constraint failed: products\.slug/.test(String(err))) {
+      // The product row is inserted before the journal row in the same batch.
+      // An identical concurrent retry can therefore hit slug uniqueness first.
+      // Let the same guard resolve the committed journal (actor/action/body), not the slug.
+      if ((await journalEntry(db, input.key)) !== null) return writeDraft();
       const taken = await db.prepare("SELECT id FROM products WHERE slug = ?").bind(input.slug).first<{ id: string }>();
       return { outcome: "duplicate", ...(taken ? { id: taken.id } : {}) };
     }
