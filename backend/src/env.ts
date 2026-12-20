@@ -293,12 +293,11 @@ export function validateProductionWranglerConfig(
     !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(resources.databaseId) ||
     resources.databaseId === "00000000-0000-0000-0000-000000000000" ||
     config.d1_databases?.length !== 1 || db?.binding !== "SHOP_DB" ||
-    db.database_name !== "hsk-ai-shop" || db.database_id !== resources.databaseId ||
-    db.migrations_dir !== "../migrations"
+    db.database_id !== resources.databaseId
   ) {
     throw new BindingError("wrong production SHOP_DB");
   }
-  allowKeys(db, ["binding", "database_name", "database_id", "migrations_dir"], "production D1 setting");
+  allowKeys(db, ["binding", "database_id"], "production D1 setting");
   const media = config.r2_buckets?.[0];
   if (
     config.r2_buckets?.length !== 1 || media?.binding !== "SHOP_MEDIA" ||

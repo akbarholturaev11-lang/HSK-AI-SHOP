@@ -141,12 +141,20 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     account_id: resources.accountId,
     preview_urls: false,
     d1_databases: [{
-      binding: "SHOP_DB", database_name: "hsk-ai-shop", database_id: resources.databaseId,
-      migrations_dir: "../migrations",
+      binding: "SHOP_DB", database_id: resources.databaseId,
     }],
     r2_buckets: [{ binding: "SHOP_MEDIA", bucket_name: "hsk-ai-shop-media" }],
     vars: { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, RELEASE_FLAGS: "{}" },
   };
+
+  it("rejects CLI-only D1 fields in the production upload descriptor", () => {
+    for (const metadata of [{ database_name: "hsk-ai-shop" }, { migrations_dir: "../migrations" }]) {
+      expect(() => validateProductionWranglerConfig({
+        ...config,
+        d1_databases: [{ ...config.d1_databases![0]!, ...metadata }],
+      }, resources)).toThrow(BindingError);
+    }
+  });
 
   it("accepts the verified account and isolated resource descriptor but not as local config", () => {
     expect(() => validateProductionWranglerConfig(config, resources)).not.toThrow();
