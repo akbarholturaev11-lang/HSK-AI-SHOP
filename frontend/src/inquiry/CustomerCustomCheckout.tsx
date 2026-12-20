@@ -18,6 +18,8 @@ const COPY = {
   tj: {
     ready: "Тасдиқи фармоиш", quote: "Пешниҳоди нарх", expired: "Муҳлат гузашт",
     expiredStatus: "Пешниҳод ба охир расид", pending: "Пешниҳод ҳоло омода нест.",
+    held: "Пешниҳод муваққатан боздошта шуд", rejected: "Ин дархост иҷро намешавад",
+    rejectedNote: "Барои ин дархост пардохт накунед. Агар савол дошта бошед, бо мо тамос гиред.",
     pendingNote: "Ҳанӯз нархи тасдиқшуда нест. Дархости шумо нигоҳ дошта шудааст.",
     expiredNote: "Пешниҳоди қаблӣ дигар амал намекунад. Агар нарх иваз шавад, пешниҳоди нав алоҳида нишон дода мешавад.",
     unavailable: "Пешниҳод дастрас нест.", guest: "Барои дидани пешниҳод ба ҳисоби худ ворид шавед.",
@@ -45,6 +47,8 @@ const COPY = {
   ru: {
     ready: "Подтверждение заказа", quote: "Предложение цены", expired: "Срок истёк",
     expiredStatus: "Срок предложения истёк", pending: "Предложение пока не готово.",
+    held: "Предложение временно приостановлено", rejected: "Этот запрос не может быть выполнен",
+    rejectedNote: "Не оплачивайте этот запрос. Если остались вопросы, свяжитесь с нами.",
     pendingNote: "Подтверждённой цены пока нет. Ваш запрос сохранён.",
     expiredNote: "Прежние условия больше не действуют. Если цена изменится, новое предложение будет показано отдельно.",
     unavailable: "Предложение недоступно.", guest: "Войдите в аккаунт, чтобы посмотреть предложение.",
@@ -402,13 +406,14 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
       : read.status === "loading" ? <CheckoutLoading label={t.loading} />
       : <section className="pb-9 pt-7" data-quote-preview={quote?.status ?? read.status}>
         <h2 className="text-center text-[24px] font-semibold" role="status">{quote?.status === "expired" ? t.expiredStatus :
+          quote?.status === "held" ? t.held : quote?.status === "rejected" ? t.rejected :
           quote?.status === "pending" ? t.pending : read.status === "error" ? t.error : read.status === "unauthorized" ? t.guest : t.unavailable}</h2>
         {quote && <p className="mt-3 break-words text-center text-sm text-ink-secondary">{t.ref} №{quote.public_ref}</p>}
         {quote && <div className="mt-8 min-h-[84px] rounded-md border border-divider p-4">
           <strong className="break-words [overflow-wrap:anywhere]">{quote.item_label}</strong>
           <p className="mt-2 text-sm text-ink-secondary">{t.quantity}: {quote.quantity}</p>
         </div>}
-        {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : t.pendingNote}</p>}
+        {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : quote.status === "rejected" ? t.rejectedNote : t.pendingNote}</p>}
         <button type="button" onClick={support} className="mt-6 min-h-11 w-full text-cinnabar-dark">{t.help}</button>
         {access === "guest" ? (signIn ? <button type="button" onClick={signIn} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">
           {lang === "ru" ? "Войти" : "Ворид шудан"}</button> : null)

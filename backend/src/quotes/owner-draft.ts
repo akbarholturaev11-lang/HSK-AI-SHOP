@@ -43,7 +43,12 @@ interface Current extends OwnerQuoteDraft {
 
 const allowedOrder = `o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
   AND o.order_status IN ('inquiry_submitted', 'quote_pending') AND o.payment_state = 'not_started'
-  AND o.active_quote_revision = 0 AND NOT EXISTS (SELECT 1 FROM quote_versions q WHERE q.order_id = o.id)
+  AND o.consent_revision = 0
+  AND (o.active_quote_revision = 0 OR (o.order_status = 'quote_pending' AND EXISTS (SELECT 1 FROM quote_versions q
+    WHERE q.order_id = o.id AND q.quote_revision = o.active_quote_revision AND q.status = 'superseded' AND q.accepted_at IS NULL)
+    AND EXISTS (SELECT 1 FROM order_material_events e WHERE e.order_id = o.id AND e.event_type = 'quote_held_by_owner'
+      AND json_extract(e.after_json, '$.withdrawn_quote_revision') = o.active_quote_revision)))
+  AND NOT EXISTS (SELECT 1 FROM quote_versions q WHERE q.order_id = o.id AND q.accepted_at IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM payment_instructions p WHERE p.order_ref = o.order_ref)`;
 const liveSession = `EXISTS (SELECT 1 FROM auth_credentials a JOIN operators p ON p.id = a.principal_ref
   WHERE a.id = ? AND a.principal_ref = ? AND a.principal_kind = 'owner' AND a.via = 'direct'

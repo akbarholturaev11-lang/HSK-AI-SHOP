@@ -140,6 +140,11 @@ export const POLICY = {
     write: "update",
     pauseScope: "new_orders",
   },
+  "order.decide_quote": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+  },
   "receiving.prepare_draft": {
     resource: "payment",
     actors: ["owner"],

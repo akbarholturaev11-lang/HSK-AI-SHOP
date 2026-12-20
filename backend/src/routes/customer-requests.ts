@@ -111,7 +111,10 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
   const row = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, o.order_status, i.inquiry_description, i.quantity, q.quote_revision,
             q.status AS quote_status, q.expires_at, q.quoted_total_tjs_minor, q.currency,
-            q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor
+            q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor,
+            (SELECT e.event_type FROM order_material_events e WHERE e.order_id = o.id
+              AND e.event_type IN ('quote_held_by_owner', 'quote_rejected_by_owner', 'quote_issued', 'quote_reissued')
+              ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1) AS owner_decision
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
         AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency'
@@ -121,16 +124,22 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     order_ref: string; order_status: string; inquiry_description: string; quantity: number;
     quote_revision: number | null; quote_status: string | null; expires_at: string | null; offered_quantity: number | null;
     quoted_total_tjs_minor: number | null; currency: string | null;
-    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null;
+    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null; owner_decision: string | null;
   }>();
   if (row === null) return fail(c, "not_found");
+  const decisionStates = c.req.query("decisions") === "1";
+  if (decisionStates && row.order_status === "cancelled" && row.owner_decision === "quote_rejected_by_owner") {
+    return c.json({ public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity, status: "rejected" } satisfies CustomerCustomCheckout, 200);
+  }
   if (!["inquiry_submitted", "quote_pending", "quote_ready", "awaiting_payment", "expired"].includes(row.order_status)) {
     return fail(c, "state_conflict");
   }
   const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
   const deadline = row.expires_at === null ? NaN : Date.parse(row.expires_at);
   let result: CustomerCustomCheckout;
-  if (row.order_status === "expired" || row.quote_status === "expired" ||
+  if (decisionStates && row.order_status === "quote_pending" && row.owner_decision === "quote_held_by_owner") {
+    result = { ...identity, status: "held" };
+  } else if (row.order_status === "expired" || row.quote_status === "expired" ||
       (Number.isFinite(deadline) && deadline <= Date.now() && ["issued", "accepted"].includes(row.quote_status ?? ""))) {
     result = { ...identity, status: "expired" };
   } else if ((row.order_status === "quote_ready" || row.order_status === "awaiting_payment") &&

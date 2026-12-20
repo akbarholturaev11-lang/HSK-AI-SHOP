@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Lang } from "./access/copy";
 import { ownerCommerceRecordPath } from "./queue-record";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
-import { QuoteDraftEditor } from "./QuoteDraftEditor";
+import { QuoteOwnerActions } from "./QuoteOwnerActions";
 
 const text = z.string().nullable();
 const number = z.number().int().nonnegative().nullable();
@@ -78,7 +78,7 @@ function QuoteEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBac
       money(row.shipping_estimate_tjs_minor, row.currency), money(row.service_fee_tjs_minor, row.currency),
       row.expires_at, money(row.total_minor, row.currency)]} /> : null}
     aside={row ? <><p>{statusLabel(lang, quoteStatus(row), uzbek)}</p>
-      {uzbek && recordRef && row.quote_revision === 0 && <QuoteDraftEditor key={recordRef} reference={recordRef} lang={lang} />}
+      {uzbek && recordRef && <QuoteOwnerActions key={recordRef} reference={recordRef} lang={lang} onChanged={api.retry} />}
       {row.draft_status && <p>{row.cost_verified === 1 ? t.verified : t.draft}</p>}</> : null} />;
 }
 function PurchaseEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {

@@ -1,10 +1,10 @@
-// Owner-only read projections for the existing Custom commerce sections.
-// No publish, acceptance, payment/reconciliation or refund action lives here.
+// Owner-only projections and guarded actions for existing Custom commerce sections.
 import { Hono } from "hono";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
+import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
 import { REJECTION_REASON_CODES, rejectReceiptSubmission } from "../payments/reconcile";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, jsonBody, type AppEnv } from "../http";
@@ -56,6 +56,25 @@ ownerCommerce.post("/custom-commerce/quotes/:ref/draft", async (c) => {
   const r = await saveOwnerQuoteDraft(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
   if (r.outcome === "saved" || r.outcome === "replayed") return c.json({ draft_revision: r.revision }, 200);
   return fail(c, r.outcome);
+});
+
+ownerCommerce.get("/custom-commerce/quotes/:ref/decision", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  if (!ref.success) return fail(c, "invalid_request");
+  const decision = await readOwnerQuoteDecision(c.env.SHOP_DB, c.get("principal"), ref.data);
+  if (!decision) return fail(c, "not_found");
+  return c.json({ decision }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerCommerce.post("/custom-commerce/quotes/:ref/decision", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!ref.success || !key.success) return fail(c, "invalid_request");
+  const result = await decideOwnerQuote(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
+  if (result.outcome === "applied" || result.outcome === "replayed") {
+    return c.json({ order_revision: result.revision, state: result.state }, 200, { "Cache-Control": "private, no-store" });
+  }
+  return fail(c, result.outcome);
 });
 
 ownerCommerce.get("/custom-commerce/purchases", async (c) => {
