@@ -523,6 +523,8 @@ interface AuthTransactionRow {
 
 export interface CodeExchangeRequest {
   code: string;
+  // The parent issuer binds token exchange to the original authorization state.
+  state: string;
   callbackUri: string;
   pkceVerifier: string;
   pkceChallenge: string;
@@ -663,6 +665,7 @@ export async function completeCustomerAuthCallback(
 
   const assertion = await input.exchangeCode({
     code: input.code,
+    state: tx.state,
     callbackUri: tx.callback_uri,
     pkceVerifier: tx.pkce_verifier,
     pkceChallenge: tx.pkce_challenge,
