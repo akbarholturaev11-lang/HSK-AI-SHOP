@@ -634,12 +634,12 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
     }), env);
     expect(start.status).toBe(200);
     const auth = await start.json() as { authorization_url: string };
-    const state = new URL(auth.authorization_url).searchParams.get("state")!;
+    const state = new URL(auth.authorization_url).searchParams.get("state");
     const cookie = start.headers.getSetCookie().find((line) => line.startsWith(AUTH_TX_COOKIE))?.split(";")[0];
-    expect(cookie).toBeTruthy();
+    if (!state || !cookie) throw new Error("Missing synthetic authorization transaction");
     const res = await testApp.fetch(new Request("http://localhost:5173/callback?" + new URLSearchParams({
       state, code: "synthetic_callback_code",
-    }), { headers: { Accept: accept, Cookie: cookie! } }), env);
+    }), { headers: { Accept: accept, Cookie: cookie } }), env);
     expect(res.status).toBe(status);
     expect(res.headers.get("Location")).toBe(location);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
