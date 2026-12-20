@@ -65,6 +65,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
   "locality.create": { region_type: "enum" },
   "locality.toggle": { active: "int" },
+  "marketing.private_draft": { state: "enum" },
   "recommendations.curate": { active: "int", version: "int" },
   "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
   "carrier.update": { status: "enum", version: "int" },
@@ -112,6 +113,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
   // Step 11.3. Warehouse release, carrier identification & handover (C09.1, A04.3).
   "logistics.release_prepare": { status: "enum", id_mode: "enum" },
+  "logistics.reviewed_pickup": { status: "enum", id_mode: "enum" },
+
   "logistics.release_mode": { mode: "enum", status: "enum" },
   "logistics.release_reminder": { status: "enum" },
   "logistics.release_handover": { mode: "enum" },

@@ -83,7 +83,8 @@ function QuoteEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBac
 }
 function PurchaseEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {
   const t = uzbek ? UZ : copy[lang];
-  const api = useOwnerRead("/api/v1/owner/custom-commerce/purchases", purchaseSchema, 12_000);
+  const api = useOwnerRead(recordRef ? `/api/v1/owner/custom-commerce/purchases?record=${encodeURIComponent(recordRef)}`
+    : "/api/v1/owner/custom-commerce/purchases", purchaseSchema, 12_000);
   const [ref, select] = useState<string>();
   const rows = api.status === "ready" ? api.data.items : [];
   const row = rows.find((item) => item.order_ref === (recordRef ?? ref));

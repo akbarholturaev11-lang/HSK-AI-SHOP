@@ -109,9 +109,12 @@ ownerCommerce.post("/custom-commerce/quotes/:ref/issuance", async (c) => {
 ownerCommerce.get("/custom-commerce/purchases", async (c) => {
   const decision = authorize(c.get("principal"), { action: "order.read", resource: { type: "order" } });
   if (!decision.allow) return fail(c, decision.code);
+  const requested = c.req.queries("record");
+  const exact = requested?.length === 1 ? ownerQueueRecordRefSchema.safeParse(requested[0]) : undefined;
+  if (requested !== undefined && !exact?.success) return fail(c, "invalid_request");
   // Surface the current canonical evidence, not any new purchase authority.
   // Live/undetermined outcomes take precedence over historical failed attempts.
-  const rows = await c.env.SHOP_DB.prepare(
+  const statement = c.env.SHOP_DB.prepare(
     `SELECT t.order_ref, t.status AS task_status, t.contract_kind,
             s.supplier_platform, s.exact_variant_spec, s.quantity,
             a.status AS attempt_status, a.approved_ceiling_minor, a.approved_currency,
@@ -131,8 +134,10 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
        SELECT id FROM procurement_sources WHERE task_id = t.id AND status = 'verified_exact'
        ORDER BY is_primary DESC, created_at DESC, id DESC LIMIT 1
      )) AND s.task_id = t.id
+     ${exact?.success ? "WHERE t.order_ref = ?" : ""}
      ORDER BY t.created_at DESC, t.id DESC LIMIT 50`,
-  ).all();
+  );
+  const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
 });
 

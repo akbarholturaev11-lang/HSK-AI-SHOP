@@ -3,7 +3,7 @@
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate } from "../operations";
-import { priorCreate } from "../db";
+import { journalEntry, priorCreate } from "../db";
 import { loadEvidence } from "../evidence/store";
 
 export const reviewedStockLotEligible=(id:"stock_lots.id"|"l.id")=>`(
@@ -423,7 +423,7 @@ export async function allocateStockFifo(
 export async function freezeDisputedLot(
   db: D1Database,
   principal: Principal,
-  input: { key: string; lotId: string; expectedRevision: number },
+  input: { key: string; lotId: string; expectedRevision: number; exactIncident?: {sku:string;proof:string} },
 ): Promise<
   | { outcome: "applied" | "replayed"; lot: StockLotRow }
   | { outcome: "forbidden" }
@@ -432,13 +432,29 @@ export async function freezeDisputedLot(
 > {
   if (principal.kind !== "owner") return { outcome: "forbidden" };
 
+  const incident=input.exactIncident;
+  const payloadHash = await digestToken(JSON.stringify(["stock.lot_freeze", input]));
+  if(incident){
+    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    const prior=await journalEntry(db,input.key);
+    if(prior){
+      if(prior.action!=="stock.lot_freeze"||prior.actor!==principal.ref||prior.payload_hash!==payloadHash||
+        prior.resource_type!=="stock_lots"||prior.resource_id!==input.lotId||prior.expected_revision!==input.expectedRevision)return {outcome:"key_reused"};
+      const lot=await db.prepare("SELECT * FROM stock_lots WHERE id=?").bind(input.lotId).first<StockLotRow>();
+      return lot?{outcome:"replayed",lot}:{outcome:"not_found"};
+    }
+    const e=await loadEvidence(db,incident.proof);
+    if(e?.kind!=="delivery_proof"||e.owner_kind!=="owner"||e.owner_ref!==principal.ref)return {outcome:"conflict"};
+  }
   const row = await db
     .prepare("SELECT * FROM stock_lots WHERE id = ?")
     .bind(input.lotId)
     .first<StockLotRow>();
   if (row === null) return { outcome: "not_found" };
 
-  const payloadHash = await digestToken(JSON.stringify(["stock.lot_freeze", input]));
+  if(incident&&(row.sku!==incident.sku||row.ownership_kind!=="shop_owned"||row.custody_state!=="sellable"||
+    row.qty_available<=0||row.evidence_ref===incident.proof||!Number.isSafeInteger(row.qty_available*row.unit_cost_minor)||
+    await db.prepare("SELECT 1 FROM reviewed_owner_stock_intakes WHERE lot_id=? AND custody_evidence_ref=?").bind(row.id,incident.proof).first()))return {outcome:"conflict"};
   const res = await runUpdate(db, {
     table: "stock_lots",
     id: row.id,
@@ -455,6 +471,22 @@ export async function freezeDisputedLot(
       custody_state: "disputed_frozen",
       actor_ref: principal.ref,
     },
+    ...(incident?{
+      conditions:[{column:"sku",op:"=" as const,value:incident.sku},{column:"custody_state",op:"=" as const,value:"sellable"},
+        {column:"ownership_kind",op:"=" as const,value:"shop_owned"},{column:"qty_available",op:"=" as const,value:row.qty_available}],
+      requireExisting:[{table:"evidence_objects",where:[{column:"id",op:"=" as const,value:incident.proof},
+        {column:"kind",op:"=" as const,value:"delivery_proof"},{column:"owner_kind",op:"=" as const,value:"owner"},
+        {column:"owner_ref",op:"=" as const,value:principal.ref}]}],
+      requireAbsent:[{table:"recovery_quarantine",where:[{column:"ref_type",op:"=" as const,value:"evidence"},
+        {column:"ref_id",op:"=" as const,value:incident.proof},{column:"state",op:"=" as const,value:"OPEN"}]},
+        {table:"reviewed_owner_stock_intakes",where:[{column:"lot_id",op:"=" as const,value:row.id},
+          {column:"custody_evidence_ref",op:"=" as const,value:incident.proof}]}],
+      rows:[{table:"stock_movements",values:{
+        id:`stm_${crypto.randomUUID().replace(/-/g,"")}`,movement_key:`freeze-${row.id}`,lot_id:row.id,sku:row.sku,kind:"freeze",
+        qty:row.qty_available,unit_cost_minor:row.unit_cost_minor,total_cost_minor:row.qty_available*row.unit_cost_minor,
+        source_path:"a02_4",reference_id:incident.proof,actor_ref:principal.ref,occurred_at:new Date().toISOString(),
+      }}],
+    }:{}),
     audit: { status: "disputed_frozen" },
     result: { lotId: row.id },
   });

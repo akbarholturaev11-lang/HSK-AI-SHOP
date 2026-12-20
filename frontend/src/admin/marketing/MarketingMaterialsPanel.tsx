@@ -1,3 +1,4 @@
+import { PrivateMarketingDrafts } from "./PrivateMarketingDrafts";
 import { useCallback, useState } from "react";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { AdminBackButton } from "../navigation/BackButton";
@@ -162,6 +163,7 @@ function ShopMarketing({ locale }: { locale: MarketingLocale }) {
               </li>)}</ul>}
           <p className="mt-3 text-sm text-ink-secondary">{UZ.read}</p>
         </section>
+        {tab===0&&<PrivateMarketingDrafts/>}
       </>
     )}
   </div>;

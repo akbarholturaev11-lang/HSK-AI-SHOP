@@ -29,6 +29,7 @@ export const ownerLogisticsHandoverSchema = z.object({
     handed_over_at: text, has_evidence: z.boolean(), seller_freight_paid: z.boolean(),
   }).nullable(),
   delivery: delivery.nullable(),
+  pickup_edits: z.object({order_revision:z.number().int().positive(),parcel_revision:z.number().int().positive()}).strict().optional(),
   handover_edits: z.object({release_revision:z.number().int().positive(),parcel_revision:z.number().int().positive()}).strict().nullable().optional(),
   tracking_edit_revision: z.number().int().positive().nullable().optional(),
   receipt: z.object({

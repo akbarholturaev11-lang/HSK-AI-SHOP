@@ -62,7 +62,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { createReceivingMethod } from "../payments/instructions";
 import { readOverview } from "../overview";
-import { postStockLot, reviewedStockLotEligible } from "../stock/lots";
+import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
@@ -512,17 +512,22 @@ owner.get("/skus/:skuId/stock-ledger", async (c) => {
     SUM(CASE WHEN custody_state = 'sellable' AND backed = 1 AND title_verified = 1 AND buyout_confirmed = 1 THEN qty_available ELSE 0 END) AS sellable,
     SUM(CASE WHEN backed = 1 THEN qty_reserved ELSE 0 END) AS reserved,
     SUM(CASE WHEN custody_state = 'inbound' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS inbound,
-    SUM(CASE WHEN custody_state = 'damaged' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS damaged
+    SUM(CASE WHEN custody_state = 'damaged' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS damaged,
+    SUM(CASE WHEN custody_state = 'disputed_frozen' AND backed = 1 THEN qty_available ELSE 0 END) AS disputed_frozen
     FROM stock`).bind(sku.data);
   const movements = c.env.SHOP_DB.prepare(`SELECT m.kind, m.qty, m.source_path, m.occurred_at, l.location
     FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id AND l.sku = m.sku
     WHERE m.sku = ? AND l.ownership_kind = 'shop_owned'
     ORDER BY m.occurred_at DESC, m.id DESC LIMIT 21`).bind(sku.data);
-  const [agg, entries] = await c.env.SHOP_DB.batch([summary, movements]);
+  const loans=c.env.SHOP_DB.prepare(`SELECT id,revision,qty_available AS quantity FROM stock_lots l
+    WHERE sku=? AND ownership_kind='shop_owned' AND custody_state='sellable' AND qty_available>0
+    ORDER BY l.intake_at DESC,l.id DESC LIMIT 20`).bind(sku.data);
+  const editable=c.get("principal").via!=="bridge";
+  const [agg, entries, candidates] = await c.env.SHOP_DB.batch(editable?[summary,movements,loans]:[summary,movements]);
   const counts = agg?.results[0];
   if (!counts) return fail(c, "internal_error");
   const rows = entries?.results ?? [];
-  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20 }, 200, { "Cache-Control": "private, no-store" });
+  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20, ...(editable?{freeze_candidates:candidates?.results??[]}:{}), }, 200, { "Cache-Control": "private, no-store" });
 });
 
 const skuStockIntake=z.object({
@@ -543,6 +548,24 @@ owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
   if(r.outcome==="applied"||r.outcome==="replayed")return c.json({lot_id:r.lot.id,quantity:r.lot.qty_initial},200,{"Cache-Control":"private,no-store"});
   if(r.outcome==="blocked"||r.outcome==="duplicate_evidence"||r.outcome==="conflict")return fail(c,"state_conflict");
   if(r.outcome==="invalid")return fail(c,"invalid_request");
+  if(r.outcome==="key_reused")return fail(c,"operation_key_reused");
+  if(r.outcome==="revoked")return fail(c,"unauthorized");
+  if(r.outcome==="step_up_required")return fail(c,"forbidden");
+  return fail(c,r.outcome);
+});
+
+owner.post("/skus/:skuId/stock-ledger/:lotId/freeze",async(c)=>{
+  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const lot=z.string().regex(/^lot_[A-Za-z0-9_-]{8,60}$/).safeParse(c.req.param("lotId"));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body=z.object({expected_revision:z.number().int().positive().max(Number.MAX_SAFE_INTEGER-1),
+    evidence_ref:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),confirmed_disputed_custody:z.literal(true)}).strict().safeParse(await jsonBody(c));
+  if(!lot.success||!id.success||!key.success||!body.success)return fail(c,"invalid_request");
+  const r=await freezeDisputedLot(c.env.SHOP_DB,p,{key:key.data,lotId:lot.data,expectedRevision:body.data.expected_revision,
+    exactIncident:{sku:id.data,proof:body.data.evidence_ref}});
+  if(r.outcome==="applied"||r.outcome==="replayed")return c.json({revision:r.lot.revision,status:"disputed_frozen"},200,{"Cache-Control":"private, no-store"});
+  if(r.outcome==="conflict")return fail(c,"state_conflict");
   if(r.outcome==="key_reused")return fail(c,"operation_key_reused");
   if(r.outcome==="revoked")return fail(c,"unauthorized");
   if(r.outcome==="step_up_required")return fail(c,"forbidden");

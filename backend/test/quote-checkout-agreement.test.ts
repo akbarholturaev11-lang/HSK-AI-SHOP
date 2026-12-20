@@ -91,7 +91,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
-    shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
+    shipping_estimate_minor:mode==="exact"?0:100,service_fee_minor:mode==="exact"?400:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
   expect(draft.status).toBe(200);
   const sourceBody = {expected_order_revision:1,expected_draft_revision:1,evidence_ref:supplier,source_unit_cost_minor:3500,source_currency:"CNY",
     available_quantity:2,observed_at:at(-1),valid_until:at(30),exact_non_discounted_source_reviewed:true,goods_and_shipment_terms_reviewed:true};
@@ -247,6 +247,54 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect(await (await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader)).json()).toMatchObject(outcome);
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
       .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
+    if(mode==="exact"){
+      const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
+      for(const id of [arrived,ready]){
+        await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+          VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"2".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
+      }
+      const item=await db.prepare("SELECT id FROM order_items WHERE order_id=? AND line_no=1").bind(inquiry.order.id).first<string>("id");
+      if(!item)throw new Error("fixture item missing");
+      // Test-only fixture: external supplier purchase and arrival already documented.
+      // A04.3 must neither set these facts nor infer them from paid status.
+      await db.prepare(`UPDATE orders SET order_status='active',payment_state='verified_paid',procurement_state='purchased',logistics_state='arrived_tj'
+        WHERE id=?`).bind(inquiry.order.id).run();
+      await db.prepare(`INSERT INTO cargo_batches(id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,released_at,actor_ref,last_operation_key)
+        VALUES (?,?,'FIXTURE-PICKUP',?,'land','released',?,?,?,'fixture-pickup-batch')`).bind(batch,service,locality,at(-1),at(-1),owner).run();
+      await db.prepare(`INSERT INTO cargo_parcels(id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,custody_state,booked_at,released_at,evidence_ref,actor_ref,last_operation_key)
+        VALUES (?,?,?,?,2,2,'FIXTURE-PICKUP','released_to_warehouse',?,?,?,?,'fixture-pickup-parcel')`).bind(parcel,batch,ref,item,at(-1),at(-1),arrived,owner).run();
+      const details=`/api/v1/owner/logistics/batches/${batch}/parcels/${parcel}`;
+      const buyerPickup=`/api/v1/customer/orders/records/${ref}/handover`;
+      const pickupDetails=await call(details,login.token);
+      expect(pickupDetails.status,await pickupDetails.clone().text()).toBe(200);
+      const projection=await pickupDetails.json<{pickup_edits:{order_revision:number;parcel_revision:number}}>();
+      expect(projection.pickup_edits).toMatchObject({parcel_revision:1});
+      expect(JSON.stringify(projection)).not.toMatch(/Fixture recipient|992123456789/);
+      const body={expected_order_revision:projection.pickup_edits.order_revision,expected_parcel_revision:1,evidence_ref:ready,
+        id_mode:"phone_only",confirmed_carrier_warehouse_ready_and_identification_reviewed:true};
+      expect((await call(details+"/pickup-ready",login.token,{...body,evidence_ref:arrived},"fixture-same-arrival-proof")).status).toBe(409);
+      expect((await call(details+"/pickup-ready",login.token,{...body,id_mode:"carrier_qr"},"fixture-no-fake-qr")).status).toBe(400);
+      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_readiness BEFORE INSERT ON reviewed_warehouse_pickup BEGIN
+        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_pickup_race','rcv_c07_fixture','missing_media','evidence',NEW.evidence_ref,'2026-12-20');
+        END`).run();
+      expect((await call(details+"/pickup-ready",login.token,body,"fixture-pickup-conflict")).status).toBe(409);
+      expect(await db.prepare("SELECT count(*) n FROM warehouse_releases").first("n")).toBe(0);
+      expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("arrived_tj");
+      await db.prepare("DROP TRIGGER fixture_quarantine_at_readiness").run();
+      const created=await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive");
+      expect(created.status,await created.clone().text()).toBe(200);
+      expect(await created.json()).toEqual({status:"ready_for_pickup",revision:1});
+      expect(await (await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive")).json()).toEqual({status:"ready_for_pickup",revision:1});
+      expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
+        status:"ready_for_pickup",warehouse_name:"Test Pickup",identification:"phone_only",recipient_name:null,recipient_phone:"+992123456789"},receipt:null});
+      expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
+      expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+      await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+        VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
+      expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
+        status:"pending_readiness",warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+    }
     if(mode!=="refund"){
     const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",
       amount_minor:mode==="exact"?500:3600,received_at:now()};
@@ -341,7 +389,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
   expect(await (await call(`${checkout}?decisions=1`,customerToken.token,undefined,undefined,false)).json())
     .toEqual({status:"accepted",public_ref:ref,item_label:"Isolated goods",quantity:2});
   expect(await (await call(checkout,customerToken.token,undefined,undefined,false)).json())
-    .toMatchObject(mode==="refund"?{error:{code:"state_conflict"}}:{status:"expired"});
+    .toMatchObject((mode==="refund"||mode==="exact")?{error:{code:"state_conflict"}}:{status:"expired"});
   expect((await call(`${checkout}?decisions=1`,strangerToken.token,undefined,undefined,false)).status).toBe(404);
   await db.prepare("UPDATE customer_addresses SET recipient_name = 'A later change', revision = 3 WHERE id = 'fixture-address'").run();
   expect(await db.prepare("SELECT recipient_name, street_details, delivery_note, locality_label_tj, locality_label_ru FROM accepted_order_address_snapshots WHERE order_id = ?")

@@ -1,6 +1,8 @@
 // S07.04a / S11.03a: read-only owner projections. This router is mounted under
 // the existing owner-only middleware; it carries no mutation or provider I/O.
 import { Hono } from "hono";
+import { z } from "zod";
+import { quarantinedSql } from "../recovery/gates";
 import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { fail, sameOriginWrite, type AppEnv } from "../http";
@@ -151,4 +153,36 @@ ownerRead.get("/finance/settings", async (c) => {
     target_margin_bps: saved.target_margin_bps,
     effective_at: saved.effective_at,
   } }, 200);
+});
+
+// A06.4 exact protected ledger activity. Each accounting category is
+// displayed separately; a receipt and its liability are not added as profit.
+ownerRead.get("/finance/shop-ledger",async(c)=>{
+  const p=c.get("principal");
+  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const v=z.object({days:z.enum(["7","30","90"]).default("30"),currency:z.enum(["TJS","CNY","USD"]).default("TJS"),
+    filter:z.enum(["all","cash","liability","expense","adjustment"]).default("all"),
+    offset:z.string().regex(/^\d{1,4}$/).default("0")}).strict().safeParse(c.req.query());
+  if(!v.success||Number(v.data.offset)%25)return fail(c,"invalid_request");
+  const {days,currency,filter,offset}=v.data;
+  const now=Date.now(),dushanbe=new Date(now+5*3_600_000);
+  dushanbe.setUTCHours(0,0,0,0);
+  const from=new Date(dushanbe.getTime()-5*3_600_000-(Number(days)-1)*86_400_000).toISOString();
+  const to=new Date(now).toISOString();
+  const r=await c.env.SHOP_DB.prepare(`WITH entries AS (
+    SELECT l.id,l.category,l.entry_kind,l.accounting_effect,l.effective_at,l.signed_amount_minor,
+      CASE WHEN l.is_cash_movement=1 AND l.entry_kind='original' THEN 1 ELSE 0 END AS cash_movement,
+      CASE WHEN EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND NOT ${quarantinedSql("evidence","e.id")})
+        THEN 1 ELSE 0 END AS proof_available
+    FROM ledger_entries l WHERE l.direction IN ('custom_agency','china_catalog','shared_unallocated') AND l.currency=?
+      AND julianday(l.effective_at)>=julianday(?) AND julianday(l.effective_at)<=julianday(?)
+      AND CASE ? WHEN 'cash' THEN l.category='cash'
+        WHEN 'liability' THEN l.category IN ('customer_advance_liability','agency_principal_liability','refund_liability')
+        WHEN 'expense' THEN l.category IN ('agency_principal_expense','operating_expense','seller_freight_expense','cogs')
+        WHEN 'adjustment' THEN l.entry_kind IN ('correction','reversal') ELSE 1 END
+    ORDER BY julianday(l.effective_at) DESC,l.id DESC LIMIT 26 OFFSET ?
+  ) SELECT id,category,entry_kind,accounting_effect,effective_at,cash_movement,proof_available,
+      CASE WHEN proof_available=1 THEN signed_amount_minor END AS amount_minor FROM entries`)
+    .bind(currency,from,to,filter,Number(offset)).all();
+  return c.json({items:r.results.slice(0,25),currency,from,to,next_offset:r.results.length>25&&Number(offset)<9975?Number(offset)+25:null},200,{"Cache-Control":"private, no-store"});
 });

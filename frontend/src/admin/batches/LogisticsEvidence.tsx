@@ -1,3 +1,4 @@
+import { PickupReadinessControl } from "./PickupReadinessControl";
 import { HandoverEvidenceControl } from "./HandoverEvidenceControl";
 import { TrackingEditor } from "./TrackingEditor";
 import {
@@ -200,6 +201,8 @@ function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boole
       {uzbek && d.tracking_edit_revision && <div hidden={tab !== 0}><TrackingEditor key={d.tracking_edit_revision}
         path={`${path}/tracking`} initial={d.parcel.tracking_code} revision={d.tracking_edit_revision}
         saved={() => { setTrackingSaved(true); state.retry(); }} /></div>}
+      {uzbek && tab === 1 && d.pickup_edits && <PickupReadinessControl path={`${path}/pickup-ready`}
+        versions={d.pickup_edits} changed={state.retry}/>}
       {uzbek && tab === 3 && d.handover_edits && <div className="mt-3"><HandoverEvidenceControl
         key={d.handover_edits.release_revision} path={`${path}/handover`} versions={d.handover_edits} reload={state.retry}/></div>}
       {uzbek && trackingSaved && <p role="status" className="mt-2 text-sm">Кузатув рақами сақланди.</p>}
