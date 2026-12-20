@@ -407,7 +407,7 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
   }, [quoteDeadline, boundReview, ref]);
 
   if (quote?.status === "accepted") return <CheckoutFrame lang={lang} title={t.ready} back={back}>
-    <AcceptedCheckoutAgreement lang={lang} support={support} />
+    <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} />
   </CheckoutFrame>;
   if (quote?.status === "review") {
     const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);

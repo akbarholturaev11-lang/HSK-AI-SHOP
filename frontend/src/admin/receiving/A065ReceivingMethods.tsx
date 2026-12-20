@@ -1,5 +1,5 @@
 // Step 10.6. A06.5 Owner-only receiving methods panel under Finance settings (PLAN S08.01b).
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../access/api";
 import { useAdminLeaveGuard } from "../navigation/leave";
 import { Button } from "../../ui/Button";
@@ -32,6 +32,7 @@ export interface A065ReceivingMethodsProps {
   onCreate: (draft: ReceivingFormDraft) => Promise<void>;
   onToggleActive?: (id: string, expectedRevision: number, nextActive: boolean) => Promise<void>;
   draftOnly?: boolean;
+  rowControls?: (method: ReceivingMethodItem) => ReactNode;
 }
 
 const FORBIDDEN_SECRET_RE = /\b(pin|cvv|cvc|password|passcode|otp|secret)\b/i;
@@ -58,6 +59,7 @@ export function A065ReceivingMethods({
   onCreate,
   onToggleActive,
   draftOnly = false,
+  rowControls,
 }: A065ReceivingMethodsProps) {
   const c = RECEIVING_COPY[lang];
   const [bankName, setBankName] = useState("");
@@ -126,7 +128,7 @@ export function A065ReceivingMethods({
 
       <ul className="space-y-2">
         {methods.map((m) => (
-          <li key={m.id} className="rounded border p-3 flex items-center justify-between gap-3">
+          <li key={m.id} className="rounded border p-3 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5 text-sm">
               <div className="font-medium">
                 {m.bank_name}{m.recipient_name ? ` · ${m.recipient_name}` : ""}
@@ -136,6 +138,7 @@ export function A065ReceivingMethods({
                 {`${c.versionPrefix} v${m.version} · ${m.active ? c.statusActive : c.statusInactive}`}
               </div>
             </div>
+            {rowControls?.(m)}
             {onToggleActive && !draftOnly && <Button
               type="button"
               onClick={() => {

@@ -148,7 +148,9 @@ export interface IssuePaymentInstructionInput {
   /** Reserve / funding parameters passed to Step 10.5 atomic reserve. */
   totalExposureTjsMinor: number;
   orderCapital?: OrderCapitalInput;
-  /** Trusted owner-only reviewed C07 contract evidence; not an HTTP payload. */
+  /** Server-only checked owning customer accepting exact C07 policy; not an HTTP body field. */
+  reviewedCustomerCheckout?: true;
+  /** Trusted canonical C07 contract evidence; not an HTTP payload. */
   customAgreement?: { quoteId: string; carrierId: string; carrierVersion: number; termsEvidenceRef: string };
   expiresAt: string;
   /** Optional explicit receiving method id; defaults to latest active verified method. */
@@ -480,7 +482,9 @@ export async function issuePaymentInstruction(
   principal: Principal,
   input: IssuePaymentInstructionInput,
 ): Promise<IssuePaymentInstructionResult> {
-  if (principal.kind !== "owner") return { outcome: "forbidden" };
+  if (principal.kind !== "owner" && !(principal.kind === "customer" && input.screenCode === "C07" && input.reviewedCustomerCheckout === true)) {
+    return { outcome: "forbidden" };
+  }
 
   if (!input.consentAccepted) {
     return {
@@ -664,6 +668,11 @@ async function issueCustomUnpaid(
 ): Promise<IssuePaymentInstructionResult> {
   if (principal.credentialId === null) return { outcome: "forbidden" };
   const agreement = input.customAgreement;
+  if (principal.kind === "customer") {
+    const owned = agreement && await db.prepare(`SELECT 1 FROM custom_quote_checkout_acceptances a JOIN orders o ON o.id = a.order_id
+      WHERE a.quote_id = ? AND a.customer_id = ? AND o.order_ref = ? AND o.customer_id = ?`).bind(agreement.quoteId, principal.ref, input.orderRef, principal.ref).first();
+    if (!owned) return { outcome: "forbidden" };
+  }
   if (!agreement || input.orderCapital || !operationKeySchema.safeParse(input.key).success ||
       !Number.isSafeInteger(input.totalExposureTjsMinor) || input.totalExposureTjsMinor <= 0 ||
       input.totalExposureTjsMinor > input.exactAmountTjsMinor ||
@@ -727,7 +736,7 @@ async function issueCustomUnpaid(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    if (message.includes("custom_payment_issue_guard")) return customIssueBlocked("Accepted quote, route or receiving method is no longer eligible.");
+    if ((message.includes("custom_payment_issue_guard") || message.includes("reviewed_custom_payment_instruction_exact"))) return customIssueBlocked("Accepted quote, route or receiving method is no longer eligible.");
     if (/UNIQUE constraint failed: (payable_intentions|payment_instructions)\./.test(message)) {
       return { outcome: "conflict", message: "existing_instruction" };
     }

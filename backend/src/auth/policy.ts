@@ -171,6 +171,15 @@ export const POLICY = {
     write: "create",
     stepUp: true,
   },
+  "receiving.activate_method": {
+    resource: "payment", actors: ["owner"], write: "update", money: true, stepUp: true,
+  },
+  "receiving.deactivate_method": {
+    resource: "payment", actors: ["owner"], write: "update", obligation: true,
+  },
+  "payment.reconcile_bank": {
+    resource: "payment", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true,
+  },
   "payment.confirm_receipt": {
     resource: "payment",
     actors: ["owner"],

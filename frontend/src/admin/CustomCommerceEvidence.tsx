@@ -1,3 +1,5 @@
+import { BankVerification, type Receipt } from "./BankVerification";
+import type { AccessClient } from "./access/api";
 import { PaymentReceiptReview } from "./PaymentReceiptReview";
 import { useCallback, useState, type ReactNode } from "react";
 import { z } from "zod";
@@ -69,12 +71,13 @@ const UZ = {
 const amount = (value: number | null, currency: string) => value == null || !/^(TJS|CNY|USD)$/.test(currency) ? "—" : `${(value / 100).toFixed(2)} ${currency}`;
 const displayDate = (stamp: string | null, lang: Lang, uzbek = false) => stamp && Number.isFinite(Date.parse(stamp))
   ? new Intl.DateTimeFormat(uzbek ? "uz-Cyrl-UZ" : lang === "ru" ? "ru-RU" : ["tg-TJ", "en-GB"], { dateStyle: "short", timeStyle: "short", hourCycle: "h23", timeZone: "Asia/Dushanbe" }).format(new Date(stamp)) + " (UTC+5)" : "—";
-type Props = { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean; hasContextBack?: boolean };
+type Props = { lang: Lang; client?: AccessClient | undefined; navigate?: ((path: string) => void) | undefined; uzbek?: boolean; hasContextBack?: boolean };
 
-function Payments({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
+function Payments({ lang, client, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
   const path = "/api/v1/owner/custom-commerce/payments";
   const state = useOwnerRead(recordRef ? `${path}?record=${encodeURIComponent(recordRef)}` : path, paymentSchema, 12_000);
   const [selected, select] = useState<number>();
+  const [currentBankResult, setCurrentBankResult] = useState<Receipt | null>(null);
   const t = uzbek ? UZ : copy[lang];
   const items = state.status === "ready" ? state.data.items : [];
   const visible = items.map((item, index) => ({ item, index })).filter(({ item }) => !recordRef || item.order_ref === recordRef);
@@ -87,6 +90,12 @@ function Payments({ lang, navigate, recordRef, uzbek = false, hasContextBack = f
     else select(undefined);
   };
   function label(item: z.infer<typeof paymentSchema>["items"][number]) {
+    if (uzbek && recordRef === item.order_ref && currentBankResult) {
+      if (currentBankResult.paid_amount_verified) return "Тўлов тасдиқланган";
+      if (currentBankResult.status === "partial_shortfall") return "Қисман тушган маблағ";
+      if (currentBankResult.status === "excess_overpaid") return "Ортиқча тушган маблағ";
+      if (currentBankResult.status === "late_preserved") return "Кеч тушган маблағ";
+    }
     return item.payment_state === "verified_paid" && item.verified_minor === null ? t.unknown : (t.payStates[paymentStates.indexOf(item.payment_state)] ?? t.unknown);
   }
   return <Workspace area="payments" lang={lang} uzbek={uzbek} hasContextBack={hasContextBack} navigate={navigate} reference={row?.order_ref} back={openList}
@@ -105,10 +114,11 @@ function Payments({ lang, navigate, recordRef, uzbek = false, hasContextBack = f
           if (!recordRef && path && navigate) navigate(path);
           else select(index);
         }} />)}
-    values={row && [amount(row.due_minor, row.currency), amount(row.verified_minor, row.currency), "—", displayDate(row.received_at, lang, uzbek),
-      row.verified_minor === null ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang, uzbek), label(row)]}
+    values={row && [amount(row.due_minor, row.currency), amount(currentBankResult?.total_received_minor ?? row.verified_minor, row.currency), "—", displayDate(row.received_at, lang, uzbek),
+      row.verified_minor === null && !currentBankResult ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang, uzbek), label(row)]}
     status={row && label(row)}
-    review={uzbek && recordRef && row ? <PaymentReceiptReview key={recordRef} lang={lang} reference={recordRef} /> : undefined} />;
+    review={uzbek && recordRef && row ? <div key={recordRef} className="space-y-4"><PaymentReceiptReview lang={lang} reference={recordRef} />
+      {client && <BankVerification reference={recordRef} client={client} afterRecorded={setCurrentBankResult} />}</div> : undefined} />;
 }
 function Refunds({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
   const path = "/api/v1/owner/custom-commerce/refunds";

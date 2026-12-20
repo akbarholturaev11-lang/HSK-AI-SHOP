@@ -24,6 +24,8 @@
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
+import { payloadHash as stepUpPayloadHash } from "../auth/operator";
+import { quarantinedSql } from "../recovery/gates";
 import type { Principal } from "../auth/policy";
 import { journalEntry, type DependentInsert } from "../db";
 import { runCreate, runUpdate, storedResult } from "../operations";
@@ -92,6 +94,8 @@ export interface ReconcileBankReceiptInput {
   supplementalApproved?: boolean;
   /** Owner matches the verified bank entry against the immutable C07 destination. */
   customBankProof?: { evidenceRef: string; orderRef: string; receivingMethodId: string; receivingMethodVersion: number };
+  /** Native passkey approval of the exact operator browser request. */
+  ownerApproval?: { receipt: string; body: Readonly<Record<string, unknown>>; expectedRevision: number };
   operationKey: string;
 }
 
@@ -118,7 +122,7 @@ export type ReconcileBankReceiptResult =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" | "step_up_required" };
 
 export interface RejectReceiptInput {
   receiptSubmissionId: string;
@@ -333,6 +337,9 @@ export async function reconcileActualBankReceipt(
 
   const custom = inst.screen_code === "C07";
   const proof = input.customBankProof;
+  const approval = input.ownerApproval;
+  if (approval && (!custom || principal.via === "bridge")) return {outcome:"forbidden"};
+  const exactApprovalHash = approval ? await stepUpPayloadHash("payment.reconcile_bank",inst.id,approval.body) : null;
   if (custom) {
     if (principal.credentialId === null) return { outcome: "forbidden" };
     if (!proof || proof.orderRef !== inst.order_ref || proof.receivingMethodId !== inst.receiving_method_id ||
@@ -348,6 +355,7 @@ export async function reconcileActualBankReceipt(
     const evidence = await db.prepare(`
       SELECT 1 AS ok FROM evidence_objects
       WHERE id = ? AND owner_kind = 'owner' AND owner_ref = ? AND kind = 'payment_receipt'
+        AND NOT ${quarantinedSql("evidence","evidence_objects.id")}
     `).bind(proof.evidenceRef, principal.ref).first();
     if (!evidence) return { outcome: "invalid", reason: "owner_bank_proof_required" };
   }
@@ -378,9 +386,10 @@ export async function reconcileActualBankReceipt(
             existingTx.receipt_submission_id !== (input.receiptSubmissionId ?? null) ||
             existingTx.supplemental_approved !== Number(Boolean(input.supplementalApproved)) ||
             existingTx.verified_by !== principal.ref) return { outcome: "key_reused" };
-        const journal = await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?")
-          .bind(input.operationKey).first<{ result: string }>();
+        const journal = await db.prepare("SELECT result, payload_hash FROM operation_journal WHERE operation_key = ?")
+          .bind(input.operationKey).first<{ result: string; payload_hash: string }>();
         if (!journal) return { outcome: "conflict" };
+        if (exactApprovalHash && exactApprovalHash !== journal.payload_hash) return { outcome: "key_reused" };
         const result = JSON.parse(journal.result) as Omit<
           Extract<ReconcileBankReceiptResult, { outcome: "applied" | "replayed" }>,
           "outcome" | "salamFormed" | "procurementAuthorized"
@@ -421,6 +430,7 @@ export async function reconcileActualBankReceipt(
     };
   }
 
+  if (approval && approval.expectedRevision !== inst.revision) return { outcome: "conflict" };
   let submissionId: string | null = null;
   if (input.receiptSubmissionId) {
     const sub = await db
@@ -496,7 +506,7 @@ export async function reconcileActualBankReceipt(
     });
   }
 
-  const payloadHash = await digestToken(
+  const payloadHash = exactApprovalHash ?? await digestToken(
     JSON.stringify([
       input.instructionId,
       bankRef,
@@ -561,6 +571,12 @@ export async function reconcileActualBankReceipt(
       const { values, ...effect } = cmd;
       res = await runUpdate(db, {
         ...effect, table: "payment_instructions", id: inst.id, expectedRevision: inst.revision,
+        ...(approval && proof ? { stepUpReceiptId:approval.receipt,
+          requireExisting:[{table:"evidence_objects",where:[{column:"id",op:"=",value:proof.evidenceRef},
+            {column:"kind",op:"=",value:"payment_receipt"},{column:"owner_kind",op:"=",value:"owner"},{column:"owner_ref",op:"=",value:principal.ref}]}],
+          requireAbsent:[{table:"recovery_quarantine",where:[{column:"ref_type",op:"=",value:"evidence"},
+            {column:"ref_id",op:"=",value:proof.evidenceRef},{column:"state",op:"=",value:"OPEN"}]}],
+        } : {}),
         ...(canSettleIntent ? { set: { payment_state: "verified_paid" } } : {}),
         rows: [{
           table: "bank_reconciliation_transactions",
@@ -661,7 +677,7 @@ export async function reconcileActualBankReceipt(
     };
   }
 
-  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
+  return { outcome: res.outcome === "step_up_required" && !approval ? "forbidden" : res.outcome };
 }
 
 /**

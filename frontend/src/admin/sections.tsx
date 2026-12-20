@@ -367,7 +367,7 @@ export function AdminSectionWorkspace({
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} uzbek={orderView !== undefined} {...(showAgentDetails === undefined ? {} : { showDetails: showAgentDetails })} />}
       {sectionId === "intake" && (orderView !== undefined ? <IntakeEvidence lang={lang} navigate={navigate} /> : <LiveIntakeSection lang={lang} />)}
       {sectionId === "media" && (orderView !== undefined ? <MediaEvidence lang={lang} recordRef={recordRef} navigate={navigate} /> : <LiveMediaSection lang={lang} />)}
-      {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" client={accessClient} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}

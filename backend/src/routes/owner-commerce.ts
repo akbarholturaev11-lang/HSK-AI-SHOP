@@ -3,10 +3,11 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
+import { commitMatchedReceipt } from "../payments/commit";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
 import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
 import { issueOwnerReviewedQuote, readOwnerQuoteCheckoutReadiness, recordOwnerQuoteSourceReview } from "../quotes/owner-checkout";
-import { REJECTION_REASON_CODES, rejectReceiptSubmission } from "../payments/reconcile";
+import { REJECTION_REASON_CODES, reconcileActualBankReceipt, rejectReceiptSubmission } from "../payments/reconcile";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, jsonBody, type AppEnv } from "../http";
 
@@ -204,6 +205,74 @@ ownerCommerce.post("/custom-commerce/payments/:ref/receipts/:id/reject", async (
   if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
   if (r.outcome === "invalid") return fail(c, "invalid_request");
   return fail(c, r.outcome);
+});
+
+const bankReconcileBody = z.object({
+  expected_revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1),
+  statement_evidence: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+  bank_reference: z.string().trim().min(4).max(120).regex(/^[A-Za-z0-9._ /:-]+$/),
+  amount_minor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  received_at: z.string().datetime(),
+  receiving_version: z.number().int().positive(), account_suffix: z.string().trim().min(4).max(4),
+  actual_bank_entry_verified: z.literal(true),
+}).strict();
+
+ownerCommerce.get("/custom-commerce/payments/:ref/bank-review", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  if (!ref.success) return fail(c, "not_found");
+  const instruction = await c.env.SHOP_DB.prepare(`SELECT p.id AS instruction_id, p.revision, p.receiving_method_version AS receiving_version,
+      p.currency, p.exact_amount_tjs_minor AS expected_minor, substr(p.snap_account_or_card,-4) AS account_suffix
+    FROM payment_instructions p JOIN orders o ON o.order_ref = p.order_ref
+    WHERE p.order_ref = ? AND p.screen_code = 'C07' AND o.order_kind = 'custom_inquiry'`)
+    .bind(ref.data).first();
+  return c.json({ instruction }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerCommerce.post("/custom-commerce/payments/:ref/bank-review", async (c) => {
+  const p = c.get("principal");
+  if (p.via === "bridge") return fail(c, "forbidden");
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = bankReconcileBody.safeParse(await jsonBody(c));
+  if (!ref.success || !key.success || !body.success) return fail(c, "invalid_request");
+  const proof = c.req.header("X-Step-Up-Receipt");
+  if (!proof) return fail(c, "step_up_required");
+  const check = authorize(p,{action:"payment.reconcile_bank",resource:{type:"payment"},operationKey:key.data,expectedRevision:body.data.expected_revision});
+  if (!check.allow) return fail(c,check.code);
+  const match = await c.env.SHOP_DB.prepare(`SELECT p.id,p.receiving_method_id,p.receiving_method_version
+    FROM payment_instructions p JOIN orders o ON o.order_ref = p.order_ref
+    WHERE p.order_ref = ? AND p.screen_code = 'C07' AND o.order_kind = 'custom_inquiry' AND p.receiving_method_version = ?
+      AND substr(p.snap_account_or_card,-4) = ?`).bind(ref.data,body.data.receiving_version,body.data.account_suffix)
+    .first<{id:string;receiving_method_id:string;receiving_method_version:number}>();
+  if (!match) return fail(c, "state_conflict");
+  const result = await reconcileActualBankReceipt(c.env.SHOP_DB,p,{
+    instructionId:match.id,bankReference:body.data.bank_reference,amountMinor:body.data.amount_minor,currency:"TJS",
+    receivedAt:body.data.received_at,operationKey:key.data,
+    customBankProof:{evidenceRef:body.data.statement_evidence,orderRef:ref.data,receivingMethodId:match.receiving_method_id,receivingMethodVersion:match.receiving_method_version},
+    ownerApproval:{receipt:proof,expectedRevision:body.data.expected_revision,body:body.data},
+  });
+  if (result.outcome === "applied" || result.outcome === "replayed") {
+    // The exact bank statement authorizes factual liability recording. It
+    // cannot authorize contract formation, supplier spending, transfer or refund.
+    const committed = await commitMatchedReceipt(c.env.SHOP_DB,p,{
+      bankTxId:result.txId, contractKind:"custom_agency", evidenceRef:body.data.statement_evidence, effectiveAt:body.data.received_at,
+      itemEligibility:{halalAndPermitted:false,noRibaDeceptionOrPaidChance:false}, operationKey:`bank-ledger-${result.txId}`,
+    });
+    const booked = committed.outcome === "applied" || committed.outcome === "replayed" || committed.outcome === "already_committed";
+    return c.json({ status:result.reconciliationStatus,
+      total_received_minor:result.confirmedTotalMinor, due_minor:result.expectedDueMinor, shortfall_minor:result.shortfallMinor,
+      excess_minor:result.excessMinor, paid_amount_verified:result.intentSettled, ledger_recorded:booked,
+      purchase_or_transfer_authorized:false }, 200, { "Cache-Control": "private, no-store" });
+  }
+  switch(result.outcome){
+    case "invalid":return fail(c,"invalid_request");
+    case "revoked":return fail(c,"unauthorized");
+    case "key_reused":return fail(c,"operation_key_reused");
+    case "conflict":return fail(c,"revision_conflict");
+    case "currency_mismatch":case "held_ambiguous":case "duplicate_bank_reference":return fail(c,"state_conflict");
+    default:return fail(c,result.outcome);
+  }
 });
 
 ownerCommerce.get("/return-cases", async (c) => {

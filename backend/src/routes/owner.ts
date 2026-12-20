@@ -1,3 +1,4 @@
+import { changeReviewedReceivingMethod, readReceivingPolicy } from "../payments/owner-receiving-activation";
 // Step 3.2. Owner routes: who is signed in, pause controls and step-up.
 // Reached only through the owner group guard in index.ts (session cookie of
 // kind owner, same-origin writes).
@@ -475,6 +476,23 @@ owner.post("/receiving-methods/drafts", async (c) => {
   if (r.outcome === "conflict") return fail(c, "revision_conflict");
   if (r.outcome === "revoked") return fail(c, "unauthorized");
   if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  return fail(c, r.outcome);
+});
+
+owner.get("/receiving-methods/activation-policy", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  return c.json({ policy: await readReceivingPolicy(c.env.SHOP_DB) }, 200, { "Cache-Control": "private, no-store" });
+});
+
+owner.post("/receiving-methods/:id/state", async (c) => {
+  const id = z.string().regex(/^rm_[A-Za-z0-9_-]{10,60}$/).safeParse(c.req.param("id"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!id.success || !key.success) return fail(c, "invalid_request");
+  const r = await changeReviewedReceivingMethod(c.env.SHOP_DB, c.get("principal"), id.data, key.data, await jsonBody(c), c.req.header(STEP_UP_HEADER));
+  if (r.outcome === "saved") return c.json(r.method, 200, { "Cache-Control": "private, no-store" });
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
   return fail(c, r.outcome);
 });
 

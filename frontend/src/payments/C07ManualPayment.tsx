@@ -31,6 +31,8 @@ export interface C07ManualPaymentProps {
   uploadedReceiptStatus?: "none" | "pending_review" | "matched" | "rejected";
   uploadedEvidenceId?: string | null;
   onUploadReceipt?: () => void;
+  allowExistingReceipt?: boolean;
+  showUnavailableGate?: boolean;
   onOpenHistory?: () => void;
 }
 
@@ -109,6 +111,8 @@ export function C07ManualPayment({
   uploadedReceiptStatus = "none",
   uploadedEvidenceId = null,
   onUploadReceipt,
+  allowExistingReceipt = false,
+  showUnavailableGate = true,
   onOpenHistory,
 }: C07ManualPaymentProps) {
   const t = C07_COPY[locale];
@@ -130,7 +134,7 @@ export function C07ManualPayment({
       <p style={{ fontSize: "13px", color: "var(--color-ink-secondary)" }}>{orderRef}</p>
 
       {/* C07.1: Show verified instructions ONLY when P4 gate is available */}
-      {!hasVerifiedInstruction ? (
+      {!hasVerifiedInstruction ? (showUnavailableGate ?
         <div
           data-c07-gate-unavailable="true"
           style={{
@@ -143,7 +147,7 @@ export function C07ManualPayment({
         >
           <strong>{t.gateUnavailableTitle}</strong>
           <p style={{ margin: "6px 0 0", fontSize: "13px" }}>{t.gateUnavailableDesc}</p>
-        </div>
+        </div> : null
       ) : (
         <div
           data-c07-instructions="true"
@@ -212,7 +216,7 @@ export function C07ManualPayment({
 
       {/* C07.2: Private receipt upload — available whenever an existing order has verified instructions */}
       <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-        {hasVerifiedInstruction ? (
+        {(hasVerifiedInstruction || allowExistingReceipt) ? (
           <button
             type="button"
             data-c07-action="upload-receipt"

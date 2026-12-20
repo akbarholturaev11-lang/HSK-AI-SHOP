@@ -9,6 +9,7 @@ import { fail, jsonBody, type AppEnv } from "../http";
 import { submitCustomInquiry } from "../inquiry/submit";
 import { customerOrderRecords } from "./customer-order-records";
 import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement } from "../quotes/customer-checkout";
+import { prepareReviewedCustomerPayment, readReviewedCustomerPayment, submitReviewedCustomerReceipt } from "../payments/customer-reviewed-payment";
 
 const inquirySchema = z.object({
   intent_key: operationKeySchema,
@@ -194,4 +195,34 @@ customerRequests.post("/custom-requests/:ref/agreement", async (c) => {
     return c.json({ order_revision: result.order_revision, state: "accepted" }, 200, { "Cache-Control": "private, no-store" });
   }
   return fail(c, result.outcome);
+});
+
+customerRequests.get("/custom-requests/:ref/payment", async (c) => {
+  const ref = c.req.param("ref");
+  const principal = c.get("principal");
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref) || !(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
+  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref), 200, { "Cache-Control": "private, no-store" });
+});
+
+customerRequests.post("/custom-requests/:ref/payment", async (c) => {
+  const ref = c.req.param("ref");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  if (!key.success || !z.object({}).strict().safeParse(await jsonBody(c, 1024)).success) return fail(c, "invalid_request");
+  const result = await prepareReviewedCustomerPayment(c.env.SHOP_DB, c.get("principal"), ref, key.data);
+  if (!result) return fail(c, "not_found");
+  return c.json(result, 200, { "Cache-Control": "private, no-store" });
+});
+
+customerRequests.post("/custom-requests/:ref/payment/receipt", async (c) => {
+  const ref = c.req.param("ref");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = z.object({ evidence_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/) }).strict().safeParse(await jsonBody(c, 1024));
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const r = await submitReviewedCustomerReceipt(c.env.SHOP_DB, c.get("principal"), ref, key.data, body.data.evidence_ref);
+  if (r.outcome === "recorded" || r.outcome === "deduplicated") return c.json({ state: "review" }, 200, { "Cache-Control": "private, no-store" });
+  if (r.outcome === "not_found" || r.outcome === "evidence_missing") return fail(c, "not_found");
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  return fail(c, "state_conflict");
 });

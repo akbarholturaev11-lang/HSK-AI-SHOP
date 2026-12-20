@@ -5,6 +5,7 @@ import { withCustomerReadDeadline } from "../account/customerRead";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { CheckoutFrame } from "./CheckoutFrame";
+import { ReviewedCustomerPayment } from "../payments/ReviewedCustomerPayment";
 
 const agreementCopy = {
   tj: { heading:"Тасдиқи фармоиш", terms:"Шартҳои фармоиш", read:"Хондани шартҳо", consent:"Ман ба шартҳои ин фармоиш розӣ ҳастам",
@@ -37,10 +38,10 @@ const agreement = z.discriminatedUnion("state", [z.object({state:z.literal("avai
 type Agreement = z.infer<typeof agreement>;
 const acceptResult = z.object({state:z.literal("accepted"),order_revision:revision}).strict();
 
-export function AcceptedCheckoutAgreement({ lang, support }: { lang: Lang; support: () => void }) {
+export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher, support }: { lang: Lang; orderRef: string; fetcher: typeof fetch; support: () => void }) {
   const t = agreementCopy[lang];
   return <div className="space-y-4 py-8" data-testid="bound-quote-accepted">
-    <h2 className="text-xl font-bold">{t.accepted}</h2><p>{t.noPay}</p>
+    <h2 className="text-xl font-bold">{t.accepted}</h2><ReviewedCustomerPayment orderRef={orderRef} lang={lang} fetcher={fetcher} />
     <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
   </div>;
 }
@@ -65,7 +66,7 @@ export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addr
     quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
     refresh={refreshQuote} done={refreshQuote} />;
   return <CheckoutFrame lang={lang} title={t.heading} back={back}>
-    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} support={support} /> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button></div>}
+    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} /> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button></div>}
   </CheckoutFrame>;
 }
 
