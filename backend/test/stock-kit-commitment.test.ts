@@ -110,8 +110,9 @@ it("does not compensate later: rejected kit posting rolls back all physical comp
   expect((await getStockPositionForA024(db,"PACK-FAIL-OUT")).sellableQty).toBe(0);
   expect(await db.prepare("SELECT count(*) n FROM stock_movements WHERE kind='consume'").first("n")).toBe(0);
   await db.prepare("DROP TRIGGER fixture_pack_late_failure").run();
-  const made=await packPhysicalKits(db,owner,input);
-  if(made.outcome!=="applied")throw new Error(`fixture packing failed: ${made.outcome}`);
-  expect(await packPhysicalKits(db,owner,{...input,key:"atomic-packing-a-second-key"})).toEqual({...made,outcome:"replayed"});
+  const results=await Promise.all([packPhysicalKits(db,owner,input),packPhysicalKits(db,owner,{...input,key:"atomic-packing-a-second-key"})]);
+  expect(results.map(x=>x.outcome).sort()).toEqual(["applied","replayed"]);
+  const made=results.find(x=>x.outcome==="applied");
+  expect(results.find(x=>x.outcome==="replayed")).toEqual({...made,outcome:"replayed"});
   expect((await getStockPositionForA024(db,"PACK-FAIL-A")).sellableQty).toBe(1);
 });

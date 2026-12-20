@@ -215,6 +215,7 @@ export async function postStockLot(
     if (lot === null) return { outcome: "conflict" };
     return { outcome: res.outcome, lot };
   }
+  if(res.outcome==="duplicate_evidence")return res;
   return { outcome: res.outcome };
 }
 
