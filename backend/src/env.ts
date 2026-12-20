@@ -1,5 +1,6 @@
 // Step 2.2. Binding types and fail-closed validation (PLAN S02.01a).
 // Validation runs before any I/O: a wrong or missing binding stops the request.
+import { CATALOG_FLAGS } from "./catalog/offers";
 
 export type ShopEnvName = "local" | "test" | "production";
 
@@ -46,6 +47,8 @@ export interface ValidatedEnv {
   env: Env;
   envName: ShopEnvName;
   releaseFlags: Readonly<Record<string, boolean>>;
+  // Not an ambient flag: only Shop public catalog GETs consume it.
+  guestShopLaklak: boolean;
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -101,7 +104,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
   const loopbackLaklakFixture = envName === "test" && ["localhost", "127.0.0.1", "[::1]"].includes(rpId);
-  const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"], loopbackLaklakFixture);
+  const release = parseReleaseFlags(
+    record["RELEASE_FLAGS"],
+    envName === "production" ? "production_guest" : loopbackLaklakFixture ? "loopback_fixture" : false,
+  );
   const telegram = readTelegram(record, envName as ShopEnvName);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
@@ -111,10 +117,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, releaseFlags, origin, rpId, bridge: null, telegram };
+    return { env: raw as Env, envName, ...release, origin, rpId, bridge: null, telegram };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, releaseFlags, origin, rpId, bridge, telegram };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...release, origin, rpId, bridge, telegram };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -168,7 +174,10 @@ export function parseOrigin(value: unknown): { origin: string; rpId: string } {
   return { origin: url.origin, rpId: url.hostname };
 }
 
-function parseReleaseFlags(value: unknown, loopbackLaklakFixture = false): Record<string, boolean> {
+function parseReleaseFlags(
+  value: unknown,
+  laklakMode: false | "loopback_fixture" | "production_guest" = false,
+): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> {
   if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
   let parsed: unknown;
   try {
@@ -179,12 +188,21 @@ function parseReleaseFlags(value: unknown, loopbackLaklakFixture = false): Recor
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new BindingError("RELEASE_FLAGS must be an object");
   }
+  const ambient: [string, boolean][] = [];
+  let guestShopLaklak = false;
   for (const [flag, on] of Object.entries(parsed)) {
-    if (on !== false && !(loopbackLaklakFixture && flag === "catalog.laklak" && on === true)) {
+    if (on === false) {
+      ambient.push([flag, false]);
+    } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {
+      // The isolated #13 loopback fixture keeps its existing test-only
+      // ambient flag. Production cannot activate any ambient feature.
+      if (laklakMode === "loopback_fixture") ambient.push([flag, true]);
+      else guestShopLaklak = true;
+    } else {
       throw new BindingError(`release flag ${flag} must stay off`);
     }
   }
-  return parsed as Record<string, boolean>;
+  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak };
 }
 
 // Static check of the Worker configuration, run in tests and CI before any
@@ -314,5 +332,5 @@ export function validateProductionWranglerConfig(
     throw new BindingError("wrong production environment variables");
   }
   allowKeys(vars, ["SHOP_ENV", "SHOP_ORIGIN", "RELEASE_FLAGS"], "production variable");
-  parseReleaseFlags(vars.RELEASE_FLAGS);
+  parseReleaseFlags(vars.RELEASE_FLAGS, "production_guest");
 }

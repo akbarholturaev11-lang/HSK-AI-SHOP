@@ -18,11 +18,12 @@ import type {
 } from "@hsk-ai-shop/shared";
 import { listPublicSkuMedia } from "../media";
 import type { Channel } from "./index";
-import { enabledChannels, projectSku, publicProduct, type PublicOffer, type Surface } from "./offers";
+import { enabledChannels, projectSku, publicProduct, type LaklakLinkPolicy, type PublicOffer, type Surface } from "./offers";
 
 export interface HomeCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
+  laklakLinks?: LaklakLinkPolicy | undefined;
   category?: string | null;
   limit?: number;
   now?: Date;
@@ -31,6 +32,7 @@ export interface HomeCatalogOptions {
 export interface SearchCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
+  laklakLinks?: LaklakLinkPolicy | undefined;
   mode?: Channel;
   query?: string;
   category?: string | null;
@@ -95,13 +97,14 @@ function pickBestCandidate(
   channels: ReadonlySet<Channel>,
   newOrdersPaused: boolean,
   nowIso: string,
+  laklakLinks?: LaklakLinkPolicy,
   requiredChannel?: Channel,
 ): CandidateCard | null {
   let best: CandidateCard | null = null;
 
   for (const sku of skus) {
     const rows = offersBySku.get(sku.id) ?? [];
-    const projected = projectSku(rows, channels, newOrdersPaused, nowIso);
+    const projected = projectSku(rows, channels, newOrdersPaused, nowIso, laklakLinks);
     if (projected.offers.length === 0) continue;
 
     const laklak = projected.offers.find((o) => o.channel === "laklak");
@@ -357,7 +360,7 @@ export async function listHomeCatalog(
       offersBySku.set(sku.id, rows);
     }
 
-    const best = pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso);
+    const best = pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
     if (best === null) continue;
     seenProducts.add(product.id);
 
@@ -472,6 +475,7 @@ export async function searchPublicCatalog(
       channels,
       newOrdersPaused,
       nowIso,
+      options.laklakLinks,
       mode,
     );
 
@@ -483,7 +487,7 @@ export async function searchPublicCatalog(
     // Build a pool of eligible similar items (preferring actionable offers) for verified no-match
     const anyCandidate =
       modeCandidate ??
-      pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso);
+      pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
     if (anyCandidate !== null && anyCandidate.offer.action !== null) {
       fallbackPool.push(anyCandidate);
     }
@@ -556,6 +560,7 @@ export async function searchPublicCatalog(
 export interface ProductDetailOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
+  laklakLinks?: LaklakLinkPolicy | undefined;
   now?: Date;
 }
 
@@ -587,7 +592,7 @@ export async function getPublicProductDetail(
   const surface: Surface = options.surface ?? "shop";
   const channels = enabledChannels(options.flags, surface);
 
-  const projected = await publicProduct(db, slug, { channels, now });
+  const projected = await publicProduct(db, slug, { channels, now, laklakLinks: options.laklakLinks });
   if (projected === null) return null;
 
   const skus: PublicProductSku[] = await Promise.all(
@@ -673,7 +678,7 @@ export async function getPublicProductDetail(
       offersBySku.set(s.id, rows);
     }
 
-    const best = pickBestCandidate(prod, prodCats, prodSkus, offersBySku, channels, newOrdersPaused, nowIso);
+    const best = pickBestCandidate(prod, prodCats, prodSkus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
     if (best === null || best.offer.action === null) continue;
 
     if (prodCats.some((c) => currentCats.has(c))) {
