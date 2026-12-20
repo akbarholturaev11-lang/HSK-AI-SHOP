@@ -23,7 +23,7 @@ import { reviewCopy, uzReviewCopy } from "./reviewCopy";
 import { AdminBackButton } from "../navigation/BackButton";
 import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
-import { ownerSkuMediaPath } from "../queue-record";
+import { ownerProductCodesPath, ownerSkuMediaPath } from "../queue-record";
 import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
@@ -483,7 +483,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             ...(!preview ? [
               [t.media, uzbek ? (mediaPath ? <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="text-cinnabar-dark underline" /> : t.noSku)
                 : <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
-              [t.qr, <ProductNav go={navigate} path="/admin/product-codes" name={t.codesLink} className="text-cinnabar-dark underline" />],
+              [t.qr, <ProductNav go={navigate} path={ownerProductCodesPath(product.id) ?? "/admin/product-codes"} name={t.codesLink} className="text-cinnabar-dark underline" />],
             ] as const : []),
           ]} />
         </> : tab === "draft" ? <div className="mt-5 space-y-3">

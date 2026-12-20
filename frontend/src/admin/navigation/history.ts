@@ -2,14 +2,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import { isKnownAdminSectionPath } from "../sections";
 import { requestAdminLeave } from "./leave";
-import { ownerQueueRecordRef } from "../queue-record";
+import { ownerQrProductId, ownerQueueRecordRef } from "../queue-record";
 
 // The first release slice handles existing read-only workspaces only. Do not
 // put editors, permission forms or confirmation ceremonies in this list.
 const READ_ONLY_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/payments", "/admin/quotes", "/admin/purchase", "/admin/returns", "/admin/refunds", "/admin/finance", "/admin/demand", "/admin/demand/rules"]);
 const PARENT_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/returns", "/admin/finance", "/admin/demand"]);
 export function supportsAdminBack(path: string): boolean {
-  return READ_ONLY_PATHS.has(path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") || "/");
+  const section = path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") || "/";
+  // Product-card → QR is a read handoff. Editor inputs and private media
+  // remain excluded by the structural snapshot and the normal leave guard.
+  if (section === "/admin/products" || section === "/admin/product-codes") return Boolean(ownerQrProductId(ownerQueueRecordRef(path)));
+  return READ_ONLY_PATHS.has(section);
 }
 function backsFrom(path: string): boolean {
   const section = path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") ?? path;

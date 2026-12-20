@@ -32,3 +32,12 @@ export function ownerSkuMediaPath(value: string | undefined): string | undefined
   const sku = ownerSkuId(value);
   return sku ? `/admin/media?record=${encodeURIComponent(sku)}` : undefined;
 }
+
+export function ownerQrProductId(value: string | undefined): string | undefined {
+  return value !== undefined && /^prd_[A-Za-z0-9_-]{22}$/.test(value) ? value : undefined;
+}
+
+export function ownerProductCodesPath(value: string | undefined): string | undefined {
+  const product = ownerQrProductId(value);
+  return product ? `/admin/product-codes?record=${encodeURIComponent(product)}` : undefined;
+}

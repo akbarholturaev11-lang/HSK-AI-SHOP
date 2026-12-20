@@ -1,4 +1,4 @@
-import { ownerQueueRecordRef, ownerSkuId } from "./admin/queue-record";
+import { ownerQrProductId, ownerQueueRecordRef, ownerSkuId } from "./admin/queue-record";
 import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
@@ -158,6 +158,7 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   if (basePath === "/admin" || basePath.startsWith("/admin/")) {
     const recordPaths = ["/admin/products", "/admin/refunds", "/admin/quotes", "/admin/purchase", "/admin/payments"];
     const ref = basePath === "/admin/media" ? ownerSkuId(ownerQueueRecordRef(rawPath))
+      : basePath === "/admin/product-codes" ? ownerQrProductId(ownerQueueRecordRef(rawPath))
       : recordPaths.includes(basePath) ? ownerQueueRecordRef(rawPath) : undefined;
     return { kind: "admin", path: ref ? `${basePath}?record=${encodeURIComponent(ref)}` : basePath, lang };
   }

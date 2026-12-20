@@ -503,4 +503,58 @@ describe("16.1 Public QR, tracked first-party links, and two-sided print export"
     expect(bundle.frontCardSvg).not.toMatch(/Sotib oling|Buyurtma|Xarid/);
     expect(bundle.backCardSvg).not.toMatch(/Rahmat|Buyurtma|Xarid/);
   });
+  it("scopes owner product-card print to the exact product and checks recorded owner packaging evidence again when downloading", async () => {
+    const owner = await makePrincipal("owner", "op_owner");
+    const agent = await makePrincipal("agent", "agent_qr_1");
+    const product = "prd_aaaaaaaaaaaaaaaaaaaaaa";
+    const otherProduct = "prd_bbbbbbbbbbbbbbbbbbbbbb";
+    await seedProduct(product, "qr-exact-book", "Китоби санҷишӣ", "Книга <пример>");
+    await seedProduct(otherProduct, "qr-other-book", "Китоби дигар", "Другая книга");
+    const evid = "ev_aaaaaaaaaaaaaaaaaaaaaa";
+    const unrelated = "ev_bbbbbbbbbbbbbbbbbbbbbb";
+    for (const [id, kind, ref] of [[evid, "supplier_document", "op_owner"], [unrelated, "listing_capture", "op_owner"]]) {
+      await db.prepare(`INSERT INTO evidence_objects
+        (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+        VALUES(?,?,'owner',?,'application/pdf',1,?,?,?)`).bind(id, kind, ref, "a".repeat(64), `evidence/${id}`, `seed-${id}`).run();
+    }
+    const exact = await createPublicLink(db, owner.principal, { slug: "qr-exact-book", targetKind: "product", productId: product,
+      destination: "/p/qr-exact-book", packagingRightsVerified: true, rightsEvidenceRef: evid, now: T0 });
+    const misleading = await createPublicLink(db, owner.principal, { slug: "qr-no-rights", targetKind: "product", productId: product,
+      destination: "/p/qr-exact-book", packagingRightsVerified: true, rightsEvidenceRef: unrelated, now: T0 });
+    const neighbor = await createPublicLink(db, owner.principal, { slug: "qr-other-book", targetKind: "product", productId: otherProduct,
+      destination: "/p/qr-other-book", packagingRightsVerified: true, rightsEvidenceRef: evid, now: T0 });
+    if (exact.outcome !== "created" || misleading.outcome !== "created" || neighbor.outcome !== "created") throw Error("fixture");
+    const auth = { Cookie: `__Host-hsk_shop_owner=${owner.token}` };
+    const env = testEnvBindings({ SHOP_DB: db });
+    const prefix = "/api/v1/owner/links";
+    const listings = await app.request(`${prefix}?product=${product}`, { headers: auth }, env);
+    expect(listings.status).toBe(200);
+    expect(listings.headers.get("cache-control")).toBe("no-store");
+    const listed = await listings.json() as { links: { id: string; productPrintAvailable: boolean }[] };
+    expect(listed.links).toHaveLength(2);
+    expect(listed.links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: exact.link.id, productPrintAvailable: true }),
+      expect.objectContaining({ id: misleading.link.id, productPrintAvailable: false }),
+    ]));
+    const print = (linkId: string, ref = product, side = "front", headers = auth) =>
+      app.request(`${prefix}/${linkId}/product-print?product=${ref}&side=${side}`, { headers }, env);
+    expect((await print(neighbor.link.id)).status).toBe(404);
+    expect((await print(exact.link.id, otherProduct)).status).toBe(404);
+    expect((await print(misleading.link.id)).status).toBe(409);
+    expect((await print(exact.link.id, product, "front", { Cookie: `__Host-hsk_shop_owner=${agent.token}` })).status).toBe(403);
+    expect((await print(exact.link.id, product, "unknown")).status).toBe(400);
+    expect((await app.request(`${prefix}?product=${product}&product=${otherProduct}`, { headers: auth }, env)).status).toBe(400);
+    const front = await print(exact.link.id);
+    expect(front.status).toBe(200);
+    expect(front.headers.get("content-disposition")).toContain("attachment");
+    expect(front.headers.get("content-type")).toContain("image/svg+xml");
+    expect(front.headers.get("cache-control")).toBe("no-store");
+    expect(await front.text()).toContain("Книга &lt;пример&gt;");
+    const back = await print(exact.link.id, product, "back");
+    expect(back.status).toBe(200);
+    expect(await back.text()).toContain("Спасибо за покупку!");
+    await updatePublicLink(db, owner.principal, { linkId: exact.link.id, expectedRevision: exact.link.revision, state: "PAUSED" });
+    expect((await print(exact.link.id)).status).toBe(409);
+  });
+
 });

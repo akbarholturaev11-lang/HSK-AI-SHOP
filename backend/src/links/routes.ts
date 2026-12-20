@@ -12,6 +12,8 @@ import {
   updatePublicLink,
 } from "./service";
 
+const productRefSchema = z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/);
+
 const createBodySchema = z
   .object({
     slug: z.string().min(3).max(48),
@@ -88,7 +90,11 @@ export const ownerLinks = new Hono<AppEnv>();
 
 ownerLinks.get("/", async (c) => {
   const principal = c.get("principal");
-  const res = await listPublicLinks(c.env.SHOP_DB, principal);
+  const values = c.req.queries("product") ?? [];
+  const product = productRefSchema.optional().safeParse(values[0]);
+  if (!product.success || values.length > 1) return fail(c, "invalid_request");
+  c.header("Cache-Control", "no-store");
+  const res = await listPublicLinks(c.env.SHOP_DB, principal, product.data);
   if (!res.ok) return fail(c, "forbidden");
   return c.json({ links: res.links }, 200);
 });
@@ -173,6 +179,29 @@ ownerLinks.get("/:id/summary", async (c) => {
   ]);
   if (!summary) return fail(c, "forbidden");
   return c.json({ summary, revisions }, 200);
+});
+
+ownerLinks.get("/:id/product-print", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const product = productRefSchema.safeParse(c.req.query("product"));
+  const side = z.enum(["front", "back"]).safeParse(c.req.query("side"));
+  if (!product.success || !side.success || c.req.queries("product")?.length !== 1 || c.req.queries("side")?.length !== 1) {
+    return fail(c, "invalid_request");
+  }
+  c.header("Cache-Control", "no-store");
+  const res = await exportLinkPrintAssets(c.env.SHOP_DB, principal, c.req.param("id"), {
+    shopOrigin: c.env.SHOP_ORIGIN, exactProductId: product.data,
+  });
+  if (res.outcome === "forbidden") return fail(c, "forbidden");
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  if (res.outcome !== "ok") return fail(c, "state_conflict");
+  return c.body(side.data === "front" ? res.bundle.frontCardSvg : res.bundle.backCardSvg, 200, {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Content-Disposition": `attachment; filename="qr-${res.bundle.link.slug}-${side.data}.svg"`,
+    "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    "X-Content-Type-Options": "nosniff",
+  });
 });
 
 ownerLinks.get("/:id/export", async (c) => {
