@@ -22,8 +22,10 @@ export const carrierDirectoryPageSchema = z.object({
     paid_storage_days: z.number().int().nonnegative().nullable(),
     has_evidence: z.boolean(),
     version: positive,
+    edit_revision: positive.nullable().optional(),
     coverage: z.array(z.object({
       locality_id: z.string(),
+      edit_revision: positive.optional(),
       name_tj: z.string(),
       name_ru: z.string(),
       pickup_point_name: z.string(),

@@ -1,3 +1,4 @@
+import { HandoverEvidenceControl } from "./HandoverEvidenceControl";
 import { TrackingEditor } from "./TrackingEditor";
 import {
   ownerLogisticsBatchDetailSchema, ownerLogisticsBatchesSchema, ownerLogisticsHandoverSchema,
@@ -199,6 +200,8 @@ function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boole
       {uzbek && d.tracking_edit_revision && <div hidden={tab !== 0}><TrackingEditor key={d.tracking_edit_revision}
         path={`${path}/tracking`} initial={d.parcel.tracking_code} revision={d.tracking_edit_revision}
         saved={() => { setTrackingSaved(true); state.retry(); }} /></div>}
+      {uzbek && tab === 3 && d.handover_edits && <div className="mt-3"><HandoverEvidenceControl
+        key={d.handover_edits.release_revision} path={`${path}/handover`} versions={d.handover_edits} reload={state.retry}/></div>}
       {uzbek && trackingSaved && <p role="status" className="mt-2 text-sm">Кузатув рақами сақланди.</p>}
     </section>
     <section className={panel}>

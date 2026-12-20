@@ -1,5 +1,6 @@
 // Trusted non-public basis for the existing Custom quote/checkout lane.
 // SQL fragments contain only server-owned aliases and fixed conditions.
+import { currentCoverageReview } from "../carriers/route-review";
 import { CURRENT_LEGAL_DOCS } from "../auth/terms";
 import { recoverableFxGate } from "./checkout-fx-gate";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
@@ -39,7 +40,8 @@ export const customCheckoutRouteJoins = `JOIN carrier_locality_coverage cov ON c
   JOIN evidence_objects ce ON ce.id = cs.evidence_ref AND ce.kind = 'delivery_proof' AND ce.owner_kind = 'owner'
     AND NOT ${quarantinedSql("evidence", "ce.id")}
   JOIN evidence_objects me ON me.id = map.evidence_ref AND me.kind = 'delivery_proof' AND me.owner_kind = 'owner'
-    AND me.owner_ref = map.approved_by AND NOT ${quarantinedSql("evidence", "me.id")}`;
+    AND me.owner_ref = map.approved_by AND NOT ${quarantinedSql("evidence", "me.id")}
+    AND ${currentCoverageReview("cov", "cs", "locality")}`;
 export const customCheckoutMatchPinnedRoute = `cov.id = binding.coverage_id AND cov.revision = binding.coverage_revision
   AND cs.id = binding.carrier_id AND cs.version = binding.carrier_version
   AND loc.id = binding.carrier_locality_id AND loc.revision = binding.carrier_locality_revision

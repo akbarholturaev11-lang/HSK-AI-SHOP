@@ -133,6 +133,33 @@ it("reads verified owner-only logistics without exposing evidence, pickup creden
     expect(await (await updateTracking(same)).json()).toEqual({ revision: 2 });
     expect(await readTracking()).toEqual(committed);
     expect(await db.prepare("SELECT count(*) AS n FROM outbox_events").first()).toEqual({ n: 0 });
+    const handoverPath=tpath.replace(/tracking$/,"handover");
+    const evidence="ev_"+"H".repeat(22);
+    await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,'delivery_proof','owner','qa-owner','application/pdf',1,?,?,?)`).bind(evidence,"c".repeat(64),"evidence/fixture_handover","fixture-handover-pdf").run();
+    const handover={expected_release_revision:1,expected_parcel_revision:3,evidence_ref:evidence,occurred_at:same.observed_at,
+      confirmed_physical_handover_to_authorized_recipient:true};
+    expect((await updateTracking(handover,"fixture-handover-before-ready",handoverPath)).status).toBe(409);
+    expect(await db.prepare("SELECT status FROM warehouse_releases WHERE id='release-fixture'").first("status")).toBe("delivery_requested");
+    await db.batch([
+      db.prepare("UPDATE cargo_batches SET status='released', released_at=? WHERE id=?").bind(now,batch),
+      db.prepare("UPDATE cargo_parcels SET custody_state='released_to_warehouse', released_at=?, affected_qty=3 WHERE id=?").bind(now,parcel),
+      db.prepare("UPDATE orders SET payment_state='verified_paid',procurement_state='purchased' WHERE id='ord_fixture_order'"),
+      db.prepare("UPDATE warehouse_releases SET status='ready_for_pickup',handover_mode='self_pickup' WHERE id='release-fixture'"),
+      db.prepare("UPDATE handover_intents SET state='pickup_active',mode='self_pickup' WHERE id='intent-fixture'"),
+    ]);
+    expect((await updateTracking(handover,"fixture-handover-open-dispute",handoverPath)).status).toBe(409);
+    await db.prepare("UPDATE handover_receipts SET received_units=0,disputed_units=0,status='open' WHERE id='receipt-fixture'").run();
+    expect(ownerLogisticsHandoverSchema.parse(await (await read(detailPath)).json())).toMatchObject({handover_edits:{release_revision:1,parcel_revision:3}});
+    expect((await updateTracking({...handover,evidence_ref:proof},"fixture-not-distinct-proof",handoverPath)).status).toBe(409);
+    const accepted=await updateTracking(handover,"fixture-handover-verified-1",handoverPath);
+    expect(accepted.status,await accepted.clone().text()).toBe(200);
+    expect(await accepted.json()).toEqual({status:"handed_over",revision:2});
+    expect(await (await updateTracking(handover,"fixture-handover-verified-1",handoverPath)).json()).toEqual({status:"handed_over",revision:2});
+    expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(1);
+    expect(await db.prepare("SELECT status,received_units FROM handover_receipts WHERE id='receipt-fixture'").first()).toEqual({status:"open",received_units:0});
+    expect(await db.prepare("SELECT logistics_state FROM orders WHERE id='ord_fixture_order'").first("logistics_state")).toBe("ready_for_collection");
+    expect(await db.prepare("SELECT count(*) n FROM outbox_events").first("n")).toBe(0);
     await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
       INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,booked_at,actor_ref,last_operation_key)
       SELECT 'cb_'||printf('%022d',i),'csv_fixture','fixture-batch-'||i,'loc_fixture','land',?,'fixture-actor','fixture-op' FROM n`).bind(now).run();

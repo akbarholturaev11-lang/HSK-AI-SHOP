@@ -2,6 +2,7 @@ import { useState } from "react";
 import { carrierDirectoryPageSchema, type CarrierDirectoryPage } from "@hsk-ai-shop/shared";
 import { Button } from "../../ui/Button";
 import { requestAdminLeave } from "../navigation/leave";
+import { CarrierCoverageControls, CarrierStateControls } from "./CarrierReviewControls";
 import { CarrierDraftEditor } from "./CarrierDraftEditor";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { CARRIERS_COPY, UZ_CARRIERS_COPY, type CarriersLang } from "./copy";
@@ -123,6 +124,7 @@ export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: Carr
               <dd className="flex min-h-12 items-center break-words rounded-[10px] bg-paper px-3.5 py-2 text-sm text-ink-secondary [overflow-wrap:anywhere]">{value}</dd>
             </div>)}
           </dl>}
+        {uzbek && item && view === "route" && <div className="mt-3"><CarrierStateControls key={`${item.id}-${item.version}`} carrier={item} reload={state.retry}/></div>}
         {item && view === "tariff" && <p className="mt-3 text-sm text-ink-secondary">{t.estimated}</p>}
       </section>
       <section className={uzbek ? surface : `${surface} xl:min-h-[664px]`}>
@@ -149,6 +151,7 @@ export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: Carr
           </tr>)}</tbody>
         </table>
       </div> : <p className="mt-3 text-sm text-ink-secondary">{t.none}</p>}
+      {uzbek && view === "route" && <CarrierCoverageControls key={`${item.id}-${item.version}`} carrier={item} reload={state.retry}/>}
       {item.coverage_has_more && <p className="mt-3 text-sm text-ink-secondary">{t.truncated}</p>}
     </section>}
     {(offset > 0 || page?.next_offset != null) && <div className="mt-4 flex justify-between gap-2">

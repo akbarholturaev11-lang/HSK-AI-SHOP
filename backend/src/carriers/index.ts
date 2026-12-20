@@ -17,6 +17,9 @@
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
+import { journalEntry } from "../db";
+import { loadEvidence } from "../evidence/store";
+import { currentCoverageReview } from "./route-review";
 
 export type ServiceMode = "ordinary" | "air";
 export type CarrierStatus = "draft" | "active" | "disabled" | "archived";
@@ -166,6 +169,8 @@ export interface UpdateCarrierInput {
   freeStorageDays?: number | null;
   paidStorageDays?: number | null;
   evidenceRef?: string | null;
+  /** New direct-owner UI activation requires genuine private cargo evidence. */
+  ownerVerifiedTransition?: boolean;
 }
 
 export interface AssignCoverageInput {
@@ -381,12 +386,32 @@ export async function updateCarrierService(
   input: UpdateCarrierInput,
 ): Promise<CarrierOpResult<{ revision: number; version: number }>> {
   if (principal.kind !== "owner") return { outcome: "forbidden" };
+  const verified = input.ownerVerifiedTransition === true;
+  const verifiedHash = verified ? await digestToken(JSON.stringify(["carrier.reviewed_state",input.carrierServiceId,input.expectedRevision,
+    input.status,input.evidenceRef,input.supportsLastMile])) : null;
+  if (verified) {
+    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    const prior=await journalEntry(db,input.key);
+    if(prior) {
+      if(prior.action!=="carrier.update"||prior.actor!==principal.ref||prior.resource_type!=="carrier_services"||
+        prior.resource_id!==input.carrierServiceId||prior.expected_revision!==input.expectedRevision||prior.payload_hash!==verifiedHash)return {outcome:"key_reused"};
+      return {outcome:"replayed",revision:prior.result_revision,version:(JSON.parse(prior.result??"null") as {version:number}|null)?.version??prior.result_revision};
+    }
+  }
   const current = await db
     .prepare("SELECT * FROM carrier_services WHERE id = ?")
     .bind(input.carrierServiceId)
     .first<CarrierServiceRow>();
   if (current === null) return { outcome: "not_found" };
 
+  if (verified) {
+    if (current.revision!==input.expectedRevision) return {outcome:"conflict"};
+    if (input.status==="active") {
+      const proof=input.evidenceRef?await loadEvidence(db,input.evidenceRef):null;
+      if(proof?.kind!=="delivery_proof"||proof.owner_kind!=="owner"||proof.owner_ref!==principal.ref)return {outcome:"evidence_missing"};
+      if(current.status!=="draft"&&current.status!=="disabled")return {outcome:"conflict"};
+    } else if (input.status!=="disabled"||current.status!=="active") return {outcome:"conflict"};
+  }
   const nextStatus = input.status ?? current.status;
   const nextPriority = input.priority ?? current.priority;
   const nextTariff = input.tariffRateMinor ?? current.tariff_rate_minor;
@@ -418,7 +443,7 @@ export async function updateCarrierService(
 
   const nextVersion = current.version + 1;
   const versionId = `cvr_${(await digestToken(`cvr:${current.id}:${nextVersion}:${input.key}`)).slice(0, 20)}`;
-  const payloadHash = await digestToken(
+  const payloadHash = verifiedHash ?? await digestToken(
     JSON.stringify([
       "carrier.update",
       current.id,
@@ -444,6 +469,13 @@ export async function updateCarrierService(
     expectedRevision: input.expectedRevision,
     resourceType: "offer",
     credentialId: principal.credentialId,
+    ...(verified && nextStatus==="active" && nextEvidence?{
+      requireExisting:[{table:"evidence_objects",where:[{column:"id",op:"=" as const,value:nextEvidence},
+        {column:"kind",op:"=" as const,value:"delivery_proof"},{column:"owner_kind",op:"=" as const,value:"owner"},
+        {column:"owner_ref",op:"=" as const,value:principal.ref}]}],
+      requireAbsent:[{table:"recovery_quarantine",where:[{column:"ref_type",op:"=" as const,value:"evidence"},
+        {column:"ref_id",op:"=" as const,value:nextEvidence},{column:"state",op:"=" as const,value:"OPEN"}]}],
+    }:{}),
     set: {
       status: nextStatus,
       priority: nextPriority,
@@ -617,7 +649,7 @@ export async function projectEligibleRoutes(
           AND cov.active = 1
           AND cs.status = 'active'
           AND cs.evidence_ref IS NOT NULL
-          AND cs.tariff_rate_minor > 0${modeClause}
+          AND cs.tariff_rate_minor > 0 AND ${currentCoverageReview("cov", "cs")}${modeClause}
         ORDER BY cs.priority ASC, cs.eta_min_days ASC, cs.id ASC`,
       )
       .bind(...binds)

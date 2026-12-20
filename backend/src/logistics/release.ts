@@ -5,6 +5,8 @@ import { customerNoticeSource } from "../notifications/sources";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
+import { journalEntry } from "../db";
+import { loadEvidence } from "../evidence/store";
 import { getOrderKitStatus } from "./batches";
 
 export type ReleaseContractKind = "salam" | "custom_agency";
@@ -601,6 +603,7 @@ export async function confirmPhysicalHandover(
     expectedRevision: number;
     handoverEvidenceRef: string;
     handedOverAt: string;
+    verifiedHandover?: {batchId:string;parcelId:string;parcelRevision:number};
   },
 ): Promise<ReleaseActionResult> {
   if (!isOpsActor(principal)) return { outcome: "forbidden" };
@@ -608,6 +611,21 @@ export async function confirmPhysicalHandover(
     return { outcome: "invalid", reason: "handover_requires_genuine_evidence" };
   }
 
+  const verify = input.verifiedHandover;
+  const payloadHash = await digestToken(JSON.stringify(["logistics.release_handover", input]));
+  if(verify){
+    if(principal.kind!=="owner"||principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    const old=await journalEntry(db,input.key);
+    if(old){
+      if(old.actor!==principal.ref||old.action!=="logistics.release_handover"||old.resource_type!=="warehouse_releases"||
+        old.resource_id!==input.releaseId||old.expected_revision!==input.expectedRevision||old.payload_hash!==payloadHash)return {outcome:"key_reused"};
+      return {outcome:"replayed",status:"handed_over",revision:old.result_revision};
+    }
+    const proof=await loadEvidence(db,input.handoverEvidenceRef);
+    if(proof?.kind!=="delivery_proof"||proof.owner_kind!=="owner"||proof.owner_ref!==principal.ref||Date.parse(input.handedOverAt)>Date.now()){
+      return {outcome:"blocked",reason:"handover_requires_genuine_evidence"};
+    }
+  }
   const row = await db
     .prepare("SELECT * FROM warehouse_releases WHERE id = ?")
     .bind(input.releaseId)
@@ -620,7 +638,9 @@ export async function confirmPhysicalHandover(
     return { outcome: "blocked", reason: "already_handed_over" };
   }
 
-  const payloadHash = await digestToken(JSON.stringify(["logistics.release_handover", input]));
+  if(verify && (row.revision!==input.expectedRevision || ![
+    "ready_for_pickup","delivery_requested","delivery_outcome_unknown",
+  ].includes(row.status)))return {outcome:"conflict"};
   const res = await runUpdate(db, {
     table: "warehouse_releases",
     id: row.id,
@@ -640,9 +660,19 @@ export async function confirmPhysicalHandover(
       actor_ref: principal.ref,
       updated_at: input.handedOverAt,
     },
+    ...(verify?{rows:[{table:"verified_warehouse_handovers",values:{
+      release_id:row.id,release_revision:input.expectedRevision+1,parcel_id:verify.parcelId,parcel_revision:verify.parcelRevision,
+      batch_id:verify.batchId,evidence_ref:input.handoverEvidenceRef,recorded_by:principal.ref,occurred_at:input.handedOverAt,
+    }}]}:{}),
     audit: { mode: row.handover_mode },
     result: { status: "handed_over", revision: input.expectedRevision + 1 },
+  }).catch((err:unknown)=>{
+    if(verify&&err instanceof Error&&/verified_warehouse_handover_gate|UNIQUE constraint failed: verified_warehouse_handovers/.test(err.message)){
+      return {outcome:"evidence_or_custody_conflict"} as const;
+    }
+    throw err;
   });
+  if(res.outcome==="evidence_or_custody_conflict")return {outcome:"blocked",reason:res.outcome};
 
   if (res.outcome === "applied" || res.outcome === "replayed") {
     const prev = storedResult(res, (v) => v as { status: ReleaseStatus; revision: number });
