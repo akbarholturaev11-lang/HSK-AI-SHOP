@@ -19,6 +19,12 @@ const parcel={id:"cp_BBBBBBBBBBBBBBBBBBBBBB",code:"PARCEL-FIXTURE",order_ref:REF
 const order={ref:REF,source:"custom_inquiry",title_tj:"Дафтар озмоиш",title_ru:"Тестовая тетрадь",quantity:2,status:"active",logistics:"arrived_tj",payment:"verified_paid",case_open:true,updated_at:DATE};
 const returnCase={case_ref:"cs_fixture_R48",order_ref:REF,title_tj:order.title_tj,title_ru:order.title_ru,quantity:1,reason:"other_lawful_remedy",status:"verification_pending",updated_at:DATE,verified_refund_tjs_minor:null};
 const address={id:"address_fixture_1",label:"Warehouse #1",recipient_name:"Fixture Name",masked_phone:"+992 **** 42",is_default:true,locality:{id:"loc_fixture",label_tj:"Душанбе",label_ru:"Душанбе",available:true}};
+const secondAddress={id:"address_fixture_2",label:"Warehouse #2",recipient_name:"Other Recipient",masked_phone:"+99290 **** 07",is_default:false,locality:{id:"loc_fixture_b",label_tj:"Хуҷанд",label_ru:"Худжанд",available:true}};
+const areas=[
+  {id:"loc_fixture",label_tj:"Душанбе",label_ru:"Душанбе",region_tj:"Душанбе",region_ru:"Душанбе"},
+  {id:"loc_fixture_b",label_tj:"Хуҷанд",label_ru:"Худжанд",region_tj:"Суғд",region_ru:"Согдийская область"},
+  {id:"loc_fixture_c",label_tj:"Бохтар",label_ru:"Бохтар",region_tj:"Хатлон",region_ru:"Хатлонская область"},
+];
 const all = [];
 async function run(browser, size, ru) {
  const capture = (label) => OUT && page.screenshot({path:join(OUT, `${label}-${browser.browserType().name()}-${size}-${ru?"ru":"tj"}.png`)});
@@ -26,7 +32,8 @@ async function run(browser, size, ru) {
  const page=await context.newPage();
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
- await page.clock.setFixedTime(new Date(DATE));
+ let shortQuote=false, omitLocality=false, inactiveRecipient=false;
+ await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
   const req=route.request(), u=new URL(req.url());
@@ -48,9 +55,9 @@ async function run(browser, size, ru) {
   if(x.endsWith("/customer/settings"))return send({preferences:{source:"defaults",locale:ru?"ru":"tj",order_notifications_enabled:true,promotional_notifications_enabled:false},destination:channelReady?{status:"verified_destination",channel:"telegram",verified_at:DATE}:{status:"not_verified"}});
   if(x.endsWith("/customer/addresses/localities"))return directoryOffline
     ? route.fulfill({status:503,json:{error:{code:"unavailable"}}})
-    : send({localities:[{id:"loc_fixture_b",label_tj:"Хуҷанд",label_ru:"Худжанд",region_tj:"Суғд",region_ru:"Согдийская область"}],
-      has_more:directoryTruncated});
-  if(x.endsWith("/customer/addresses"))return send({default_locality:address.locality,default_locality_unavailable:false,addresses:[address],has_more:false});
+    : send({localities:areas.filter((area)=>!omitLocality||area.id!=="loc_fixture_b"),has_more:directoryTruncated});
+  if(x.endsWith("/customer/addresses"))return send({default_locality:address.locality,default_locality_unavailable:false,
+    addresses:[address,{...secondAddress,locality:{...secondAddress.locality,available:!inactiveRecipient}}],has_more:false});
   if(x.endsWith("/customer/return-cases"))throw Error("Wrong boundary");
   if(x.endsWith("/owner/return-cases"))return send({items:[{case_ref:returnCase.case_ref,order_ref:REF,quantity:1,reason_code:"other_lawful_remedy",route:"pre_receipt_remedy_review",custody_state:"in_transit",status:"unknown_reconciling",evidence_status:"unavailable_support_fallback",support_assisted:1,contract_kind:"custom_agency",title_ru:order.title_ru,title_tj:order.title_tj,line_no:1,verified_refunded_minor:null,finance_link:0}],next_offset:null});
   if(x.endsWith("/owner/logistics/batches"))return send({items:[batch],next_offset:null});
@@ -62,7 +69,7 @@ async function run(browser, size, ru) {
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
-   return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...ref===OLD?{status:"expired"}:{status:"review",quote_revision:2,exact_total_minor:AMOUNT,deadline:UNTIL,currency:"TJS"}});
+   return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...ref===OLD?{status:"expired"}:{status:"review",quote_revision:2,exact_total_minor:AMOUNT,deadline:shortQuote?new Date(Date.parse(DATE)+45*60_000).toISOString():UNTIL,currency:"TJS"}});
   }
   if(x.endsWith("/payment-history")){
    const kind=u.searchParams.get("filter"); const refund={id:"fixture-refund",kind:"refund",status:"verified_refund",amount_minor:1100,order_ref:REF,currency:"TJS",occurred_at:DATE};
@@ -142,7 +149,7 @@ async function run(browser, size, ru) {
   await get("shop-locality-directory").locator('[data-locality-id="loc_fixture_b"]').waitFor();
   assert.equal(await get("shop-locality-directory").locator('[data-locality-id="loc_fixture"]').count(),0);
   await page.getByRole("searchbox").fill("Душ");
-  await page.getByText("Душанбе",{exact:true}).waitFor();
+  await get("shop-locality-directory").locator('[data-locality-id="loc_fixture"]').waitFor();
   await byText("Бозгашт","Назад").click();
   await byText("Маълумоти тамос","Контактные данные").click();
   await page.getByText("Fixture Name",{exact:true}).waitFor();
@@ -168,6 +175,73 @@ async function run(browser, size, ru) {
    await get("shop-locality-directory").locator('[data-locality-id="loc_fixture_b"]').waitFor();
    assert.equal(await page.getByRole("button",{name:/^Пардохт|^Оплата/}).count(),0);
   } finally { directoryOffline=false; directoryTruncated=false; }
+ });
+ await verify("C06.2 / choose valid city, Back cancels, stale city removed",async()=>{
+  const route=byText("Шаҳр ва масир","Город и маршрут"), back=byText("Бозгашт","Назад"), save=get("checkout-draft-select");
+  const draft=get("checkout-draft-review"), target=/Хуҷанд|Худжанд/;
+  await goto("/orders/"+REF+"/checkout");
+  await route.click();
+  await page.getByRole("radio",{name:target}).check();
+  await save.click(); await draft.getByText(/(?:Пешнавис|Черновик): (?:Хуҷанд|Худжанд)/).waitFor();
+  await route.click();
+  const khujand=page.getByRole("radio",{name:target});
+  await khujand.waitFor(); assert.equal(await khujand.isChecked(),true);
+  await page.getByRole("radio",{name:/Бохтар/}).check();
+  await back.click(); await draft.getByText(/(?:Пешнавис|Черновик): (?:Хуҷанд|Худжанд)/).waitFor();
+  omitLocality=true;
+  try {
+   await route.click();
+   await page.getByRole("radio",{name:/Бохтар/}).waitFor(); // Fresh directory response, not just saved account evidence.
+   await khujand.waitFor();
+   assert.equal(await khujand.isDisabled(),true);
+   assert.equal(await save.isDisabled(),true);
+   await back.click();
+   assert.equal(await draft.getByText(/(?:Пешнавис|Черновик):/).count(),0);
+  } finally {omitLocality=false;}
+  assert.equal(await page.getByRole("checkbox").isDisabled(),true);
+ });
+ await verify("C06.3 / choose masked recipient, Back cancels, inactive recipient removed",async()=>{
+  const contact=byText("Маълумоти тамос","Контактные данные"), back=byText("Бозгашт","Назад"), save=get("checkout-draft-select");
+  const draft=get("checkout-draft-review"), other=page.getByRole("radio",{name:"Warehouse #2"});
+  await goto("/orders/"+REF+"/checkout");
+  await contact.click();
+  await other.check();
+  await page.getByText("+99290 **** 07",{exact:true}).waitFor();
+  await save.click(); await draft.getByText(/(?:Пешнавис|Черновик): Other Recipient/).waitFor();
+  assert.equal(await draft.getByText("+99290 **** 07",{exact:true}).count(),0);
+  await contact.click();
+  await other.waitFor(); assert.equal(await other.isChecked(),true);
+  await page.getByRole("radio",{name:"Warehouse #1"}).check();
+  await back.click(); await draft.getByText(/(?:Пешнавис|Черновик): Other Recipient/).waitFor();
+  inactiveRecipient=true;
+  try {
+   await contact.click(); await other.waitFor();
+   assert.equal(await other.isDisabled(),true);
+   assert.equal(await save.isDisabled(),true);
+   await back.click();
+   assert.equal(await draft.getByText(/(?:Пешнавис|Черновик):/).count(),0);
+  } finally {inactiveRecipient=false;}
+  assert.equal(await page.getByRole("checkbox").isDisabled(),true);
+ });
+ await verify("C06 / leaving quote or expiry clears draft without writing",async()=>{
+  const countBefore=postKeys.length, route=byText("Шаҳр ва масир","Город и маршрут"), draft=get("checkout-draft-review");
+  const target=/Хуҷанд|Худжанд/, save=get("checkout-draft-select");
+  await goto("/orders/"+REF+"/checkout");
+  await route.click(); await page.getByRole("radio",{name:target}).check(); await save.click();
+  await draft.getByText(/(?:Пешнавис|Черновик):/).waitFor();
+  await goto("/orders/"+OTH+"/checkout");
+  await draft.waitFor(); assert.equal(await draft.getByText(/(?:Пешнавис|Черновик):/).count(),0);
+  shortQuote=true;
+  try {
+   await goto("/orders/"+REF+"/checkout");
+   await route.click(); await page.getByRole("radio",{name:target}).check(); await save.click();
+   await draft.getByText(/(?:Пешнавис|Черновик):/).waitFor();
+   await route.click();
+   await page.clock.fastForward(46*60_000);
+   await page.getByRole("heading",{name:/Муҳлат гузашт|Срок истёк/}).waitFor();
+   assert.equal(await save.count(),0);
+   assert.equal(postKeys.length,countBefore);
+  } finally {shortQuote=false;}
  });
  await verify("C05.4 / old quote remains isolated",async()=>{
   await goto("/orders/"+OLD+"/checkout");
