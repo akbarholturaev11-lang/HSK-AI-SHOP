@@ -7,6 +7,7 @@ import type { Lang } from "./access/copy";
 import { useAdminLeaveGuard } from "./navigation/leave";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
 import { QuoteDraftEditor } from "./QuoteDraftEditor";
+import { QuoteIssuance } from "./QuoteIssuance";
 
 const state = z.enum(["held", "rejected"]);
 const metadata = z.object({
@@ -31,10 +32,12 @@ const labels = { held: "Таклиф вақтинча тўхтатилган.", 
 export function QuoteOwnerActions({ reference, lang, onChanged }: { reference: string; lang: Lang; onChanged: () => void }) {
   const path = `/api/v1/owner/custom-commerce/quotes/${encodeURIComponent(reference)}/decision`;
   const read = useOwnerRead(path, envelope, 8_000);
+  const [draftVersion, advanceDraft] = useState(0);
   if (read.status !== "ready") return <OwnerReadMessage state={read} lang={lang} uzbek rows={1} />;
   const value = read.data.decision;
   return <div className="mt-4 space-y-4" data-admin-no-snapshot>
-    {value.can_edit_draft && <QuoteDraftEditor reference={reference} lang={lang} />}
+    {value.can_edit_draft && <QuoteDraftEditor reference={reference} lang={lang} afterSaved={() => advanceDraft((v) => v + 1)} />}
+    {(value.can_edit_draft || value.can_hold) && <QuoteIssuance key={draftVersion} reference={reference} lang={lang} after={() => { read.retry(); onChanged(); }} />}
     <QuoteDecisionForm key={`${reference}:${value.order_revision}`} path={path} initial={value} onRefresh={() => { read.retry(); onChanged(); }} />
   </div>;
 }

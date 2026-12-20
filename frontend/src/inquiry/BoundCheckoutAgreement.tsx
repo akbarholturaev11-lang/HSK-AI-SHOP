@@ -1,0 +1,126 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { z } from "zod";
+import { OPERATION_KEY_HEADER, type CustomerCustomCheckout } from "@hsk-ai-shop/shared";
+import { withCustomerReadDeadline } from "../account/customerRead";
+import type { Lang } from "../locales";
+import { formatDushanbeTime } from "../locales/dushanbe-time";
+import { CheckoutFrame } from "./CheckoutFrame";
+
+const copy = {
+  tj: { heading:"Тасдиқи фармоиш", terms:"Шартҳои фармоиш", read:"Хондани шартҳо", consent:"Ман ба шартҳои ин фармоиш розӣ ҳастам",
+    supplier:"Фурӯшанда", route:"Гирифтан аз анбор", recipient:"Қабулкунанда", select:"Қабулкунандаро интихоб кунед",
+    add:"Суроғаҳо ва қабулкунандагон", addNote:"Сабти қабулкунандаро барои ҳамин шаҳр интихоб ё илова кунед.",
+    until:"Муҳлати расонидан", quoteUntil:"Пешниҳод амал мекунад то", accept:"Қабул кардан ва идома додан", loading:"Боргирӣ…",
+    accepted:"Шартҳо қабул шуданд", noPay:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", support:"Тамос бо мо",
+    invalid:"Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.", unknown:"Натиҷа тасдиқ нашуд. Бо ҳамон маълумот такрор кунед.", retry:"Аз нав санҷидан" },
+  ru: { heading:"Подтверждение заказа", terms:"Условия заказа", read:"Читать условия", consent:"Я принимаю условия этого заказа",
+    supplier:"Продавец", route:"Получение на складе", recipient:"Получатель", select:"Выберите получателя",
+    add:"Адреса и получатели", addNote:"Выберите или добавьте получателя для этого города.",
+    until:"Срок доставки", quoteUntil:"Предложение действует до", accept:"Принять и продолжить", loading:"Загрузка…",
+    accepted:"Условия приняты", noPay:"Подтверждённых реквизитов пока нет. Не переводите деньги.", support:"Связаться с нами",
+    invalid:"Условия или маршрут больше недоступны. Проверьте снова.", unknown:"Результат не подтверждён. Повторите с теми же данными.", retry:"Проверить снова" },
+} as const;
+const revision = z.number().int().positive();
+const agreement = z.discriminatedUnion("state", [z.object({state:z.literal("available"), order_revision:revision, quote_revision:revision,
+  policy_version:revision, seller_legal_name:z.string(), terms_tj:z.string().min(1).max(10000), terms_ru:z.string().min(1).max(10000),
+  delivery_locality_id:z.string(), locality_tj:z.string(), locality_ru:z.string(), pickup_point_name:z.string(), pickup_point_address:z.string(),
+  earliest_delivery_days:revision, latest_delivery_days:revision, delivery_deadline_at:z.string().datetime(),
+  recipients:z.array(z.object({id:z.string(), revision, name:z.string(), masked_phone:z.string(), is_default:z.boolean()}).strict()).max(50)}).strict(),
+  z.object({state:z.literal("unavailable")}).strict(), z.object({state:z.literal("accepted")}).strict()]);
+type Agreement = z.infer<typeof agreement>;
+const acceptResult = z.object({state:z.literal("accepted"),order_revision:revision}).strict();
+
+export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher }: {
+  quote: Extract<CustomerCustomCheckout,{status:"review"}>; costs:ReactNode; lang: Lang; back: () => void; support: () => void;
+  addressesPage?: (() => void) | undefined; fetcher:typeof fetch;
+}) {
+  const t = copy[lang];
+  const [attempt,setAttempt] = useState(0);
+  const [result,setResult] = useState<{attempt:number; agreement:Agreement}>();
+  const path = `/api/v1/customer/orders/custom-requests/${encodeURIComponent(quote.public_ref)}/agreement`;
+  const value = result?.attempt === attempt ? result.agreement : null;
+  useEffect(() => {
+    const controller = new AbortController();
+    void withCustomerReadDeadline(controller.signal, async (signal) => {
+      const response = await fetcher(path,{cache:"no-store",credentials:"same-origin",signal});
+      const read = response.ok ? agreement.parse(await response.json()) : { state:"unavailable" as const };
+      if (!controller.signal.aborted) setResult({attempt, agreement:read.state === "available" && read.quote_revision !== quote.quote_revision
+        ? {state:"unavailable"} : read});
+    }).catch(() => { if (!controller.signal.aborted) setResult({attempt,agreement:{state:"unavailable"}}); });
+    return () => controller.abort();
+  },[attempt,path,quote.quote_revision,fetcher]);
+  if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version])}
+    quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
+    refresh={() => setAttempt((n) => n + 1)} done={() => setResult({attempt,agreement:{state:"accepted"}})} />;
+  return <CheckoutFrame lang={lang} title={t.heading} back={back}>
+    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <div className="space-y-4 py-8">
+      <h2 className="text-xl font-bold">{t.accepted}</h2><p>{t.noPay}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+    </div> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</button></div>}
+  </CheckoutFrame>;
+}
+
+function AgreementForm({ quote, costs, value, lang, back, support, openAddresses, path, fetcher, refresh, done }: {
+  quote: Extract<CustomerCustomCheckout,{status:"review"}>; costs:ReactNode; value:Extract<Agreement,{state:"available"}>; lang:Lang;
+  back:()=>void; support:()=>void; openAddresses?: (() => void) | undefined; path:string; fetcher:typeof fetch;
+  refresh:()=>void; done:()=>void;
+}) {
+  const t = copy[lang];
+  const [showTerms,setShowTerms] = useState(false);
+  const [address,setAddress] = useState("");
+  const [consent,setConsent] = useState(false);
+  const [pending,setPending] = useState(false);
+  const [error,setError] = useState<"conflict"|"unknown"|null>(null);
+  const inFlight = useRef(false);
+  const request = useRef<{key:string;body:string}|null>(null);
+  const recipient = value.recipients.find((r) => r.id === address);
+  const frozen = pending || error !== null;
+  async function accept() {
+    if (!recipient || !consent || inFlight.current || error === "conflict" || Date.parse(quote.deadline) <= Date.now()) return;
+    const body = JSON.stringify({expected_order_revision:value.order_revision, expected_quote_revision:value.quote_revision,
+      policy_version:value.policy_version, recipient_address_id:recipient.id, recipient_address_revision:recipient.revision,
+      terms_accepted:true, displayed_locale:lang});
+    if (error === "unknown" && request.current?.body !== body) return;
+    if (request.current?.body !== body) request.current = {key:crypto.randomUUID(),body};
+    inFlight.current = true; setPending(true); setError(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
+    try {
+      const response = await fetcher(path,{method:"POST", credentials:"same-origin", cache:"no-store", signal:controller.signal, body,
+        headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:request.current.key, Accept:"application/json"}});
+      if (response.status >= 500) throw new Error("unknown");
+      if (!response.ok) return setError("conflict");
+      const res = acceptResult.parse(await response.json());
+      if (res.order_revision !== value.order_revision + 1) throw new Error("unknown");
+      done();
+    } catch { setError("unknown"); }
+    finally { clearTimeout(timer); inFlight.current = false; setPending(false); }
+  }
+  if (showTerms) return <CheckoutFrame lang={lang} title={t.terms} back={() => setShowTerms(false)}>
+    <article className="space-y-3 py-6" data-testid="bound-quote-terms"><h2 className="text-lg font-semibold">{value.seller_legal_name} · №{value.policy_version}</h2>
+      <p className="whitespace-pre-wrap break-words text-sm leading-6">{lang === "ru" ? value.terms_ru : value.terms_tj}</p></article>
+  </CheckoutFrame>;
+  return <CheckoutFrame lang={lang} title={t.heading} back={back}>
+    <div className="space-y-4 py-6" data-testid="bound-quote-agreement">
+      <h2 className="text-xl font-semibold break-words">{quote.item_label} · {quote.quantity}</h2>
+      <dl className="grid gap-2 text-sm"><div><dt className="font-semibold">{t.supplier}</dt><dd>{value.seller_legal_name}</dd></div>
+        <div><dt className="font-semibold">{t.route}</dt><dd>{lang === "ru" ? value.locality_ru : value.locality_tj} · {value.pickup_point_name}</dd><dd>{value.pickup_point_address}</dd></div>
+        <div><dt>{t.until}</dt><dd><time dateTime={value.delivery_deadline_at}>{formatDushanbeTime(value.delivery_deadline_at, lang)}</time></dd></div>
+        <div><dt>{t.quoteUntil}</dt><dd><time dateTime={quote.deadline}>{formatDushanbeTime(quote.deadline,lang)}</time></dd></div></dl>
+      <label className="block text-sm font-semibold">{t.recipient}<select className="mt-2 min-h-12 w-full rounded-md border border-divider bg-card-surface px-2 text-base" disabled={frozen}
+        value={address} onChange={(e) => {setAddress(e.target.value);setConsent(false);}}>
+        <option value="">{t.select}</option>{value.recipients.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.masked_phone}</option>)}</select></label>
+      {!value.recipients.length && <p className="text-sm text-ink-secondary">{t.addNote}</p>}
+      {openAddresses && <button type="button" disabled={frozen} className="min-h-11 text-sm text-cinnabar-dark" onClick={openAddresses}>{t.add}</button>}
+      {costs}
+      <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><label className="flex items-center gap-2"><input className="size-[22px]" type="checkbox" checked={consent}
+        disabled={!recipient || frozen} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
+        <button type="button" onClick={() => setShowTerms(true)} className="min-h-11 text-cinnabar-dark underline">{t.read}</button></div>
+      {error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>}
+      <button type="button" disabled={pending || !recipient || !consent || error === "conflict"}
+        onClick={() => void accept()} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised disabled:bg-card-surface disabled:text-ink-secondary">
+        {error === "unknown" ? t.retry : t.accept}</button>
+      {error === "conflict" && <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refresh}>{t.retry}</button>}
+      <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+    </div>
+  </CheckoutFrame>;
+}

@@ -837,6 +837,7 @@ export const customerCustomCheckoutSchema = z.discriminatedUnion("status", [
     shipping_estimate_minor: z.number().int().positive().optional(),
     currency: z.literal("TJS"),
     deadline: z.string(),
+    agreement_configured: z.literal(true).optional(),
   }).strict(),
 ]);
 export type CustomerCustomCheckout = z.infer<typeof customerCustomCheckoutSchema>;

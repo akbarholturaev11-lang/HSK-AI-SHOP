@@ -145,6 +145,25 @@ export const POLICY = {
     actors: ["owner"],
     write: "update",
   },
+  "order.verify_quote_source": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
+  "order.issue_reviewed_quote": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
+  "order.accept_reviewed_quote": {
+    resource: "order",
+    actors: ["customer"],
+    write: "update",
+    ownership: true,
+    pauseScope: "new_orders",
+  },
   "receiving.prepare_draft": {
     resource: "payment",
     actors: ["owner"],

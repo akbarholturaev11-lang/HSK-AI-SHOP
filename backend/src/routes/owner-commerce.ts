@@ -5,6 +5,7 @@ import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } f
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
 import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
+import { issueOwnerReviewedQuote, readOwnerQuoteCheckoutReadiness, recordOwnerQuoteSourceReview } from "../quotes/owner-checkout";
 import { REJECTION_REASON_CODES, rejectReceiptSubmission } from "../payments/reconcile";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, jsonBody, type AppEnv } from "../http";
@@ -75,6 +76,31 @@ ownerCommerce.post("/custom-commerce/quotes/:ref/decision", async (c) => {
     return c.json({ order_revision: result.revision, state: result.state }, 200, { "Cache-Control": "private, no-store" });
   }
   return fail(c, result.outcome);
+});
+
+ownerCommerce.get("/custom-commerce/quotes/:ref/issuance", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  if (!ref.success) return fail(c, "invalid_request");
+  const issuance = await readOwnerQuoteCheckoutReadiness(c.env.SHOP_DB, c.get("principal"), ref.data);
+  return c.json({ issuance }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerCommerce.post("/custom-commerce/quotes/:ref/issuance/source", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!ref.success || !key.success) return fail(c, "invalid_request");
+  const r = await recordOwnerQuoteSourceReview(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ source_review: r.source_review }, 200);
+  return fail(c, r.outcome);
+});
+
+ownerCommerce.post("/custom-commerce/quotes/:ref/issuance", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!ref.success || !key.success) return fail(c, "invalid_request");
+  const r = await issueOwnerReviewedQuote(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ quote_revision: r.quote_revision }, 200);
+  return fail(c, r.outcome);
 });
 
 ownerCommerce.get("/custom-commerce/purchases", async (c) => {

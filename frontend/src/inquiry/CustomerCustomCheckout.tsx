@@ -4,6 +4,7 @@ import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
+import { BoundCheckoutAgreement } from "./BoundCheckoutAgreement";
 import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
 import {
   checkoutFetch, effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview,
@@ -395,6 +396,8 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
 
   if (quote?.status === "review") {
     const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);
+    if (quote.agreement_configured) return <BoundCheckoutAgreement key={scope} quote={quote} costs={<CheckoutQuoteCosts quote={quote} lang={lang} />} lang={lang} back={back} support={support}
+      addressesPage={addressesPage} fetcher={fetcher} />;
     return <CheckoutReviewScope key={scope} quote={quote} lang={lang} t={t} back={back} support={support}
       addressesPage={addressesPage} fetcher={fetcher}/>;
   }

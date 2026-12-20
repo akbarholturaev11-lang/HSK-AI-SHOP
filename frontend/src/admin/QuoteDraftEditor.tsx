@@ -14,14 +14,14 @@ const draftSchema = z.object({
 });
 const envelope = z.object({ draft: draftSchema.nullable() }).strict();
 
-export function QuoteDraftEditor({ reference, lang }: { reference: string; lang: Lang }) {
+export function QuoteDraftEditor({ reference, lang, afterSaved }: { reference: string; lang: Lang; afterSaved?: () => void }) {
   const path = `/api/v1/owner/custom-commerce/quotes/${encodeURIComponent(reference)}/draft`;
   const state = useOwnerRead(path, envelope, 8_000);
   const [done, setDone] = useState(false);
   if (state.status !== "ready") return <OwnerReadMessage lang={lang} state={state} uzbek rows={2} />;
   if (!state.data.draft) return <p>Бу буюртма учун янги қоралама очилмайди.</p>;
   return <DraftForm key={state.data.draft.draft_revision} path={path} initial={state.data.draft} done={done}
-    onSaved={() => { setDone(true); state.retry(); }} onReload={() => { setDone(false); state.retry(); }} />;
+    onSaved={() => { setDone(true); state.retry(); afterSaved?.(); }} onReload={() => { setDone(false); state.retry(); }} />;
 }
 
 function DraftForm({ path, initial, done, onSaved, onReload }: {
