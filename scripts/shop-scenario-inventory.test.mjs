@@ -40,7 +40,7 @@ test("accepts pinned test evidence and rejects stale sources, absent tests and m
       (row) => { row.evidence[0].path = "scripts/absent.mjs"; },
       (row) => { delete row.evidence[0].run; },
     ]) {
-      const corrupt = structuredClone(record);
+      const corrupt = JSON.parse(JSON.stringify(record));
       mutate(corrupt.results[sample.id]);
       assert.equal(run(corrupt).status, 1);
     }
