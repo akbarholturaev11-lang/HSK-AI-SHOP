@@ -6,7 +6,7 @@ import { payloadHash } from "../auth/operator";
 import { authorize, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { loadEvidence } from "../evidence/store";
-import { bindRefundDestination, refundAccount, refundBank } from "./destination-proof";
+import { bindRefundDestination, refundAccount, refundBank, refundBindingKeyTag } from "./destination-proof";
 import { customerNoticeSource } from "../notifications/sources";
 import { runUpdate } from "../operations";
 
@@ -24,7 +24,7 @@ const confirm=z.object({expected_revision:revision,receiving_destination_version
   occurred_at:z.string().datetime(),confirmed_actual_outgoing_bank_transfer:z.literal(true),bank_account:refundAccount,bank_name:refundBank}).strict();
 
 type Basis={case_id:string;case_revision:number;order_id:string;order_ref:string;customer_id:string;bank_tx_id:string;
-  amount_minor:number;payable_id:string;payable_revision:number;order_revision:number;destination_id:string;destination_version:number;destination_revision:number;account_suffix:string;destination_status:string;account_tag:string};
+  amount_minor:number;payable_id:string;payable_revision:number;order_revision:number;destination_id:string;destination_version:number;destination_revision:number;account_suffix:string;destination_status:string;account_tag:string;key_tag:string};
 type Binding=Basis&{intent_id:string;intent_revision:number;status:string;created_at:string;approve_evidence:string};
 const original = (db:D1Database,id:string) => db.prepare("SELECT * FROM owner_pre_purchase_return_refund_basis WHERE case_id = ?")
   .bind(id).first<Basis>();
@@ -38,10 +38,12 @@ export async function readReviewedReturnRefund(db:D1Database,caseId:string,accou
     JOIN refund_intents r ON r.id=l.intent_id WHERE l.case_id=?`).bind(caseId).first<{id:string;amount_minor:number;status:string;revision:number}>();
   if(linkedRow){
     if(linkedRow.status==="verified_refund")return {refund:{...linkedRow,can_record_transfer:false}} as const;
-    const gate=accountKey?await linked(db,linkedRow.id):null;
+    const candidate=accountKey?await linked(db,linkedRow.id):null;
+    const gate=candidate&&accountKey&&await refundBindingKeyTag(accountKey)===candidate.key_tag?candidate:null;
     return {refund:{...linkedRow,can_record_transfer:gate!==null,destination_version:gate?.destination_version,account_suffix:gate?.account_suffix}} as const;
   }
-  const b=accountKey?await original(db,caseId):null;
+  const candidate=accountKey?await original(db,caseId):null;
+  const b=candidate&&accountKey&&await refundBindingKeyTag(accountKey)===candidate.key_tag?candidate:null;
   const review=b?.destination_status==="approved"?await checkedDestination(db,b):null;
   return {eligible:b&&review?{ amount_minor:b.amount_minor,destination_version:b.destination_version,destination_revision:b.destination_revision,
     account_suffix:b.account_suffix,case_revision:b.case_revision }:null,
@@ -58,7 +60,7 @@ export async function certifyOwnerRefundDestination(db:D1Database,p:Principal,id
   const parsed=certify.safeParse(raw);if(!parsed.success)return {outcome:"invalid_request"} as const;
   const {bank_account,bank_name,...row}=parsed.data,action="refunds.destination_review";
   const binding=await original(db,id);
-  if(!binding||binding.destination_version!==row.destination_version)return {outcome:"state_conflict"} as const;
+  if(!binding||binding.destination_version!==row.destination_version||await refundBindingKeyTag(accountKey)!==binding.key_tag)return {outcome:"state_conflict"} as const;
   const compared=await bindRefundDestination(accountKey,id,binding.customer_id,bank_name,bank_account);
   if (compared!==binding.account_tag)return {outcome:"state_conflict"} as const;
   const hash=await payloadHash(action,id,{...row,account_tag:compared});
@@ -98,8 +100,9 @@ async function known(db:D1Database,p:Principal,key:string,action:string,id:strin
 function refundError(e:unknown){
   return e instanceof Error && /owner_reviewed_refund_binding_exact|owner_actual_refund_transfer_exact|owner_refund_destination_checks_exact|UNIQUE constraint failed: (owner_reviewed_refund_bindings|owner_actual_refund_transfers|owner_refund_destination_checks|refund_intents.transfer_evidence_ref)/.test(e.message);
 }
-export async function approveReviewedReturnRefund(db:D1Database,p:Principal,id:string,key:string,raw:unknown,receipt:string|undefined){
+export async function approveReviewedReturnRefund(db:D1Database,p:Principal,id:string,key:string,raw:unknown,receipt:string|undefined,accountKey:string|null){
   if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!accountKey)return {outcome:"state_conflict"} as const;
   const parsed=approval.safeParse(raw);if(!parsed.success)return {outcome:"invalid_request"} as const;
   if(!receipt)return {outcome:"step_up_required"} as const;
   const row=parsed.data,action=approveReviewedRefundAction;
@@ -108,7 +111,7 @@ export async function approveReviewedReturnRefund(db:D1Database,p:Principal,id:s
   const hash=await payloadHash(action,id,row), past=await known(db,p,key,action,id,"return_cases",row.expected_revision,hash);
   if(past)return past;
   const b=await original(db,id);
-  if(!b||b.destination_status!=="approved"||b.destination_revision!==row.destination_revision||
+  if(!b||await refundBindingKeyTag(accountKey)!==b.key_tag||b.destination_status!=="approved"||b.destination_revision!==row.destination_revision||
     b.destination_version!==row.destination_version)return {outcome:"state_conflict"} as const;
   if(b.case_revision!==row.expected_revision)return {outcome:"revision_conflict"} as const;
   const ev=await checkedDestination(db,b);
@@ -144,10 +147,11 @@ export async function recordReviewedRefundTransfer(db:D1Database,p:Principal,cas
   const {bank_account,bank_name,...row}=parsed.data,action=confirmReviewedRefundAction;
   const authority=authorize(p,{action,resource:{type:"refund"},operationKey:key,expectedRevision:row.expected_revision});
   if(!authority.allow)return {outcome:authority.code} as const;
-  const fixed=await db.prepare(`SELECT a.account_tag,a.customer_id FROM owner_reviewed_refund_bindings b
+  const fixed=await db.prepare(`SELECT a.account_tag,a.key_tag,a.customer_id FROM owner_reviewed_refund_bindings b
     JOIN exact_customer_refund_destinations a ON a.destination_id=b.destination_id AND a.case_id=b.case_id
-    WHERE b.case_id=? AND b.intent_id=?`).bind(caseId,id).first<{account_tag:string;customer_id:string}>();
+    WHERE b.case_id=? AND b.intent_id=?`).bind(caseId,id).first<{account_tag:string;key_tag:string;customer_id:string}>();
   if(!fixed)return {outcome:"not_found"} as const;
+  if(await refundBindingKeyTag(accountKey)!==fixed.key_tag)return {outcome:"state_conflict"} as const;
   const compared=await bindRefundDestination(accountKey,caseId,fixed.customer_id,bank_name,bank_account);
   if(compared!==fixed.account_tag)return {outcome:"state_conflict"} as const;
   const hash=await payloadHash(action,id,row), past=await known(db,p,key,action,id,"refund_intents",row.expected_revision,hash);

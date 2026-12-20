@@ -3,6 +3,7 @@
 CREATE TABLE exact_customer_refund_destinations (
   destination_id TEXT PRIMARY KEY REFERENCES refund_destinations(id),
   account_tag TEXT NOT NULL CHECK(length(account_tag)=64 AND account_tag NOT GLOB '*[^0-9a-f]*'),
+  key_tag TEXT NOT NULL CHECK(length(key_tag)=64 AND key_tag NOT GLOB '*[^0-9a-f]*'),
   case_id TEXT NOT NULL REFERENCES return_cases(id),
   customer_id TEXT NOT NULL REFERENCES customers(id),
   submitted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -57,7 +58,7 @@ SELECT k.id AS case_id, k.revision AS case_revision, o.id AS order_id, o.order_r
        pay.id AS payable_id,pay.revision AS payable_revision,o.revision AS order_revision,
        tx.id AS bank_tx_id, tx.amount_minor, tx.bank_evidence_ref AS payment_evidence_ref, c.ledger_liability_entry_id,
        d.id AS destination_id, d.version AS destination_version, d.revision AS destination_revision,
-       substr(d.masked_destination,-4) AS account_suffix, d.review_status AS destination_status, a.account_tag
+       substr(d.masked_destination,-4) AS account_suffix, d.review_status AS destination_status, a.account_tag, a.key_tag
 FROM return_cases k JOIN orders o ON o.order_ref=k.order_ref AND o.customer_id=k.authorized_customer_ref
 JOIN order_items i ON i.id=k.item_ref AND i.order_id=o.id AND i.customer_id=o.customer_id
 JOIN payment_instructions p ON p.order_ref=o.order_ref AND p.screen_code='C07' AND p.payment_state='verified_paid'

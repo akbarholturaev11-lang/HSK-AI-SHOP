@@ -10,11 +10,17 @@ export function refundProofKey(raw:unknown):string|null{
   if(typeof raw!=="string"||!/^[0-9a-f]{64}$/i.test(raw)||/^([0-9a-f])\1{63}$/i.test(raw))return null;
   return raw;
 }
-export async function bindRefundDestination(secret:string,caseId:string,customerId:string,bank:string,account:string){
+async function keyedRefundProof(secret:string,parts:readonly string[]){
   const key=await crypto.subtle.importKey("raw",Uint8Array.from(secret.match(/.{2}/g)??[],(hex)=>parseInt(hex,16)),
     {name:"HMAC",hash:"SHA-256"},false,["sign"]);
-  const tag=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(JSON.stringify([
-    "hsk-shop:refund-destination:v1",caseId,customerId,normalizedBank(bank),canonicalRefundAccount(account),
-  ])));
+  const tag=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(JSON.stringify(parts)));
   return Array.from(new Uint8Array(tag),(byte)=>byte.toString(16).padStart(2,"0")).join("");
+}
+export function refundBindingKeyTag(secret:string){
+  return keyedRefundProof(secret,["hsk-shop:refund-destination-key-tag:v1"]);
+}
+export function bindRefundDestination(secret:string,caseId:string,customerId:string,bank:string,account:string){
+  return keyedRefundProof(secret,[
+    "hsk-shop:refund-destination:v1",caseId,customerId,normalizedBank(bank),canonicalRefundAccount(account),
+  ]);
 }

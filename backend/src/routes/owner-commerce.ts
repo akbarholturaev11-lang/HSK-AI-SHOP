@@ -350,7 +350,7 @@ ownerCommerce.post("/return-cases/:case/review",async(c)=>{
 ownerCommerce.post("/return-cases/:case/refund-approval",async(c)=>{
   const ref=returnCaseRef.safeParse(c.req.param("case")),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if(!ref.success||!key.success)return fail(c,"invalid_request");
-  const r=await approveReviewedReturnRefund(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,await jsonBody(c),c.req.header("X-Step-Up-Receipt"));
+  const r=await approveReviewedReturnRefund(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,await jsonBody(c),c.req.header("X-Step-Up-Receipt"),refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
   if(r.outcome!=="saved")return fail(c,r.outcome);
   return c.json(r.result,200,{"Cache-Control":"private, no-store"});
 });

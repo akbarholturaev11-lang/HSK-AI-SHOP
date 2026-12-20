@@ -84,10 +84,11 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
   const strangerToken = await issueCredential(db,{kind:"customer",ref:stranger,ttlSeconds:3600});
   const ref = inquiry.order.orderRef, adminPath = `/api/v1/owner/custom-commerce/quotes/${ref}`;
   const buyerPath = `/api/v1/customer/orders/custom-requests/${ref}/agreement`;
+  let bindingKey:string|undefined=givenRefundKey;
   async function call(path: string, token: string, body?: unknown, key?: string, isOwner = true,extra:Record<string,string>={}) {
     const headers: Record<string,string> = { ...(isOwner ? { Cookie: `__Host-hsk_shop_owner=${token}` } : { Authorization: `Bearer ${token}` }) };
     if (body) Object.assign(headers,{ Origin:"http://localhost:5173", "Content-Type":"application/json", "Idempotency-Key":key });
-    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: givenRefundKey}));
+    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
     shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
@@ -291,6 +292,12 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       const approve={expected_revision:3,destination_version:1,destination_revision:2,confirmed_customer_destination_and_whole_unused_deposit:true};
       expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-no-native")).status).toBe(403);
       const refundApproval=await proof("refund.approve_reviewed_return",caseId,approve);
+      for(const unavailable of [undefined,("abcdef0123456788").repeat(4)]){
+        bindingKey=unavailable;
+        expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-absent-or-rotated-key",true,refundApproval)).status).toBe(409);
+        expect(await db.prepare("SELECT count(*) n FROM refund_intents").first("n")).toBe(0);
+      }
+      bindingKey=givenRefundKey;
       const auth=await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-refund",true,refundApproval);
       expect(auth.status,await auth.clone().text()).toBe(200);
       const draft=await auth.json() as {id:string;state:string;paid:boolean};

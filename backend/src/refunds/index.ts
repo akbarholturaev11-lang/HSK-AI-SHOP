@@ -13,7 +13,7 @@ import type { AgencySettlementEntitlement } from "../cases/agency";
 import type { SalamRescissionEntitlement } from "../cases/salam";
 import { runCreate, runUpdate } from "../operations";
 import { priorCreate } from "../db";
-import { bindRefundDestination, canonicalRefundAccount, refundAccount, refundBank } from "./destination-proof";
+import { bindRefundDestination, canonicalRefundAccount, refundAccount, refundBank, refundBindingKeyTag } from "./destination-proof";
 
 export type RefundDestinationReviewStatus = "pending_review" | "approved" | "rejected";
 export type RefundIntentStatus =
@@ -118,11 +118,13 @@ export async function registerRefundDestination(
   const exactKey=input.protectedAccountKey;
   const action="refunds.destination_register";
   let accountTag:string|null=null;
+  let keyTag:string|null=null;
   let opHash:string|null=null;
   if(exactKey){
     if(!isSelfCustomer||principal.credentialId===null||!refundAccount.safeParse(input.accountOrCard).success||!refundBank.safeParse(input.bankName).success){
       return {outcome:"forbidden"};
     }
+    keyTag=await refundBindingKeyTag(exactKey);
     accountTag=await bindRefundDestination(exactKey,input.caseId.trim(),input.customerId,input.bankName,input.accountOrCard);
     opHash=await digestToken(JSON.stringify([action,input.caseId,input.customerId,input.bankName,input.recipientName,accountTag]));
     const prior=await priorCreate(db,"refund_destinations",{key:input.key,actor:principal.ref,action,payloadHash:opHash});
@@ -168,7 +170,7 @@ export async function registerRefundDestination(
       actor_ref: principal.ref,
     },
     ...(accountTag?{rows:[{table:"exact_customer_refund_destinations",values:{
-      destination_id:id,account_tag:accountTag,case_id:input.caseId.trim(),customer_id:input.customerId,
+      destination_id:id,account_tag:accountTag,key_tag:keyTag,case_id:input.caseId.trim(),customer_id:input.customerId,
     }}]}:{}),
     audit: { version: nextVersion },
     result: { id, version: nextVersion },
