@@ -366,3 +366,32 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect(pdfBind.status).toBe(400);
   });
 });
+
+it("accepts evidence-only media from the exact product card without granting rendering rights", async () => {
+  const original = await seedSkuWithSource();
+  const originalPath = `/skus/${original.skuId}/media`;
+  const wrongKind = await uploadFile(TINY_PDF, "application/pdf", "supplier_document");
+  expect((await ownerReq("POST", originalPath, { evidence_id: wrongKind.id }, key("wrong_kind"))).status).toBe(404);
+  const extra = { evidence_id: original.evidenceId, rights_state: "VERIFIED_OWNED" };
+  expect((await ownerReq("POST", originalPath, extra, key("rights"))).status).toBe(400);
+  const spoof = await app.request(`/api/v1/owner${originalPath}`, {
+    method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json", "Idempotency-Key": key("guest") },
+    body: JSON.stringify({ evidence_id: original.evidenceId }),
+  }, env());
+  expect(spoof.status).toBe(401);
+  const body = { evidence_id: original.evidenceId, alt_tj: "Дафтар", alt_ru: "Тетрадь" };
+  const stable = key("attach");
+  const first = await ownerReq("POST", originalPath, body, stable);
+  expect(first.status).toBe(201);
+  const saved = skuMediaSchema.parse((await first.json() as { media: unknown }).media);
+  expect(saved).toMatchObject({
+    sku_id: original.skuId, evidence_id: original.evidenceId, rights_state: "UNKNOWN", accuracy_state: "PENDING", public_renderable: false,
+  });
+  const replay = await ownerReq("POST", originalPath, body, stable);
+  expect(replay.status).toBe(200);
+  expect((await replay.json() as { media: unknown }).media).toEqual(saved);
+  expect((await ownerReq("POST", originalPath, { ...body, alt_ru: "Другое" }, stable)).status).toBe(409);
+  expect((await ownerReq("GET", `/media/${saved.id}/webp`)).status).toBe(404);
+  expect(await listPublicSkuMedia(db, original.skuId)).toEqual([]);
+  expect((await db.prepare("SELECT count(*) AS n FROM sku_media WHERE sku_id = ?").bind(original.skuId).first())?.n).toBe(1);
+});

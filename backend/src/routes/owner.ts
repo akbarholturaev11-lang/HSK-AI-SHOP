@@ -2,6 +2,7 @@
 // Reached only through the owner group guard in index.ts (session cookie of
 // kind owner, same-origin writes).
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import {
   bindSkuMediaRequestSchema,
@@ -55,6 +56,7 @@ import {
   type SourceMonitorDenial,
 } from "../pricing/source";
 import { runUpdate, storedResult } from "../operations";
+import { loadEvidence } from "../evidence/store";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
 
@@ -436,6 +438,28 @@ owner.get("/skus/:skuId/media", async (c) => {
   const r = await listSkuMedia(c.env.SHOP_DB, c.get("principal"), c.req.param("skuId"));
   if (r.outcome !== "ok") return mediaError(c, r.outcome);
   return c.json({ media: r.media }, 200);
+});
+
+// Product-card evidence attachment never sets rights, clears a block, or publishes an image.
+const cardMediaDraftSchema = bindSkuMediaRequestSchema.pick({ evidence_id: true, alt_tj: true, alt_ru: true }).strict();
+owner.post("/skus/:skuId/media", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const sku = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const body = cardMediaDraftSchema.safeParse(await jsonBody(c));
+  if (!key.success || !sku.success || !body.success) return fail(c, "invalid_request");
+  const ev = await loadEvidence(c.env.SHOP_DB, body.data.evidence_id);
+  if (!ev || ev.owner_kind !== "owner" || ev.owner_ref !== principal.ref || ev.kind !== "listing_capture" ||
+      !["image/jpeg", "image/png", "image/webp"].includes(ev.content_type)) return fail(c, "not_found");
+  const r = await bindSkuMedia(c.env.SHOP_DB, principal, {
+    key: key.data, skuId: sku.data, evidenceId: ev.id, rightsState: "UNKNOWN",
+    ...(body.data.alt_tj ? { altTj: body.data.alt_tj } : {}),
+    ...(body.data.alt_ru ? { altRu: body.data.alt_ru } : {}),
+  });
+  if (r.outcome === "applied") return c.json({ media: r.media }, 201);
+  if (r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
 });
 
 owner.post("/media", async (c) => {
