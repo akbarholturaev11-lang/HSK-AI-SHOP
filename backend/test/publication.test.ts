@@ -204,6 +204,17 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     if (dry.outcome !== "dry_run") return;
     expect(dry.evaluation.eligible).toBe(true);
     expect(dry.evaluation.canonicalUrl).toBe("/p/hsk1-deck");
+    const previous = await publishWebsiteOffer(db, agent, {
+      key: key("dry-stale"),
+      offerId: seeded.offerId,
+      expectedRevision: seeded.offerRevision + 1,
+      dryRun: true,
+      pricePolicy: APPROVED_MARGIN_POLICY,
+      now: NOW,
+    });
+    expect(previous.outcome).toBe("conflict");
+    expect((await db.prepare("SELECT status FROM offers WHERE id = ?").bind(seeded.offerId).first())?.status).toBe("DRAFT");
+
 
     // 3. Real publish succeeds once in isolation (scoped agent needs no owner approval loop).
     const pubKey = key("pub-live");

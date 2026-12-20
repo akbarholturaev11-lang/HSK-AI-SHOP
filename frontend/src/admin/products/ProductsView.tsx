@@ -33,12 +33,34 @@ export interface OfferEditorProps {
   busy: boolean;
   notice: OfferNotice | null;
   onPublish?: ((offer: AdminOffer) => void) | undefined;
+  onCheck?: ProductsClient["checkPublication"] | undefined;
   uzbek?: boolean;
 }
 
+const publicationCopy: Record<string, string> = {
+  custom_scope: "Бу товар тоифаси оммавий каталогга мос эмас.",
+  no_active_category: "Фаол каталог тоифаси танланмаган.",
+  prohibited_or_unlawful_goods: "Товар нашр талабларига мос эмас.",
+  missing_localized_copy: "Тожикча ва русча номи ёки тавсифи етишмайди.",
+  unsupported_claim: "Тасдиқланмаган даъвони олиб ташланг.",
+  sku_retired: "Товар тури фаол эмас.",
+  invalid_channel: "Савдо канали мос эмас.",
+  missing_channel_destination: "Товарнинг LakLak ҳаволаси тасдиқланмаган.",
+  not_available: "Товар қолдиғи тасдиқланмаган.",
+  stale_availability: "Қолдиқни қайта текшириш керак.",
+  missing_price: "Аниқ нарх киритилмаган.",
+  missing_or_revoked_media_rights: "Расм ёки ундан фойдаланиш ҳуқуқи тасдиқланмаган.",
+  missing_verified_source_cost: "Манба нархи тасдиқланмаган.",
+  missing_source_cost: "Манба нархи тасдиқланмаган.",
+  missing_landed_cost_basis: "Етказиш билан тўлиқ таннарх тасдиқланмаган.",
+  missing_margin_policy: "Нарх ва фойда қоидаси тасдиқланмаган.",
+  below_min_margin: "Нарх тасдиқланган фойда меъёрига мос эмас.",
+  invalid_price: "Нархни текширинг.",
+  price_policy_unwired: "Нархни текшириш йўли ёпиқ.",
+};
 type OfferNotice = "saved" | "conflict" | "error" | "published" | "publishBlocked";
 
-export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, uzbek = false }: OfferEditorProps) {
+export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, onCheck, uzbek = false }: OfferEditorProps) {
   const [status, setStatus] = useState<CatalogStatus>(offer.status);
   const [price, setPrice] = useState<string>(offer.price_tjs_minor === null ? "" : String(offer.price_tjs_minor));
   const [availability, setAvailability] = useState<AvailabilityState>(offer.availability_state);
@@ -49,6 +71,21 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
   const [observed, setObserved] = useState("");
   const [expires, setExpires] = useState("");
   const [invalidWindow, setInvalidWindow] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<{
+    revision: number;
+    result: Awaited<ReturnType<ProductsClient["checkPublication"]>> | null;
+  }>();
+  const checkPending = useRef(false);
+  async function check() {
+    if (!onCheck || checkPending.current) return;
+    checkPending.current = true;
+    setChecking(true);
+    setChecked(undefined);
+    try { setChecked({ revision: offer.revision, result: await onCheck(offer) }); }
+    catch { setChecked({ revision: offer.revision, result: null }); }
+    finally { checkPending.current = false; setChecking(false); }
+  }
 
   useEffect(() => {
     setStatus(offer.status);
@@ -69,10 +106,15 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
   const listingUrl = dest.trim() === "" ? null : dest.trim();
   const observedFactsChanged = parsedPrice !== offer.price_tjs_minor || parsedQty !== offer.available_qty
     || availability !== offer.availability_state || listingUrl !== offer.destination_ref;
+  const unchanged = status === offer.status && !observedFactsChanged && !observed && !expires
+    && (etaMin.trim() === "" ? null : Number(etaMin)) === offer.eta_min_days
+    && (etaMax.trim() === "" ? null : Number(etaMax)) === offer.eta_max_days;
+  const verified = checked?.revision === offer.revision ? checked.result : undefined;
   const canPublish = isLaklak && offer.status !== "PUBLISHED" && status === offer.status && !observedFactsChanged
     && !observed && !expires && offer.fresh && offer.expires_at !== null && Date.parse(offer.expires_at) > Date.now()
     && offer.availability_state === "in_stock" && offer.available_qty !== 0
-    && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0 && offer.destination_ref !== null;
+    && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0 && offer.destination_ref !== null
+    && (!onCheck || (unchanged && verified?.eligible === true));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,7 +170,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
             onChange={(e) => setStatus(e.target.value as CatalogStatus)}
           >
             <option value="DRAFT">{uzbek ? uzReviewCopy.state.DRAFT : "DRAFT"}</option>
-            {(!isLaklak || offer.status === "PUBLISHED") && <option value="PUBLISHED">{uzbek ? uzReviewCopy.state.PUBLISHED : "PUBLISHED"}</option>}
+            {(offer.status === "PUBLISHED" || (!uzbek && !isLaklak)) && <option value="PUBLISHED">{uzbek ? uzReviewCopy.state.PUBLISHED : "PUBLISHED"}</option>}
             <option value="UNPUBLISHED">{uzbek ? uzReviewCopy.state.UNPUBLISHED : "UNPUBLISHED"}</option>
           </select>
         </label>
@@ -234,6 +276,17 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
       <Button type="submit" variant="primary" pending={busy}>
         {busy ? copy.saving : copy.saveOffer}
       </Button>
+      {onCheck && offer.status !== "PUBLISHED" && <>
+        <Button type="button" className="ml-2" pending={checking} disabled={busy || !unchanged}
+          onClick={() => void check()}>Нашрга тайёрлигини текшириш</Button>
+        {!unchanged && <p className="mt-2 text-sm text-ink-secondary">Аввал ўзгаришларни сақланг.</p>}
+        {unchanged && verified === null && <p role="alert" className="mt-2 text-sm">Нашрга тайёрликни текшириб бўлмади.</p>}
+        {unchanged && verified?.eligible && <p role="status" className="mt-2 text-sm">Сақланган версия нашр текширувидан ўтди.</p>}
+        {unchanged && verified && !verified.eligible && <div role="status" className="mt-2 text-sm">
+          <p>Нашрга ҳали тайёр эмас:</p>
+          <ul className="list-disc pl-5">{verified.blockers.map((code) => <li key={code}>{publicationCopy[code] ?? "Қўшимча текширув керак."}</li>)}</ul>
+        </div>}
+      </>}
       {isLaklak && onPublish && offer.status !== "PUBLISHED" && <Button type="button" className="ml-2"
         disabled={busy || !canPublish} onClick={() => onPublish(offer)}>{copy.publishLaklak}</Button>}
     </form>
@@ -248,6 +301,7 @@ export interface ProductDetailViewProps {
   onBack: () => void;
   onReload: () => void;
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
+  checkPublication?: ProductsClient["checkPublication"] | undefined;
   onPublishLaklak?: ((offer: AdminOffer) => void) | undefined;
   onCreateLaklak?: ((skuId: string) => void) | undefined;
   onCreateChina?: ((skuId: string) => void) | undefined;
@@ -412,7 +466,7 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, onPublishLaklak, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
   const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
   const t = uzbek ? uzReviewCopy : reviewCopy[lang];
   const [tab, setTab] = useState<ReviewTab>(selectedVariant ? "sku" : "product");
@@ -512,7 +566,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             a tab switch does not clear an unfinished form. Only one is visible. */}
         {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
           <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
-            busy={busyOffer === offer.id} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} />
+            busy={busyOffer === offer.id} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} onCheck={checkPublication} />
         </div>)}
         {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
           aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
@@ -561,6 +615,8 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const [busy, setBusy] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, OfferNotice>>({});
   const [selectedVariant, setSelectedVariant] = useState<OwnerResolveVariantResponse | null>(null);
+  const publicationWrites = useRef(new Map<string, string>());
+  const publicationPending = useRef(false);
   const channelWrites = useRef(new Map<string, string>());
   const channelPending = useRef(false);
   const reload = () => { setEdited({}); initial.retry(); };
@@ -578,15 +634,20 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
     } finally { setBusy(null); }
   };
   const publish = async (offer: AdminOffer) => {
-    if (busy !== null || offer.channel !== "laklak") return;
+    if (busy !== null || publicationPending.current || offer.channel !== "laklak") return;
+    publicationPending.current = true;
     setBusy(offer.id);
+    const subject = `${offer.id}:${offer.revision}`;
+    const key = publicationWrites.current.get(subject) ?? client.newKey();
+    publicationWrites.current.set(subject, key);
     try {
-      await client.publishLaklak(offer.id, offer.revision);
+      await client.publishLaklak(offer.id, offer.revision, key);
+      publicationWrites.current.delete(subject);
       setNotices((prev) => ({ ...prev, [offer.id]: "published" }));
       reload();
     } catch {
       setNotices((prev) => ({ ...prev, [offer.id]: "publishBlocked" }));
-    } finally { setBusy(null); }
+    } finally { publicationPending.current = false; setBusy(null); }
   };
   const createChannel = async (skuId: string, channel: AdminOffer["channel"]) => {
     if (busy !== null || channelPending.current) return;
@@ -621,6 +682,7 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
   })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
+    checkPublication={uzbek ? (offer) => client.checkPublication(offer) : undefined}
     onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
     onCreateChina={uzbek ? (skuId) => { void createChannel(skuId, "china"); } : undefined}
     resolveVariant={uzbek ? (body, key) => client.resolveVariant(id, body, key) : undefined}

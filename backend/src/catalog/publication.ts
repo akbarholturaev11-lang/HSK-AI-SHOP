@@ -461,6 +461,7 @@ export async function publishWebsiteOffer(
   if (evalRes.outcome === "not_found") return { outcome: "not_found" };
 
   if (input.dryRun === true) {
+    if (evalRes.row.offer_revision !== input.expectedRevision) return { outcome: "conflict" };
     return { outcome: "dry_run", evaluation: evalRes.evaluation };
   }
 

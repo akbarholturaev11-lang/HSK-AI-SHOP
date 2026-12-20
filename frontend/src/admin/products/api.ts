@@ -1,3 +1,4 @@
+import { z } from "zod";
 // Step 4.6. Owner catalog API client for A02.1 product list and A02.2 offer
 // editor. Talks to /api/v1/owner/products and /api/v1/owner/offers using the
 // same session cookie + Idempotency-Key contract as access/api.ts.
@@ -9,6 +10,8 @@ import {
   OPERATION_KEY_HEADER,
   ownerCreateProductDraftResponseSchema,
   ownerResolveVariantResponseSchema,
+  publicationBlockerSchema,
+  type PublicationBlocker,
   type OwnerResolveVariantRequest,
   type OwnerResolveVariantResponse,
   type OwnerCreateProductDraftRequest,
@@ -28,6 +31,7 @@ export interface ProductsClient {
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
   publishLaklak(offerId: string, revision: number, key?: string): Promise<void>;
+  checkPublication(offer: AdminOffer): Promise<{ eligible: boolean; blockers: PublicationBlocker[] }>;
   newKey(): string;
 }
 
@@ -136,6 +140,20 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       const parsed = adminOfferSchema.safeParse(data.offer);
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
+    },
+    async checkPublication(offer) {
+      const data = await req<unknown>(`/api/v1/owner/offers/${encodeURIComponent(offer.id)}/publish`, {
+        method: "POST", headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: nextKey() },
+        body: JSON.stringify({ expected_revision: offer.revision, dry_run: true, dispatch_social: false }),
+      });
+      const checked = z.object({ evaluation: z.object({
+        offerId: z.literal(offer.id), skuId: z.literal(offer.sku_id), channel: z.literal(offer.channel),
+        eligible: z.boolean(), blockers: z.array(publicationBlockerSchema),
+      }) }).safeParse(data);
+      if (!checked.success || checked.data.evaluation.eligible !== (checked.data.evaluation.blockers.length === 0)) {
+        throw new ApiError("bad_response", 200);
+      }
+      return checked.data.evaluation;
     },
     async publishLaklak(offerId, revision, key = nextKey()) {
       await req(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {
