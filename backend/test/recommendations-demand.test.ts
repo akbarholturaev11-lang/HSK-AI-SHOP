@@ -1,6 +1,7 @@
 import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { app } from "../src/index";
 import type { Principal } from "../src/auth/policy";
 import { recordCanonicalEvent } from "../src/analytics";
 import {
@@ -16,8 +17,9 @@ import {
   linkComplementaryProduct,
   rankComplementaryRecommendations,
   recordRecommendationExclusion,
+  type DemandDashboardEvidence,
 } from "../src/recommendations";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -372,5 +374,70 @@ describe("16.6 Demand/evidence dashboard & eligible complementary recommendation
     expect(evidence.customerInsights.voluntaryMotivationCount).toBe(1);
     expect(evidence.customerInsights.smallSampleCount).toBe(1);
     expect(evidence.secondaryPersonalizationControl).toBe("not_applicable");
+  });
+
+  it("S11.05a: keeps price feedback separate from verified checkout stops and excludes follow-up lifecycle states", async () => {
+    await setFeedbackEnabled(db, ownerPrincipal, true, NOW_DATE);
+    const stopReasons = [
+      "completed_purchase",
+      "opted_out",
+      "account_deleted",
+      "channel_blocked",
+      "feature_disabled",
+      "expired_48h",
+      "max_attempts_reached",
+      "payment_pending_or_uncertain",
+    ] as const;
+    for (const [i, reason] of [...stopReasons, "replied" as const].entries()) {
+      const entry = await openAbandonmentEpisode(db, {
+        abandonmentRef: `abn_s1105a_${i}`,
+        customerId: `fixture_buyer_s1105a_${i}`,
+        isGuest: false,
+        purchaseKind: "direct_purchase",
+        channel: "telegram",
+        locale: "ru",
+        feedbackConsent: true,
+        abandonedAt: NOW_DATE,
+      });
+      if (entry.outcome !== "created") throw new Error("expected synthetic abandonment episode");
+      if (reason === "replied") {
+        await recordFeedbackReply(db, {
+          episodeId: entry.episode.id,
+          replyCategory: "price_unclear",
+          replyNote: "S11.05a private reply fixture",
+          now: NOW_DATE,
+        });
+      } else {
+        const updated = await suppressFeedbackEpisode(db, entry.episode.id, reason, NOW_DATE);
+        expect(updated?.stopReason).toBe(reason);
+      }
+    }
+
+    // Exercise the same mounted owner endpoint that the dashboard reads.
+    const { token } = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+    for (const searchSourceStatus of ["unavailable", "ok"] as const) {
+      const query = new URLSearchParams({ periodStart: DAY_START, periodEnd: DAY_END, searchSourceStatus });
+      const response = await app.request(
+        `/api/v1/owner/recommendations/demand?${query}`,
+        { headers: { Cookie: `__Host-hsk_shop_owner=${token}` } },
+        testEnvBindings({ SHOP_DB: db }),
+      );
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).not.toContain("S11.05a private reply fixture");
+      expect(body).not.toContain("fixture_buyer_s1105a_");
+      const evidence = JSON.parse(body) as DemandDashboardEvidence;
+      expect(evidence.abandonmentReasons).toEqual({
+        reportedVoluntary: { price_unclear: 1 },
+        verifiedOperational: { payment_pending_or_uncertain: 1 },
+      });
+      expect(evidence.funnel.verifiedSales).toBe(0);
+      expect(evidence.products).toEqual([]);
+      expect(evidence.unmetDemand).toMatchObject(
+        searchSourceStatus === "unavailable"
+          ? { status: "unknown", stockoutRequestsCount: null }
+          : { status: "observed", stockoutRequestsCount: 0 },
+      );
+    }
   });
 });

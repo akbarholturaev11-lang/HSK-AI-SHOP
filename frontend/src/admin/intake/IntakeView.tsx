@@ -55,7 +55,7 @@ export function IntakeDraftCard({
 
       {draft.mismatch_warning && (
         <p className="rounded-md border border-divider bg-paper px-3 py-2 text-xs text-cinnabar-dark">
-          {c.mismatchWarning}
+          {draft.mismatch_warning === "pack_mismatch" ? c.packMismatchWarning : c.mismatchWarning}
         </p>
       )}
 
