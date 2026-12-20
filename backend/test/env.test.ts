@@ -151,7 +151,7 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     for (const metadata of [{ database_name: "hsk-ai-shop" }, { migrations_dir: "../migrations" }]) {
       expect(() => validateProductionWranglerConfig({
         ...config,
-        d1_databases: [{ ...config.d1_databases![0]!, ...metadata }],
+        d1_databases: [{ binding: "SHOP_DB", database_id: resources.databaseId, ...metadata }],
       }, resources)).toThrow(BindingError);
     }
   });
