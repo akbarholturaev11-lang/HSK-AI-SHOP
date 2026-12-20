@@ -70,8 +70,9 @@ mcp.post("/", async (c) => {
   const id = message.id;
   const config = c.get("config");
   const principal = c.get("principal");
-  // Preparation is intentionally available for local rehearsal only.
-  const localCatalog = config.envName !== "production" && ["localhost", "127.0.0.1", "[::1]"].includes(config.rpId);
+  // Production origin is already validated in env.ts. Remote preview is not
+  // a catalog-write surface; production uses the same scoped catalog service.
+  const catalogSurface = config.envName === "production" || ["localhost", "127.0.0.1", "[::1]"].includes(config.rpId);
 
   switch (message.method) {
     case "initialize":
@@ -83,14 +84,14 @@ mcp.post("/", async (c) => {
     case "tools/list":
       return reply(id, { result: { tools: [
         ...mcpJobToolList(),
-        ...(localCatalog && principal.scopes.includes("catalog.prepare") ? [mcpCatalogDraftTool()] : []),
+        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [mcpCatalogDraftTool()] : []),
       ] } });
     case "tools/call": {
       const params = message.params;
       if (!isObject(params) || typeof params.name !== "string") {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
-      const catalogTool = localCatalog && params.name === MCP_CATALOG_DRAFT_TOOL;
+      const catalogTool = catalogSurface && params.name === MCP_CATALOG_DRAFT_TOOL;
       if (!catalogTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }

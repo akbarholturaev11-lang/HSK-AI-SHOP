@@ -71,13 +71,21 @@ const ownerHeaders = () => ({ Cookie: `__Host-hsk_shop_owner=${agents.owner}` })
 const count = async (sql: string, ...args: string[]) =>
   (await db.prepare(sql).bind(...args).first<{ n: number }>())?.n;
 
-describe("mounted local catalog draft MCP", () => {
-  it("adds one private HSK product via the tool and reopens the same record as owner", async () => {
-    const init = await rpc(agents.catalog, "initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+const productionBindings = (overrides: Record<string, unknown> = {}) => bindings({
+  SHOP_ENV: "production", SHOP_ORIGIN: "https://shop.hskai.app",
+  ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) },
+  ...overrides,
+});
+
+describe("mounted catalog draft MCP", () => {
+  it.each(["local", "production-shaped"])("adds and reopens one private HSK draft (%s)", async (mode) => {
+    const makeBindings = mode === "local" ? bindings : productionBindings;
+    const config = makeBindings();
+    const init = await rpc(agents.catalog, "initialize", { protocolVersion: "2025-06-18", capabilities: {} }, config);
     expect(init.status).toBe(200);
     expect(await init.json()).toMatchObject({ result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } });
-    expect((await rpc(agents.catalog, "notifications/initialized", undefined, bindings(), true)).status).toBe(202);
-    const list = await (await rpc(agents.catalog, "tools/list")).json() as
+    expect((await rpc(agents.catalog, "notifications/initialized", undefined, config, true)).status).toBe(202);
+    const list = await (await rpc(agents.catalog, "tools/list", undefined, config)).json() as
       { result: { tools: { name: string; inputSchema: unknown }[] } };
     const tool = list.result.tools.find((t) => t.name === MCP_CATALOG_DRAFT_TOOL);
     expect(tool?.inputSchema).toMatchObject({
@@ -86,7 +94,7 @@ describe("mounted local catalog draft MCP", () => {
     });
 
     // A real same-key race on the mounted endpoint: both clients observe no prior journal.
-    const racing = bindings({ SHOP_DB: journalLookupBarrier(2)(db) });
+    const racing = makeBindings({ SHOP_DB: journalLookupBarrier(2)(db) });
     const [first, retry] = await Promise.all([
       callDraft(agents.catalog, baseDraft, racing).then(callResult),
       callDraft(agents.catalog, baseDraft, racing).then(callResult),
@@ -94,23 +102,23 @@ describe("mounted local catalog draft MCP", () => {
     expect(first.isError).toBe(false);
     expect(first.structuredContent.product_id).toMatch(/^prd_/);
     expect(retry).toEqual(first);
-    expect(await callResult(await callDraft(agents.catalog, baseDraft))).toEqual(first);
+    expect(await callResult(await callDraft(agents.catalog, baseDraft, config))).toEqual(first);
     const id = first.structuredContent.product_id;
     if (!id) throw new Error("expected the draft product ID");
 
-    expect(await callResult(await callDraft(agents.catalog, { ...baseDraft, title_ru: "Другое название" })))
+    expect(await callResult(await callDraft(agents.catalog, { ...baseDraft, title_ru: "Другое название" }, config)))
       .toMatchObject({ isError: true, structuredContent: { error: { code: "operation_key_reused" } } });
-    expect(await callResult(await callDraft(agents.catalog, { ...baseDraft, operation_key: "fixture-mcp-draft-op-0002" })))
+    expect(await callResult(await callDraft(agents.catalog, { ...baseDraft, operation_key: "fixture-mcp-draft-op-0002" }, config)))
       .toMatchObject({ isError: true, structuredContent: { error: { code: "state_conflict" } } });
 
     // The existing authorized owner catalog path reads that exact canonical product.
-    const detail = await app.request(`/api/v1/owner/products/${id}`, { headers: ownerHeaders() }, bindings());
+    const detail = await app.request(`/api/v1/owner/products/${id}`, { headers: ownerHeaders() }, config);
     expect(detail.status).toBe(200);
     expect(await detail.json()).toMatchObject({
       product: { id, slug: baseDraft.slug, scope: "educational", status: "DRAFT",
         title_tj: baseDraft.title_tj, title_ru: baseDraft.title_ru, skus: [] },
     });
-    const guest = bindings({ RELEASE_FLAGS: '{"catalog.laklak":true}' });
+    const guest = makeBindings({ RELEASE_FLAGS: '{"catalog.laklak":true}' });
     expect((await app.request(`/api/v1/catalog/products/${baseDraft.slug}`, {}, guest)).status).toBe(404);
 
     expect(await count("SELECT COUNT(*) AS n FROM products WHERE slug = ?", baseDraft.slug)).toBe(1);
@@ -145,12 +153,15 @@ describe("mounted local catalog draft MCP", () => {
     expect(await count("SELECT COUNT(*) AS n FROM operation_journal WHERE action = 'product.create'")).toBe(0);
   });
 
-  it("does not list or call the tool in production or non-loopback test bindings", async () => {
-    const configs = [
-      bindings({ SHOP_ENV: "production", SHOP_ORIGIN: "https://shop.hskai.app",
-        ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) } }),
-      bindings({ SHOP_ORIGIN: "https://preview.example" }),
-    ];
+  it("requires the same agent authority in production and rejects non-loopback preview", async () => {
+    const production = productionBindings();
+    expect((await callDraft("", baseDraft, production)).status).toBe(401);
+    expect((await callDraft(agents.owner, baseDraft, production)).status).toBe(403);
+    expect(await (await rpc(agents.jobs, "tools/list", undefined, production)).text())
+      .not.toContain(MCP_CATALOG_DRAFT_TOOL);
+    expect(await callResult(await callDraft(agents.jobs, baseDraft, production)))
+      .toMatchObject({ isError: true, structuredContent: { error: { code: "forbidden" } } });
+    const configs = [bindings({ SHOP_ORIGIN: "https://preview.example" })];
     for (const config of configs) {
       const listed = await rpc(agents.catalog, "tools/list", undefined, config);
       expect(listed.status).toBe(200);
