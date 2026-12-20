@@ -183,7 +183,7 @@ export function HomeView({
         onClick={() => onSelectCategory(slug)}
         className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#b23530]"
       >
-        <span className={`flex min-h-9 items-center rounded-full px-2.5 text-sm font-medium whitespace-nowrap sm:px-3.5 ${active ? "bg-cinnabar-dark font-semibold text-paper-raised" : "bg-card-surface text-ink-secondary"}`}>
+        <span className={`flex min-h-9 items-center rounded-full text-sm font-medium whitespace-nowrap sm:px-3.5 ${lang === "ru" ? "px-1.5" : "px-2.5"} ${active ? "bg-cinnabar-dark font-semibold text-paper-raised" : "bg-card-surface text-ink-secondary"}`}>
           {label}
         </span>
       </button>
