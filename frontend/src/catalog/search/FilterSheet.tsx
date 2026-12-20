@@ -13,6 +13,7 @@ const FILTER_COPY = {
     priceLabel: "Нарх, TJS",
     from: "Аз",
     to: "То",
+    availability: "Мавҷудият",
     inStock: "Дар фурӯш",
     sort: "Тартиб",
     sortRelevance: "Мувофиқат",
@@ -28,6 +29,7 @@ const FILTER_COPY = {
     priceLabel: "Цена, TJS",
     from: "От",
     to: "До",
+    availability: "Наличие",
     inStock: "В продаже",
     sort: "Сортировка",
     sortRelevance: "Релевантность",
@@ -155,14 +157,21 @@ export function FilterSheet({
           </fieldset>
 
           {/* Availability */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-ink">{copy.inStock}</span>
-            <FilterChip
-              label={copy.inStock}
-              selected={filters.inStockOnly}
-              onClick={() => onChange({ ...filters, inStockOnly: !filters.inStockOnly })}
-            />
-          </div>
+          <fieldset data-testid="filter-availability" className="flex flex-col gap-2">
+            <legend className="text-xs font-semibold text-ink-secondary">{copy.availability}</legend>
+            <div className="flex flex-wrap gap-2">
+              <FilterChip
+                label={t.categories.all}
+                selected={!filters.inStockOnly}
+                onClick={() => onChange({ ...filters, inStockOnly: false })}
+              />
+              <FilterChip
+                label={copy.inStock}
+                selected={filters.inStockOnly}
+                onClick={() => onChange({ ...filters, inStockOnly: true })}
+              />
+            </div>
+          </fieldset>
 
           {/* Sort */}
           <fieldset className="flex flex-col gap-2">

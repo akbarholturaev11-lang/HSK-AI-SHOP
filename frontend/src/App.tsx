@@ -246,6 +246,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const scrollPositions = useRef(new Map<string, number>());
   const previousProductList = useRef<string | null>(null);
   const previousSearchPath = useRef<string | null>(null);
+  const searchDraftReturnPath = useRef<string | null>(null);
   const previousCatalogProduct = useRef<string | null>(null);
 
   const saveScroll = useCallback(() => {
@@ -821,6 +822,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           favoriteIds={favorites.ids}
           pendingFavoriteIds={displayedFavoritePending}
           onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
+          onSelectTab={handleSelectTab}
+          onChangeLang={handleChangeLang}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
           onSwitchMode={(mode) => setSearchContext((prev) => ({ ...prev, mode }))}
@@ -843,9 +846,13 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           onClearRecent={() => setRecentSearches([])}
           onCommitQuery={(query) => { saveSearchTerm(query); setDebouncedQuery(query.trim()); }}
-          onContinueToCustom={(query) => {
-            saveSearchTerm(query);
-            setOrderEntryState((prev) => applyNoMatchPrefill(prev, query));
+          onContinueToCustom={(noMatchQuery) => {
+            searchDraftReturnPath.current = currentPath.current;
+            setSubmitError(undefined);
+            if (noMatchQuery !== undefined) saveSearchTerm(noMatchQuery);
+            setOrderEntryState((prev) => noMatchQuery === undefined
+              ? openCustomRequestDraft({ ...prev, origin: "order_tab", sourceSearchQuery: null })
+              : applyNoMatchPrefill(prev, noMatchQuery));
             navigate(buildStorefrontPath("/order", lang));
           }}
           onOpenProduct={openProductByIdOrSlug}
@@ -946,14 +953,15 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onSelectTab={handleSelectTab}
           onChangeLang={handleChangeLang}
           onOpenCustomDraft={() => {
+            searchDraftReturnPath.current = null;
             setSubmitError(undefined);
             setOrderEntryState((prev) => openCustomRequestDraft(prev));
           }}
           onCloseCustomDraft={() => {
-            if (orderEntryState.origin === "no_match" && previousSearchPath.current) {
-              setOrderEntryState((prev) => closeCustomRequestDraft(prev));
-              goBackFrom(buildStorefrontPath("/search", lang), ["search", "hsk"]);
-            } else setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+            const fromSearch = searchDraftReturnPath.current;
+            searchDraftReturnPath.current = null;
+            setOrderEntryState((prev) => closeCustomRequestDraft(prev));
+            if (fromSearch) goBackFrom(fromSearch, ["search", "hsk"]);
           }}
           onChangeDraft={(patch) => { if (draftMatchesOwner) setOrderEntryState((prev) => updateCustomDraft(prev, patch)); }}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}

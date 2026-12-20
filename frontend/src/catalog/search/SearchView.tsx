@@ -10,12 +10,14 @@ import type { PublicCategory, PublicSearchResponse, PublicSearchSort } from "@hs
 import { getMessages, type Lang } from "../../locales";
 import {
   AsyncBlock,
+  CustomerNav,
   FilterChip,
   IconButton,
   OfflineBanner,
   ProductGrid,
   ProductGridSkeleton,
   SearchField,
+  type NavTab,
   type SearchContext,
   type SearchFilters,
   type SearchMode,
@@ -27,11 +29,17 @@ import { hasActiveSearchFilters, resolveSearchBlockState, type SearchFetchStatus
 const SEARCH_COPY = {
   tj: {
     similarHeading: "Молҳои монанд",
+    otherProductHeading: "Моли дигар лозим аст?",
+    otherProductBody: "Номи молро фиристед. Мо нархашро дар Чин месанҷем.",
+    otherProductAction: "Фармоиш аз Чин",
     clearHistory: "Пок кардан",
     activeFilterMark: "Филтр · фаъол",
   },
   ru: {
     similarHeading: "Похожие товары",
+    otherProductHeading: "Нужен другой товар?",
+    otherProductBody: "Пришлите название товара. Мы проверим его цену в Китае.",
+    otherProductAction: "Заказ из Китая",
     clearHistory: "Очистить",
     activeFilterMark: "Фильтр · активен",
   },
@@ -59,6 +67,8 @@ export interface SearchViewProps {
   favoriteIds: ReadonlySet<string>;
   pendingFavoriteIds?: ReadonlySet<string>;
   onBack: () => void;
+  onSelectTab: (tab: NavTab) => void;
+  onChangeLang: (lang: Lang) => void;
   onQueryChange: (next: string) => void;
   onCommitQuery?: (query: string) => void;
   editingFilters?: SearchFilters;
@@ -72,7 +82,7 @@ export interface SearchViewProps {
   onRetry: (operationKey?: string) => void;
   onSelectRecent?: (query: string) => void;
   onClearRecent?: () => void;
-  onContinueToCustom: (query: string) => void;
+  onContinueToCustom: (noMatchQuery?: string) => void;
   onOpenProduct: (productId: string) => void;
   onToggleFavorite: (productId: string, nextFavorite: boolean) => void;
   onRequireAuth: (productId: string) => void;
@@ -93,6 +103,8 @@ export function SearchView({
   favoriteIds,
   pendingFavoriteIds,
   onBack,
+  onSelectTab,
+  onChangeLang,
   onQueryChange,
   onCommitQuery,
   editingFilters,
@@ -124,6 +136,7 @@ export function SearchView({
   return (
     <div data-testid="search-screen" data-search-mode={context.mode} className="min-h-dvh bg-paper-raised text-ink">
       {offline && <OfflineBanner lang={lang} />}
+      <CustomerNav activeTab="home" lang={lang} onSelectTab={onSelectTab} onChangeLang={onChangeLang} />
 
       {/* Top bar: accessible Back + remaining-width SearchField with inline trailing X */}
       <header
@@ -148,7 +161,7 @@ export function SearchView({
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-3 px-4 py-4 sm:px-6 lg:px-8">
+      <main className="mx-auto flex max-w-[1200px] flex-col gap-3 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8 lg:pb-4">
         <div className="flex flex-col gap-2">
           <div role="group" aria-label={t.search.placeholder} className="grid min-h-12 grid-cols-2 gap-1 rounded-md bg-card-surface px-1 py-0.5">
             {([{ mode: "laklak", label: t.search.modeLaklak }, { mode: "china", label: t.search.modeChina }] as const).map(({ mode, label }) => (
@@ -220,6 +233,21 @@ export function SearchView({
               onRequireAuth={onRequireAuth}
             />
           </AsyncBlock>
+        )}
+
+        {!showRecentHistory && blockState === "ready" && (
+          <section data-testid="search-other-product" aria-labelledby="search-other-product-title" className="mt-4 flex flex-col gap-3">
+            <h2 id="search-other-product-title" className="text-base font-semibold text-ink">{copy.otherProductHeading}</h2>
+            <p className="text-sm text-ink-secondary">{copy.otherProductBody}</p>
+            <button
+              type="button"
+              data-testid="search-other-product-cta"
+              className="min-h-12 w-full rounded-md bg-cinnabar-soft px-4 py-2 text-sm font-semibold text-cinnabar-dark active:opacity-90"
+              onClick={() => onContinueToCustom()}
+            >
+              {copy.otherProductAction}
+            </button>
+          </section>
         )}
 
         {/* Relevant similar products beneath verified no-match (C02.3, S03.02) */}
