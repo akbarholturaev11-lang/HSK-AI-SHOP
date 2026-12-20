@@ -4,6 +4,7 @@ import type { Lang } from "../locales";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
 import { withCustomerReadDeadline } from "../account/customerRead";
 import { OrderHandoverPanel } from "./OrderHandoverPanel";
+import { PaymentResultPanel } from "./PaymentResultPanel";
 import type { ShopOrdersTab } from "./ShopOrdersRoute";
 
 function loadJson(url: string, signal: AbortSignal): Promise<unknown> {
@@ -25,7 +26,7 @@ const labels = {
     paid: "Пардохт", checkpoint: "Марҳилаҳои тасдиқшуда", noCheckpoint: "Марҳилаи карго ҳанӯз тасдиқ нашудааст.",
     noGps: "Ҷойгиршавии зинда нишон дода намешавад.", copy: "Нусха", copied: "Рамз нусха шуд.", manual: "Рамзро дастӣ интихоб карда нусха гиред.",
     support: "Кумак", missingCode: "Рамзи карго ҳанӯз дода нашудааст.", moreParcels: "8 бори охир нишон дода мешавад.",
-    offline: "Ба интернет пайваст нестед.", loading: "Маълумоти фармоиш бор мешавад", caseOpen: "Муроҷиат дар баррасӣ", refreshed: "Навсозии охирин",
+    offline: "Ба интернет пайваст нестед.", loading: "Маълумоти фармоиш бор мешавад", caseOpen: "Муроҷиат дар баррасӣ", viewCases: "Дидани муроҷиатҳои баргардонӣ", refreshed: "Навсозии охирин",
     status: { active: "Дар ҷараён", exception: "Дар баррасӣ", completed: "Анҷом ёфт", cancelled: "Бекор шуд", awaiting_payment: "Интизори пардохт" },
     logistics: { not_started: "Интиқол ҳанӯз оғоз нашудааст", cargo_accepted: "Ба карго супорида шуд", in_transit: "Дар роҳ", arrived_tj: "Ба Тоҷикистон расид", ready_for_collection: "Омодаи қабул", delivery_requested: "Расонидан дархост шуд", out_for_delivery: "Расонида мешавад", received: "Қабул шуд", exception: "Дар баррасӣ" },
     payment: { not_started: "Оғоз нашудааст", awaiting_payment: "Интизори пардохт", pending_verification: "Дар санҷиш", partially_paid: "Қисман тасдиқ шуд", verified_paid: "Тасдиқ шуд", refund_pending: "Баргардонӣ дар баррасӣ", refunded: "Баргардонида шуд", exception: "Дар баррасӣ" },
@@ -39,7 +40,7 @@ const labels = {
     paid: "Оплата", checkpoint: "Подтверждённые этапы", noCheckpoint: "От перевозчика пока нет подтверждённых этапов.",
     noGps: "Местоположение в реальном времени не отображается.", copy: "Копировать", copied: "Номер скопирован.", manual: "Выделите и скопируйте номер вручную.",
     support: "Поддержка", missingCode: "Перевозчик ещё не присвоил номер.", moreParcels: "Показаны последние 8 отправлений.",
-    offline: "Нет подключения к интернету.", loading: "Загрузка данных заказа", caseOpen: "Обращение на рассмотрении", refreshed: "Последнее обновление",
+    offline: "Нет подключения к интернету.", loading: "Загрузка данных заказа", caseOpen: "Обращение на рассмотрении", viewCases: "Посмотреть обращения о возврате", refreshed: "Последнее обновление",
     status: { active: "В работе", exception: "На рассмотрении", completed: "Завершён", cancelled: "Отменён", awaiting_payment: "Ожидает оплаты" },
     logistics: { not_started: "Доставка ещё не началась", cargo_accepted: "Передано перевозчику", in_transit: "В пути", arrived_tj: "Прибыло в Таджикистан", ready_for_collection: "Готово к выдаче", delivery_requested: "Доставка запрошена", out_for_delivery: "Передано в доставку", received: "Получено", exception: "На рассмотрении" },
     payment: { not_started: "Не начата", awaiting_payment: "Ожидается оплата", pending_verification: "На проверке", partially_paid: "Подтверждена частично", verified_paid: "Подтверждена", refund_pending: "Возврат на рассмотрении", refunded: "Возвращена", exception: "На рассмотрении" },
@@ -117,15 +118,16 @@ export function OrderRecordPanel({ lang, state, onRetry, onOpen }: {
   </div>;
 }
 
-export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onBack, onRetrySession, onSignIn, recommendations }: {
+export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onBack, onRetrySession, onSignIn, onOpenReturns, recommendations }: {
   lang: Lang; reference: string; ownerKey: string | null; sessionState: "loading" | "guest" | "error" | "signed-in";
-  onBack: () => void; onRetrySession: () => void; onSignIn: () => void; recommendations?: ReactNode;
+  onBack: () => void; onRetrySession: () => void; onSignIn: () => void; onOpenReturns?: (ref: string) => void; recommendations?: ReactNode;
 }) {
   const t = labels[lang];
   const [read, setRead] = useState<{ key: string; tracking: ReturnType<typeof customerOrderTrackingSchema.parse> | null; offline?: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const key = `${ownerKey}:${reference}:${attempt}`;
   const [handoverKey, setHandoverKey] = useState<string | null>(null);
+  const [paymentKey, setPaymentKey] = useState<string | null>(null);
   useEffect(() => {
     if (!ownerKey) return;
     const controller = new AbortController();
@@ -140,6 +142,9 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
     return () => { clearTimeout(start); controller.abort(); };
   }, [key, ownerKey, reference]);
   const record = sessionState === "signed-in" && read?.key === key ? read.tracking : undefined;
+  if (record?.payment_result && paymentKey === key) return (
+    <PaymentResultPanel lang={lang} refNumber={record.ref} result={record.payment_result} onBack={() => setPaymentKey(null)} />
+  );
   if (record && handoverKey === key) return <OrderHandoverPanel key={key} lang={lang} order={record} onBack={() => setHandoverKey(null)} />;
   return <main className="mx-auto min-h-dvh max-w-[600px] bg-paper-raised px-4 pb-20">
     <header className="sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
@@ -156,6 +161,10 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
       : <>
         <TrackingEvidence key={key} record={record} lang={lang} />
         <TrackingSummary order={record} lang={lang} />
+        {record.case_open && onOpenReturns && <Button variant="secondary" className="mt-3 w-full"
+          onClick={() => onOpenReturns(record.ref)}>{t.viewCases}</Button>}
+        {record.payment_result && <Button data-testid="shop-open-payment-result" variant="secondary" className="mt-3 min-h-12 w-full"
+          onClick={() => setPaymentKey(key)}>{lang === "ru" ? "Результат оплаты" : "Натиҷаи пардохт"}</Button>}
         <TrackingHistory record={record} lang={lang} />
         {["arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received"].includes(record.logistics)
           && <Button className="mt-4 min-h-12 w-full" onClick={() => setHandoverKey(key)}>{lang === "ru" ? "Информация о получении" : "Тафсилоти қабул"}</Button>}

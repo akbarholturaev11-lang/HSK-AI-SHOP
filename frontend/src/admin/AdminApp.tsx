@@ -7,6 +7,7 @@ import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../ui/Button";
 import { BlockMessage } from "../ui/Card";
 import { AdminOverviewScreen } from "./AdminOverview";
+import "./admin.css";
 import { ApiError, type AccessClient } from "./access/api";
 import { COPY, initialLang, saveLang, type Lang } from "./access/copy";
 import {
@@ -229,7 +230,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
   };
 
   return (
-    <div className="min-h-dvh bg-paper font-sans text-ink" data-testid="admin">
+    <div className="shop-admin min-h-dvh bg-paper font-sans text-ink" data-testid="admin">
       {screen.kind !== "access" && <AdminHeader lang={lang} onLang={changeLang} />}
       {screen.kind === "loading" && (
         <main aria-busy="true" aria-label={copy.loading} className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8">
@@ -256,7 +257,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
       {screen.kind === "access" && (
         <div className="mx-auto min-h-dvh max-w-[1600px] bg-paper lg:grid lg:grid-cols-[222px_minmax(0,1fr)]">
           <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} displayName={screen.me.display_name} onLang={changeLang} />
-          <div className="min-w-0">
+          <div className="shop-admin-body min-w-0">
             {activeSection.id !== "carriers" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav lang={lang} activeId={activeSection.id} navigate={navigate} />}
             {activeSection.id === "overview" ? (
               <AdminOverviewScreen lang={lang} client={client} navigate={navigate} onSessionEnded={sessionEnded} />

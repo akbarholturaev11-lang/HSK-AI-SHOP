@@ -34,8 +34,8 @@ type Failure = { kind: "error"; offline: boolean };
 type Ready = { kind: "ready"; data: CustomerReturns };
 type Copy = typeof COPY[Lang];
 
-export function ReturnHistory({ lang, onSupport, recommendations, onBack }: {
-  lang: Lang; onSupport: () => void; recommendations?: ReactNode; onBack?: (() => void) | undefined;
+export function ReturnHistory({ lang, onSupport, recommendations, onBack, orderRef }: {
+  lang: Lang; onSupport: () => void; recommendations?: ReactNode; onBack?: (() => void) | undefined; orderRef?: string | null;
 }) {
   const t = COPY[lang];
   const [tab, selectTab] = useState<Tab>("active");
@@ -78,7 +78,9 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack }: {
     const start = setTimeout(() => {
       void withCustomerReadDeadline(controller.signal, async (signal) => {
           if (!navigator.onLine) throw new Error("offline");
-          const r = await fetch(`/api/v1/customer/returns?tab=${tab}`, { credentials: "same-origin", cache: "no-store", signal });
+          const query = new URLSearchParams({ tab });
+          if (orderRef) query.set("order_ref", orderRef);
+          const r = await fetch(`/api/v1/customer/returns?${query}`, { credentials: "same-origin", cache: "no-store", signal });
           if (!r.ok) throw new Error("returns_unavailable");
           return customerReturnsSchema.parse(await r.json());
         }).then((data) => {
@@ -88,7 +90,7 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack }: {
         });
     }, 0);
     return () => { clearTimeout(start); controller.abort(); };
-  }, [saved, tab]);
+  }, [saved, tab, orderRef]);
 
   const activeCase = saved?.kind === "ready" ? saved.data.cases.find((item) => item.case_ref === opened) : undefined;
   if (activeCase) return <section data-testid="shop-return-detail" className="flex min-h-[calc(100dvh-6rem)] flex-col">
@@ -97,6 +99,7 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack }: {
   </section>;
   return <section data-testid="shop-return-history">
     {onBack && <ReturnHeading lang={lang} title={t.title} heading={heading} onBack={onBack} />}
+    {orderRef && <p className="mb-3 text-sm text-ink-secondary">{t.order}: {orderRef}</p>}
     <nav aria-label={t.title} className="mt-1 grid grid-cols-2 gap-2">
       {(["active", "history"] as const).map((key) => <button type="button" key={key} aria-pressed={tab === key}
         onClick={() => switchTab(key)} className="min-h-11 rounded-full text-[14px] font-semibold">

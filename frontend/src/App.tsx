@@ -1,3 +1,4 @@
+import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
 import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
@@ -227,7 +228,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const orderSession: ShopOrdersSession = offline || customerSession.kind === "unavailable" ? { status: "error" }
     : customerSession.kind === "customer" ? { status: "signed-in", ownerKey: customerSession.ownerKey ?? String(sessionRevision) }
       : customerSession.kind === "guest" ? { status: "guest" } : { status: "loading" };
-  const activeOrdersTab = parseOrdersTab(new URLSearchParams(path.split("?")[1]).get("tab"));
+  const routeQuery = new URLSearchParams(path.split("?")[1]);
+  const activeOrdersTab = parseOrdersTab(routeQuery.get("tab"));
+  const returnOrderQuery = routeQuery.get("order");
+  const returnOrderRef = returnOrderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(returnOrderQuery) ? returnOrderQuery : null;
   const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
   const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
   const requiresSession = accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
@@ -391,6 +395,24 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedRequest?.intent ?? null);
   const isSending = useRef(false);
+  const resumeDraftChannel = useRef<string | null>(null);
+  const [draftChannelVerifiedFor, markDraftChannelVerified] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (route.kind !== "order" || !ownerKey || ownerKey !== resumeDraftChannel.current || offline) return;
+    const controller = new AbortController();
+    const start = setTimeout(() => {
+      resumeDraftChannel.current = null;
+      // Only the verified destination read clears the gate on return. Never resend
+      // an order automatically and never switch the idempotency key for its draft.
+      void readSettingsPreview(controller.signal).then((result) => {
+        if (controller.signal.aborted || result.kind !== "ready" || result.data.destination.status !== "verified_destination") return;
+        markDraftChannelVerified(ownerKey);
+        setSubmitError((previous) => previous === "reachability_required" ? undefined : previous);
+      }).catch(() => { /* Leave the retry/configuration path visible. */ });
+    }, 0);
+    return () => { clearTimeout(start); controller.abort(); };
+  }, [route.kind, ownerKey, offline]);
   useEffect(() => {
     if (draftMatchesOwner) saveRequestDraft(orderEntryState.draft, nextIntent.current, undefined, draftOwner);
   }, [orderEntryState.draft, draftOwner, draftMatchesOwner]);
@@ -422,6 +444,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
+    markDraftChannelVerified(null);
     try {
       const fingerprint = customDraftFingerprint(draft);
       if (nextIntent.current?.fingerprint !== fingerprint) {
@@ -944,6 +967,11 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           {...(customerSession.kind === "customer" && !canSubmitDraft && !offline ? { submissionBlocked: lang === "ru"
             ? "С этого аккаунта пока нельзя отправить запрос. Черновик сохранён." : "Аз ин ҳисоб ҳоло дархост фиристода намешавад. Пешнавис нигоҳ дошта шуд." } : {})}
           submitting={submittingDraft}
+          {...(submitError === "reachability_required" && ownerKey ? { onConfigureChannel: () => {
+            resumeDraftChannel.current = ownerKey;
+            navigateAccount("/settings/notifications");
+          } } : {})}
+          channelVerified={Boolean(ownerKey && ownerKey === draftChannelVerifiedFor)}
           {...(submitError ? { submissionNotice: submitError === "reachability_required"
             ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
             : submitError === "submission_timeout" || submitError === "receipt_unconfirmed"
@@ -974,6 +1002,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         <OrderTrackingView lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
           onBack={() => goBackFrom(buildStorefrontPath("/orders", lang), ["orders"])}
           onRetrySession={refreshCustomerSession} onSignIn={() => navigateAccount("/auth", `/orders/${route.ref}`)}
+          onOpenReturns={(ref) => navigate(buildStorefrontPath(`/returns?order=${encodeURIComponent(ref)}`, lang))}
           recommendations={customerCatalogRecommendations && <section className="mt-8">
             <h2 className="mb-3 text-xl font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>{customerCatalogRecommendations}
           </section>} />
@@ -1029,8 +1058,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary
             loading={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} />}
             failed={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} failure={<SplitRouteError lang={lang} />} />}>
-            <ReturnHistory key={`${ownerKey}:${sessionRevision}`} lang={lang} onSupport={() => navigateAccount("/support")}
-              onBack={backFromReturns}
+            <ReturnHistory key={`${ownerKey}:${sessionRevision}:${returnOrderRef ?? ""}`} lang={lang} onSupport={() => navigateAccount("/support")}
+              onBack={backFromReturns} orderRef={returnOrderRef}
               recommendations={customerCatalogRecommendations && <section className="mt-10"
                 aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
                 <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>

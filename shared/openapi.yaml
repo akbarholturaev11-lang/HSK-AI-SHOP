@@ -1621,7 +1621,7 @@ paths:
   /api/v1/customer/orders/records/{ref}:
     get:
       summary: Read the owning customer's order tracking facts
-      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null; no simulated GPS or private evidence is included.
+      description: Bundles only verified carrier acceptance and known milestone timestamps for up to eight parcels. An unknown ETA is null. If exactly one unambiguous, exact, verified bank transfer settled the existing instruction, C07.3 can show the received amount, date and recorded method name; other outcomes return no payment result. No simulated GPS, bank reference, account number or private evidence is included.
       parameters:
         - name: ref
           in: path
@@ -1643,6 +1643,10 @@ paths:
         - name: tab
           in: query
           schema: { type: string, enum: [active, history], default: active }
+        - name: order_ref
+          in: query
+          description: Optional related Shop order filter; never bypasses account ownership.
+          schema: { type: string, pattern: "^HSK-[A-Z0-9-]{4,28}$" }
       responses:
         "200":
           description: Recent cases and list limit indicator

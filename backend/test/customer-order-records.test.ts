@@ -87,6 +87,58 @@ describe("My Orders active, history and tracking boundary", () => {
   }, 15_000);
 
 
+  it("C07.3 exposes only a single exact settled payment, never private fields or an invented result", async () => {
+    const { mf, db } = await localD1();
+    try {
+      await applyMigrations(db);
+      const owner = await seedCustomer(db, "result");
+      const other = await seedCustomer(db, "result_other");
+      const ref = await seedOrder(db, owner, 29, "active", "in_transit");
+      const env = testEnvBindings({ SHOP_DB: db });
+      const url = BASE + "/records/" + ref;
+
+      await db.batch([
+        db.prepare(`INSERT INTO payable_intentions (id,intention_kind,reference_id,total_exposure_tjs_minor,expires_at,actor_ref,last_operation_key)
+          VALUES ('int_synthetic','salam_order_instruction',?,2900,?,'fixture','fixture_intent')`).bind(ref, NOW),
+        db.prepare(`INSERT INTO receiving_methods (id,bank_name,recipient_name,account_or_card,actor_ref,last_operation_key)
+          VALUES ('rm_synthetic','Example method','Fixture name','PRIVATE-ACCOUNT','fixture','fixture_method')`),
+        db.prepare(`INSERT INTO payment_instructions (id,screen_code,order_ref,intention_id,receiving_method_id,
+          receiving_method_version,snap_bank_name,snap_recipient_name,snap_account_or_card,exact_amount_tjs_minor,
+          destination_locality_id,delivery_deadline_at,expires_at,actor_ref,last_operation_key)
+          VALUES ('pin_synthetic','C06',?,'int_synthetic','rm_synthetic',1,'Example method','Fixture name','PRIVATE-ACCOUNT',2900,
+          'fixture_city',?,?,'fixture','fixture_instruction')`).bind(ref, NOW, NOW),
+      ]);
+      const appendTxn = async (id: string, status: string, amount: number, applied: number, shortfall: number, late: number) => {
+        await db.prepare(`INSERT INTO bank_reconciliation_transactions (id,bank_reference,instruction_id,currency,amount_minor,
+          applied_to_intent_minor,shortfall_minor,excess_minor,is_late,reconciliation_status,received_at,verified_by,last_operation_key)
+          VALUES (?,?,'pin_synthetic','TJS',?,?,?,0,?,?,?,'fixture','fixture_transaction')`)
+          .bind(`brt_fixture_${id}`, `PRIVATE-BANK-REFERENCE-${id}`, amount, applied, shortfall, late, status, NOW).run();
+      };
+      const read = async () => {
+        const res = await app.request(url, owner.options, env);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Cache-Control")).toMatch(/no-store/);
+        const payload = customerOrderTrackingSchema.parse(await res.json());
+        expect(JSON.stringify(payload)).not.toMatch(/PRIVATE-|fixture_transaction|Fixture name/);
+        return payload.payment_result;
+      };
+      expect(await read()).toBeNull();
+      await appendTxn("partial", "partial_shortfall", 1000, 1000, 1900, 0);
+      expect(await read()).toBeNull();
+      await appendTxn("late", "late_preserved", 2900, 0, 0, 1);
+      expect(await read()).toBeNull();
+      await appendTxn("exact", "exact", 2900, 2900, 0, 0);
+      // A bank record before the instruction is settled cannot report C07.3.
+      expect(await read()).toBeNull();
+      await db.prepare("UPDATE payment_instructions SET payment_state = 'verified_paid' WHERE id = 'pin_synthetic'").run();
+      expect(await read()).toEqual({ amount_tjs_minor: 2900, method: "Example method", received_at: NOW });
+      expect((await app.request(url, other.options, env)).status).toBe(404);
+      expect((await app.request(url, {}, env)).status).toBe(401);
+      await appendTxn("conflict", "exact", 2900, 2900, 0, 0);
+      expect(await read()).toBeNull();
+    } finally { await mf.dispose(); }
+  }, 20_000);
+
   it("lists only owned records and does not call an incomplete delivery finished or infer a payment/ETA", async () => {
     const { mf, db } = await localD1();
     try {
@@ -141,7 +193,19 @@ describe("My Orders active, history and tracking boundary", () => {
       expect(historyCases.cases[0]).toMatchObject({ status: "refunded", verified_refund_tjs_minor: 500 });
       const otherCases = await app.request(returnBase + "?tab=history", other.options, env);
       expect(customerReturnsSchema.parse(await otherCases.json()).cases).toEqual([]);
+      const onOrder = await app.request(returnBase + "?tab=active&order_ref=" + ownActive, owner.options, env);
+      expect(customerReturnsSchema.parse(await onOrder.json()).cases.map((row) => row.order_ref)).toEqual([ownActive]);
+      const otherOnOrder = await app.request(returnBase + "?tab=active&order_ref=" + ownActive, other.options, env);
+      expect(customerReturnsSchema.parse(await otherOnOrder.json()).cases).toEqual([]);
+      expect((await app.request(returnBase + "?tab=active&order_ref=bad", owner.options, env)).status).toBe(400);
+      // A supposedly complete order with an unverified return transfer belongs
+      // in Active and links back to the filtered return list until money moves.
+      await seedReturn(unverifiedCompleted, 3, owner.customer, false);
+      await db.prepare("UPDATE orders SET logistics_state = 'received' WHERE order_ref = ?").bind(unverifiedCompleted).run();
+      const held = await app.request(BASE + "/records/" + unverifiedCompleted, owner.options, env);
+      expect(customerOrderTrackingSchema.parse(await held.json())).toMatchObject({ case_open: true, status: "active" });
+
 
     } finally { await mf.dispose(); }
-  });
+  }, 15_000);
 });

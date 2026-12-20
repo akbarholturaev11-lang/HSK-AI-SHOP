@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema } from "@hsk-ai-shop/shared";
+import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema, customerPaymentResultSchema } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -24,7 +24,9 @@ const candidateSql = `
     COALESCE(i.title_ru_snapshot, i.inquiry_description, i.title_tj_snapshot, o.order_ref) AS title_ru,
     i.quantity, o.order_status, o.logistics_state AS logistics, o.payment_state AS payment, o.updated_at,
     EXISTS (SELECT 1 FROM return_cases r
-      WHERE r.order_ref = o.order_ref AND r.authorized_customer_ref = o.customer_id AND r.status = 'active') AS case_open
+      WHERE r.order_ref = o.order_ref AND r.authorized_customer_ref = o.customer_id
+        AND (r.status = 'active' OR (r.status = 'refunded' AND
+          (r.refunded_at IS NULL OR r.refund_transfer_evidence_ref IS NULL)))) AS case_open
   FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
   WHERE o.customer_id = ? AND o.order_status NOT IN ('inquiry_submitted','quote_pending','quote_ready','expired')`;
 
@@ -66,7 +68,22 @@ customerOrderRecords.get("/records/:ref", async (c) => {
   if (!REF.test(ref) || !(await isAllowed(c))) return fail(c, "not_found");
   const row = await c.env.SHOP_DB.prepare(`
     WITH candidate AS (${candidateSql} AND o.order_ref = ?)
-    ${statusSql}
+    , projected AS (${statusSql}), no_conflicting_matches AS (
+      SELECT p.order_ref, p.snap_bank_name AS method,
+        MAX(b.amount_minor) AS amount_tjs_minor,
+        MAX(strftime('%Y-%m-%dT%H:%M:%fZ', b.received_at)) AS received_at
+      FROM projected q
+      JOIN payment_instructions p ON p.order_ref = q.ref
+      JOIN bank_reconciliation_transactions b ON p.id = b.instruction_id
+      WHERE p.payment_state = 'verified_paid' AND b.reconciliation_status = 'exact'
+        AND b.is_late = 0 AND b.currency = 'TJS'
+        AND b.amount_minor = p.exact_amount_tjs_minor
+        AND b.applied_to_intent_minor = p.exact_amount_tjs_minor
+        AND b.shortfall_minor = 0 AND b.excess_minor = 0
+      GROUP BY p.order_ref, p.snap_bank_name HAVING COUNT(*) = 1
+    )
+    SELECT q.*, c.amount_tjs_minor, c.received_at, c.method
+    FROM projected q LEFT JOIN no_conflicting_matches c ON q.ref = c.order_ref
   `).bind(customer.ref, ref).first<Record<string, unknown>>();
   if (!row) return fail(c, "not_found");
   // The owned record above fixes the scope. A second ownership join avoids
@@ -80,9 +97,12 @@ customerOrderRecords.get("/records/:ref", async (c) => {
     WHERE p.order_ref = ? AND p.accepted_at IS NOT NULL
     ORDER BY p.accepted_at DESC, p.id DESC LIMIT 9
   `).bind(customer.ref, ref).all();
+  const { amount_tjs_minor, received_at, method, ...record } = row;
+  const payment = customerPaymentResultSchema.safeParse({ amount_tjs_minor, received_at, method });
   return c.json(customerOrderTrackingSchema.parse({
-    ...project(row), parcels: parcels.results.slice(0, 8), has_more_parcels: parcels.results.length > 8,
-  }), 200);
+    ...project(record), parcels: parcels.results.slice(0, 8), has_more_parcels: parcels.results.length > 8,
+    payment_result: payment.success ? payment.data : null,
+  }), 200, { "Cache-Control": "private, no-store" });
 });
 
 // One bounded snapshot: the first order line is the same scope as C08.4.

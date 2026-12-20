@@ -28,6 +28,7 @@ const DRAFT_COPY = {
     signInCta: "Ворид шудан",
     submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
     checkingSession: "Ҳисоб санҷида мешавад…",
+    configureChannel: "Пайваст кардани огоҳиномаҳо", channelVerified: "Канали огоҳинома тасдиқ шуд. Акнун метавонед дархостро фиристед.",
     attachmentLabel: "Илова кардани акс",
     attachmentUnavailable: "Замимаи акс ҳоло дастрас нест. Метавонед пайвандро илова кунед.",
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
@@ -53,6 +54,7 @@ const DRAFT_COPY = {
     signInCta: "Войти",
     submissionPendingNote: "Для отправки войдите в свой аккаунт.",
     checkingSession: "Проверяем аккаунт…",
+    configureChannel: "Подключить уведомления", channelVerified: "Канал уведомлений подтверждён. Теперь можно отправить запрос.",
     attachmentLabel: "Добавить фото",
     attachmentUnavailable: "Фото пока нельзя прикрепить. Можно добавить ссылку.",
     fromNoMatchBadge: "Перенесено из поиска",
@@ -77,6 +79,8 @@ export interface CustomRequestDraftViewProps {
   submissionBlocked?: string;
   checkingSession?: boolean;
   onRetrySession?: () => void;
+  onConfigureChannel?: () => void;
+  channelVerified?: boolean;
   onRequireAuth?: (draft: OrderDraft) => void;
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
   onBack: () => void;
@@ -94,6 +98,8 @@ export function CustomRequestDraftView({
   submissionBlocked,
   checkingSession = false,
   onRetrySession,
+  onConfigureChannel,
+  channelVerified = false,
   onRequireAuth,
   onChangeDraft,
   onBack,
@@ -231,6 +237,8 @@ export function CustomRequestDraftView({
           </div>
 
           {submissionNotice && <p role="alert" className="rounded-md bg-card-surface px-3 py-2 text-sm">{submissionNotice}</p>}
+          {onConfigureChannel && !offline && <Button onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
+          {channelVerified && !offline && <p role="status" data-testid="custom-draft-channel-ready" className="rounded-md bg-jade-soft px-3 py-2 text-sm text-jade-ink">{copy.channelVerified}</p>}
           {onRetrySession && <Button onClick={onRetrySession}>{t.states.retry}</Button>}
           <div className="fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             <div className="mx-auto max-w-[528px] [&>div]:w-full">
