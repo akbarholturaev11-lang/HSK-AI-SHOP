@@ -1231,6 +1231,31 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox/{id}/destination:
+    get:
+      operationId: readCustomerInboxDestination
+      summary: Resolve an owned notice to a current first-party path without marking it read.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+      responses:
+        "200":
+          description: Safe route using only the customer-facing order reference, or the category fallback.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [destination]
+                additionalProperties: false
+                properties:
+                  destination: {type: string, pattern: '^(?:/|/orders(?:/HSK-[A-Z0-9-]{4,28}(?:/checkout)?)?)(?![\s\S])'}
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   /api/v1/customer/orders/custom-requests:
     get:
       operationId: listCustomerCustomRequests

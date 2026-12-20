@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { customerInboxSchema, type CustomerInbox, type CustomerInboxFilter } from "@hsk-ai-shop/shared";
+import { customerInboxDestinationSchema, customerInboxSchema, type CustomerInbox, type CustomerInboxDestination, type CustomerInboxFilter } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
+import { withCustomerReadDeadline } from "../account/customerRead";
 
 const COPY = {
   tj: {
@@ -30,6 +31,24 @@ export async function loadCustomerInbox(filter: CustomerInboxFilter, signal?: Ab
   return customerInboxSchema.parse(await response.json());
 }
 
+type InboxItem = CustomerInbox["items"][number];
+
+export async function resolveCustomerInboxDestination(item: InboxItem, signal: AbortSignal, fetcher: typeof fetch = DEFAULT_FETCH): Promise<CustomerInboxDestination> {
+  if (signal.aborted) throw signal.reason;
+  if (item.category !== "orders") return item.destination;
+  try {
+    return await withCustomerReadDeadline(signal, async (requestSignal) => {
+      const response = await fetcher(`/api/v1/customer/inbox/${encodeURIComponent(item.id)}/destination`,
+        { cache: "no-store", credentials: "same-origin", signal: requestSignal });
+      if (!response.ok) return item.destination;
+      return customerInboxDestinationSchema.parse(await response.json()).destination;
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return item.destination;
+  }
+}
+
 type InboxViewState =
   | { kind: "loading" }
   | { kind: "unavailable" }
@@ -37,7 +56,7 @@ type InboxViewState =
 
 export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
   lang: Lang;
-  navigate: (path: "/orders" | "/") => void;
+  navigate: (path: CustomerInboxDestination) => void;
   fetcher?: typeof fetch;
 }) {
   const [filter, select] = useState<CustomerInboxFilter>("all");
@@ -45,6 +64,16 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
   const [result, setResult] = useState<{ filter: CustomerInboxFilter; revision: number; state: InboxViewState }>();
   const [restricted, setRestricted] = useState(false);
   const readMemo = useRef(new Map<CustomerInboxFilter, { data: CustomerInbox; at: number }>());
+  const openRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => openRequest.current?.abort(), []);
+  const open = (item: InboxItem) => {
+    openRequest.current?.abort();
+    const request = new AbortController();
+    openRequest.current = request;
+    void resolveCustomerInboxDestination(item, request.signal, fetcher).then((path) => {
+      if (!request.signal.aborted) navigate(path);
+    }, () => { /* An abandoned or replaced click must not navigate. */ });
+  };
 
   useEffect(() => {
     const cached = readMemo.current.get(filter);
@@ -74,16 +103,16 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
     return () => { alive = false; clearTimeout(start); clearTimeout(timer); controller.abort(); };
   }, [filter, revision, fetcher]);
   const state = result?.filter === filter && result.revision === revision ? result.state : { kind: "loading" as const };
-  return <InboxRouteContent lang={lang} filter={filter} onFilter={select} navigate={navigate}
+  return <InboxRouteContent lang={lang} filter={filter} onFilter={(next) => { openRequest.current?.abort(); select(next); }} open={open}
     onRetry={() => setRevision((value) => value + 1)} state={state} restricted={restricted} />;
 }
 
-export function InboxRouteContent({ lang, filter, onFilter, state, navigate, onRetry, restricted = false, now = new Date() }: {
+export function InboxRouteContent({ lang, filter, onFilter, state, open, onRetry, restricted = false, now = new Date() }: {
   lang: Lang;
   filter: CustomerInboxFilter;
   state: InboxViewState;
   onFilter: (filter: CustomerInboxFilter) => void;
-  navigate: (path: "/orders" | "/") => void;
+  open: (item: InboxItem) => void;
   onRetry: () => void;
   restricted?: boolean;
   now?: Date;
@@ -129,7 +158,7 @@ export function InboxRouteContent({ lang, filter, onFilter, state, navigate, onR
         <h2 className="mb-3 text-[17px] font-semibold">{key === dateKey.format(now) ? t.today : heading.format(group.date)}</h2>
         <ul className="grid gap-4">
           {group.items.map((item) => <li key={item.id}>
-            <button type="button" onClick={() => navigate(item.destination)}
+            <button type="button" onClick={() => open(item)}
               className="relative flex min-h-[72px] w-full items-center gap-3 rounded-md border border-divider px-3 py-2 text-left hover:bg-card-surface">
               <span className="grid size-9 shrink-0 place-items-center rounded-md bg-card-surface text-cinnabar-dark" aria-hidden="true">
                 <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
