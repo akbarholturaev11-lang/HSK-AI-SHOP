@@ -52,6 +52,27 @@
     "chromium",
     390,
     "tj",
+    "C06.2 / choose valid city, Back cancels, stale city removed",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C06.3 / choose masked recipient, Back cancels, inactive recipient removed",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C06 / leaving quote or expiry clears draft without writing",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
     "C05.4 / old quote remains isolated",
     "PASS"
   ],
@@ -74,6 +95,27 @@
     390,
     "tj",
     "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C10.3 / pre-receipt draft, resume and no case submission",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C10.3 / received-only evidence question and no-photo support",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C10.3 / mismatched order and signed-out session hide draft",
     "PASS"
   ],
   [
@@ -150,6 +192,27 @@
     "chromium",
     1280,
     "ru",
+    "C06.2 / choose valid city, Back cancels, stale city removed",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C06.3 / choose masked recipient, Back cancels, inactive recipient removed",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C06 / leaving quote or expiry clears draft without writing",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
     "C05.4 / old quote remains isolated",
     "PASS"
   ],
@@ -172,6 +235,27 @@
     1280,
     "ru",
     "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C10.3 / pre-receipt draft, resume and no case submission",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C10.3 / received-only evidence question and no-photo support",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C10.3 / mismatched order and signed-out session hide draft",
     "PASS"
   ],
   [
@@ -248,6 +332,27 @@
     "webkit",
     390,
     "ru",
+    "C06.2 / choose valid city, Back cancels, stale city removed",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C06.3 / choose masked recipient, Back cancels, inactive recipient removed",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C06 / leaving quote or expiry clears draft without writing",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
     "C05.4 / old quote remains isolated",
     "PASS"
   ],
@@ -270,6 +375,27 @@
     390,
     "ru",
     "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C10.3 / pre-receipt draft, resume and no case submission",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C10.3 / received-only evidence question and no-photo support",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C10.3 / mismatched order and signed-out session hide draft",
     "PASS"
   ],
   [

@@ -8,8 +8,8 @@ Compared with the two assigned Penpot baselines: Shop for the public/customer bo
 | A05.1 | Existing returns list → case detail, checked in fixtures. No unwarranted transfer/refund action. |
 | A06.4 | Existing Expenses → verified LakLak facts, checked in fixtures. No invented Shop cash or profit. |
 | C06.1-ok | Gated: current quote/route/recipient terms must be accepted under payment-authorized policy. No active nonworking acceptance button. |
-| C06.2 | TJ/RU and alias search now uses the owner-managed active directory, not just saved addresses. Region disambiguation, transport error/retry and truncated no-match exercised. Penpot's rate/ETA selector and order-destination commit still need verified service and quote. |
-| C06.3 | Owned recipient and masked phone, contact subview and back work in fixtures. Preview never commits an accepted-order recipient snapshot or requests a residential address for pickup. |
+| C06.2 | TJ/RU and alias search now uses the owner-managed active directory, not just saved addresses. Region disambiguation, transport error/retry and truncated no-match exercised. The bottom action applies a draft city; Back discards tentative changes and inactive city is invalidated. Penpot’s rate/ETA selector and order-destination commit still need verified service and quote. |
+| C06.3 | Owned recipient and masked phone are visible in the pane; explicit choice returns a draft name only. Invalid choice is cleared on a fresh read. No accepted-order recipient snapshot, complete phone or residential address was persisted. |
 | C07.3 | Distinct localized exact settled result opens, then returns to tracking. No result for unverified or ambiguous bank evidence. |
 | C08.3 | History-only fixture and no leakage of Active order into History. |
 | C08.4 | Tracking, carrier code in fixture, verified result and order-scoped return links. No invented live map or ETA. |
@@ -19,10 +19,10 @@ Compared with the two assigned Penpot baselines: Shop for the public/customer bo
 | B01.3 | Separately exercised synthetic pairing and browser binding in #6. Real selected recipient/device remains separate. |
 | H01.1 | Parent issuer, original-browser return and cross-product real hosts are required; no fake session flow. |
 | C05.1-ok | Inquiry → notifications → same draft after verified destination read → explicit retry with same intent key; no auto-submit. |
-| C06.1 | Exact quote amount/deadline plus route/recipient previews. No real payable terms or active consent without validated route. |
+| C06.1 | Exact quote amount/deadline plus memory-only route/recipient draft choices. Closed/expired or different quotes do not carry the selection. No real payable terms or active consent without validated route. |
 | C06.1-3 | Catalog item/quantity alone is not a contracted SKU, current stock/capacity or supported exact delivery total. |
 | C07.2 | Pending or ambiguous evidence cannot show C07.3. Manual receipt entry/verification through approved operator and real banking is not complete. |
-| C10.3 | Existing order-filtered viewer doesn't file a case. Adaptive reason/evidence and lawful support registration are not mounted. |
+| C10.3 | An owned order now opens a separate adaptive draft: actual receipt stage chooses the question set, Back retains that order’s draft, and no-photo help goes to the local support page. No upload, submit, established right determination or registration. |
 | C10.4 | Tracking → order-scoped return → case detail. Unverified refund has no amount. |
 | C15.2 | Payments filter and qualifying payment detail. |
 | C15.3 | Penpot's Refunds filter works; exactly All, Payments, Refunds, no wallet/pending fourth tab. |
@@ -34,7 +34,7 @@ Compared with the two assigned Penpot baselines: Shop for the public/customer bo
 
 Use Node 22 and the repository lockfile. Run npm ci, npm run build -w frontend and npm -w frontend exec -- vite preview --host 127.0.0.1 --port 5419 --strictPort. In another shell run SHOP_FIXTURE_ORIGIN=http://127.0.0.1:5419 node scripts/shop-browser-fixtures.mjs using an installed Playwright module and Chromium/WebKit binaries. Set PLAYWRIGHT_MODULE to an installed module's absolute path if it is not locally resolvable. The harness aborts non-loopback requests, uses no real token, and intercepts only synthetic APIs. Nothing is sent to a customer, payment provider or Telegram.
 
-The raw results include browser, width, locale and exact asserted groups. The built local browser run passed 42/42 group checks across Chromium 390/TJ, Chromium 1280/RU and WebKit 390/RU. These groups do not equal the OpenSpec scenario count: 13 entries carry scoped partial fixture evidence, 7 name a known device/operator gap, and 292 remain unverified. No complete, real-host end-to-end pass is claimed. Reproduce the 312-row inventory with node scripts/shop-scenario-inventory.mjs docs/qa/shop-scenario-evidence.json. Every mapped row pins the source revision and exact test/case; unmapped rows remain unverified.
+The raw results include browser, width, locale and exact asserted groups. The built local browser run passed 60/60 group checks across Chromium 390/TJ, Chromium 1280/RU and WebKit 390/RU. In a separate pass the built UI used the unmocked Worker and isolated D1; C06 and C10.3 passed in both engines with no browser writes. These groups do not equal the OpenSpec scenario count: 14 entries carry scoped partial fixture evidence, 6 name a known device/operator gap, and 292 remain unverified. No complete, real-host end-to-end pass is claimed. Reproduce the 312-row inventory with node scripts/shop-scenario-inventory.mjs docs/qa/shop-scenario-evidence.json. Every mapped row pins the source revision and exact test/case; unmapped rows remain unverified.
 
 ## PLAN 2.7, both sides
 
