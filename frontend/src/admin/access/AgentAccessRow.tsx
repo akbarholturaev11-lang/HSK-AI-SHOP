@@ -8,13 +8,15 @@ const COPY = {
   tj: {
     empty: "Агенти фаъол нест", load: "Бор шуда истодааст…",
     error: "Дастрасӣ тасдиқ нашуд. Аз нав кӯшиш кунед.",
-    request: "Дархости дастрасӣ ба феҳрист", approve: "Иҷозат додан",
+    fingerprint: "Из", request: "Дархости дастрасӣ ба феҳрист", approve: "Иҷозат додан", retry: "Аз нав бор кунед",
+    scope: "Омодасозии маҳсулот ва нашри пешниҳодҳо дар сомона, агар қоидаҳо иҷозат диҳанд.",
     revoke: "Қатъ кардан", until: "То", done: "Дастрасӣ дода шуд",
   },
   ru: {
     empty: "Нет активных агентов", load: "Загрузка…",
     error: "Доступ не подтверждён. Попробуйте снова.",
-    request: "Запрос доступа к каталогу", approve: "Разрешить",
+    fingerprint: "Отпечаток", request: "Запрос доступа к каталогу", approve: "Разрешить", retry: "Обновить",
+    scope: "Подготовка товаров и публикация предложений на сайте, если это разрешено правилами.",
     revoke: "Отключить", until: "До", done: "Доступ выдан",
   },
 } as const;
@@ -24,6 +26,7 @@ export function AgentAccessRow({ client, lang, pendingGrant }: {
 }) {
   const t = COPY[lang];
   const [agents, setAgents] = useState<CatalogAgentCredential[] | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [approved, setApproved] = useState<string | null>(null);
@@ -35,7 +38,7 @@ export function AgentAccessRow({ client, lang, pendingGrant }: {
       if (!controller.signal.aborted) setAgents(rows);
     }, () => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [client]);
+  }, [client, readAttempt]);
   if (typeof client.catalogAgents !== "function") return null;
 
   async function grant(pair: CatalogAgentGrant) {
@@ -70,17 +73,22 @@ export function AgentAccessRow({ client, lang, pendingGrant }: {
       {agents === null && !failed && <span role="status">{t.load}</span>}
       {agents?.length === 0 && <span>{t.empty}</span>}
       {agents?.map((row) => <div key={row.id} className="flex flex-wrap items-center gap-2">
-        <span>{row.name} · {t.until} <time dateTime={row.expires_at}>
+        <span>{row.name} · #{row.id.slice(-6)} · {t.until} <time dateTime={row.expires_at}>
           {new Date(row.expires_at).toLocaleString(lang === "tj" ? "tg" : "ru")}
         </time></span>
         <Button disabled={busy} onClick={() => void revoke(row.id)}>{t.revoke}</Button>
       </div>)}
       {pendingGrant !== null && pendingGrant.digest !== approved && <div className="grid gap-2">
-        <p>{t.request}: <strong>{pendingGrant.name}</strong></p>
-        <Button disabled={busy} onClick={() => void grant(pendingGrant)}>{t.approve}</Button>
+        <p>{t.request}: <strong>{pendingGrant.name}</strong> · {t.fingerprint} {pendingGrant.digest.slice(-8)}</p>
+        <p>{t.scope}</p>
+        <Button disabled={busy || agents === null} onClick={() => void grant(pendingGrant)}>{t.approve}</Button>
       </div>}
       {approved !== null && <p role="status">{t.done}</p>}
       {failed && <p role="alert">{t.error}</p>}
+      {failed && agents === null && <Button onClick={() => {
+        setFailed(false);
+        setReadAttempt((value) => value + 1);
+      }}>{t.retry}</Button>}
     </div>
   );
 }

@@ -88,7 +88,7 @@ it("connects the named client by owner Passkey and revokes it on the mounted pro
   const newKey = "fixture-agent-grant-op-00002";
   expect((await call(base, input, { ...headers, "Idempotency-Key": newKey })).status).toBe(403);
   expect((await call(base, input, await approval(owner, input, newKey))).status).toBe(409);
-  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare"], ref: "shop-catalog:bro-shop" });
+  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare"], ref: "shop-catalog:bro-shop:" + row.id });
   expect(await (await call(base, undefined, owner.headers)).json()).toEqual({ credentials: [row] });
   const tools = await call(agentPath, list, agent);
   expect(tools.status).toBe(200);
@@ -102,14 +102,23 @@ it("connects the named client by owner Passkey and revokes it on the mounted pro
   expect(await draft.json()).toMatchObject({ result: {
     isError: false, structuredContent: { product_id: expect.any(String) },
   } });
+  const secondBearer = token();
+  const secondInput = { name: input.name, digest: await digestToken(secondBearer) };
+  const second = await call(base, secondInput, await approval(owner, secondInput, "fixture-agent-grant-op-00003"));
+  expect(second.status).toBe(201);
+  const otherRow = await second.json() as { id: string; expires_at: string; name: string };
+  expect(otherRow.name).toBe(row.name);
+  expect(otherRow.id).not.toBe(row.id);
+  expect(await resolveCredential(db, secondBearer)).toMatchObject({ ref: "shop-catalog:bro-shop:" + otherRow.id });
   expect((await call(base + "/" + row.id + "/revoke", {}, agent)).status).toBe(401);
   expect((await call(base + "/" + row.id + "/revoke", {}, owner.headers)).status).toBe(200);
   expect((await call(base + "/" + row.id + "/revoke", {}, owner.headers)).status).toBe(200);
   expect((await call(agentPath, list, agent)).status).toBe(401);
-  expect(await (await call(base, undefined, owner.headers)).json()).toEqual({ credentials: [] });
-  expect(await count("SELECT COUNT(*) AS n FROM auth_credentials WHERE principal_kind = 'agent'")).toBe(1);
+  expect(await (await call(base, undefined, owner.headers)).json()).toEqual({ credentials: [otherRow] });
+  expect((await call(agentPath, list, { Authorization: `Bearer ${secondBearer}` })).status).toBe(200);
+  expect(await count("SELECT COUNT(*) AS n FROM auth_credentials WHERE principal_kind = 'agent'")).toBe(2);
   expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'credential.revoke'")).toBe(1);
-  expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'credential.grant_catalog'")).toBe(1);
+  expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'credential.grant_catalog'")).toBe(2);
   const journal = await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?").bind(op).first();
   expect(JSON.stringify(journal)).not.toContain(input.digest);
 });

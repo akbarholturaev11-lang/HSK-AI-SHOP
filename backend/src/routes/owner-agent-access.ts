@@ -24,11 +24,11 @@ export const ownerAgentAccess = new Hono<AppEnv>();
 ownerAgentAccess.get(ROUTE, async (c) => {
   const principal = c.get("principal");
   if (principal.via === "bridge") return fail(c, "forbidden");
-  const { results } = await c.env.SHOP_DB.prepare(`SELECT id, substr(principal_ref, ?) AS name, expires_at
+  const { results } = await c.env.SHOP_DB.prepare(`SELECT id, substr(principal_ref, ?, length(principal_ref) - ?) AS name, expires_at
     FROM auth_credentials WHERE principal_kind = 'agent' AND principal_ref GLOB ?
     AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     AND NOT ${quarantinedSql("credential", "auth_credentials.id")}
-    ORDER BY issued_at DESC, id LIMIT 100`).bind(PREFIX.length + 1, PREFIX + "*")
+    ORDER BY issued_at DESC, id LIMIT 100`).bind(PREFIX.length + 1, PREFIX.length + 37, PREFIX + "*:*")
     .all<{ id: string; name: string; expires_at: string }>();
   c.header("Cache-Control", "no-store");
   return c.json({ credentials: results });
@@ -55,7 +55,7 @@ ownerAgentAccess.post(ROUTE, async (c) => {
     credentialId: principal.credentialId, stepUpReceiptId: receipt,
     approval: { target: input.data.name, body: input.data },
     values: {
-      principal_kind: "agent", principal_ref: PREFIX + input.data.name, via: "direct",
+      principal_kind: "agent", principal_ref: PREFIX + input.data.name + ":" + id, via: "direct",
       token_digest: input.data.digest, scopes: '["catalog.prepare"]',
       issued_at: now.toISOString(), expires_at: expiresAt,
     },
@@ -87,7 +87,7 @@ ownerAgentAccess.post(ROUTE + "/:id/revoke", async (c) => {
   if (!id || !UUID.test(id)) return fail(c, "not_found");
   const db = c.env.SHOP_DB;
   const row = await db.prepare("SELECT revoked_at FROM auth_credentials WHERE id = ? AND principal_kind = 'agent' AND principal_ref GLOB ?")
-    .bind(id, PREFIX + "*").first<{ revoked_at: string | null }>();
+    .bind(id, PREFIX + "*:*").first<{ revoked_at: string | null }>();
   if (row === null) return fail(c, "not_found");
   if (row.revoked_at === null) {
     const key = crypto.randomUUID();
@@ -103,7 +103,7 @@ ownerAgentAccess.post(ROUTE + "/:id/revoke", async (c) => {
         SELECT ?, ?, ?, ?, 'auth_credentials', ?, 1, 2
         WHERE EXISTS (SELECT 1 FROM auth_credentials WHERE id = ? AND principal_kind = 'agent'
           AND principal_ref GLOB ? AND revoked_at IS NULL)
-        AND EXISTS (${liveOwner})`).bind(key, actor, action, hash, id, id, PREFIX + "*", principal.credentialId),
+        AND EXISTS (${liveOwner})`).bind(key, actor, action, hash, id, id, PREFIX + "*:*", principal.credentialId),
       db.prepare(`UPDATE auth_credentials SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE id = ? AND ${won}`).bind(id, key, id),
       db.prepare(`INSERT INTO audit_events (${columns.join(", ")}) SELECT ${columns.map(() => "?").join(", ")} WHERE ${won}`)
