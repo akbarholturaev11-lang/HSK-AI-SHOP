@@ -1,0 +1,296 @@
+[
+  [
+    "chromium",
+    390,
+    "tj",
+    "Admin navy / open and close",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "A04.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "A05.1",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "A06.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C05.1-ok",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C06.1 / C06.2 / C06.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C06.2 / directory error, bounded no-match and retry",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C05.4 / old quote remains isolated",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C07.3 / C08.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C08.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C14.2 / C14.3-L / storefront not navy",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "C15.2 / C15.3 / C15.4 / C15.4-R",
+    "PASS"
+  ],
+  [
+    "chromium",
+    390,
+    "tj",
+    "guest cannot view C07.3 / no browser errors",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "Admin navy / open and close",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "A04.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "A05.1",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "A06.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C05.1-ok",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C06.1 / C06.2 / C06.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C06.2 / directory error, bounded no-match and retry",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C05.4 / old quote remains isolated",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C07.3 / C08.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C08.3",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C14.2 / C14.3-L / storefront not navy",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "C15.2 / C15.3 / C15.4 / C15.4-R",
+    "PASS"
+  ],
+  [
+    "chromium",
+    1280,
+    "ru",
+    "guest cannot view C07.3 / no browser errors",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "Admin navy / open and close",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "A04.3",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "A05.1",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "A06.4",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C05.1-ok",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C06.1 / C06.2 / C06.3",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C06.2 / directory error, bounded no-match and retry",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C05.4 / old quote remains isolated",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C07.3 / C08.4",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C08.3",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "S04.01g / C10.4",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C14.2 / C14.3-L / storefront not navy",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "C15.2 / C15.3 / C15.4 / C15.4-R",
+    "PASS"
+  ],
+  [
+    "webkit",
+    390,
+    "ru",
+    "guest cannot view C07.3 / no browser errors",
+    "PASS"
+  ]
+]

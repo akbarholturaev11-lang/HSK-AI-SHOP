@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "specSetSha256": "b760f003469ec28122df7673bd9906cf5e4d3ff79cb9f41bf20294fcec37f67f",
+  "testedCommit": "efdb65a5736acc0c2dbc978e733b42b95d95ef76",
+  "results": {
+    "admin-workflows:20": {
+      "scenarioSha256": "0ad430dd84a326764d2099e955a203f6c10c2d63439a5ece1d13a3169d353289",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "Admin navy / open and close",
+          "scope": "Operator shell, section links and responsive More close and navigation only.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        },
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "A04.3",
+          "scope": "Canonical batch → parcel → handover view, not actual carrier setup and agent scope.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "admin-workflows:41": {
+      "scenarioSha256": "c20bf3a2487a415f06cd27b7c8900f8460b8912825df7077a4a8ed114ccddeb2",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "A06.4",
+          "scope": "Verified LakLak expense evidence through Finance; not consolidated reporting, exports, or time contribution.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:13": {
+      "scenarioSha256": "fb3bb18d319625681f0c7ee7f8c0cc024ee8c91a65d2116f6f7ffc52fe0b86be",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C05.1-ok",
+          "scope": "Same draft and intent key across Settings and explicit retry; HTTP transport is synthetic.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:88": {
+      "scenarioSha256": "f24626afcfc523538f3f32dd51d500280211da64ce058c4e1ca6eb9df166e33a",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "S04.01g / C10.4",
+          "scope": "Tracked order opens filtered pending return without fabricated refund.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        },
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "lists only owned records and does not call an incomplete delivery finished or infer a payment/ETA",
+          "scope": "Actual Worker/isolated D1; no live Telegram outcome.",
+          "run": "Mac Node 22 Vitest exact product candidate efdb65a (2026-12-20 06:47–06:49 UTC)"
+        }
+      ]
+    },
+    "customer-journeys:109": {
+      "scenarioSha256": "e3dd022a56edfcd30a5446365179fd38fdc40aa01711764ed23972d4182d6d58",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C15.2 / C15.3 / C15.4 / C15.4-R",
+          "scope": "Exactly three filters and signed verified example navigation; buyout B not checked.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:123": {
+      "scenarioSha256": "f436b1085cd2a99d6f9f05959402e19e0713e2b378661731e720e5ee00e84ada",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C06.1 / C06.2 / C06.3",
+          "scope": "Active directory multilingual search, masked saved recipient, no local data commitment.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        },
+        {
+          "path": "backend/test/customer-address-book.test.ts",
+          "check": "reads only the active authenticated account's masked C13 addresses and verified locality without changing stored rows",
+          "scope": "Actual Worker auth and migrated D1; disabled default truthfully unavailable and omitted from directory; no accepted order snapshot edit.",
+          "run": "Mac Node 22 Vitest exact product candidate efdb65a (2026-12-20 06:47–06:49 UTC)"
+        }
+      ]
+    },
+    "customer-journeys:134": {
+      "scenarioSha256": "a21f628419de7999ad2d6d1dc8d9733613a3784d8a866b4799461d89f127ba78",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C14.2 / C14.3-L / storefront not navy",
+          "scope": "Account and About routes only; not account deletion or parent effects.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:162": {
+      "scenarioSha256": "a99264ab10d4fc09a9f993613b88bd6083c6ea384ba5497bb0f8fa6f45392832",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C06.2 / directory error, bounded no-match and retry",
+          "scope": "Independently recoverable directory with preserved query and truthful bounded error; recommendation failure untested.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:173": {
+      "scenarioSha256": "31fb94fe3bd2f7f40968927b7d44da2f9aa0b9709c6078df83259a2afb29e10b",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C06.1 / C06.2 / C06.3",
+          "scope": "Quote, city and recipient preview continue around a deliberately disabled payment action; actual pricing/route validation and formal consent not exercised.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:180": {
+      "scenarioSha256": "297a99575afa881cd15e44df949437a7ba95ccf186d1df2a801b1befae20aa20",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C07.3 / C08.4",
+          "scope": "Paid result only when verified projection exists; does not submit or reconcile an actual receipt.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:187": {
+      "scenarioSha256": "8086f226bfadc5721d8c746c0b56cd5b3cdfc39d20d0d86fe8cece6311e5e9a4",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C07.3 / C08.4",
+          "scope": "Actual tracking UI and known code, no manufactured ETA in fixture.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        },
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "projects only owned confirmed handover facts without private evidence or manufactured delivery",
+          "scope": "Verified local D1 projection of known/unknown handover only.",
+          "run": "Mac Node 22 Vitest exact product candidate efdb65a (2026-12-20 06:47–06:49 UTC)"
+        }
+      ]
+    },
+    "payments-and-finance:34": {
+      "scenarioSha256": "4b8abb4fb42c7582da91baa7b6bae6f0d52cbebdb60d99a1a875374703813414",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C07.3 / C08.4",
+          "scope": "Exact settled projection opens result, pending hides it; manual instrument, receipt and reconciliation not tested.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        },
+        {
+          "path": "backend/test/customer-order-records.test.ts",
+          "check": "C07.3 exposes only a single exact settled payment, never private fields or an invented result",
+          "scope": "Actual Worker/isolated D1 rejects partial, pending, late, ambiguous and unwarranted results.",
+          "run": "Mac Node 22 Vitest exact product candidate efdb65a (2026-12-20 06:47–06:49 UTC)"
+        }
+      ]
+    },
+    "telegram-notifications:42": {
+      "scenarioSha256": "d16a38d45cd750af2cacc3c483eaf9feb54517d4d4dad11ecdfdfbbdfa709002",
+      "status": "fixture-partial",
+      "evidence": [
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "C05.1-ok",
+          "scope": "Inquiry transport denied without one verified destination, same draft returns and retry is explicit; checkout/fallback and real provider not proved.",
+          "run": "docs/qa/shop-screen-fixture-results.json SHA256 011cf44b102578d34f1496e7856e39b1588ea6231a7601477ced7d83e3ba253e"
+        }
+      ]
+    },
+    "customer-journeys:77": {
+      "scenarioSha256": "5a8acfef2a97eccb60ca8a993a1cc48fc1d077430e0c4b64c0ab75e2805057ac",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/customer-journeys/spec.md",
+          "check": "ID-02 Return from Instagram",
+          "scope": "Requires owner-controlled Instagram host, supported external provider browser and original-tab return; not proved by desktop emulation.",
+          "run": null
+        }
+      ]
+    },
+    "customer-journeys:102": {
+      "scenarioSha256": "d0208e2bb2af3fe234f27960e777ebd0bccbbf7bf395b9e2a9f5a880b966af15",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/customer-journeys/spec.md",
+          "check": "S04.01i Return case UI acceptance",
+          "scope": "Actual adaptive lawful remedy registration is not mounted; read-only case details are not proof of a filed remedy.",
+          "run": null
+        }
+      ]
+    },
+    "customer-journeys:169": {
+      "scenarioSha256": "03ce743f501b4cf6ffa30e0bf2e9f0948c09449f6cb726f82663a349619c68d0",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/customer-journeys/spec.md",
+          "check": "ID-02 Verified checkout and inquiry",
+          "scope": "Joined identity/reachability plus authoritative supported checkout terms not yet evidenced.",
+          "run": null
+        }
+      ]
+    },
+    "payments-and-finance:114": {
+      "scenarioSha256": "40132bac809da32bd00cc2f0f9bd481bbec2f9e04fd969bfded242a89aefe23b",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/payments-and-finance/spec.md",
+          "check": "S08.03a Cancellation reasons and legal fallback acceptance",
+          "scope": "Requires authorized legal fallback intake and retry/retention behavior before claiming a case was filed.",
+          "run": null
+        }
+      ]
+    },
+    "telegram-notifications:20": {
+      "scenarioSha256": "93f3cfd8faa0dca400a7b4563d2b70d27e44d3dd27ab5d689b56c68f0d52316b",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/telegram-notifications/spec.md",
+          "check": "S05.01a Standalone transactional bot acceptance",
+          "scope": "Requires distinct verified live token/webhook and permitted selected recipient; deployed implementation is not evidence of a visible reply.",
+          "run": null
+        }
+      ]
+    },
+    "telegram-notifications:46": {
+      "scenarioSha256": "1c64518ebaa3c24af37e264d8a140073cf7ba24d0886848ddf33a1129fb1b35a",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/telegram-notifications/spec.md",
+          "check": "ID-07 Web Push device readiness",
+          "scope": "Physical Web Push receipt, Android/iPhone installation and denial/fallback are not available in synthetic browser test.",
+          "run": null
+        }
+      ]
+    },
+    "telegram-notifications:76": {
+      "scenarioSha256": "388e3e1f617d283a012a63ef40367153f0033ba915cc9beee2672f55e7290904",
+      "status": "device-or-operator-gated",
+      "evidence": [
+        {
+          "path": "openspec/changes/hsk-ai-shop-discovery/specs/telegram-notifications/spec.md",
+          "check": "S05.04a Shared web and verified Mini App acceptance",
+          "scope": "Requires joined physical Telegram Mini App and original-browser proof/fallback; existing Worker fixture is only one layer.",
+          "run": null
+        }
+      ]
+    }
+  }
+}
