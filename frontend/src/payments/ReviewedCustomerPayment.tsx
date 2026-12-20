@@ -15,14 +15,14 @@ const shape = z.discriminatedUnion("state",[
 const resubmit = z.object({state:z.literal("review")}).strict();
 const langCopy = {
   tj:{ none:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", prepare:"Дастури пардохт",wait:"Боргирӣ…",check:"Аз нав санҷидан",
-    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptFailed:"Расид сабт нашуд. Бо ҳамон файл такрор кунед.", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд" },
+    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptFailed:"Расид сабт нашуд. Бо ҳамон файл такрор кунед.", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст." },
   ru:{ none:"Подтверждённых реквизитов пока нет. Не переводите деньги.", prepare:"Платёжные инструкции",wait:"Загрузка…",check:"Проверить снова",
-    failed:"Результат не подтверждён. Проверьте снова.", receiptFailed:"Квитанция не записана. Повторите с тем же файлом.", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован" },
+    failed:"Результат не подтверждён. Проверьте снова.", receiptFailed:"Квитанция не записана. Повторите с тем же файлом.", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено." },
 } as const;
 
 export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string;lang:Lang;fetcher:typeof fetch}) {
   const t=langCopy[lang],path=`/api/v1/customer/orders/custom-requests/${encodeURIComponent(orderRef)}/payment`;
-  const [view,setView]=useState<z.infer<typeof shape>|null>(null);
+  const [view,setView]=useState<z.infer<typeof shape>|{state:"attachment_unconfirmed";can_submit_receipt:true}|null>(null);
   const [attempt,refresh]=useState(0);
   const [pending,setPending]=useState(false);
   const [alert,setAlert]=useState<"receipt"|"payment"|null>(null);
@@ -119,7 +119,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     // view/copy immediately and don't restore payment details on response loss.
     freshnessEpoch.current++;
     setCopied(false);
-    setView({state:"review",can_submit_receipt:true});
+    setView({state:"attachment_unconfirmed",can_submit_receipt:true});
     try{
       if(pendingFile.current?.file!==file)pendingFile.current={file,uploadKey:crypto.randomUUID(),attachKey:crypto.randomUUID(),evidence:null};
       if(!pendingFile.current.evidence){
@@ -147,9 +147,10 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
           accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",
           expiresAt:formatDushanbeTime(payable.expiresAt,lang)}:null} p4GateAvailable={Boolean(payable)}
         uploadedReceiptStatus={view?.state==="verified" ? "matched" : view?.state==="review" ? "pending_review":"none"}
-        allowExistingReceipt={hasReceiptControl} showUnavailableGate={view?.state!=="review"&&view?.state!=="verified"}
+        allowExistingReceipt={hasReceiptControl} showUnavailableGate={view?.state!=="review"&&view?.state!=="verified"&&view?.state!=="attachment_unconfirmed"}
         {...(hasReceiptControl ? {onUploadReceipt:()=>{if(!inFlight.current)fileInput.current?.click();}} : {})}/>}
-    {view?.state==="review"&&<p className="text-sm">{t.noRepeat}</p>}
+    {view?.state==="attachment_unconfirmed"&&<p role="status" className="text-sm">{t.unconfirmed}</p>}
+    {(view?.state==="review"||view?.state==="attachment_unconfirmed")&&<p className="text-sm">{t.noRepeat}</p>}
     {payable&&<button type="button" className="min-h-11 text-cinnabar-dark" onClick={()=>void copyAccount(payable.accountOrCard)}>{copied?t.copied:t.copy}</button>}
     {hasReceiptControl&&<input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
       onChange={(event)=>{const file=event.target.files?.[0];event.target.value="";if(file)void upload(file);}}/>}
