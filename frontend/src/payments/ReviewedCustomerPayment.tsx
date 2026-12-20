@@ -54,7 +54,8 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     const expected=freshnessEpoch.current;
     void withCustomerReadDeadline(controller.signal,async(signal)=>{
       const data=await freshView(path,orderRef,fetcher,signal);
-      if(!controller.signal.aborted&&expected===freshnessEpoch.current&&document.visibilityState!=="hidden")setView(data);
+      if(!controller.signal.aborted&&expected===freshnessEpoch.current&&document.visibilityState!=="hidden"&&
+        !(data.state==="payable"&&pendingFile.current))setView(data);
     }).catch(()=>{
       if(!controller.signal.aborted&&expected===freshnessEpoch.current)setView({state:"unavailable"});
     });
@@ -114,6 +115,11 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   async function upload(file:File){
     if(inFlight.current)return;
     inFlight.current=true;setPending(true);setAlert(null);
+    // The buyer says funds may already have been sent. Cancel any pre-upload
+    // view/copy immediately and don't restore payment details on response loss.
+    freshnessEpoch.current++;
+    setCopied(false);
+    setView({state:"review",can_submit_receipt:true});
     try{
       if(pendingFile.current?.file!==file)pendingFile.current={file,uploadKey:crypto.randomUUID(),attachKey:crypto.randomUUID(),evidence:null};
       if(!pendingFile.current.evidence){
@@ -125,6 +131,8 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       const result=await fetcher(`${path}/receipt`,{method:"POST",cache:"no-store",credentials:"same-origin",
         body:JSON.stringify({evidence_ref:pendingFile.current.evidence}),headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:pendingFile.current.attachKey}});
       if(!result.ok)throw new Error("receipt");resubmit.parse(await result.json());
+      freshnessEpoch.current++;
+      setCopied(false);
       pendingFile.current=null;setView({state:"review",can_submit_receipt:true});
     }catch{setAlert("receipt");}
     finally{inFlight.current=false;setPending(false);}
@@ -147,7 +155,12 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       onChange={(event)=>{const file=event.target.files?.[0];event.target.value="";if(file)void upload(file);}}/>}
     {alert&&<p role="alert">{alert==="receipt"?t.receiptFailed:t.failed}</p>}
     {alert==="receipt"&&pendingFile.current&&<button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>{if(pendingFile.current)void upload(pendingFile.current.file);}}>{t.check}</button>}
-    <button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>refresh((n)=>n+1)}>{t.check}</button>
+    <button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>{
+      freshnessEpoch.current++;
+      setCopied(false);
+      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
+      refresh((n)=>n+1);
+    }}>{t.check}</button>
   </div>;
 }
 
