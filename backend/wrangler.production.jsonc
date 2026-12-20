@@ -19,9 +19,7 @@
   "d1_databases": [
     {
       "binding": "SHOP_DB",
-      "database_name": "hsk-ai-shop",
-      "database_id": "6740e001-430a-4734-b965-943fd21ce190",
-      "migrations_dir": "../migrations"
+      "database_id": "6740e001-430a-4734-b965-943fd21ce190"
     }
   ],
   "r2_buckets": [
