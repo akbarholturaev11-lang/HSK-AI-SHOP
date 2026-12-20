@@ -1,5 +1,6 @@
 // Owner-only projections and guarded actions for existing Custom commerce sections.
 import { Hono } from "hono";
+import { refundProofKey } from "../refunds/destination-proof";
 import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../cases/owner-review";
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
@@ -335,7 +336,7 @@ ownerCommerce.get("/return-cases/:case/review",async(c)=>{
   const ref=returnCaseRef.safeParse(c.req.param("case"));if(!ref.success)return fail(c,"not_found");
   const caseReview=await readOwnerReturnReview(c.env.SHOP_DB,ref.data);
   if(!caseReview)return fail(c,"not_found");
-  const payout=await readReviewedReturnRefund(c.env.SHOP_DB,ref.data);
+  const payout=await readReviewedReturnRefund(c.env.SHOP_DB,ref.data,refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
   return c.json({case_review:{revision:caseReview.revision,status:caseReview.status,decision:caseReview.decision},...payout},200,{"Cache-Control":"private, no-store"});
 });
 ownerCommerce.post("/return-cases/:case/review",async(c)=>{
@@ -357,7 +358,7 @@ ownerCommerce.post("/return-cases/:case/refunds/:intent/transfer",async(c)=>{
   const ref=returnCaseRef.safeParse(c.req.param("case")),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const intent=z.string().regex(/^rfnd_[A-Za-z0-9_-]{12,64}$/).safeParse(c.req.param("intent"));
   if(!ref.success||!key.success||!intent.success)return fail(c,"invalid_request");
-  const r=await recordReviewedRefundTransfer(c.env.SHOP_DB,c.get("principal"),ref.data,intent.data,key.data,await jsonBody(c),c.req.header("X-Step-Up-Receipt"));
+  const r=await recordReviewedRefundTransfer(c.env.SHOP_DB,c.get("principal"),ref.data,intent.data,key.data,await jsonBody(c),c.req.header("X-Step-Up-Receipt"),refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
   if(r.outcome!=="saved")return fail(c,r.outcome);
   return c.json(r.result,200,{"Cache-Control":"private, no-store"});
 });
@@ -365,7 +366,7 @@ ownerCommerce.post("/return-cases/:case/refunds/:intent/transfer",async(c)=>{
 ownerCommerce.post("/return-cases/:case/refund-destination-review",async(c)=>{
   const ref=returnCaseRef.safeParse(c.req.param("case")),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if(!ref.success||!key.success)return fail(c,"invalid_request");
-  const r=await certifyOwnerRefundDestination(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,await jsonBody(c));
+  const r=await certifyOwnerRefundDestination(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,await jsonBody(c),refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
   if(r.outcome!=="saved")return fail(c,r.outcome);
   return c.json({revision:r.revision},200,{"Cache-Control":"private, no-store"});
 });

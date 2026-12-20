@@ -262,10 +262,11 @@ export function createClient(deps: ClientDeps) {
 
     async reviewShopRefund(caseRef:string, intent:string|null, body:Readonly<Record<string,unknown>>){
       const action = intent ? "refund.record_reviewed_transfer" : "refund.approve_reviewed_return";
-      const signature=JSON.stringify([caseRef,intent,body]);
+      const signed=Object.fromEntries(Object.entries(body).filter(([k])=>k!=="bank_account"&&k!=="bank_name"));
+      const signature=JSON.stringify([caseRef,intent,signed]);
       if(!pendingRefundCheck||pendingRefundCheck.signature!==signature){
         const key=deps.newKey();
-        const {public_key}=await call("/owner/step-up/options",{method:"POST",body:{action,resource_id:intent??caseRef,body}},optionsEnvelope);
+        const {public_key}=await call("/owner/step-up/options",{method:"POST",body:{action,resource_id:intent??caseRef,body:signed}},optionsEnvelope);
         const assertion=await ceremony(()=>deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
         const receipt=await call("/owner/step-up/verify",{method:"POST",body:{response:assertion}},receiptSchema);
         pendingRefundCheck={signature,key,receipt:receipt.receipt_id};

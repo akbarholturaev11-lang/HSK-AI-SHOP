@@ -58,7 +58,7 @@ function ProofForm({mode,data,path,caseRef,client,close,done}:{
   mode:Mode;data:z.infer<typeof shape>;path:string;caseRef:string;client:AccessClient;close:()=>void;done:(text:string)=>void;
 }){
   const [checked,setChecked]=useState(false),[file,setFile]=useState<File|null>(null);
-  const [received,setReceived]=useState({time:"",sum:"",ref:"",suffix:""});
+  const [received,setReceived]=useState({time:"",sum:"",ref:"",suffix:"",account:"",bank:""});
   const [pending,setPending]=useState(false),[error,setError]=useState<"unknown"|"refused"|null>(null);
   const lock=useRef(false);
   const operation=useRef({upload:newOperationKey(),action:newOperationKey(),document:null as string|null});
@@ -90,7 +90,7 @@ function ProofForm({mode,data,path,caseRef,client,close,done}:{
         evidence_ref:document,confirmed_case_evidence:true},operation.current.action);
       if(mode==="destination"&&data.destination)await post(path+"/refund-destination-review",{
         expected_revision:data.destination.revision,destination_version:data.destination.version,bank_statement_proof:document,
-        confirmed_customer_requested_destination:true,
+        confirmed_customer_requested_destination:true,bank_account:received.account,bank_name:received.bank,
       },operation.current.action);
       if(mode==="approve"&&data.eligible)await client.reviewShopRefund(caseRef,null,{
         expected_revision:data.eligible.case_revision,destination_version:data.eligible.destination_version,
@@ -99,7 +99,7 @@ function ProofForm({mode,data,path,caseRef,client,close,done}:{
       if(mode==="transfer"&&data.refund)await client.reviewShopRefund(caseRef,data.refund.id,{
         expected_revision:data.refund.revision,receiving_destination_version:data.refund.destination_version,
         statement_evidence:document,bank_reference:received.ref.trim(),bank_amount_minor:Number(received.sum),account_suffix:received.suffix.trim(),
-        occurred_at:instant,confirmed_actual_outgoing_bank_transfer:true,
+        occurred_at:instant,confirmed_actual_outgoing_bank_transfer:true,bank_account:received.account,bank_name:received.bank,
       });
       done({remedy:"Ариза далили қайд этилди.",destination:"Харидор ҳисоби текширилди.",approve:"Қайтариш тасдиқланди. Пул ўтказилмади.",
         transfer:"Банкда амалга ошган қайтариш қайд этилди."}[mode]);
@@ -116,6 +116,12 @@ function ProofForm({mode,data,path,caseRef,client,close,done}:{
       {mode!=="approve"&&<label>{mode==="remedy"?"Ариза ҳужжати":mode==="destination"?"Харидор берган ҳисобни тасдиқловчи банк ҳужжати":"Чиқим банк кўчирмаси"}
         <input type="file" required className={field} accept="application/pdf,image/jpeg,image/png,image/webp"
           onChange={(e)=>{setFile(e.target.files?.[0]??null);operation.current={upload:newOperationKey(),action:newOperationKey(),document:null};}}/></label>}
+      {(mode==="transfer"||mode==="destination")&&<>
+        <label>Ҳужжатдаги банк номи<input required maxLength={80} className={field} value={received.bank}
+          onChange={(e)=>setReceived({...received,bank:e.target.value})}/></label>
+        <label>Ҳужжатдаги тўлиқ ҳисоб<input required maxLength={48} autoComplete="off" className={field} value={received.account}
+          onChange={(e)=>setReceived({...received,account:e.target.value})}/></label>
+      </>}
       {mode==="transfer"&&<>
         <label>Банк амали рақами<input required maxLength={120} minLength={4} className={field} value={received.ref} onChange={(e)=>setReceived({...received,ref:e.target.value})}/></label>
         <label>Ўтган сумма (дирам)<input required type="number" min={1} className={field} value={received.sum} onChange={(e)=>setReceived({...received,sum:e.target.value})}/></label>

@@ -8,8 +8,6 @@ import { createReceivingMethod } from "../src/payments/instructions";
 import { FakePasskey } from "./fake-authenticator";
 import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
 import { app } from "../src/index";
-import { openReturnCase } from "../src/cases";
-import { registerRefundDestination } from "../src/refunds";
 import { submitCustomInquiry } from "../src/inquiry";
 import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
 
@@ -22,6 +20,7 @@ const now = () => new Date(Date.now()).toISOString();
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const evidence = (suffix: string) => `ev_${suffix.padEnd(22, "0")}`;
 const fxEvidence = evidence("fx");
+const givenRefundKey=("abcdef0123456789").repeat(4);
 const terms = evidence("terms"), seller = evidence("seller"), carrier = evidence("carrier"), link = evidence("locality"), supplier = evidence("supplier");
 const locality = "loc_synthetic-route";
 const service = "csv_synthetic-service";
@@ -88,7 +87,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
   async function call(path: string, token: string, body?: unknown, key?: string, isOwner = true,extra:Record<string,string>={}) {
     const headers: Record<string,string> = { ...(isOwner ? { Cookie: `__Host-hsk_shop_owner=${token}` } : { Authorization: `Bearer ${token}` }) };
     if (body) Object.assign(headers,{ Origin:"http://localhost:5173", "Content-Type":"application/json", "Idempotency-Key":key });
-    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db}));
+    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: givenRefundKey}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
     shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
@@ -254,18 +253,24 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect(await (await call(reviewPath,login.token,excess,"fixture-actual-bank-excess",true,excessNative)).json())
       .toMatchObject({status:"excess_overpaid",total_received_minor:8600,excess_minor:500,paid_amount_verified:false});
     }else{
-      const parcel=await db.prepare("SELECT id FROM order_items WHERE order_id=?").bind(inquiry.order.id).first<string>("id");
-      if(!parcel)throw new Error("fixture item missing");
-      const c=await openReturnCase(db,ownerP,{key:"fixture-return-case-original",orderRef:ref,itemRef:parcel,issueKey:"qa-cancel",
-        authorizedCustomerRef:customer,contractKind:"custom_agency",formed:false,purchased:false,custodyState:"pre_purchase",
-        reasonCode:"cancel_before_purchase",quantity:2,eligibleAmountMinor:0,currency:"TJS",supportAssisted:true});
-      if(c.outcome!=="applied")throw new Error("fixture case missing");
-      const caseId=c.caseView.caseId,prefix=`/api/v1/owner/return-cases/${caseId}`;
-      const actualCustomer=await resolveCredential(db,customerToken.token);
-      if(!actualCustomer)throw new Error("fixture customer missing");
-      const dest=await registerRefundDestination(db,actualCustomer,{key:"fixture-synthetic-private-destination",caseId,customerId:customer,
-        bankName:"Fixture Bank",recipientName:"Fixture Buyer",accountOrCard:"0000000000001141"});
-      expect(dest.outcome).toBe("applied");
+      const request=`/api/v1/customer/returns/orders/${ref}/cancellation`;
+      expect((await call(request,strangerToken.token,{confirmed_request:true},"fixture-foreign-case-blocked",false)).status).toBe(404);
+      expect(await (await call(request,customerToken.token,undefined,undefined,false)).json()).toEqual({available:true});
+      const newCase=await call(request,customerToken.token,{confirmed_request:true},"fixture-own-return-request",false);
+      expect(newCase.status,await newCase.clone().text()).toBe(200);
+      const resultCase=await newCase.json() as {case_ref:string;state:string};
+      expect(resultCase.state).toBe("active");
+      expect(await (await call(request,customerToken.token,{confirmed_request:true},"fixture-own-return-request",false)).json()).toEqual(resultCase);
+      const caseId=resultCase.case_ref,prefix=`/api/v1/owner/return-cases/${caseId}`;
+      const customerDestination=`/api/v1/customer/returns/${caseId}/refund-destination`;
+      const account="0000000000001141",bankName="Fixture Bank";
+      const parameters={bank:bankName,account,recipient:"Fixture Buyer",confirmed_own_refund_account:true};
+      expect((await call(customerDestination,strangerToken.token,parameters,"fixture-foreign-refund-account",false)).status).toBe(404);
+      expect(await (await call(customerDestination,customerToken.token,parameters,"fixture-private-refund-account",false)).json())
+        .toEqual({version:1,state:"pending_review"});
+      expect(await (await call(customerDestination,customerToken.token,parameters,"fixture-private-refund-account",false)).json())
+        .toEqual({version:1,state:"pending_review"});
+      expect(await db.prepare("SELECT count(*) n FROM exact_customer_refund_destinations").first("n")).toBe(1);
       const documents={destination:evidence("refund-dest"),payout:evidence("refund-pay"),review:evidence("case-review")};
       for(const [kind,ref] of [["payment_receipt",documents.destination],["payment_receipt",documents.payout],["delivery_proof",documents.review]]){
         await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
@@ -278,8 +283,9 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await (await call(prefix+"/review",login.token,hold,"fixture-return-hold-doc")).json()).toEqual({revision:2,decision:"needs_evidence"});
       const caseProof={expected_revision:2,decision:"remedy_reviewed",evidence_ref:documents.review,confirmed_case_evidence:true};
       expect(await (await call(prefix+"/review",login.token,caseProof,"fixture-return-remedy-review")).json()).toEqual({revision:3,decision:"remedy_reviewed"});
-      const match={expected_revision:1,destination_version:1,bank_statement_proof:documents.destination,confirmed_customer_requested_destination:true};
+      const match={expected_revision:1,destination_version:1,bank_statement_proof:documents.destination,confirmed_customer_requested_destination:true,bank_name:bankName,bank_account:account};
       expect((await call(prefix+"/refund-destination-review",login.token,{...match,bank_statement_proof:statement},"fixture-destination-reuses-incoming")).status).toBe(409);
+      expect((await call(prefix+"/refund-destination-review",login.token,{...match,bank_account:"1111111111111141"},"fixture-wrong-same-suffix-dest")).status).toBe(409);
       expect(await (await call(prefix+"/refund-destination-review",login.token,match,"fixture-reviewed-destination")).json()).toEqual({revision:2});
       expect(await (await call(prefix+"/review",login.token,undefined)).json()).toMatchObject({eligible:{amount_minor:8100,case_revision:3,destination_revision:2,account_suffix:"1141"}});
       const approve={expected_revision:3,destination_version:1,destination_revision:2,confirmed_customer_destination_and_whole_unused_deposit:true};
@@ -295,20 +301,26 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
         bank_reference:"SYNTHETIC-REFUND-FAKE-ONLY",bank_amount_minor:8100,account_suffix:"1141",occurred_at:now(),
         confirmed_actual_outgoing_bank_transfer:true};
       const secondNative=await proof("refund.record_reviewed_transfer",draft.id,transfer);
+      const bankProofBody={...transfer,bank_name:bankName,bank_account:account};
       const refundPath=`${prefix}/refunds/${draft.id}/transfer`;
-      expect((await call(refundPath,login.token,{...transfer,bank_amount_minor:8099},"fixture-invalid-refund-amount",true,secondNative)).status).toBe(409);
+      expect((await call(refundPath,login.token,{...bankProofBody,bank_amount_minor:8099},"fixture-invalid-refund-amount",true,secondNative)).status).toBe(409);
+      expect((await call(refundPath,login.token,{...bankProofBody,bank_account:"2222222222221141"},"fixture-outgoing-same-suffix-invalid",true,secondNative)).status).toBe(409);
       await db.prepare(`CREATE TRIGGER fixture_outgoing_ledger_failure BEFORE INSERT ON ledger_entries
         WHEN NEW.source_kind='refund_transfer' BEGIN SELECT RAISE(ABORT,'fixture refund rollback'); END`).run();
-      expect((await call(refundPath,login.token,transfer,"fixture-record-refund",true,secondNative)).status).toBe(500);
+      expect((await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).status).toBe(500);
       expect(await db.prepare("SELECT status FROM refund_intents WHERE id=?").bind(draft.id).first("status")).toBe("approved_pending");
       expect(await db.prepare("SELECT count(*) n FROM owner_actual_refund_transfers").first("n")).toBe(0);
       await db.prepare("DROP TRIGGER fixture_outgoing_ledger_failure").run();
-      const finished=await call(refundPath,login.token,transfer,"fixture-record-refund",true,secondNative);
+      const finished=await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative);
       expect(finished.status,await finished.clone().text()).toBe(200);
       const refundOutcome={id:draft.id,state:"verified_refund",paid:true};
       expect(await finished.json()).toEqual(refundOutcome);
-      expect(await (await call(refundPath,login.token,transfer,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
+      expect(await (await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"refunded",refunded_minor:8100});
+      const wrongBankRef={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,
+        bank_reference:transfer.bank_reference,amount_minor:500,received_at:now()};
+      const incomingDuplicate=await proof("payment.reconcile_bank",bank.instruction.instruction_id,wrongBankRef);
+      expect((await call(reviewPath,login.token,wrongBankRef,"fixture-bidirectional-bank-reference",true,incomingDuplicate)).status).toBe(409);
       expect(await db.prepare("SELECT order_status,payment_state FROM orders WHERE id=?").bind(inquiry.order.id).first()).toEqual({order_status:"cancelled",payment_state:"refunded"});
       expect(await db.prepare("SELECT state FROM payable_intentions").first("state")).toBe("released");
       expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"refunded",can_submit_receipt:false});

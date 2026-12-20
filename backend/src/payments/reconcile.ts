@@ -623,6 +623,7 @@ export async function reconcileActualBankReceipt(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if(msg.includes("incoming_bank_reference_already_recorded_outgoing"))return {outcome:"conflict"};
     if (msg.includes("UNIQUE") && msg.includes("bank_reference")) {
       const winner = await db
         .prepare("SELECT id, instruction_id FROM bank_reconciliation_transactions WHERE bank_reference = ?")
