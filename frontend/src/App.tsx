@@ -156,7 +156,8 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   const basePath = isRu ? (normalized === "/ru" ? "/" : normalized.slice(3)) : normalized;
 
   if (basePath === "/admin" || basePath.startsWith("/admin/")) {
-    const ref = basePath === "/admin/products" || basePath === "/admin/refunds" ? ownerQueueRecordRef(rawPath) : undefined;
+    const recordPaths = ["/admin/products", "/admin/refunds", "/admin/quotes", "/admin/purchase", "/admin/payments"];
+    const ref = recordPaths.includes(basePath) ? ownerQueueRecordRef(rawPath) : undefined;
     return { kind: "admin", path: ref ? `${basePath}?record=${encodeURIComponent(ref)}` : basePath, lang };
   }
   if (basePath === "/" || basePath === "/catalog") {

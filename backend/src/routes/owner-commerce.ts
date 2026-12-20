@@ -63,9 +63,12 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
 });
 
 ownerCommerce.get("/custom-commerce/payments", async (c) => {
+  const requested = c.req.queries("record");
+  const exact = requested?.length === 1 ? ownerQueueRecordRefSchema.safeParse(requested[0]) : undefined;
+  if (requested !== undefined && !exact?.success) return fail(c, "invalid_request");
   // Only authoritative matched bank transactions contribute, never receipt
   // screenshots. Snapshot account/card, bank references and evidence are private.
-  const rows = await c.env.SHOP_DB.prepare(
+  const statement = c.env.SHOP_DB.prepare(
     `SELECT p.order_ref, p.currency, p.exact_amount_tjs_minor AS due_minor, p.payment_state, p.expires_at,
             (SELECT SUM(t.amount_minor) FROM bank_reconciliation_transactions t
              WHERE t.instruction_id = p.id AND t.currency = p.currency) AS verified_minor,
@@ -73,8 +76,10 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
              WHERE t.instruction_id = p.id AND t.currency = p.currency) AS received_at
      FROM payment_instructions p JOIN orders o ON o.order_ref = p.order_ref
      WHERE o.order_kind = 'custom_inquiry' AND p.screen_code = 'C07'
+       ${exact?.success ? "AND p.order_ref = ?" : ""}
      ORDER BY p.issued_at DESC, p.id DESC LIMIT 50`,
-  ).all();
+  );
+  const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
 });
 

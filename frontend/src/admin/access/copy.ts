@@ -156,3 +156,29 @@ export function saveLang(storage: Pick<Storage, "setItem"> | undefined, lang: La
     // Language can still be changed for the current page.
   }
 }
+
+// Owner-approved admin chrome. Buyer/storefront locales remain unchanged.
+export const ADMIN_ACCESS_UZ: Copy = {
+  langLabel: "Ўзбекча", htmlLang: "uz-Cyrl", breadcrumb: "",
+  title: "Созламалар", accessAndService: "Кириш ва хизматлар", accessControl: "Кириш назорати",
+  accessTab: "Кириш", servicesTab: "Хизматлар", notificationsTab: "Хабарлар",
+  historyLink: "Хабарлар тарихи", financeLink: "Молия созламалари",
+  carriersLink: "Карго маълумотномаси", codesLink: "Товар кодлари",
+  statusUnknown: "Тўхтатиш ҳолати тўлиқ тасдиқланмади.", historyUnavailable: "Умумий ўзгаришлар тарихи бу экранга уланмаган.",
+  financeHeading: "Тўловлар", deliveryHeading: "Етказиш", campaignHeading: "Товар кодлари",
+  owner: "Эгаси", verifiedAccount: "Тасдиқланган ҳисоб", agent: "Агент", agentScope: "Рухсат берилган каталог амаллари",
+  stopWork: "Ишни тўхтатиш", signIn: "Кириш", financeStepUp: "Молиявий амалларни тасдиқлаш",
+  status: "Ҳолат", shopActive: "Дўкон фаол",
+  pauseNote: "Тўхтатилганда ҳам тўланган буюртмалар, ёрдам, пул қайтариш ва муҳим хабарлар очиқ қолади.",
+  pause: "Тўхтатиш", sessionEnded: "Сессия тугади. Қайта киринг.", noPermission: "Бу амалга рухсатингиз йўқ.",
+  blockError: "Маълумот юкланмади.", retry: "Қайта уриниш", loading: "Юкланяпти", offline: "Интернетга уланмаган.",
+  scopeNewOrders: "Янги буюртмалар", scopeAutomation: "Агент ва хизматлар",
+  stateRunning: "Фаол", statePaused: "Тўхтатилган", resume: "Давом эттириш",
+  resumeHint: "Давом эттириш учун кириш калити билан тасдиқланг.", pausedNewOrders: "Янги буюртмалар тўхтатилган",
+  pausedAutomation: "Агент ва хизматлар тўхтатилган", passkey: "Кириш калити", required: "Мажбурий",
+  signOut: "Чиқиш", revisionConflict: "Ҳолат ўзгарди. Маълумот янгиланди.", stepUpFailed: "Тасдиқланмади. Қайта урининг.",
+  signInLead: "Кириш калитингиздан фойдаланинг.", signInAction: "Кириш",
+  signInFailed: "Кириб бўлмади. Қайта урининг.", unsupported: "Бу браузер кириш калитини қўлламайди.",
+  enrollTitle: "Янги кириш калити", enrollLead: "Админ панелга кириш учун калит яратинг.", enrollAction: "Калит яратиш",
+  enrollDone: "Калит яратилди. Энди киришингиз мумкин.", enrollInvalid: "Ҳавола яроқсиз ёки муддати ўтган.",
+};

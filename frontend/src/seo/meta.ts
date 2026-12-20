@@ -10,7 +10,7 @@ export interface ClientSeoAlternates {
 }
 
 export interface ClientSeoMeta {
-  readonly htmlLang: "tg" | "ru";
+  readonly htmlLang: "tg" | "ru" | "uz-Cyrl";
   readonly title: string;
   readonly description: string;
   readonly canonical: string;

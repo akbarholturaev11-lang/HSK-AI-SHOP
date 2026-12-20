@@ -1686,7 +1686,15 @@ paths:
       operationId: ownerReadCustomPaymentEvidence
       summary: Read up to 50 Custom instructions and amounts verified from bank records, not screenshots.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - in: query
+          name: record
+          description: Existing exact order reference, applied before the recent-list limit. No payment is changed.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'
       responses:
+        "400": {description: Invalid or repeated order reference.}
         "200": {description: Redacted instruction amount and expiry, same-currency bank match total and latest received timestamp, null when not verified; no receiving credentials or original receipts.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}

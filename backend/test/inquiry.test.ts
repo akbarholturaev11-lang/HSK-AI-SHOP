@@ -413,6 +413,10 @@ describe("Custom request — real Worker router and isolated D1", () => {
     expect((await computeAvailableCapacity(db)).outstanding_commitments_minor).toBe(0);
     expect((await summarizeLedger(db, { currency: "TJS" })).agency_principal_liability_minor).toBe(0);
     expect(await (await ownerRead("payments")).json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null, received_at: null, expires_at: payment.instruction.expires_at }] });
+    const exactOwnerRead = await ownerRead(`payments?record=${encodeURIComponent(ref)}`);
+    expect(exactOwnerRead.headers.get("Cache-Control")).toBe("no-store");
+    expect(await exactOwnerRead.json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null, received_at: null }] });
+    expect(await (await ownerRead("payments?record=ABSENT-FIXTURE-ORDER")).json()).toEqual({ items: [] });
 
     const submission = { key: "fixture-c07-screenshot", instructionId: payment.instruction.id,
       evidenceRef: "ev_test_customer_image", receiptFingerprint: "fixture-screenshot-shape", submittedBy: customerPrincipal.ref };

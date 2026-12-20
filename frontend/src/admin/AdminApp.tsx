@@ -3,18 +3,18 @@ import { ownerQueueRecordRef } from "./queue-record";
 // single-use link made by `npm run operator:grant`; every other /admin path
 // needs a signed-in owner session. A01.1 is the overview; A01.2 retains the
 // existing protected access and step-up settings.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import type { CatalogAgentGrant, OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../ui/Button";
 import { BlockMessage } from "../ui/Card";
 import { AdminOverviewScreen } from "./AdminOverview";
 import "./admin.css";
-import { ApiError, type AccessClient } from "./access/api";
+import type { AdminOrderView } from "./AdminOrdersWorkspace";
+import { ApiError, OWNER_SESSION_INVALID_EVENT, type AccessClient } from "./access/api";
 import { AgentAccessRow } from "./access/AgentAccessRow";
-import { COPY, initialLang, saveLang, type Lang } from "./access/copy";
+import { ADMIN_ACCESS_UZ, initialLang } from "./access/copy";
 import {
   AccessView,
-  AdminHeader,
   EnrollView,
   SignInView,
   type AccessMessage,
@@ -22,6 +22,8 @@ import {
   type SignInNotice,
 } from "./access/views";
 import {
+  AdminBackButton,
+  ShopAdminHeader,
   AdminSectionNav,
   AdminSectionSubNav,
   AdminSectionWorkspace,
@@ -49,6 +51,9 @@ export interface AdminAppProps {
   supported: boolean;
   storage?: Storage | undefined;
   navigate: (path: string) => void;
+  bodyRef?: Ref<HTMLDivElement>;
+  onSessionState?: (expiration: string | null) => void;
+  onBack?: () => boolean;
 }
 
 function codeOf(e: unknown): string {
@@ -87,9 +92,9 @@ export function takeSessionLoad(enrolling: boolean, skipNextLoad: { current: boo
   return true;
 }
 
-export function AdminApp({ client, path, grant, agentGrant = null, supported, storage, navigate }: AdminAppProps) {
-  const [lang, setLang] = useState<Lang>(() => initialLang(storage));
-  const copy = COPY[lang];
+export function AdminApp({ client, path, grant, agentGrant = null, supported, storage, navigate, bodyRef, onSessionState, onBack }: AdminAppProps) {
+  const [lang] = useState(() => initialLang(storage));
+  const copy = ADMIN_ACCESS_UZ;
   const enrolling = path === ENROLL_PATH;
   const [screen, setScreen] = useState<Screen>(
     enrolling ? { kind: "enroll", state: grant === null ? "invalid" : "ready" } : { kind: "loading" },
@@ -98,6 +103,8 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
   const [busy, setBusy] = useState<PauseScope | null>(null);
   const [message, setMessage] = useState<AccessMessage>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [showAgentDetails, setShowAgentDetails] = useState(false);
+  const [orderView, setOrderView] = useState<AdminOrderView>({ tab: "queue", query: "" });
   // The last failed pause change, retried with the same operation key.
   const pending = useRef<{ scope: PauseScope; active: boolean; revision: number; key: string } | null>(null);
   const skipNextLoad = useRef(false);
@@ -105,16 +112,21 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
   useEffect(() => {
     if (typeof document !== "undefined") document.documentElement.lang = copy.htmlLang;
   }, [copy.htmlLang]);
-
-  const changeLang = (l: Lang) => {
-    setLang(l);
-    saveLang(storage, l);
-  };
+  useEffect(() => {
+    onSessionState?.(screen.kind === "access" ? screen.me.session_expires_at : null);
+  }, [onSessionState, screen]);
 
   const sessionEnded = useCallback(() => {
     setPauses(null);
+    setOrderView({ tab: "queue", query: "" });
+    setShowAgentDetails(false);
     setScreen({ kind: "signin", notice: "session_ended", pending: false });
   }, []);
+
+  useEffect(() => {
+    window.addEventListener(OWNER_SESSION_INVALID_EVENT, sessionEnded);
+    return () => window.removeEventListener(OWNER_SESSION_INVALID_EVENT, sessionEnded);
+  }, [sessionEnded]);
 
   const loadPauses = useCallback(async () => {
     try {
@@ -229,12 +241,14 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
     }
     setSigningOut(false);
     setPauses(null);
+    setOrderView({ tab: "queue", query: "" });
+    setShowAgentDetails(false);
     setScreen({ kind: "signin", notice: null, pending: false });
   };
 
   return (
     <div className="shop-admin min-h-dvh bg-paper font-sans text-ink" data-testid="admin">
-      {screen.kind !== "access" && <AdminHeader lang={lang} onLang={changeLang} />}
+      <ShopAdminHeader {...(screen.kind === "access" ? { activeId: activeSection.id, navigate } : {})} />
       {screen.kind === "loading" && (
         <main aria-busy="true" aria-label={copy.loading} className="mx-auto max-w-[1360px] px-4 py-6 sm:px-8">
           <div className="h-8 w-64 rounded-md bg-card-surface" />
@@ -258,17 +272,22 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
         <EnrollView copy={copy} state={screen.state} supported={supported} onEnroll={() => void enroll()} />
       )}
       {screen.kind === "access" && (
-        <div className="mx-auto min-h-dvh max-w-[1600px] bg-paper lg:grid lg:grid-cols-[222px_minmax(0,1fr)]">
-          <AdminSectionNav lang={lang} activeId={activeSection.id} navigate={navigate} displayName={screen.me.display_name} onLang={changeLang} />
-          <div className="shop-admin-body min-w-0">
-            {activeSection.id !== "carriers" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav lang={lang} activeId={activeSection.id} navigate={navigate} />}
+        <div className="shop-admin-frame mx-auto max-w-[1600px] bg-paper lg:grid lg:grid-cols-[222px_minmax(0,1fr)]">
+          <AdminSectionNav activeId={activeSection.id} navigate={navigate} />
+          <div className="shop-admin-body min-w-0" ref={bodyRef}>
+            {onBack && <div className="px-4 pt-2 sm:px-8"><AdminBackButton onBack={onBack} /></div>}
+            {activeSection.id !== "carriers" && activeSection.id !== "catalog-jobs" && activeSection.id !== "products" && activeSection.id !== "marketplace" && activeSection.id !== "finance" && activeSection.id !== "quotes" && activeSection.id !== "purchase" && activeSection.id !== "returns" && activeSection.id !== "alerts" && activeSection.id !== "finance-settings" && activeSection.id !== "payments" && activeSection.id !== "refunds" && <AdminSectionSubNav activeId={activeSection.id} navigate={navigate} />}
             {activeSection.id === "overview" ? (
-              <AdminOverviewScreen lang={lang} client={client} navigate={navigate} onSessionEnded={sessionEnded} />
+              <AdminOverviewScreen lang={lang} uzbek client={client} navigate={navigate} onSessionEnded={sessionEnded} />
             ) : activeSection.id === "settings" ? (
               <AccessView
                 copy={copy}
                 me={screen.me}
-                agentAccess={<AgentAccessRow client={client} lang={lang} pendingGrant={agentGrant} />}
+                agentAccess={<AgentAccessRow client={client} lang={lang} pendingGrant={agentGrant} uzbek />}
+                presentationSettings={<label className="flex min-h-11 items-center gap-3">
+                  <input type="checkbox" checked={showAgentDetails} onChange={(event) => setShowAgentDetails(event.target.checked)} />
+                  Агент вазифаларида техник маълумотларни кўрсатиш
+                </label>}
                 pauses={pauses}
                 busy={busy}
                 message={message}
@@ -280,7 +299,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
                 onSignOut={() => void signOut()}
               />
             ) : (
-              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} />
+              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} showAgentDetails={showAgentDetails} orderView={orderView} onOrderView={setOrderView} hasContextBack={Boolean(onBack)} />
             )}
           </div>
         </div>

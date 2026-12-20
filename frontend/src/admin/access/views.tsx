@@ -6,34 +6,7 @@ import type { ReactNode } from "react";
 import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../../ui/Button";
 import { BlockMessage } from "../../ui/Card";
-import { Logo } from "../../ui/Logo";
-import { LANGS, COPY, type Copy, type Lang } from "./copy";
-
-export function AdminHeader({ lang, onLang }: { lang: Lang; onLang: (l: Lang) => void }) {
-  return (
-    <header className="flex items-center justify-between border-b border-divider bg-paper-raised px-4 py-3 sm:px-8">
-      <div className="flex items-center gap-3">
-        <Logo />
-        <span className="text-sm font-semibold tracking-wide text-ink">HSK AI SHOP</span>
-      </div>
-      <div role="group" aria-label="TJ / RU" className="flex rounded-md border border-divider">
-        {LANGS.map((l) => (
-          <button
-            key={l}
-            type="button"
-            aria-pressed={l === lang}
-            onClick={() => onLang(l)}
-            className={`min-h-11 min-w-11 px-3 text-sm font-medium ${
-              l === lang ? "bg-card-surface text-ink" : "text-ink-secondary"
-            }`}
-          >
-            {COPY[l].langLabel}
-          </button>
-        ))}
-      </div>
-    </header>
-  );
-}
+import type { Copy } from "./copy";
 
 function Notice({ text, tone }: { text: string; tone: "info" | "error" }) {
   return (
@@ -147,6 +120,7 @@ export function AccessView({
   copy,
   me,
   agentAccess,
+  presentationSettings,
   pauses,
   busy,
   message,
@@ -160,6 +134,7 @@ export function AccessView({
   copy: Copy;
   me: OwnerMe;
   agentAccess?: ReactNode;
+  presentationSettings?: ReactNode;
   pauses: PauseState[] | null;
   busy: PauseScope | null;
   message: AccessMessage;
@@ -193,23 +168,21 @@ export function AccessView({
 
   return (
     <main data-testid="shop-settings" className="mx-auto w-full max-w-[1360px] px-4 pb-9 pt-7 sm:px-8">
-      <p className="min-h-5 whitespace-pre-wrap text-sm leading-5 text-ink-secondary">{copy.breadcrumb}</p>
       <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{copy.title}</h1>
-        {nav("/admin/alerts", copy.historyLink, "inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]")}
       </header>
       <div className="mt-[32px] flex min-w-0 gap-2.5 overflow-x-auto">
         <span className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-ink px-4 text-sm font-medium text-paper-raised">{copy.accessTab}</span>
         <a href="#settings-services" className={chip}>{copy.servicesTab}</a>
-        {nav("/admin/alerts", copy.notificationsTab, chip)}
         <a href="#settings-pauses" className={chip}>{copy.pause}</a>
       </div>
-      <div className="mt-[26px] grid gap-5 lg:grid-cols-[674fr_380fr]">
+      <div className="mt-[26px] grid gap-5 lg:grid-cols-2">
         <section data-testid="shop-settings-access" aria-labelledby="access-and-service" className="min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 lg:min-h-[664px]">
           <h2 id="access-and-service" className="text-[19px] font-bold leading-[27px]">{copy.accessAndService}</h2>
           <div className="mt-[21px]">
             <Row label={copy.owner} value={<>{copy.verifiedAccount}{me.display_name !== null && <> · {me.display_name}</>}</>} />
             <Row label={copy.agent} value={<>{copy.agentScope}{agentAccess}</>} />
+            {presentationSettings}
             <div id="settings-services" className="scroll-mt-6">
               <Row label={copy.financeHeading} value={nav("/admin/finance-settings", copy.financeLink, service)} />
               <Row label={copy.deliveryHeading} value={nav("/admin/carriers", copy.carriersLink, service)} />

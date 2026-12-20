@@ -1,8 +1,9 @@
 // Operator section registry, navigation bar, and panel host for /admin/* routes.
-// Uses only approved design-system tokens and TJ/RU copy.
-import { useEffect, useMemo, useRef, useState } from "react";
+// Customer-facing catalog data keeps established TJ/RU locales; the admin shell is Uzbek Cyrillic.
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { IntakeDraft, IntakeSearchProduct, SkuMedia } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
+import { Logo } from "../ui/Logo";
 import { OperationsHistory } from "./alerts/OperationsHistory";
 import { DemandOverview, RecommendationRules } from "./demand/DemandOverview";
 import { FinanceSettingsEvidence } from "./finance/settings/FinanceSettingsEvidence";
@@ -19,7 +20,7 @@ import { ProductsView } from "./products/ProductsView";
 import { ReturnCases } from "./refunds/ReturnCases";
 import { OrderEvidence } from "./OrderEvidence";
 import { CustomCommerceEvidence } from "./CustomCommerceEvidence";
-import { AdminOrdersWorkspace } from "./AdminOrdersWorkspace";
+import { AdminOrdersWorkspace, type AdminOrderView } from "./AdminOrdersWorkspace";
 import { LogisticsEvidence } from "./batches/LogisticsEvidence";
 import { CarrierDirectory } from "./carriers/CarrierDirectory";
 import { CatalogJobs } from "./jobs/CatalogJobs";
@@ -109,22 +110,26 @@ export function resolveAdminSection(path: string): AdminSectionMeta {
   return normalized === "/admin" ? OVERVIEW_SECTION : (SECTION_BY_PATH.get(normalized) ?? DEFAULT_ADMIN_SECTION);
 }
 
-const NAV_ARIA_LABEL: Readonly<Record<Lang, string>> = {
-  tj: "Бахшҳои оператор",
-  ru: "Разделы оператора",
+export const ADMIN_LABEL: Readonly<Record<AdminSectionId, string>> = {
+  overview: "Асосий", settings: "Созламалар", queue: "Буюртмалар", products: "Товарлар",
+  "product-codes": "Товар кодлари", intake: "Товар қабул қилиш", "catalog-jobs": "Агент вазифалари",
+  media: "Товар расмлари", quotes: "Нарх таклифлари", payments: "Тўловни текшириш",
+  purchase: "Харид", carriers: "Карго маълумотномаси", batches: "Жўнатмалар", returns: "Қайтаришлар",
+  refunds: "Пул қайтариш", finance: "Молия", "finance-settings": "Молия созламалари", receiving: "Банк реквизитлари",
+  marketplace: "LakLak", marketing: "Маркетинг", "recommendation-rules": "Тавсия қоидалари",
+  demand: "Таҳлил", alerts: "Хабарлар",
 };
 
 const GROUPS = [
-  { id: "products", label: { tj: "Маҳсулот", ru: "Товары" }, children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
-  { id: "queue", label: { tj: "Фармоишҳо", ru: "Заказы" }, children: ["quotes", "purchase", "carriers", "batches", "returns"] },
-  { id: "finance", label: { tj: "Молия", ru: "Финансы" }, children: ["payments", "refunds", "finance-settings", "receiving"] },
-  { id: "demand", label: { tj: "Таҳлил", ru: "Аналитика" }, children: ["recommendation-rules", "marketing"] },
+  { id: "products", children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
+  { id: "queue", children: ["quotes", "purchase"] },
+  { id: "carriers", children: ["batches"] },
+  { id: "returns", children: [] },
+  { id: "finance", children: ["payments", "refunds", "finance-settings", "receiving"] },
+  { id: "demand", children: ["recommendation-rules"] },
+  { id: "marketing", children: [] },
 ] as const;
-const sidebarTitles = {
-  tj: { management: "ИДОРАКУНӢ", alerts: "Огоҳиномаҳо", settings: "Танзимот", owner: "Соҳиб", nested: "Зербахшҳо", more: "Бештар", close: "Пӯшидан", orders: "Фармоиш", mobile: "Бахшҳои асосии оператор" },
-  ru: { management: "УПРАВЛЕНИЕ", alerts: "Уведомления", settings: "Настройки", owner: "Владелец", nested: "Подразделы", more: "Ещё", close: "Закрыть", orders: "Заказы", mobile: "Главные разделы оператора" },
-} as const;
-type PrimaryId = (typeof GROUPS)[number]["id"] | "overview" | "alerts" | "settings" | "owner";
+type PrimaryId = (typeof GROUPS)[number]["id"] | "overview" | "alerts" | "settings" | "back" | "down";
 const ICONS: Record<PrimaryId, string> = {
   overview: "M3 10 12 3l9 7v11H3z M9 21v-7h6v7",
   products: "M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 5 9-5 M12 12v9",
@@ -133,124 +138,138 @@ const ICONS: Record<PrimaryId, string> = {
   demand: "M4 20V4 M4 20h16 M8 15l4-5 4 2 4-6",
   alerts: "M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z M10 20h4",
   settings: "M9 4h6l1 3 3 1v7l-3 1-1 4H9l-1-4-3-1V8l3-1z M14 12a2 2 0 1 0-4 0 2 2 0 1 0 4 0",
-  owner: "M5 21a7 7 0 0 1 14 0 M16 8a4 4 0 1 0-8 0 4 4 0 0 0 8 0",
+  carriers: "M2 5h13v12H2z M15 9h4l3 4v4h-7 M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M20 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  returns: "M9 5 4 10l5 5 M4 10h10a5 5 0 0 1 0 10h-2",
+  marketing: "M3 10l15-5v14L3 14z M8 15l1 4h4",
+  back: "m15 6-6 6 6 6",
+  down: "m6 9 6 6 6-6",
 };
-function SectionIcon({ id }: { id: PrimaryId }) {
-  return <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="size-[22px] shrink-0"><path d={ICONS[id]} /></svg>;
+
+function SectionIcon({ id, small = false }: { id: PrimaryId; small?: boolean }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={small ? "size-4 shrink-0" : "size-[22px] shrink-0"}><path d={ICONS[id]} /></svg>;
 }
-export function AdminSectionNav({
-  lang,
-  activeId,
-  navigate,
-  displayName = null,
-  onLang,
-}: {
-  lang: Lang;
-  activeId: AdminSectionId;
-  navigate: (path: string) => void;
-  displayName?: string | null;
-  onLang?: (lang: Lang) => void;
-}) {
-  const t = sidebarTitles[lang];
+
+function navigationLink(event: MouseEvent<HTMLAnchorElement>, path: string, navigate: (path: string) => void) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  navigate(path);
+}
+
+export function ShopAdminHeader({ activeId, navigate }: { activeId?: AdminSectionId; navigate?: (path: string) => void }) {
+  const picker = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const dismiss = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && picker.current?.open && !picker.current.contains(ev.target)) picker.current.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+  return <header className="shop-admin-top" data-testid="shop-admin-top" lang="uz-Cyrl">
+    {navigate ? (
+      <details ref={picker} className="shop-admin-picker" onKeyDown={(ev) => {
+        if (ev.key === "Escape" && picker.current?.open) {
+          picker.current.open = false;
+          picker.current.querySelector("summary")?.focus();
+        }
+      }}>
+        <summary className="shop-admin-brand" aria-label="Панелни танлаш"><Logo size={32} />HSK AI SHOP <SectionIcon id="down" small /></summary>
+        <div className="shop-admin-picker-options" aria-label="Панеллар">
+          <button type="button" className="shop-admin-picker-current" onClick={() => { if (picker.current) picker.current.open = false; }}>
+            HSK AI SHOP <span className="text-xs">Жорий панел</span>
+          </button>
+          <div className="shop-admin-picker-unavailable"><span>HSK AI</span><span className="text-xs">Бу ердан ўтиш ҳали уланмаган</span></div>
+        </div>
+      </details>
+      ) : <div className="shop-admin-brand"><Logo size={32} />HSK AI SHOP</div>}
+    {navigate && <div className="shop-admin-top-actions">
+      {(["settings", "alerts"] as const).map((id) => {
+        const path = id === "settings" ? "/admin/settings" : "/admin/alerts";
+        return <a key={id} href={path} className="shop-admin-top-icon"
+          aria-label={ADMIN_LABEL[id]} title={ADMIN_LABEL[id]} aria-current={activeId === id ? "page" : undefined}
+          onClick={(event) => navigationLink(event, path, navigate)}>
+          <SectionIcon id={id} />
+        </a>;
+      })}
+    </div>}
+  </header>;
+}
+
+export function AdminBackButton({ onBack }: { onBack: () => void }) {
+  return <button type="button" className="shop-admin-back" onClick={onBack} data-testid="shop-admin-back" lang="uz-Cyrl">
+    <SectionIcon id="back" small /> Орқага
+  </button>;
+}
+
+export function AdminSectionNav({ activeId, navigate }: { activeId: AdminSectionId; navigate: (path: string) => void }) {
   const menu = useRef<HTMLDialogElement>(null);
-  const activeGroup = GROUPS.find((group) => group.id === activeId || (group.children as readonly string[]).includes(activeId));
+  const activeGroup = GROUPS.find((group) => group.id === activeId || (group.children as readonly AdminSectionId[]).includes(activeId));
   const primary = (id: PrimaryId, label: string, view: "rail" | "dock" | "menu" = "rail") => {
     const section = ADMIN_SECTIONS.find((item) => item.id === id);
     if (!section) return null;
     const active = id === activeId || id === activeGroup?.id;
     return (
-      <a
-        key={id}
-        href={section.path}
-        aria-current={id === activeId ? "page" : undefined}
-        data-admin-section={id}
-        data-admin-primary={view === "rail" ? true : undefined}
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-          e.preventDefault();
+      <a key={id} href={section.path} aria-current={id === activeId ? "page" : undefined}
+        data-admin-section={id} data-admin-primary={view === "rail" ? true : undefined}
+        onClick={(event) => navigationLink(event, section.path, (path) => {
           if (view === "menu") menu.current?.close();
-          navigate(section.path);
-        }}
+          navigate(path);
+        })}
         className={view === "dock"
-          ? `flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center text-[11px] font-semibold leading-tight ${active ? "text-cinnabar-dark" : "text-ink-secondary"}`
-          : `flex min-h-12 shrink-0 items-center gap-3 rounded-xl px-[14px] text-[15px] focus-visible:outline-2 focus-visible:outline-cinnabar-dark ${active ? "bg-cinnabar-soft font-bold text-cinnabar-dark" : "font-medium text-ink hover:bg-card-surface"}`}
+          ? `flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-center text-[11px] font-semibold leading-tight ${active ? "bg-cinnabar-soft text-cinnabar-dark" : "text-ink-secondary"}`
+          : `flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-[15px] focus-visible:outline-2 focus-visible:outline-cinnabar-dark ${active ? "bg-cinnabar-soft font-semibold text-ink" : "font-medium text-ink-secondary hover:bg-card-surface hover:text-ink"}`}
       >
         <SectionIcon id={id} />{label}
       </a>
     );
   };
   return (
-    <aside className="shop-admin-rail border-b border-divider lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto lg:border-b-0">
-      <div className="flex justify-between gap-2 px-4 pb-2 pt-5 lg:px-6 lg:pb-[15px] lg:pt-7">
-        <span className="text-[23px] font-extrabold leading-[33px]">HSK AI <span className="text-cinnabar-dark">SHOP</span></span>
-        {onLang && <button className="min-h-11 min-w-11 rounded-xl border border-divider text-sm font-semibold lg:hidden" type="button" onClick={() => onLang(lang === "tj" ? "ru" : "tj")}>{lang.toUpperCase()}</button>}
-      </div>
-      <nav
-        aria-label={NAV_ARIA_LABEL[lang]}
-        data-testid="admin-section-nav"
-        className="hidden items-center gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-x-hidden lg:overflow-y-auto lg:pb-3"
-      >
-        <p className="hidden px-3 text-xs font-semibold leading-[18px] text-ink-secondary lg:mb-6 lg:block">{t.management}</p>
-        {primary("overview", OVERVIEW_SECTION.label[lang])}
-        <div className="hidden lg:mx-3 lg:mb-[21px] lg:mt-5 lg:block lg:h-px lg:shrink-0 lg:bg-divider" />
-        <div className="flex gap-1 lg:flex-col lg:gap-2.5">
-          {GROUPS.map((group) => primary(group.id, group.label[lang]))}
-        </div>
-        <div className="flex gap-1 lg:mt-auto lg:flex-col lg:gap-2.5 lg:pt-8">
-          {primary("alerts", t.alerts)}
-          {primary("settings", t.settings)}
-        </div>
+    <aside className="shop-admin-rail lg:sticky lg:top-[var(--admin-top-height)] lg:flex lg:flex-col lg:overflow-y-auto" lang="uz-Cyrl">
+      <nav aria-label="Бўлимлар" data-testid="admin-section-nav"
+        className="hidden gap-1.5 overflow-y-auto px-3 py-5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+        {primary("overview", ADMIN_LABEL.overview)}
+        {GROUPS.map((group) => primary(group.id, group.id === "carriers" ? "Етказиш" : ADMIN_LABEL[group.id]))}
       </nav>
-      <nav aria-label={t.mobile} data-testid="admin-mobile-nav" className="shop-admin-dock fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-divider lg:hidden">
-        {primary("overview", OVERVIEW_SECTION.label[lang], "dock")}
-        {primary("products", GROUPS[0].label[lang], "dock")}
-        {primary("queue", t.orders, "dock")}
-        {primary("finance", GROUPS[2].label[lang], "dock")}
+      <nav aria-label="Асосий бўлимлар" data-testid="admin-mobile-nav" className="shop-admin-dock fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-divider lg:hidden">
+        {primary("overview", ADMIN_LABEL.overview, "dock")}
+        {primary("products", ADMIN_LABEL.products, "dock")}
+        {primary("queue", ADMIN_LABEL.queue, "dock")}
+        {primary("finance", ADMIN_LABEL.finance, "dock")}
         <button type="button" onClick={() => menu.current?.showModal()} aria-haspopup="dialog"
-          className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-semibold ${activeGroup?.id === "demand" || activeId === "settings" || activeId === "alerts" ? "text-cinnabar-dark" : "text-ink-secondary"}`}>
+          className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-semibold ${activeGroup && ["carriers","returns","demand","marketing"].includes(activeGroup.id) ? "bg-cinnabar-soft text-cinnabar-dark" : "text-ink-secondary"}`}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="size-[22px]"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
-          {t.more}
+          Яна
         </button>
       </nav>
-      <dialog ref={menu} aria-label={t.more} className="shop-admin-menu fixed inset-x-0 bottom-0 top-auto w-full max-w-none overflow-auto rounded-t-2xl border-t border-divider px-4 pt-3 text-ink">
+      <dialog ref={menu} aria-label="Яна" className="shop-admin-menu fixed inset-x-0 bottom-0 top-auto w-full max-w-none overflow-auto rounded-t-2xl border-t border-divider px-4 pt-3 text-ink">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold">{t.more}</h2>
-          <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-cinnabar-dark">{t.close}</button>
+          <h2 className="text-base font-bold">Бошқа бўлимлар</h2>
+          <button type="button" onClick={() => menu.current?.close()} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-cinnabar-dark">Ёпиш</button>
         </div>
-        {primary("demand", GROUPS[3].label[lang], "menu")}
-        {primary("alerts", t.alerts, "menu")}
-        {primary("settings", t.settings, "menu")}
+        {primary("carriers", "Етказиш", "menu")}
+        {primary("returns", ADMIN_LABEL.returns, "menu")}
+        {primary("demand", ADMIN_LABEL.demand, "menu")}
+        {primary("marketing", ADMIN_LABEL.marketing, "menu")}
       </dialog>
-      <div className="hidden lg:mx-6 lg:mt-6 lg:flex lg:min-h-[139px] lg:shrink-0 lg:items-start lg:gap-3 lg:border-t lg:border-divider lg:pt-9">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-card-surface"><SectionIcon id="owner" /></span>
-        <div className="min-w-0">
-          <div className="break-words text-base font-semibold">{displayName || t.owner}</div>
-          {onLang && <button className="min-h-11 rounded-md px-1 text-sm font-medium text-ink-secondary" type="button" onClick={() => onLang(lang === "tj" ? "ru" : "tj")}>{lang.toUpperCase()}</button>}
-        </div>
-      </div>
     </aside>
   );
 }
 
-export function AdminSectionSubNav({ lang, activeId, navigate }: {
-  lang: Lang;
+export function AdminSectionSubNav({ activeId, navigate }: {
   activeId: AdminSectionId;
   navigate: (path: string) => void;
 }) {
-  const group = GROUPS.find((item) => item.id === activeId || (item.children as readonly string[]).includes(activeId));
-  if (!group) return null;
+  const group = GROUPS.find((item) => item.id === activeId || (item.children as readonly AdminSectionId[]).includes(activeId));
+  if (!group?.children.length) return null;
   const ids: readonly AdminSectionId[] = [group.id, ...group.children];
   return (
-    <nav aria-label={sidebarTitles[lang].nested} className="flex gap-2 overflow-x-auto px-4 pb-1 pt-3 sm:px-8">
+    <nav aria-label="Ички бўлимлар" className="flex gap-2 overflow-x-auto px-4 pb-1 pt-3 sm:px-8" lang="uz-Cyrl">
       {ids.map((id) => {
         const section = ADMIN_SECTIONS.find((entry) => entry.id === id);
         if (!section) return null;
         const active = id === activeId;
-        return <a key={id} href={section.path} aria-current={active ? "page" : undefined} onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-          e.preventDefault();
-          navigate(section.path);
-        }} className={`inline-flex min-h-11 shrink-0 items-center rounded-xl px-3 text-sm ${active ? "bg-cinnabar-soft font-semibold text-cinnabar-dark" : "bg-paper-raised text-ink"}`}>{section.label[lang]}</a>;
+        return <a key={id} href={section.path} aria-current={active ? "page" : undefined}
+          onClick={(event) => navigationLink(event, section.path, navigate)}
+          className={`inline-flex min-h-11 shrink-0 items-center rounded-xl px-3 text-sm ${active ? "bg-cinnabar-soft font-semibold text-cinnabar-dark" : "bg-paper-raised text-ink"}`}>{ADMIN_LABEL[id]}</a>;
       })}
     </nav>
   );
@@ -317,7 +336,15 @@ export function AdminSectionWorkspace({
   lang,
   navigate,
   recordRef,
+  showAgentDetails,
+  orderView,
+  onOrderView,
+  hasContextBack = false,
 }: {
+  showAgentDetails?: boolean;
+  orderView?: AdminOrderView;
+  onOrderView?: (view: AdminOrderView) => void;
+  hasContextBack?: boolean;
   recordRef?: string | undefined;
   sectionId: Exclude<AdminSectionId, "settings">;
   lang: Lang;
@@ -328,14 +355,14 @@ export function AdminSectionWorkspace({
 
   return (
     <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings", "payments", "refunds"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
-      {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} {...(navigate ? { navigate } : {})} />}
+      {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} uzbek={orderView !== undefined} {...(orderView !== undefined ? { view: orderView } : {})} {...(onOrderView ? { onView: onOrderView } : {})} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
       {sectionId === "products" && <ProductsView key={recordRef ? `record:${recordRef}` : "list"} client={productsClient} lang={lang} navigate={navigate} recordRef={recordRef} />}
-      {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} />}
+      {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} uzbek={orderView !== undefined} {...(showAgentDetails === undefined ? {} : { showDetails: showAgentDetails })} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}
-      {sectionId === "payments" && <CustomCommerceEvidence lang={lang} area="payments" navigate={navigate} />}
-      {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} />}
+      {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} />}
       {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} />}

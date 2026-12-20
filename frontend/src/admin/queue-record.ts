@@ -17,3 +17,9 @@ export function ownerQueueRecordRef(path: string): string | undefined {
   const ref = ownerQueueRecordRefSchema.safeParse(refs[0]);
   return ref.success ? ref.data : undefined;
 }
+
+/** View an existing server-returned order ref without creating or changing it. */
+export function ownerCommerceRecordPath(area: "quotes" | "purchase" | "payments", orderRef: string): string | undefined {
+  const ref = ownerQueueRecordRefSchema.safeParse(orderRef);
+  return ref.success ? `/admin/${area}?record=${encodeURIComponent(ref.data)}` : undefined;
+}

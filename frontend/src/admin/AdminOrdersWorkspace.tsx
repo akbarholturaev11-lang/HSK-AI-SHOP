@@ -32,12 +32,27 @@ const COPY = {
     filters: ["Источник", "Период"],
   },
 } as const;
+const UZ = {
+  title: "Буюртмалар", carriers: "Карго маълумотномаси",
+  tabs: ["Навбат", "Фаол", "Сўровлар", "Тарих"], search: "Буюртма ёки вазифа рақами",
+  searchScope: "Юкланган ёзувлардан қидириш",
+  metrics: ["Тўловни текшириш", "Харид", "Йўлда", "Омборда"],
+  urgent: "Шошилинч ишлар", columns: ["Рақам / Ёзув", "Бўлим", "Ҳолат", "Кейинги амал"],
+  sections: { orders: "Буюртмалар", products: "Товарлар", finance: "Молия", demand: "Таҳлил" },
+  reasons: { blocked: "Тўхтатилган", effect_unknown: "Натижа номаълум", owner_holding: "Эгасида" },
+  unavailable: "Маълумот йўқ", empty: "Ҳозир навбатда вазифа йўқ.",
+  noMatch: "Юкланган вазифалардан топилмади.", details: "Бўлимни очиш", announced: "Юкланяпти…",
+  showing: "Юкланган вазифалар", noSource: "Бу бўлим учун тасдиқланган манба ҳали уланмаган.",
+  filters: ["Манба", "Давр"],
+} as const;
+
 const sectionPaths: Record<AdminSection, string> = {
   orders: "/admin/quotes", products: "/admin/products", finance: "/admin/finance", demand: "/admin/demand",
 };
 const metricPaths = ["/admin/payments", "/admin/purchase", "/admin/batches", "/admin/batches"] as const;
 const tabs = ["queue", "active", "requests", "history"] as const;
 type View = (typeof tabs)[number];
+export type AdminOrderView = { tab: View; query: string };
 
 function Jump({ path, navigate, className, children }: { path: string; navigate?: ((path: string) => void) | undefined; className: string; children: ReactNode }) {
   return <a href={path} className={className} onClick={(event) => {
@@ -47,10 +62,10 @@ function Jump({ path, navigate, className, children }: { path: string; navigate?
   }}>{children}</a>;
 }
 
-function displayDate(createdAt: string, lang: Lang): string {
+function displayDate(createdAt: string, lang: Lang, uzbek = false): string {
   const date = new Date(createdAt);
   return Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat(lang === "tj" ? "tg-TJ" : "ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date)
+    ? new Intl.DateTimeFormat(uzbek ? "uz-Cyrl-UZ" : lang === "tj" ? "tg-TJ" : "ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date)
     : createdAt;
 }
 
@@ -66,25 +81,33 @@ export function UnavailableAdminOperations({ lang, label }: { lang: Lang; label:
   </section>;
 }
 
-export function AdminOrdersWorkspace({ lang, navigate }: { lang: Lang; navigate?: (path: string) => void }) {
-  const t = COPY[lang];
+export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onView }: {
+  lang: Lang;
+  navigate?: (path: string) => void;
+  uzbek?: boolean;
+  view?: AdminOrderView;
+  onView?: (view: AdminOrderView) => void;
+}) {
+  const t = uzbek ? UZ : COPY[lang];
   const state = useOwnerRead("/api/v1/owner/overview", adminOverviewSchema);
-  const [tab, setTab] = useState<View>("queue");
-  const [query, setQuery] = useState("");
+  const [local, setLocal] = useState<AdminOrderView>({ tab: "queue", query: "" });
+  const selection = view ?? local;
+  const { tab, query } = selection;
+  const update = onView ?? setLocal;
   const data = state.status === "ready" ? state.data : undefined;
   const finance = data?.sections.find((s) => s.section === "finance");
   const counts = [finance?.available ? finance.counts.payments_to_confirm ?? null : null, null, null, null];
   const jobs = data?.queue.items.filter((item) => matchesOwnerJob(item, query)) ?? [];
   const operable = tab === "queue" || tab === "requests";
   return <div data-testid="admin-orders-workspace" className="text-ink">
-    <p className="text-sm leading-5 text-ink-secondary">HSK AI SHOP</p>
     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-[29px] font-bold leading-[42px]">{t.title}</h1>
-      <Jump path="/admin/carriers" navigate={navigate} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-5 font-semibold text-paper-raised sm:w-[272px]">{t.carriers}</Jump>
+      {uzbek ? <Jump path="/admin/quotes" navigate={navigate} className="inline-flex min-h-11 items-center rounded-xl bg-cinnabar-dark px-4 font-semibold">Нарх таклифлари</Jump> :
+        <Jump path="/admin/carriers" navigate={navigate} className="flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-5 font-semibold text-paper-raised sm:w-[272px]">{t.carriers}</Jump>}
     </div>
     <div className="mt-7 flex flex-wrap items-center gap-2.5">
-      {tabs.map((view, i) => <button key={view} type="button" aria-pressed={tab === view} onClick={() => setTab(view)} className={`min-h-11 rounded-[10px] px-4 text-sm ${tab === view ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink"}`}>{t.tabs[i]}</button>)}
-      <input type="search" aria-label={t.search} title={t.searchScope} disabled={!operable} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.search} className="min-h-11 w-full rounded-[10px] bg-paper-raised px-3 text-base sm:w-60" />
+      {tabs.map((view, i) => <button key={view} type="button" aria-pressed={tab === view} onClick={() => update({ ...selection, tab: view })} className={`min-h-11 rounded-[10px] px-4 text-sm ${tab === view ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink"}`}>{t.tabs[i]}</button>)}
+      <input type="search" aria-label={t.search} title={t.searchScope} disabled={!operable} value={query} onChange={(event) => update({ ...selection, query: event.target.value })} placeholder={t.search} className="min-h-11 w-full rounded-[10px] bg-paper-raised px-3 text-base sm:w-60" />
       {t.filters.map((label) => <button key={label} type="button" disabled title={t.noSource} className="min-h-11 rounded-[10px] bg-paper-raised px-4 text-sm text-ink-secondary">{label}</button>)}
     </div>
     <div className="mt-6 grid grid-cols-2 gap-3.5 xl:grid-cols-4">
@@ -97,11 +120,11 @@ export function AdminOrdersWorkspace({ lang, navigate }: { lang: Lang; navigate?
       {tab === "queue" ? <>
         <h2 className="px-2 text-[19px] font-bold leading-[27px]">{t.urgent}</h2>
         <div className="mt-[15px]">
-          {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} /> : <>
+          {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} /> : <>
             {jobs.length ? <table className="w-full table-fixed border-separate border-spacing-0 text-left">
               <thead><tr>{t.columns.map((column, index) => <th key={column} scope="col" className={`h-[42px] bg-card-surface px-2 text-xs font-semibold ${index === 1 ? "hidden sm:table-cell" : ""}`}>{column}</th>)}</tr></thead>
               <tbody>{jobs.map((job) => <tr key={job.action_id} className="text-sm">
-                <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{job.target_ref}</strong><time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang)}</time></td>
+                <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{job.target_ref}</strong><time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang, uzbek)}</time></td>
                 <td className="hidden border-b border-divider px-2 sm:table-cell">{t.sections[job.section]}</td>
                 <td className="border-b border-divider px-2 py-2"><span className={`inline-block break-words rounded-full px-2 py-1 text-xs font-semibold ${job.reason === "effect_unknown" ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-gold-soft text-gold-ink"}`}>{t.reasons[job.reason]}</span></td>
                 <td className="border-b border-divider px-2"><Jump path={ownerQueueRecordPath(job) ?? sectionPaths[job.section]} navigate={navigate} className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{t.details}</Jump></td>

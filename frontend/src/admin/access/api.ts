@@ -197,4 +197,6 @@ export function createClient(deps: ClientDeps) {
   };
 }
 
+export const OWNER_SESSION_INVALID_EVENT = "shop:owner-session-invalid";
+
 export type AccessClient = ReturnType<typeof createClient>;
