@@ -20,6 +20,7 @@ export interface ProductsClient {
   getProduct(id: string): Promise<AdminProductDetail>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
+  publishLaklak(offerId: string, revision: number, key?: string): Promise<void>;
   newKey(): string;
 }
 
@@ -88,6 +89,13 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       const parsed = adminOfferSchema.safeParse(data.offer);
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
+    },
+    async publishLaklak(offerId, revision, key = nextKey()) {
+      await req(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+        body: JSON.stringify({ expected_revision: revision, dispatch_social: false }),
+      });
     },
     newKey: nextKey,
   };

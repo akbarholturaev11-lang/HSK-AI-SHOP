@@ -31,6 +31,13 @@ export interface ProductsCopy {
   unverified: string;
   verified: string;
   laklakReadOnlyNote: string;
+  observedAt: string;
+  expiresAt: string;
+  verifyWindow: string;
+  addLaklak: string;
+  publishLaklak: string;
+  publishedLaklak: string;
+  publishBlocked: string;
 }
 
 export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
@@ -63,6 +70,13 @@ export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
     unverified: "Тасдиқнашуда",
     verified: "Тасдиқшуда",
     laklakReadOnlyNote: "Захираи LakLak тағйир дода намешавад — танҳо ҳолати санҷидашуда сабт мешавад.",
+    observedAt: "Вақти санҷиш",
+    expiresAt: "Санҷиш то кай эътибор дорад",
+    verifyWindow: "Вақти воқеии санҷиш ва анҷоми эътиборро ворид кунед.",
+    addLaklak: "Лоиҳаи LakLak илова кунед",
+    publishLaklak: "Дар мағоза нашр кунед",
+    publishedLaklak: "Ҳолати нашри пешниҳоди LakLak сабт шуд.",
+    publishBlocked: "Нашр нашуд. Акс, категория, далели мавҷудият ва танзимоти молияро санҷед.",
   },
   ru: {
     title: "Товары и предложения",
@@ -93,5 +107,12 @@ export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
     unverified: "Не подтверждено",
     verified: "Подтверждено",
     laklakReadOnlyNote: "Остаток на LakLak не изменяется — сохраняется только наблюдаемое состояние.",
+    observedAt: "Проверено в",
+    expiresAt: "Проверка действительна до",
+    verifyWindow: "Укажите фактическое время проверки и срок её действия.",
+    addLaklak: "Добавить черновик LakLak",
+    publishLaklak: "Опубликовать в магазине",
+    publishedLaklak: "Статус публикации предложения LakLak сохранён.",
+    publishBlocked: "Не опубликовано. Проверьте фото, категорию, подтверждённое наличие и настройки финансов.",
   },
 };

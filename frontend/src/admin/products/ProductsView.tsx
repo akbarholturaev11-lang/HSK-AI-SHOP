@@ -24,10 +24,13 @@ export interface OfferEditorProps {
   copy: ProductsCopy;
   onSave: (offerId: string, body: EditOfferRequest) => Promise<void>;
   busy: boolean;
-  notice: "saved" | "conflict" | "error" | null;
+  notice: OfferNotice | null;
+  onPublish?: ((offer: AdminOffer) => void) | undefined;
 }
 
-export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEditorProps) {
+type OfferNotice = "saved" | "conflict" | "error" | "published" | "publishBlocked";
+
+export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }: OfferEditorProps) {
   const [status, setStatus] = useState<CatalogStatus>(offer.status);
   const [price, setPrice] = useState<string>(offer.price_tjs_minor === null ? "" : String(offer.price_tjs_minor));
   const [availability, setAvailability] = useState<AvailabilityState>(offer.availability_state);
@@ -35,6 +38,9 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
   const [etaMin, setEtaMin] = useState<string>(offer.eta_min_days === null ? "" : String(offer.eta_min_days));
   const [etaMax, setEtaMax] = useState<string>(offer.eta_max_days === null ? "" : String(offer.eta_max_days));
   const [dest, setDest] = useState<string>(offer.destination_ref ?? "");
+  const [observed, setObserved] = useState("");
+  const [expires, setExpires] = useState("");
+  const [invalidWindow, setInvalidWindow] = useState(false);
 
   useEffect(() => {
     setStatus(offer.status);
@@ -44,12 +50,31 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
     setEtaMin(offer.eta_min_days === null ? "" : String(offer.eta_min_days));
     setEtaMax(offer.eta_max_days === null ? "" : String(offer.eta_max_days));
     setDest(offer.destination_ref ?? "");
+    setObserved("");
+    setExpires("");
+    setInvalidWindow(false);
   }, [offer]);
+
+  const isLaklak = offer.channel === "laklak";
+  const parsedPrice = price.trim() === "" ? null : Number(price.trim());
+  const parsedQty = availability === "unknown" || qty.trim() === "" ? null : Number(qty.trim());
+  const listingUrl = dest.trim() === "" ? null : dest.trim();
+  const observedFactsChanged = parsedPrice !== offer.price_tjs_minor || parsedQty !== offer.available_qty
+    || availability !== offer.availability_state || listingUrl !== offer.destination_ref;
+  const canPublish = isLaklak && offer.status !== "PUBLISHED" && status === offer.status && !observedFactsChanged
+    && !observed && !expires && offer.fresh && offer.expires_at !== null && Date.parse(offer.expires_at) > Date.now()
+    && offer.availability_state === "in_stock" && offer.available_qty !== 0
+    && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0 && offer.destination_ref !== null;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedPrice = price.trim() === "" ? null : Number(price.trim());
-    const parsedQty = availability === "unknown" || qty.trim() === "" ? null : Number(qty.trim());
+    const observedMs = Date.parse(observed), expiresMs = Date.parse(expires);
+    if (isLaklak && (observed || expires) &&
+        !(Number.isFinite(observedMs) && Number.isFinite(expiresMs) && observedMs <= Date.now() && expiresMs > observedMs)) {
+      setInvalidWindow(true);
+      return;
+    }
+    setInvalidWindow(false);
     const body: EditOfferRequest = {
       expected_revision: offer.revision,
       status,
@@ -62,7 +87,10 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
             eta_max_days: etaMax.trim() === "" ? null : Number(etaMax.trim()),
           }
         : {
-            destination_ref: dest.trim() === "" ? null : dest.trim(),
+            destination_ref: listingUrl,
+            ...(observed && expires
+              ? { observed_at: new Date(observedMs).toISOString(), expires_at: new Date(expiresMs).toISOString() }
+              : observedFactsChanged ? { observed_at: null, expires_at: null } : {}),
           }),
     };
     void onSave(offer.id, body);
@@ -92,7 +120,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
             onChange={(e) => setStatus(e.target.value as CatalogStatus)}
           >
             <option value="DRAFT">DRAFT</option>
-            <option value="PUBLISHED">PUBLISHED</option>
+            {(!isLaklak || offer.status === "PUBLISHED") && <option value="PUBLISHED">PUBLISHED</option>}
             <option value="UNPUBLISHED">UNPUBLISHED</option>
           </select>
         </label>
@@ -159,7 +187,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
               />
             </label>
           </>
-        ) : (
+        ) : (<>
           <label className="block text-sm sm:col-span-2">
             <span className="text-muted">{copy.destinationUrl}</span>
             <input
@@ -169,9 +197,20 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
               onChange={(e) => setDest(e.target.value)}
             />
           </label>
-        )}
+          <label className="block text-sm">{copy.observedAt}
+            <input className="mt-1 w-full rounded border border-divider bg-paper px-2 py-1.5 text-ink"
+              type="datetime-local" value={observed} onChange={(e) => setObserved(e.target.value)} />
+          </label>
+          <label className="block text-sm">{copy.expiresAt}
+            <input className="mt-1 w-full rounded border border-divider bg-paper px-2 py-1.5 text-ink"
+              type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
+          </label>
+        </>)}
       </div>
 
+      {invalidWindow && <p role="alert" className="text-sm text-cinnabar-dark">{copy.verifyWindow}</p>}
+      {notice === "published" && <p role="status" className="text-sm text-ink">{copy.publishedLaklak}</p>}
+      {notice === "publishBlocked" && <p role="alert" className="text-sm text-cinnabar-dark">{copy.publishBlocked}</p>}
       {notice === "saved" && <p className="text-sm text-ink">{copy.saved}</p>}
       {notice === "conflict" && (
         <p role="alert" className="text-sm text-cinnabar-dark">
@@ -187,6 +226,8 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice }: OfferEdit
       <Button type="submit" variant="primary" pending={busy}>
         {busy ? copy.saving : copy.saveOffer}
       </Button>
+      {isLaklak && onPublish && offer.status !== "PUBLISHED" && <Button type="button" className="ml-2"
+        disabled={busy || !canPublish} onClick={() => onPublish(offer)}>{copy.publishLaklak}</Button>}
     </form>
   );
 }
@@ -195,10 +236,12 @@ export interface ProductDetailViewProps {
   product: AdminProductDetail;
   lang: Lang;
   busyOffer: string | null;
-  notices: Record<string, "saved" | "conflict" | "error">;
+  notices: Record<string, OfferNotice>;
   onBack: () => void;
   onReload: () => void;
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
+  onPublishLaklak?: ((offer: AdminOffer) => void) | undefined;
+  onCreateLaklak?: ((skuId: string) => void) | undefined;
   navigate?: ((path: string) => void) | undefined;
 }
 
@@ -242,7 +285,7 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, navigate }: ProductDetailViewProps) {
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, onPublishLaklak, onCreateLaklak, navigate }: ProductDetailViewProps) {
   const copy = PRODUCTS_COPY[lang];
   const t = reviewCopy[lang];
   const [tab, setTab] = useState<ReviewTab>("product");
@@ -317,13 +360,18 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
               <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
                 {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
               </li>)}</ul></div>}
-          </> : sku.offers.some((offer) => offer.channel === tab) ? null : <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>}
+          </> : sku.offers.some((offer) => offer.channel === tab) ? null : <>
+            <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>
+            {tab === "laklak" && sku.status === "ACTIVE" && onCreateLaklak && <Button className="mt-3" disabled={busyOffer !== null}
+              onClick={() => onCreateLaklak(sku.id)}>{copy.addLaklak}</Button>}
+            {tab === "laklak" && notices[sku.id] === "error" && <p role="alert">{copy.error}</p>}
+          </>}
         </>}
         {/* Existing authorized editors remain mounted for the selected SKU so
             a tab switch does not clear an unfinished form. Only one is visible. */}
         {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
           <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
-            busy={busyOffer === offer.id} onSave={onSaveOffer} />
+            busy={busyOffer === offer.id} onSave={onSaveOffer} onPublish={onPublishLaklak} />
         </div>)}
         {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
           aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
@@ -369,7 +417,7 @@ function ProductReview({ id, client, lang, back, navigate }: { id: string; clien
   const initial = useOwnerRead(`/api/v1/owner/products/${encodeURIComponent(id)}`, detailSchema, 5_000);
   const [edited, setEdited] = useState<Record<string, AdminOffer>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const [notices, setNotices] = useState<Record<string, "saved" | "conflict" | "error">>({});
+  const [notices, setNotices] = useState<Record<string, OfferNotice>>({});
   const reload = () => { setEdited({}); initial.retry(); };
   const save = async (offerId: string, body: EditOfferRequest) => {
     if (busy !== null) return;
@@ -382,6 +430,27 @@ function ProductReview({ id, client, lang, back, navigate }: { id: string; clien
       const conflict = e instanceof ApiError && e.code === "revision_conflict";
       setNotices((prev) => ({ ...prev, [offerId]: conflict ? "conflict" : "error" }));
       if (conflict) reload();
+    } finally { setBusy(null); }
+  };
+  const publish = async (offer: AdminOffer) => {
+    if (busy !== null || offer.channel !== "laklak") return;
+    setBusy(offer.id);
+    try {
+      await client.publishLaklak(offer.id, offer.revision);
+      setNotices((prev) => ({ ...prev, [offer.id]: "published" }));
+      reload();
+    } catch {
+      setNotices((prev) => ({ ...prev, [offer.id]: "publishBlocked" }));
+    } finally { setBusy(null); }
+  };
+  const createLaklak = async (skuId: string) => {
+    if (busy !== null) return;
+    setBusy(skuId);
+    try {
+      await client.createOffer(skuId, "laklak");
+      reload();
+    } catch {
+      setNotices((prev) => ({ ...prev, [skuId]: "error" }));
     } finally { setBusy(null); }
   };
   if (initial.status !== "ready") return <section data-testid="admin-product-detail">
@@ -397,7 +466,8 @@ function ProductReview({ id, client, lang, back, navigate }: { id: string; clien
   const product = initial.data.product;
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
-  })) }} lang={lang} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save} />;
+  })) }} lang={lang} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
+    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createLaklak(skuId); }} />;
 }
 
 export interface ProductsViewProps { client: ProductsClient; lang: Lang; navigate?: ((path: string) => void) | undefined }

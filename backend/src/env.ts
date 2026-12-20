@@ -45,7 +45,7 @@ export class BindingError extends Error {
 export interface ValidatedEnv {
   env: Env;
   envName: ShopEnvName;
-  releaseFlags: Readonly<Record<string, false>>;
+  releaseFlags: Readonly<Record<string, boolean>>;
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -99,8 +99,9 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   if (typeof envName !== "string" || !ALLOWED_ENVS.includes(envName as ShopEnvName)) {
     throw new BindingError("unsupported SHOP_ENV");
   }
-  const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"]);
   const { origin, rpId } = parseOrigin(record["SHOP_ORIGIN"]);
+  const loopbackLaklakFixture = envName === "test" && ["localhost", "127.0.0.1", "[::1]"].includes(rpId);
+  const releaseFlags = parseReleaseFlags(record["RELEASE_FLAGS"], loopbackLaklakFixture);
   const telegram = readTelegram(record, envName as ShopEnvName);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
@@ -167,7 +168,7 @@ export function parseOrigin(value: unknown): { origin: string; rpId: string } {
   return { origin: url.origin, rpId: url.hostname };
 }
 
-function parseReleaseFlags(value: unknown): Record<string, false> {
+function parseReleaseFlags(value: unknown, loopbackLaklakFixture = false): Record<string, boolean> {
   if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
   let parsed: unknown;
   try {
@@ -179,9 +180,11 @@ function parseReleaseFlags(value: unknown): Record<string, false> {
     throw new BindingError("RELEASE_FLAGS must be an object");
   }
   for (const [flag, on] of Object.entries(parsed)) {
-    if (on !== false) throw new BindingError(`release flag ${flag} must stay off`);
+    if (on !== false && !(loopbackLaklakFixture && flag === "catalog.laklak" && on === true)) {
+      throw new BindingError(`release flag ${flag} must stay off`);
+    }
   }
-  return parsed as Record<string, false>;
+  return parsed as Record<string, boolean>;
 }
 
 // Static check of the Worker configuration, run in tests and CI before any
