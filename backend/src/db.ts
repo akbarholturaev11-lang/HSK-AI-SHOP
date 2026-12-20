@@ -17,6 +17,8 @@
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { OWNER_ACTIVE } from "./auth/credentials";
+import { payloadHash } from "./auth/operator";
+import { quarantinedSql } from "./recovery/gates";
 
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
 
@@ -154,10 +156,12 @@ const RECEIPT_WHERE =
   "id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ? AND consumed_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const RECEIPT_SQL = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE}`;
 
-async function credentialLive(db: D1Database, id: string): Promise<boolean> {
+const CREATE_CREDENTIAL_UNQUARANTINED = ` AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`;
+
+async function credentialLive(db: D1Database, id: string, sensitiveCreate = false): Promise<boolean> {
   const row = await db
     .prepare(
-      `SELECT 1 AS ok FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND ${OWNER_ACTIVE}`,
+      `SELECT 1 AS ok FROM auth_credentials WHERE id = ? AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND ${OWNER_ACTIVE}${sensitiveCreate ? CREATE_CREDENTIAL_UNQUARANTINED : ""}`,
     )
     .bind(id)
     .first<{ ok: number }>();
@@ -229,9 +233,65 @@ export async function priorCreate(
   return same ? { outcome: "replayed", id: row.resource_id, ...withResult(row.result) } : { outcome: "key_reused" };
 }
 
-export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<CreateResult> {
+export type StepUpCreateResult = CreateResult | { outcome: "step_up_required" };
+export type GuardedStepUpCreate = Omit<GuardedCreate, "credentialId" | "operation"> & {
+  credentialId: string;
+  operation: Omit<GuardedCreate["operation"], "payloadHash">;
+  stepUpReceiptId: string;
+  // The caller normalizes and validates this exact intent on the server.
+  approval: { target: string; body: Readonly<Record<string, unknown>> };
+};
+
+// The challenge takes this body through existing payloadHash(action, target,
+// body). Bind the validated key so identical content in two operations has
+// distinct approvals, including during recovery of a previously saved result.
+export function createStepUpBody(operationKey: string, body: Readonly<Record<string, unknown>>) {
+  if (!operationKeySchema.safeParse(operationKey).success) throw new Error("invalid operation key");
+  return { purpose: "guarded_create", operation_key: operationKey, body };
+}
+
+// Opt-in only. Keep ordinary creates unchanged.
+export function guardedCreate(db: D1Database, w: GuardedCreate): Promise<CreateResult> {
+  return create(db, w);
+}
+
+export async function guardedStepUpCreate(db: D1Database, w: GuardedStepUpCreate): Promise<StepUpCreateResult> {
+  if (!w.credentialId || !w.stepUpReceiptId) return { outcome: "step_up_required" };
+  const { approval, stepUpReceiptId, operation, ...write } = w;
+  const hash = await payloadHash(operation.action, approval.target, createStepUpBody(operation.key, approval.body));
+  return create(db, { ...write, operation: { ...operation, payloadHash: hash } }, stepUpReceiptId);
+}
+
+// This path starts in the Shop's own Passkey-authenticated owner session.
+// Use the same receipt binding as guardedWrite, with an added actor binding
+// (the canonical actorLabel), and do not admit bridge or non-owner sessions.
+const DIRECT_CREATE_ACTOR = `EXISTS (SELECT 1 FROM auth_credentials
+  WHERE auth_credentials.id = step_up_receipts.session_credential_id
+    AND principal_kind = 'owner' AND via = 'direct' AND 'owner:' || principal_ref = ?
+    AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    AND ${OWNER_ACTIVE}${CREATE_CREDENTIAL_UNQUARANTINED})`;
+const CREATE_RECEIPT_CHECK = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE} AND ${DIRECT_CREATE_ACTOR}`;
+const CONSUMED_CREATE_RECEIPT_CHECK = `SELECT 1 FROM step_up_receipts
+  WHERE id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ?
+    AND consumed_at IS NOT NULL AND ${DIRECT_CREATE_ACTOR}`;
+
+function create(db: D1Database, w: GuardedCreate): Promise<CreateResult>;
+function create(db: D1Database, w: GuardedCreate, receiptId: string): Promise<StepUpCreateResult>;
+async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Promise<StepUpCreateResult> {
   const table = ident(w.table);
-  const prior = await priorCreate(db, table, w.operation);
+  const receiptParams = receiptId === undefined
+    ? []
+    : [receiptId, w.credentialId, w.operation.action, w.operation.payloadHash, w.operation.actor];
+  const readPrior = async (): Promise<StepUpCreateResult | null> => {
+    const prior = await priorCreate(db, table, w.operation);
+    if (prior?.outcome !== "replayed" || receiptId === undefined || w.credentialId === null) return prior;
+    // The same live session can recover its response after the one-use
+    // receipt is spent, even after the receipt's issuance window ends.
+    if (!(await credentialLive(db, w.credentialId, true))) return { outcome: "revoked" };
+    const bound = await db.prepare(CONSUMED_CREATE_RECEIPT_CHECK).bind(...receiptParams).first();
+    return bound === null ? { outcome: "step_up_required" } : prior;
+  };
+  const prior = await readPrior();
   if (prior !== null) return prior;
   const entries = Object.entries(w.values);
   for (const [column] of entries) {
@@ -242,15 +302,16 @@ export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<C
   const cols = ["id", "revision", "last_operation_key", ...entries.map(([c]) => ident(c))];
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
+  const receiptCheck = receiptId === undefined ? "" : ` AND EXISTS (${CREATE_RECEIPT_CHECK})`;
   const won = `EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND revision = 1 AND last_operation_key = ?)`;
   const wonParams: SqlValue[] = [w.id, w.operation.key];
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO ${table} (${cols.join(", ")}) SELECT ${cols.map(() => "?").join(", ")}
-         WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)${guard.sql}`,
+         WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)${guard.sql}${receiptCheck}`,
       )
-      .bind(w.id, 1, w.operation.key, ...entries.map(([, v]) => v), w.id, ...guard.params),
+      .bind(w.id, 1, w.operation.key, ...entries.map(([, v]) => v), w.id, ...guard.params, ...receiptParams),
     db
       .prepare(
         `INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision, result)
@@ -258,6 +319,12 @@ export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<C
       )
       .bind(w.operation.key, w.operation.actor, w.operation.action, w.operation.payloadHash, table, w.id, w.result ?? null, ...wonParams),
   ];
+  if (receiptId !== undefined) {
+    statements.push(
+      db.prepare(`UPDATE step_up_receipts SET consumed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = ? AND consumed_at IS NULL AND ${won}`).bind(receiptId, ...wonParams),
+    );
+  }
   for (const dep of w.dependents ?? []) {
     const depCols = Object.keys(dep.values).map(ident);
     if (depCols.length === 0) throw new Error("dependent insert needs at least one column");
@@ -272,15 +339,21 @@ export async function guardedCreate(db: D1Database, w: GuardedCreate): Promise<C
     results = await db.batch(statements);
   } catch (err) {
     if (!isJournalKeyConflict(err)) throw err;
-    const raced = await priorCreate(db, table, w.operation);
+    const raced = await readPrior();
     if (raced !== null) return raced;
     throw err;
   }
   if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", id: w.id, ...withResult(w.result ?? null) };
-  const after = await priorCreate(db, table, w.operation);
+  const after = await readPrior();
   if (after !== null) return after;
-  if (w.credentialId !== null && !(await credentialLive(db, w.credentialId))) return { outcome: "revoked" };
+  if (w.credentialId !== null && !(await credentialLive(db, w.credentialId, receiptId !== undefined))) {
+    return { outcome: "revoked" };
+  }
   if (await pauseActive(db, pauses)) return { outcome: "paused" };
+  if (receiptId !== undefined &&
+      (await db.prepare(CREATE_RECEIPT_CHECK).bind(...receiptParams).first()) === null) {
+    return { outcome: "step_up_required" };
+  }
   throw new Error("guarded create lost without a known reason");
 }
 
