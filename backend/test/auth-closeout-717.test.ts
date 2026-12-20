@@ -246,7 +246,7 @@ describe("7.17 Joint PLAN 2.7 ID-01–07 closeout (Shop side)", () => {
       NOW,
     );
     expect(launch.ok).toBe(true);
-    expect(launch.destination).toBe("/profile/orders");
+    expect(launch.destination).toBe("/orders");
 
     // ID-06: local logout, final-method unlink guard, and Shop deletion preserving parent PRO.
     const sess = await issueCredential(db, { kind: "customer", ref: owner.customerId, ttlSeconds: 3600, now: NOW });
@@ -308,7 +308,7 @@ describe("7.17 Joint PLAN 2.7 ID-01–07 closeout (Shop side)", () => {
       acceptance: ID_ACCEPTANCE_IDS.map((id) => ({
         id,
         status: "passed",
-        minimalDestinations: ["/", "/profile/orders", "/profile/inbox"],
+        minimalDestinations: ["/", "/orders", "/notifications"],
         noDuplicateOrders: true,
         noDuplicateEnrollment: true,
         noAutomaticPurchase: true,
