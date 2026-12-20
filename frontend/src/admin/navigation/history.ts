@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import { isKnownAdminSectionPath } from "../sections";
+import { requestAdminLeave } from "./leave";
 
 // The first release slice handles existing read-only workspaces only. Do not
 // put editors, permission forms or confirmation ceremonies in this list.
@@ -138,7 +139,7 @@ export function useAdminHistory(initialPath: string, locateBody: () => HTMLEleme
 
   const navigate = useCallback((p: string) => {
     if (!p.startsWith("/") || p.startsWith("//") || !isKnownAdminSectionPath(p) || p.includes("#")) return;
-    if (p === current.current.path) return;
+    if (p === current.current.path || !requestAdminLeave()) return;
     const canPush = Boolean(scope.current && expiration.current > Date.now() && supportsAdminBack(current.current.path) && supportsAdminBack(p));
     if (canPush) remember();
     const item = { serial: ++next.current, back: canPush ? current.current.serial : null, path: p };
@@ -171,6 +172,15 @@ export function useAdminHistory(initialPath: string, locateBody: () => HTMLEleme
     window.history.scrollRestoration = "manual";
     const onPop = (event: PopStateEvent) => {
       const actual = window.location.pathname + window.location.search;
+      const here = current.current;
+      // Capture before the storefront router reacts. PopStateEvent cannot be
+      // canceled, so restore this exact private URL if its own editor says stay.
+      if (actual !== here.path && !requestAdminLeave()) {
+        event.stopImmediatePropagation();
+        const stamp = scope.current ? { shopAdminScope: scope.current, serial: here.serial } satisfies Stamp : null;
+        window.history.pushState(stamp, "", here.path);
+        return;
+      }
       if (!isKnownAdminSectionPath(actual)) return;
       if (backTimer.current !== null) clearTimeout(backTimer.current);
       backTimer.current = null;
@@ -183,9 +193,9 @@ export function useAdminHistory(initialPath: string, locateBody: () => HTMLEleme
       current.current = entry;
       setView(entry);
     };
-    window.addEventListener("popstate", onPop);
+    window.addEventListener("popstate", onPop, true);
     return () => {
-      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("popstate", onPop, true);
       window.history.scrollRestoration = originalScrollMode;
       if (backTimer.current !== null) clearTimeout(backTimer.current);
       if (expiryTimer.current !== null) clearTimeout(expiryTimer.current);

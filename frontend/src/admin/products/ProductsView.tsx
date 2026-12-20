@@ -1,7 +1,7 @@
 // Step 4.6. A02.1 product list and A02.2 independent channel offer editor.
 // Preserves pending supplier sources and open jobs; sends expected_revision
 // and Idempotency-Key on every offer save so stale edits surface a conflict.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   AdminOffer,
   AdminProductDetail,
@@ -19,6 +19,7 @@ import type { ProductsClient } from "./api";
 import { PRODUCTS_COPY, UZ_PRODUCTS_COPY, type ProductsCopy } from "./copy";
 import { reviewCopy, uzReviewCopy } from "./reviewCopy";
 import { AdminBackButton } from "../navigation/BackButton";
+import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
 
 export interface OfferEditorProps {
@@ -285,17 +286,26 @@ function ProductDraftEditor({ lang, client, back, saved }: {
   const categories = useOwnerRead("/api/v1/catalog/home", catalogCategories);
   const [form, setForm] = useState({ tj: "", ru: "", descriptionTj: "", descriptionRu: "", category: "" });
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
   const retry = useRef<{ payload: string; key: string } | null>(null);
   const heading = useRef<HTMLDivElement>(null);
   useEffect(() => { heading.current?.querySelector("h1")?.focus({ preventScroll: true }); }, []);
   const dirty = Object.values(form).some(Boolean);
-  const close = () => {
-    if (inFlight.current) return;
-    if (!dirty || window.confirm("Сақланмаган маълумотни қолдириб чиқасизми?")) back();
-  };
+  const canLeave = useCallback(() => {
+    if (inFlight.current) {
+      setMessage("Сақлаш ҳали тугамади. Шу ерда кутинг.");
+      return false;
+    }
+    if (!dirty) return true;
+    return window.confirm(unconfirmed ? "Сақлаш натижаси ноаниқ. Қайта уринишни ташлаб чиқасизми?"
+      : "Сақланмаган маълумотни қолдириб чиқасизми?");
+  }, [dirty, unconfirmed]);
+  useAdminLeaveGuard(dirty || busy || unconfirmed, canLeave);
+  const close = () => { if (requestAdminLeave()) back(); };
   function change(key: keyof typeof form, value: string) {
+    if (unconfirmed) return;
     setForm((old) => ({ ...old, [key]: value }));
     if (message) setMessage("");
   }
@@ -314,6 +324,10 @@ function ProductDraftEditor({ lang, client, back, saved }: {
       return;
     }
     const payload = JSON.stringify(parsed.data);
+    if (unconfirmed && retry.current?.payload !== payload) {
+      setMessage("Аввал шу маълумот билан қайта урининг.");
+      return;
+    }
     if (retry.current?.payload !== payload) retry.current = { payload, key: client.newKey() };
     inFlight.current = true;
     setBusy(true);
@@ -322,6 +336,8 @@ function ProductDraftEditor({ lang, client, back, saved }: {
       saved(await client.createDraft(parsed.data, retry.current.key));
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "network";
+      const ambiguous = !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || code === "bad_response";
+      setUnconfirmed((prior) => code === "state_conflict" || code === "operation_key_reused" ? false : prior || ambiguous);
       setMessage(code === "state_conflict" ? "Шу номга мос товар бор. Рўйхатдан текширинг."
         : code === "operation_key_reused" ? "Олдинги сақлаш натижаси ноаниқ. Рўйхатдан текширинг."
         : code === "forbidden" || code === "unauthorized" ? "Бу амалга рухсат йўқ."
@@ -337,7 +353,7 @@ function ProductDraftEditor({ lang, client, back, saved }: {
     <div className="mt-5 grid gap-4 lg:grid-cols-2">
       <form data-admin-no-snapshot data-admin-no-swipe className={reviewPanel} onSubmit={submit}>
         <h2 className="text-xl font-bold">Асосий маълумот</h2>
-        <fieldset className="mt-4 space-y-3" disabled={busy}>
+        <fieldset className="mt-4 space-y-3" disabled={busy || unconfirmed}>
           <label className="block text-sm font-semibold">Тожикча номи
             <input className={styling} lang="tg" value={form.tj} onChange={(e)=>change("tj",e.target.value)} required maxLength={160} />
           </label>

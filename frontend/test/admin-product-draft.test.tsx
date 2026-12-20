@@ -17,3 +17,20 @@ it("derives a stable canonical catalog slug from the bilingual draft input", () 
   expect(productDraftSlug("  !!! ")).toBe("");
   expect(productDraftSlug("А".repeat(90))).toHaveLength(80);
 });
+
+it("only asks an active editor to veto a private section navigation", async () => {
+  const { requestAdminLeave } = await import("../src/admin/navigation/leave");
+  const original = globalThis.window;
+  const events = new EventTarget();
+  try {
+    Object.defineProperty(globalThis, "window", { value: events, writable: true, configurable: true });
+    const veto = (event: Event) => event.preventDefault();
+    events.addEventListener("shop:admin-before-leave", veto);
+    expect(requestAdminLeave()).toBe(false);
+    events.removeEventListener("shop:admin-before-leave", veto);
+    expect(requestAdminLeave()).toBe(true);
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(globalThis, "window");
+    else Object.defineProperty(globalThis, "window", { value: original, writable: true, configurable: true });
+  }
+});
