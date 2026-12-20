@@ -202,7 +202,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     const other = await customer("browser");
     const init = async () => {
       const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 9993 }),
-        query_id: crypto.randomUUID() });
+        query_id: crypto.randomUUID(), start_param: "orders" });
       p.set("hash", await computeTelegramWebAppHash(p, TOKEN));
       return p;
     };
@@ -213,7 +213,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     const launched = await browser(path, owner.token, { init_data: own.toString() });
     expect(launched.status).toBe(200);
     expect(launched.headers.get("Set-Cookie")).toContain("HttpOnly");
-    expect(await launched.json()).toEqual({ authenticated: true, destination: "/" });
+    expect(await launched.json()).toEqual({ authenticated: true, destination: "/orders" });
     own.sort();
     expect((await browser(path, owner.token, { init_data: own.toString() })).status).toBe(401);
   });

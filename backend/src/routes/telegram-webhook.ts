@@ -99,7 +99,9 @@ telegramWebhooks.post("/telegram", async (c) => {
     if (result.ok) {
       // An authenticated web session rechecks ownership. Telegram never receives
       // a private resource ID or a credential; use generic Inbox/Orders landing.
-      const landing = result.destinationRoute.startsWith("/orders") ? "/orders" : "/notifications";
+      const target = result.destinationRoute;
+      const landing = target.startsWith("/orders") || target.startsWith("/checkout") ? "/orders" :
+        target.startsWith("/support") ? "/support" : target === "/settings" ? "/settings" : "/notifications";
       await sender.sendMessage(String(chat.id), t.openPrivate, [[{ text: t.open,
         url: `${origin}${lang === "ru" ? "/ru" : ""}${landing}`,
       }]]);

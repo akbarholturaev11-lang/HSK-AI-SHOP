@@ -35,9 +35,9 @@ export function parseMiniAppStartParam(startParam: string | null | undefined): s
   const trimmed = startParam.trim();
   if (trimmed === "" || trimmed === "home") return "/";
   if (trimmed === "order") return "/order";
-  if (trimmed === "orders") return "/profile/orders";
-  if (trimmed === "inbox") return "/profile/inbox";
-  if (trimmed === "favorites") return "/profile/favorites";
+  if (trimmed === "orders") return "/orders";
+  if (trimmed === "inbox") return "/notifications";
+  if (trimmed === "favorites") return "/favorites";
   if (trimmed.startsWith("p_")) {
     const slug = trimmed.slice(2);
     if (SAFE_SLUG.test(slug)) return `/p/${slug}`;
