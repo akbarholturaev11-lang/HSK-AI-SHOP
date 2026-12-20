@@ -361,20 +361,20 @@ export function AdminSectionWorkspace({
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
-      {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} />}
-      {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} />}
+      {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "finance-settings" && (
-        <FinanceSettingsEvidence lang={lang} navigate={navigate} />
+        <FinanceSettingsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />
       )}
       {sectionId === "receiving" && <section data-testid="receiving-unavailable" className="mx-auto max-w-[720px] rounded-2xl bg-paper-raised p-6">
-        <h1 className="text-[23px] font-bold">{lang === "ru" ? "Реквизиты приёма" : "Усулҳои қабули маблағ"}</h1>
-        <p className="mt-3 text-sm text-ink-secondary">{lang === "ru"
+        <h1 className="text-[23px] font-bold">{orderView !== undefined ? "Банк реквизитлари" : lang === "ru" ? "Реквизиты приёма" : "Усулҳои қабули маблағ"}</h1>
+        <p className="mt-3 text-sm text-ink-secondary">{orderView !== undefined ? "Бу ердан банк реквизитларини кўриб, ўзгартириб ёки фаоллаштириб бўлмайди." : lang === "ru"
           ? "Просмотр и изменение платёжных реквизитов в этом кабинете недоступны."
           : "Дидан ва иваз кардани реквизитҳои пардохт дар ин кабинет дастрас нест."}</p>
         <a href="/admin/finance" className="mt-3 inline-flex min-h-11 items-center font-semibold text-cinnabar-dark" onClick={(e) => {
           if (!navigate || e.button || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
           e.preventDefault(); navigate("/admin/finance");
-        }}>{lang === "ru" ? "Назад к финансам" : "Бозгашт ба молия"}</a>
+        }}>{orderView !== undefined ? "Молияга қайтиш" : lang === "ru" ? "Назад к финансам" : "Бозгашт ба молия"}</a>
       </section>}
       {sectionId === "marketplace" && <LakLakStock lang={lang} navigate={navigate} />}
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} />}

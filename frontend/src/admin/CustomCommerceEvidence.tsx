@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { Lang } from "./access/copy";
 import { ownerCommerceRecordPath } from "./queue-record";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
+import { AdminBackButton } from "./navigation/BackButton";
+import { useNestedAdminReadBack } from "./navigation/nested";
 
 const paymentStates = ["awaiting_transfer", "receipt_submitted_pending_owner", "verified_paid", "expired_unpaid"] as const;
 const refundStates = ["approved_pending", "transfer_in_progress", "unknown_reconciling", "verified_refund", "failed"] as const;
@@ -57,6 +59,10 @@ const UZ = {
   unavailable: "Кўрсатилмайди", unknown: "Тасдиқланмаган", safe: "Бу экрандан тўлов тасдиқланмайди ва пул ўтказилмайди.",
   agency: "Махсус буюртма ҳисоби", partial: "Қисман", completed: "Якунланган", buyout: "Алоҳида сотиб олиш", all: "Барча ёзувлар",
   verifiedAt: "Тасдиқланган сана",
+  refundEvidenceOnly: "Ёзувни кўриш мумкин. Пул бу ердан ўтказилмайди.",
+  refundMissing: "Бу қайтариш ёзуви топилмади ёки рухсат йўқ.",
+  verifiedOnly: "Фақат тасдиқланганлар",
+  refundValues: ["Асос", "Сўралган сумма", "Ўтказма далили"],
 } as const;
 
 const amount = (value: number | null, currency: string) => value == null || !/^(TJS|CNY|USD)$/.test(currency) ? "—" : `${(value / 100).toFixed(2)} ${currency}`;
@@ -102,31 +108,43 @@ function Payments({ lang, navigate, recordRef, uzbek = false, hasContextBack = f
       row.verified_minor === null ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang, uzbek), label(row)]}
     status={row && label(row)} />;
 }
-function Refunds({ lang, navigate, recordRef }: Props & { recordRef?: string | undefined }) {
+function Refunds({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
   const path = "/api/v1/owner/custom-commerce/refunds";
   const state = useOwnerRead(recordRef ? `${path}?record=${encodeURIComponent(recordRef)}` : path, refundSchema, 12_000);
   const [selected, select] = useState<number>();
   const [onlyVerified, setVerified] = useState(false);
-  const t = copy[lang];
+  const t = uzbek ? UZ : copy[lang];
   const items = state.status === "ready" ? state.data.items : [];
   const row = recordRef ? (items.length === 1 ? items[0] : undefined) : (selected === undefined ? undefined : items[selected]);
   const openList = () => navigate ? navigate("/admin/refunds") : window.location.assign("/admin/refunds");
+  const clearSelected = useCallback(() => select(undefined), []);
+  const isLocalDetail = !recordRef && selected !== undefined;
+  const frames = useNestedAdminReadBack(uzbek && !recordRef, isLocalDetail ? "refund-evidence" : "refund-list", isLocalDetail ? 1 : 0, clearSelected);
   const evidence = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" &&
     item.verified_at !== null && Number.isFinite(Date.parse(item.verified_at));
   const visible = items.map((item, index) => ({ item, index })).filter(({ item }) => !onlyVerified || evidence(item));
   const label = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" && !evidence(item)
     ? t.refStates[2] : (t.refStates[refundStates.indexOf(item.status)] ?? t.unknown);
-  return <Workspace area="refunds" lang={lang} navigate={navigate} reference={row?.order_ref} back={recordRef ? openList : () => select(undefined)}
-    loading={state.status === "loading"}
-    tabs={!recordRef && !row && <button type="button" aria-pressed={onlyVerified} onClick={() => setVerified(!onlyVerified)} className="min-h-10 rounded-[10px] bg-paper-raised px-3 text-sm font-medium">{onlyVerified ? t.all : t.completed}</button>}
-    body={state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={5} /> :
-      recordRef && !row ? <div role="status">
-        <p>{lang === "ru" ? "Запись возврата не найдена или недоступна." : "Сабти баргардонӣ ёфт нашуд ё дастрас нест."}</p>
-        <button type="button" className="mt-2 min-h-11 font-semibold text-cinnabar-dark" onClick={openList}>{t.back}</button>
-      </div> : visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
-        visible.map(({ item, index }) => <EvidenceButton key={index} id={item.order_ref} label={label(item)} open={() => select(index)} />)}
-    values={row && [t.agency, "—", "—", amount(row.amount_minor, row.currency), "—", "—", evidence(row) ? t.refStates[3] : t.unknown]}
-    status={row && label(row)} extra={row && evidence(row) ? `${t.verifiedAt}: ${displayDate(row.verified_at, lang)}` : undefined} />;
+  const haveOwnBack = uzbek && (isLocalDetail || Boolean(recordRef && !hasContextBack));
+  const detailBody = row ? uzbek
+    ? [t.agency, amount(row.amount_minor, row.currency), evidence(row) ? t.refStates[3] : t.unknown]
+    : [t.agency, "—", "—", amount(row.amount_minor, row.currency), "—", "—", evidence(row) ? t.refStates[3] : t.unknown]
+    : undefined;
+  return <div ref={frames.bodyRef}>
+    {haveOwnBack && <AdminBackButton onBack={recordRef ? openList : frames.back} />}
+    <Workspace area="refunds" lang={lang} uzbek={uzbek} hasContextBack={hasContextBack || haveOwnBack}
+      navigate={navigate} reference={row?.order_ref} back={recordRef ? openList : clearSelected}
+      loading={state.status === "loading"}
+      tabs={!recordRef && !row && <button type="button" aria-pressed={onlyVerified} onClick={() => setVerified(!onlyVerified)}
+        className="min-h-11 shrink-0 rounded-lg bg-paper-raised px-3 text-sm font-medium">{uzbek ? UZ.verifiedOnly : onlyVerified ? t.all : t.completed}</button>}
+      body={state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={5} uzbek={uzbek} /> :
+        recordRef && !row ? <div role="status">
+          <p>{uzbek ? UZ.refundMissing : lang === "ru" ? "Запись возврата не найдена или недоступна." : "Сабти баргардонӣ ёфт нашуд ё дастрас нест."}</p>
+          {!uzbek && <button type="button" className="mt-2 min-h-11 font-semibold text-cinnabar-dark" onClick={openList}>{t.back}</button>}
+        </div> : visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
+          visible.map(({ item, index }) => <EvidenceButton key={index} id={item.order_ref} label={label(item)} open={() => { frames.forward(); select(index); }} />)}
+      values={detailBody} status={row && label(row)} extra={row && evidence(row) ? `${t.verifiedAt}: ${displayDate(row.verified_at, lang, uzbek)}` : undefined} />
+  </div>;
 }
 function EvidenceButton({ id, label, open }: { id: string; label: string; open: () => void }) {
   return <button type="button" onClick={open} className="flex min-h-[66px] w-full flex-wrap items-center justify-between gap-2 border-b border-divider px-2 py-3 text-left">
@@ -139,8 +157,8 @@ function Workspace({ area, lang, navigate, reference, back, loading, body, value
 }) {
   const t = uzbek ? UZ : copy[lang];
   const isPayment = area === "payments";
-  const labels = isPayment ? t.payLabels : t.refLabels;
-  const panel = "min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 lg:min-h-[664px]";
+  const labels = isPayment ? t.payLabels : uzbek ? UZ.refundValues : t.refLabels;
+  const panel = `min-w-0 rounded-2xl bg-paper-raised px-6 pb-5 pt-5 ${uzbek && !isPayment ? "" : "lg:min-h-[664px]"}`;
   const nav = (path: string, label: string, className?: string) => <a className={className} href={path} onClick={(e) => {
     if (!navigate || e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault(); navigate(path);
@@ -155,7 +173,7 @@ function Workspace({ area, lang, navigate, reference, back, loading, body, value
     <div className="mt-[32px] flex min-w-0 items-center gap-2.5 overflow-x-auto">
       <span className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-ink px-4 text-sm font-medium text-paper-raised">{reference ? t[area] : t.list}</span>
       {reference && !hasContextBack && <button type="button" onClick={back} className="min-h-10 shrink-0 rounded-[10px] bg-paper-raised px-3 text-sm">{t.back}</button>}
-      {!isPayment && [t.buyout, t.partial].map((label) => <span key={label} title={t.unavailable} aria-disabled="true" className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-paper-raised px-3 text-sm text-ink-secondary">{label} · —</span>)}{tabs}
+      {!isPayment && !uzbek && [t.buyout, t.partial].map((label) => <span key={label} title={t.unavailable} aria-disabled="true" className="inline-flex min-h-10 shrink-0 items-center rounded-[10px] bg-paper-raised px-3 text-sm text-ink-secondary">{label} · —</span>)}{tabs}
     </div>
     <div className={`mt-[26px] grid gap-5 ${reference ? "lg:grid-cols-2" : ""}`}>
       <section data-testid="finance-reconciliation-panel" aria-busy={loading || undefined} className={panel}>
@@ -168,8 +186,8 @@ function Workspace({ area, lang, navigate, reference, back, loading, body, value
       {reference && <aside className={panel}>
         <h2 className="text-[19px] font-bold leading-[27px]">{isPayment ? t.payAside : t.refundAside}</h2>
         <p className="mt-4 font-semibold">{status}</p>{extra && <p className="mt-3 text-sm">{extra}</p>}
-        <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{t.readonly}. {t.safe}</p>
-        {!isPayment && nav("/admin/alerts", t.history, "mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark")}
+        <p className="mt-5 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{uzbek && !isPayment ? UZ.refundEvidenceOnly : `${t.readonly}. ${t.safe}`}</p>
+        {!isPayment && !uzbek && nav("/admin/alerts", t.history, "mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark")}
       </aside>}
     </div>
   </section>;

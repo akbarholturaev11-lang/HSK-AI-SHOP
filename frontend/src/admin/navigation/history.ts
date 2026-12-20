@@ -2,22 +2,25 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import { isKnownAdminSectionPath } from "../sections";
 import { requestAdminLeave } from "./leave";
+import { ownerQueueRecordRef } from "../queue-record";
 
 // The first release slice handles existing read-only workspaces only. Do not
 // put editors, permission forms or confirmation ceremonies in this list.
-const READ_ONLY_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/payments", "/admin/quotes", "/admin/purchase", "/admin/returns", "/admin/refunds"]);
-const PARENT_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/returns"]);
+const READ_ONLY_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/payments", "/admin/quotes", "/admin/purchase", "/admin/returns", "/admin/refunds", "/admin/finance"]);
+const PARENT_PATHS = new Set(["/admin", "/admin/overview", "/admin/queue", "/admin/returns", "/admin/finance"]);
 export function supportsAdminBack(path: string): boolean {
   return READ_ONLY_PATHS.has(path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") || "/");
 }
 function backsFrom(path: string): boolean {
-  return supportsAdminBack(path) && !PARENT_PATHS.has(path.split(/[?#]/, 1)[0] ?? path);
+  const section = path.split(/[?#]/, 1)[0]?.replace(/\/$/, "") ?? path;
+  if (section === "/admin/refunds" && !ownerQueueRecordRef(path)) return false;
+  return supportsAdminBack(path) && !PARENT_PATHS.has(section);
 }
 // Structural snapshot only. Never copy customer or finance text, URLs, ids,
 // input values, media, receipts, inline styles or events into the prior frame.
 // The only surviving characters are exact, fixed operator chrome allowlisted
 // below; order refs, quotes, descriptions and amounts become geometry.
-const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш", "Жўнатмалар", "Карго маълумотномаси", "Йўналиш", "Қутилар", "Ҳужжатлар"]);
+const SAFE_FRAME_LABELS = new Set(["Асосий", "Буюртмалар", "Нарх таклифлари", "Харид", "Тўловни текшириш", "Охирги ёзувлар", "Қайтаришлар", "Пул қайтариш", "Орқага", "Шошилинч ишлар", "Нарх ва шартлар", "Банк амали билан солиштириш", "Жўнатмалар", "Карго маълумотномаси", "Йўналиш", "Қутилар", "Ҳужжатлар", "Молия", "LakLak", "Shop", "Ҳисоб ёзувлари", "Қайтариш ҳисоби"]);
 const labels = new Set(["MAIN", "DIV", "SECTION", "ARTICLE", "HEADER", "FOOTER", "NAV", "P", "H1", "H2", "H3", "H4", "SPAN", "STRONG", "SMALL", "TIME", "UL", "OL", "LI", "DL", "DT", "DD", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "HR"]);
 export function copyReadOnlyPresentation(container: HTMLElement): HTMLElement | null {
   const document = container.ownerDocument;

@@ -16,12 +16,12 @@ const copy = {
   ru: { finance: "Финансы", version: "Версия", owner: "Только владелец", title: "Настройки финансов", history: "История уведомлений", main: "Приём средств и ограничения", oversight: "Контроль и подтверждение", tabs: ["Приём средств", "Курс", "Бюджет", "Тарифы", "Ограничения"], fields: ["Способ оплаты", "Платёжные реквизиты", "Подтверждение приёма", "Курс расчёта", "Сохранённый бюджет", "Защищённый резерв", "Минимальная / целевая маржа"], side: ["Комиссия LakLak", "Хранение", "Доступно для закупок", "Дата вступления в силу"], held: "Данные недоступны", unset: "Сохранённых настроек пока нет.", readOnly: "Только просмотр сохранённых настроек. Здесь нельзя изменить или активировать правила.", carriers: "Условия перевозчиков", gap: "Сохранённый бюджет не показывает остаток средств или доступный лимит закупок." },
 } as const;
 
-export function FinanceSettingsEvidence({ lang, navigate }: { lang: Lang; navigate?: ((path: string) => void) | undefined }) {
+export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
   const t = copy[lang];
   const [view, setView] = useState(0);
   const state = useOwnerRead("/api/v1/owner/finance/settings", schema, 12_000);
   const settings = state.status === "ready" ? state.data.settings : null;
-  const locale = lang === "ru" ? "ru-RU" : "tg-TJ";
+  const locale = uzbek ? "uz-Cyrl-UZ" : lang === "ru" ? "ru-RU" : "tg-TJ";
   const monetary = (value: number | null | undefined) => value == null ? "—" : new Intl.NumberFormat(locale, { currency: "TJS", style: "currency", currencyDisplay: "code" }).format(value / 100);
   const rate = (value: number) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(value / 10_000);
   const nav = (path: string, label: string, className?: string) => <a className={className} href={path} onClick={(e) => {
@@ -30,6 +30,37 @@ export function FinanceSettingsEvidence({ lang, navigate }: { lang: Lang; naviga
   }}>{label}</a>;
   const values = ["—", "—", "—", "—", monetary(settings?.budget_tjs_minor), monetary(settings?.protected_reserve_tjs_minor),
     settings ? `${rate(settings.min_margin_bps)} / ${rate(settings.target_margin_bps)}` : "—"];
+  if (uzbek) return <section data-testid="finance-settings-evidence">
+    <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-[29px] font-bold leading-[42px]">Молия созламалари</h1>
+      {nav("/admin/finance", "Молия", "inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft")}
+    </header>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section data-testid="finance-settings-panel" className="min-w-0 rounded-2xl bg-paper-raised p-6">
+        <h2 className="text-xl font-bold">Бюджет ва маржа</h2>
+        {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} uzbek />
+          : !settings ? <p className="mt-3 text-sm text-ink-secondary" role="status">Ҳали молия созламалари сақланмаган.</p>
+            : <dl className="mt-3 divide-y divide-divider">{[
+              ["Сақланган бюджет", monetary(settings.budget_tjs_minor)], ["Ҳимояланган захира", monetary(settings.protected_reserve_tjs_minor)],
+              ["Энг кам маржа", rate(settings.min_margin_bps)], ["Мақсадли маржа", rate(settings.target_margin_bps)],
+            ].map(([label, value]) => <div key={label} className="flex min-h-11 flex-wrap items-center justify-between gap-3 py-2 text-sm">
+              <dt>{label}</dt><dd className="font-semibold">{value}</dd>
+            </div>)}</dl>}
+        <p className="mt-3 text-sm text-ink-secondary">Бюджет жорий пул қолдиғи ёки харид лимити эмас.</p>
+        {settings?.effective_at && Number.isFinite(Date.parse(settings.effective_at)) && <p className="mt-2 text-xs text-ink-secondary">
+          Амал қилиш санаси: <time dateTime={settings.effective_at}>{new Date(settings.effective_at).toLocaleString(locale, { timeZone: "Asia/Dushanbe" })}</time>
+        </p>}
+      </section>
+      <aside className="min-w-0 rounded-2xl bg-paper-raised p-6">
+        <h2 className="text-xl font-bold">Фақат кўриш</h2>
+        <p className="mt-3 text-sm text-ink-secondary">Бу ерда созламалар ўзгартирилмайди ёки фаоллаштирилмайди.</p>
+        <div className="mt-2 flex flex-col items-start">
+          {nav("/admin/receiving", "Банк реквизитлари", "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}
+          {nav("/admin/carriers", "Карго тарифлари", "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}
+        </div>
+      </aside>
+    </div>
+  </section>;
   const rows = view === 2 ? [4, 5] : view === 4 ? [5, 6] : [0, 1, 2, 3, 4, 5, 6];
   return <section data-testid="finance-settings-evidence">
     <p className="min-h-5 text-sm leading-5 text-ink-secondary">{nav("/admin/finance", t.finance)}{settings ? ` / ${t.version} ${settings.version}` : ""}{` / ${t.owner}`}</p>
