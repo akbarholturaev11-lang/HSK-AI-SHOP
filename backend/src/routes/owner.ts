@@ -10,6 +10,7 @@ import {
   editOfferRequestSchema,
   OPERATION_KEY_HEADER,
   operationKeySchema,
+  ownerCreateProductDraftRequestSchema,
   pauseScopeSchema,
   pauseStateSchema,
   publishWebsiteOfferRequestSchema,
@@ -23,7 +24,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { createOffer } from "../catalog";
+import { createOffer, createProduct } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -253,6 +254,28 @@ owner.get("/products", async (c) => {
   const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));
   if (r.outcome !== "ok") return catalogError(c, r.outcome);
   return c.json({ products: r.products }, 200);
+});
+
+// The owner opens an empty product editor using the existing private draft
+// operation. Sources, SKU, offers and publication are separate existing actions.
+owner.post("/products", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const input = ownerCreateProductDraftRequestSchema.safeParse(await jsonBody(c, 36_864));
+  if (!input.success) return fail(c, "invalid_request");
+  const d = input.data;
+  const result = await createProduct(c.env.SHOP_DB, principal, {
+    key: key.data, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru,
+    scope: "educational", categories: d.categories,
+    ...(d.description_tj ? { descriptionTj: d.description_tj } : {}),
+    ...(d.description_ru ? { descriptionRu: d.description_ru } : {}),
+  });
+  if (result.outcome === "applied" || result.outcome === "replayed") {
+    return c.json({ product_id: result.productId }, result.outcome === "applied" ? 201 : 200);
+  }
+  return catalogError(c, result.outcome);
 });
 
 owner.get("/products/:id", async (c) => {

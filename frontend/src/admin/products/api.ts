@@ -7,17 +7,20 @@ import {
   adminProductSummarySchema,
   errorEnvelopeSchema,
   OPERATION_KEY_HEADER,
+  ownerCreateProductDraftResponseSchema,
+  type OwnerCreateProductDraftRequest,
   type AdminOffer,
   type AdminProductDetail,
   type AdminProductSummary,
   type CatalogChannel,
   type EditOfferRequest,
 } from "@hsk-ai-shop/shared";
-import { ApiError, newOperationKey, type FailureCode } from "../access/api";
+import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT, type FailureCode } from "../access/api";
 
 export interface ProductsClient {
   listProducts(): Promise<AdminProductSummary[]>;
   getProduct(id: string): Promise<AdminProductDetail>;
+  createDraft(body: OwnerCreateProductDraftRequest, key: string): Promise<string>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
   publishLaklak(offerId: string, revision: number, key?: string): Promise<void>;
@@ -70,6 +73,27 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       const parsed = adminProductDetailSchema.safeParse(data.product);
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
+    },
+    async createDraft(body, key) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 20_000);
+      try {
+        const data = await req<unknown>("/api/v1/owner/products", {
+          method: "POST", signal: request.signal,
+          headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+          body: JSON.stringify(body),
+        });
+        const parsed = ownerCreateProductDraftResponseSchema.safeParse(data);
+        if (!parsed.success) throw new ApiError("bad_response", 200);
+        return parsed.data.product_id;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
     },
     async createOffer(skuId, channel, key = nextKey()) {
       const data = await req<{ offer_id: string }>("/api/v1/owner/offers", {

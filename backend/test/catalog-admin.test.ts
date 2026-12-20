@@ -308,3 +308,47 @@ describe("4.6 A02.1 product list & A02.2 offer editor", () => {
     expect(agentAttempt.status).toBe(401);
   });
 });
+
+it("creates precisely one owner-only private catalog draft through the actual owner route", async () => {
+  const old = await seedProductWithSku();
+  const path = "/api/v1/owner/products";
+  const body = {
+    slug: "owner-form-hsk-workbook",
+    title_tj: "Дафтари нав", title_ru: "Новая тетрадь",
+    description_tj: "Дафтари машқ", categories: ["books"],
+  };
+  const post = (headers: Record<string, string>) => app.request(path, {
+    method: "POST", headers: { Origin: SHOP, "Content-Type": "application/json", "Idempotency-Key": key(), ...headers },
+    body: JSON.stringify(body),
+  }, env());
+
+  expect((await post({})).status).toBe(401);
+  expect((await post({ Cookie: `__Host-hsk_shop_owner=${agentToken}` })).status).toBe(403);
+  expect((await post({ Authorization: `Bearer ${agentToken}` })).status).toBe(401);
+  expect((await post({ Cookie: `__Host-hsk_shop_owner=${ownerCookie}`, Origin: "https://foreign.test.invalid" })).status).toBe(403);
+  expect((await ownerReq("POST", "/products", body)).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, categories: ["inactive-not-found"] }, key())).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, slug: "x" }, key())).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, status: "PUBLISHED", price_tjs_minor: 1000 }, key())).status).toBe(400);
+
+  const opKey = key();
+  const [a, b] = await Promise.all([
+    ownerReq("POST", "/products", body, opKey),
+    ownerReq("POST", "/products", body, opKey),
+  ]);
+  expect([a.status, b.status].sort()).toEqual([200, 201]);
+  const saved = await a.json() as { product_id: string };
+  expect(await b.json()).toEqual(saved);
+  expect(saved.product_id).toMatch(/^prd_[A-Za-z0-9_-]{22}$/);
+  expect((await ownerReq("POST", "/products", body, key())).status).toBe(409);
+  expect((await ownerReq("POST", "/products", { ...body, slug: "different-draft" }, opKey)).status).toBe(409);
+  const detail = await ownerReq("GET", `/products/${saved.product_id}`);
+  expect(await detail.json()).toMatchObject({ product: {
+    slug: body.slug, title_tj: body.title_tj, title_ru: body.title_ru, description_tj: body.description_tj,
+    scope: "educational", status: "DRAFT", categories: ["books"], skus: [],
+  } });
+  expect((await app.request("/api/v1/catalog/products/" + body.slug, {}, env())).status).toBe(404);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM products").first("n")).toBe(2);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus WHERE product_id = ?").bind(old.productId).first("n")).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first("n")).toBe(0);
+}, 30_000);

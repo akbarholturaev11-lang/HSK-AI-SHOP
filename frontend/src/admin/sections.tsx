@@ -352,7 +352,7 @@ export function AdminSectionWorkspace({
     <main className={`mx-auto max-w-[1360px] px-4 sm:px-8 ${["carriers", "catalog-jobs", "marketplace", "products", "batches", "finance", "quotes", "purchase", "returns", "alerts", "finance-settings", "payments", "refunds"].includes(sectionId) ? "pb-9 pt-7" : "py-6"}`} data-testid={`admin-panel-${sectionId}`}>
       {sectionId === "queue" && <AdminOrdersWorkspace lang={lang} uzbek={orderView !== undefined} {...(orderView !== undefined ? { view: orderView } : {})} {...(onOrderView ? { onView: onOrderView } : {})} {...(navigate ? { navigate } : {})} />}
       {sectionId === "product-codes" && <ProductCodesView lang={lang} navigate={navigate} />}
-      {sectionId === "products" && <ProductsView key={recordRef ? `record:${recordRef}` : "list"} client={productsClient} lang={lang} navigate={navigate} recordRef={recordRef} />}
+      {sectionId === "products" && <ProductsView key={recordRef ? `record:${recordRef}` : "list"} client={productsClient} lang={lang} uzbek={orderView !== undefined} navigate={navigate} recordRef={recordRef} />}
       {sectionId === "catalog-jobs" && <CatalogJobs lang={lang} navigate={navigate} uzbek={orderView !== undefined} {...(showAgentDetails === undefined ? {} : { showDetails: showAgentDetails })} />}
       {sectionId === "intake" && <LiveIntakeSection lang={lang} />}
       {sectionId === "media" && <LiveMediaSection lang={lang} />}

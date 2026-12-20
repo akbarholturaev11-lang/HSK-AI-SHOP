@@ -116,3 +116,22 @@ export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
     publishBlocked: "Не опубликовано. Проверьте фото, категорию, подтверждённое наличие и настройки финансов.",
   },
 };
+
+// Operator chrome is Uzbek Cyrillic. Customer-facing product data remains TJ/RU.
+export const UZ_PRODUCTS_COPY: ProductsCopy = {
+  title: "Товарлар ва таклифлар", backToList: "Рўйхатга қайтиш", empty: "Ҳали товар йўқ.",
+  loading: "Юкланяпти…", reload: "Янгилаш", skus: "Товар турлари", offers: "Таклифлар",
+  stale: "Қайта текшириш керак", pendingEvidence: "Тасдиқ кутиляпти", channelLaklak: "LakLak",
+  channelChina: "Хитойдан буюртма", status: "Ҳолат", priceMinor: "Нарх (дирам)",
+  availability: "Мавжудлиги", availableQty: "Қолдиқ", etaMin: "Энг кам муддат (кун)", etaMax: "Энг кўп муддат (кун)",
+  destinationUrl: "LakLak ҳаволаси", saveOffer: "Сақлаш", saving: "Сақланяпти…", saved: "Сақланди.",
+  conflict: "Маълумот бошқа жойдан ўзгарган. Янгилаб, қайта урининг.", error: "Сақлаб бўлмади.",
+  sourcesHeading: "Манбалар ва далиллар", pendingJobsHeading: "Очиқ вазифалар",
+  unverified: "Тасдиқланмаган", verified: "Тасдиқланган",
+  laklakReadOnlyNote: "Бу ерда фақат текширилган қолдиқ ёзилади. LakLak’даги миқдор ўзгармайди.",
+  observedAt: "Текширилган вақт", expiresAt: "Текширувнинг амал қилиш муддати",
+  verifyWindow: "Текширув вақти ва амал қилиш муддатини киритинг.",
+  addLaklak: "LakLak қораламасини қўшиш", publishLaklak: "Дўконда нашр қилиш",
+  publishedLaklak: "LakLak таклифининг нашр ҳолати сақланди.",
+  publishBlocked: "Нашр қилинмади. Расм, бўлим, қолдиқ далили ва молия созламаларини текширинг.",
+};

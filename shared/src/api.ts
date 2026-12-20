@@ -265,16 +265,26 @@ export function mcpJobToolList(): { name: McpJobToolName; description: string; i
   });
 }
 
-// Catalog draft preparation uses the existing product.create authority. No
-// caller-provided offer, source, proof, status or other sellable fields.
-export const MCP_CATALOG_DRAFT_TOOL = "catalog_create_product_draft";
-export const mcpCatalogDraftArgsSchema = z.object({
-  operation_key: operationKeySchema,
+// Both entry points reuse product.create; only the existing owner form
+// accepts optional localized descriptions. No input can publish or open an offer.
+const catalogProductDraftFields = z.object({
   slug: z.string().max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   title_tj: z.string().trim().min(1).max(160),
   title_ru: z.string().trim().min(1).max(160),
   categories: z.array(z.string().max(48)).min(1).max(8),
 }).strict();
+
+export const ownerCreateProductDraftRequestSchema = catalogProductDraftFields.extend({
+  slug: catalogProductDraftFields.shape.slug.min(2),
+  description_tj: z.string().trim().min(1).max(4000).optional(),
+  description_ru: z.string().trim().min(1).max(4000).optional(),
+});
+export type OwnerCreateProductDraftRequest = z.infer<typeof ownerCreateProductDraftRequestSchema>;
+export const ownerCreateProductDraftResponseSchema = z.object({ product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/) }).strict();
+
+// Keep the existing agent tool's input contract and scope unchanged.
+export const MCP_CATALOG_DRAFT_TOOL = "catalog_create_product_draft";
+export const mcpCatalogDraftArgsSchema = z.object({ operation_key: operationKeySchema, ...catalogProductDraftFields.shape }).strict();
 
 export function mcpCatalogDraftTool() {
   const inputSchema = z.toJSONSchema(mcpCatalogDraftArgsSchema) as Record<string, unknown>;

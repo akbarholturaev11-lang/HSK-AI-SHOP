@@ -467,6 +467,44 @@ paths:
                   products: { type: array, items: { type: object } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createAdminProductDraft
+      summary: Create one private educational product draft with the existing Shop owner session.
+      description: This does not create a SKU, stock, pricing, source evidence or offer, and never publishes.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [slug, title_tj, title_ru, categories]
+              properties:
+                slug: { type: string, minLength: 2, maxLength: 80, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
+                title_tj: { type: string, minLength: 1, maxLength: 160 }
+                title_ru: { type: string, minLength: 1, maxLength: 160 }
+                description_tj: { type: string, minLength: 1, maxLength: 4000 }
+                description_ru: { type: string, minLength: 1, maxLength: 4000 }
+                categories: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 48 } }
+      responses:
+        "201":
+          description: Private draft created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [product_id]
+                properties:
+                  product_id: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+        "200": { description: The exact operation was replayed and returns the same product_id. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/products/{id}:
     get:
       operationId: getAdminProduct

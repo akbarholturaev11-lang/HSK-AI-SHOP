@@ -189,3 +189,20 @@ describe("4.6 products client & TJ/RU copy", () => {
     expect(html).toContain(PRODUCTS_COPY.tj.laklakReadOnlyNote);
   });
 });
+
+it("creates only a canonical product via the existing authenticated owner catalog API", async () => {
+  const f = fakeFetch([
+    { status: 201, json: { product_id: summary.id } },
+    { status: 200, json: { product_id: summary.id } },
+    { status: 201, json: { product_id: "invalid" } },
+  ]);
+  const client = createProductsClient({ fetch: f.fn });
+  const input = { slug: "hsk1-workbook", title_tj: summary.title_tj, title_ru: summary.title_ru, categories: ["books"] };
+  const key = "owner_draft_key_00000001";
+  expect(await client.createDraft(input, key)).toBe(summary.id);
+  expect(await client.createDraft(input, key)).toBe(summary.id);
+  expect(f.calls.slice(0,2)).toEqual([0,1].map(()=>({ url: "/api/v1/owner/products", method: "POST", headers: {
+    "Content-Type": "application/json", "Idempotency-Key": key,
+  }, body: input })));
+  await expect(client.createDraft(input, key)).rejects.toMatchObject({ code: "bad_response" });
+});
