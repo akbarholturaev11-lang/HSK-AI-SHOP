@@ -1,3 +1,4 @@
+import { ownerQueueRecordPath } from "./queue-record";
 import { useState, type ReactNode } from "react";
 import { adminOverviewSchema, type AdminQueueItem, type AdminSection } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
@@ -103,7 +104,7 @@ export function AdminOrdersWorkspace({ lang, navigate }: { lang: Lang; navigate?
                 <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{job.target_ref}</strong><time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang)}</time></td>
                 <td className="hidden border-b border-divider px-2 sm:table-cell">{t.sections[job.section]}</td>
                 <td className="border-b border-divider px-2 py-2"><span className={`inline-block break-words rounded-full px-2 py-1 text-xs font-semibold ${job.reason === "effect_unknown" ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-gold-soft text-gold-ink"}`}>{t.reasons[job.reason]}</span></td>
-                <td className="border-b border-divider px-2"><Jump path={sectionPaths[job.section]} navigate={navigate} className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{t.details}</Jump></td>
+                <td className="border-b border-divider px-2"><Jump path={ownerQueueRecordPath(job) ?? sectionPaths[job.section]} navigate={navigate} className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{t.details}</Jump></td>
               </tr>)}</tbody>
             </table> : <p className="px-2 py-5 text-sm text-ink-secondary">{query.trim() ? t.noMatch : t.empty}</p>}
             {state.data.queue.total > state.data.queue.items.length && <p className="mt-3 text-sm text-ink-secondary">{t.showing}: {state.data.queue.items.length} / {state.data.queue.total}</p>}

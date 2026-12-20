@@ -33,3 +33,16 @@ describe("A03.1 order operations workspace", () => {
     expect(filtered).not.toContain("Открытых запросов пока нет.");
   });
 });
+
+it("links only known typed queue records and preserves exact refs on direct entry", async () => {
+  const { ownerQueueRecordPath, ownerQueueRecordRef } = await import("../src/admin/queue-record");
+  const { parseStorefrontRoute } = await import("../src/App");
+  const refund = ownerQueueRecordPath({ target_kind: "refund", target_ref: "rfnd_QA-123" });
+  expect(refund).toBe("/admin/refunds?record=rfnd_QA-123");
+  expect(parseStorefrontRoute(refund ?? "")).toMatchObject({ kind: "admin", path: refund });
+  expect(ownerQueueRecordPath({ target_kind: "product", target_ref: "prd_QA-123" })).toBe("/admin/products?record=prd_QA-123");
+  expect(ownerQueueRecordPath({ target_kind: "offer", target_ref: "p_1" })).toBeUndefined();
+  expect(ownerQueueRecordPath({ target_kind: "refund", target_ref: "../unrelated" })).toBeUndefined();
+  expect(ownerQueueRecordRef("/admin/refunds?record=x&record=y")).toBeUndefined();
+  expect(parseStorefrontRoute("/admin/settings?record=a")).toMatchObject({ path: "/admin/settings" });
+});

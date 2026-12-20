@@ -1,3 +1,4 @@
+import { ownerQueueRecordRef } from "./queue-record";
 // Step 3.2. Operator area. /admin/enroll#grant=… adds a passkey from a
 // single-use link made by `npm run operator:grant`; every other /admin path
 // needs a signed-in owner session. A01.1 is the overview; A01.2 retains the
@@ -276,7 +277,7 @@ export function AdminApp({ client, path, grant, supported, storage, navigate }: 
                 onSignOut={() => void signOut()}
               />
             ) : (
-              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} />
+              <AdminSectionWorkspace sectionId={activeSection.id} lang={lang} navigate={navigate} recordRef={ownerQueueRecordRef(path)} />
             )}
           </div>
         </div>

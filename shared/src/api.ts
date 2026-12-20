@@ -287,6 +287,8 @@ export const adminSectionOverviewSchema = z
   .strict();
 export type AdminSectionOverview = z.infer<typeof adminSectionOverviewSchema>;
 
+export const ownerQueueRecordRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+
 export const QUEUE_REASONS = ["effect_unknown", "blocked", "owner_holding"] as const;
 export const adminQueueItemSchema = z
   .object({

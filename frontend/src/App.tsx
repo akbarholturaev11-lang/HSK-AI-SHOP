@@ -1,3 +1,4 @@
+import { ownerQueueRecordRef } from "./admin/queue-record";
 import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
@@ -155,7 +156,8 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   const basePath = isRu ? (normalized === "/ru" ? "/" : normalized.slice(3)) : normalized;
 
   if (basePath === "/admin" || basePath.startsWith("/admin/")) {
-    return { kind: "admin", path: basePath, lang };
+    const ref = basePath === "/admin/products" || basePath === "/admin/refunds" ? ownerQueueRecordRef(rawPath) : undefined;
+    return { kind: "admin", path: ref ? `${basePath}?record=${encodeURIComponent(ref)}` : basePath, lang };
   }
   if (basePath === "/" || basePath === "/catalog") {
     return { kind: "home", basePath, category: null, lang };

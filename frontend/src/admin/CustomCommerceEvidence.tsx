@@ -67,23 +67,28 @@ function Payments({ lang, navigate }: Props) {
       row.verified_minor === null ? t.unknown : t.payLabels[1], displayDate(row.expires_at, lang), label(row)]}
     status={row && label(row)} />;
 }
-function Refunds({ lang, navigate }: Props) {
-  const state = useOwnerRead("/api/v1/owner/custom-commerce/refunds", refundSchema, 12_000);
+function Refunds({ lang, navigate, recordRef }: Props & { recordRef?: string | undefined }) {
+  const path = "/api/v1/owner/custom-commerce/refunds";
+  const state = useOwnerRead(recordRef ? `${path}?record=${encodeURIComponent(recordRef)}` : path, refundSchema, 12_000);
   const [selected, select] = useState<number>();
   const [onlyVerified, setVerified] = useState(false);
   const t = copy[lang];
   const items = state.status === "ready" ? state.data.items : [];
-  const row = selected === undefined ? undefined : items[selected];
+  const row = recordRef ? (items.length === 1 ? items[0] : undefined) : (selected === undefined ? undefined : items[selected]);
+  const openList = () => navigate ? navigate("/admin/refunds") : window.location.assign("/admin/refunds");
   const evidence = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" &&
     item.verified_at !== null && Number.isFinite(Date.parse(item.verified_at));
   const visible = items.map((item, index) => ({ item, index })).filter(({ item }) => !onlyVerified || evidence(item));
   const label = (item: z.infer<typeof refundSchema>["items"][number]) => item.status === "verified_refund" && !evidence(item)
     ? t.refStates[2] : (t.refStates[refundStates.indexOf(item.status)] ?? t.unknown);
-  return <Workspace area="refunds" lang={lang} navigate={navigate} reference={row?.order_ref} back={() => select(undefined)}
+  return <Workspace area="refunds" lang={lang} navigate={navigate} reference={row?.order_ref} back={recordRef ? openList : () => select(undefined)}
     loading={state.status === "loading"}
-    tabs={!row && <button type="button" aria-pressed={onlyVerified} onClick={() => setVerified(!onlyVerified)} className="min-h-10 rounded-[10px] bg-paper-raised px-3 text-sm font-medium">{onlyVerified ? t.all : t.completed}</button>}
+    tabs={!recordRef && !row && <button type="button" aria-pressed={onlyVerified} onClick={() => setVerified(!onlyVerified)} className="min-h-10 rounded-[10px] bg-paper-raised px-3 text-sm font-medium">{onlyVerified ? t.all : t.completed}</button>}
     body={state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={5} /> :
-      visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
+      recordRef && !row ? <div role="status">
+        <p>{lang === "ru" ? "Запись возврата не найдена или недоступна." : "Сабти баргардонӣ ёфт нашуд ё дастрас нест."}</p>
+        <button type="button" className="mt-2 min-h-11 font-semibold text-cinnabar-dark" onClick={openList}>{t.back}</button>
+      </div> : visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
         visible.map(({ item, index }) => <EvidenceButton key={index} id={item.order_ref} label={label(item)} open={() => select(index)} />)}
     values={row && [t.agency, "—", "—", amount(row.amount_minor, row.currency), "—", "—", evidence(row) ? t.refStates[3] : t.unknown]}
     status={row && label(row)} extra={row && evidence(row) ? `${t.verifiedAt}: ${displayDate(row.verified_at, lang)}` : undefined} />;
@@ -135,6 +140,6 @@ function Workspace({ area, lang, navigate, reference, back, loading, body, value
   </section>;
 }
 
-export function CustomCommerceEvidence({ lang, area, navigate }: Props & { area: Area }) {
-  return area === "payments" ? <Payments lang={lang} navigate={navigate} /> : <Refunds lang={lang} navigate={navigate} />;
+export function CustomCommerceEvidence({ lang, area, navigate, recordRef }: Props & { area: Area; recordRef?: string | undefined }) {
+  return area === "payments" ? <Payments lang={lang} navigate={navigate} /> : <Refunds lang={lang} navigate={navigate} recordRef={recordRef} />;
 }
