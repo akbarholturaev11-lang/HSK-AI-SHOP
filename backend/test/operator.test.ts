@@ -1,6 +1,6 @@
 // Step 3.2: operator passkey sign-in, step-up, pause and revocation, through
 // the HTTP routes against local Miniflare D1 and a software passkey.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
 import { createEnrollmentGrant, createOperator, disableOperator, revokePasskey } from "../src/auth/operator";
@@ -86,6 +86,47 @@ describe("3.2 enrollment", () => {
     expect((await post("/api/v1/operator-auth/enroll/options", { grant: old.token })).status).toBe(401);
     expect((await post("/api/v1/operator-auth/enroll/options", { grant: "hskg_" + "A".repeat(43) })).status).toBe(401);
   });
+
+  it.each(["expires", "challenge expires", "operator disabled"] as const)(
+    "does not consume the grant or add a passkey when %s before commit",
+    async (condition) => {
+      const pk = await FakePasskey.create();
+      const operatorId = await createOperator(db, "Fixture operator");
+      const grant = await createEnrollmentGrant(db, operatorId);
+      const options = await post("/api/v1/operator-auth/enroll/options", { grant: grant.token });
+      expect(options.status).toBe(200);
+      const { public_key } = (await options.json()) as { public_key: { challenge: string; rp: { id?: string } } };
+      const response = await pk.register(public_key, ORIGIN);
+
+      // Make a real isolated D1 state transition at the commit boundary
+      // while the HTTP/WebAuthn pipeline and transaction stay real.
+      const expires = new Date(Date.now() - 1_000).toISOString();
+      const atCommit = vi.fn(async (statements: D1PreparedStatement[]) => {
+        switch (condition) {
+          case "expires":
+            await db.prepare("UPDATE operator_enrollment_grants SET expires_at = ? WHERE id = ?").bind(expires, grant.id).run();
+            break;
+          case "challenge expires":
+            await db.prepare("UPDATE auth_challenges SET expires_at = ? WHERE grant_id = ?").bind(expires, grant.id).run();
+            break;
+          case "operator disabled":
+            await disableOperator(db, operatorId);
+            break;
+        }
+        return db.batch(statements);
+      });
+      const verified = await app.request(
+        "/api/v1/operator-auth/enroll/verify",
+        { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: JSON.stringify({ grant: grant.token, response }) },
+        testEnvBindings({ SHOP_DB: { prepare: db.prepare.bind(db), batch: atCommit } }),
+      );
+      expect(atCommit).toHaveBeenCalledOnce();
+      expect(verified.status).toBe(401);
+      expect(verified.headers.get("set-cookie")).toBeNull();
+      expect(await db.prepare("SELECT consumed_at FROM operator_enrollment_grants WHERE id = ?").bind(grant.id).first()).toEqual({ consumed_at: null });
+      expect(await db.prepare("SELECT COUNT(*) AS n FROM operator_passkeys").first()).toEqual({ n: 0 });
+    },
+  );
 });
 
 describe("3.2 sign-in", () => {
