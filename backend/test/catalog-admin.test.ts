@@ -384,3 +384,43 @@ it("resolves a direct owner's exact product variant without modifying stock, off
   expect((await ownerReq("POST",path,{ pack_qty: 2, attributes: {model:"a5"} },key())).status).toBe(409);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM skus").first("n")).toBe(2);
 }, 30_000);
+
+it("reads exact Shop-owned SKU movement evidence without treating neighboring or unsupported stock as sellable", async () => {
+  const { productId, skuId } = await seedProductWithSku();
+  const other = await resolveSku(db, owner, { key: key(), productId, packQty: 3, attributes: { edition: "2025" } });
+  if (other.outcome !== "created") throw Error("no neighbor fixture");
+  const source = "ev_fixture_stock_title_proof";
+  const stamp = new Date().toISOString();
+  await db.prepare(`INSERT INTO evidence_objects
+    (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+    VALUES (?,'supplier_document','owner',?,'application/pdf',1,?,?,?)`)
+    .bind(source, owner.ref, "a".repeat(64), `evidence/${source}`, key()).run();
+  for (const [id, sku, proof, ownership, available] of [
+    ["lot_stock_a", skuId, source, "shop_owned", 7],
+    ["lot_stock_b", skuId, "ev_missing_record_a", "shop_owned", 80],
+    ["lot_stock_c", skuId, "ev_missing_record_b", "principal_owned", 99],
+    ["lot_stock_d", other.skuId, "ev_missing_record_c", "shop_owned", 125],
+  ] as const) {
+    await db.prepare(`INSERT INTO stock_lots
+      (id,sku,location,ownership_kind,custody_state,title_verified,qty_initial,qty_available,unit_cost_minor,intake_at,evidence_ref,actor_ref,last_operation_key)
+      VALUES (?,?,'dushanbe_warehouse',?,'sellable',1,?,?,100,?,?,?,?)`)
+      .bind(id, sku, ownership, available, available, stamp, proof, owner.ref, key()).run();
+    await db.prepare(`INSERT INTO stock_movements
+      (id,movement_key,lot_id,sku,kind,qty,unit_cost_minor,total_cost_minor,source_path,reference_id,actor_ref,occurred_at)
+      VALUES (?, ?, ?, ?, 'intake', ?, 100, ?, 'manual_owner','hidden_fixture_reference','hidden_fixture_actor',?)`)
+      .bind(`fixture_move_${id}`, key(), id, sku, available, available * 100, stamp).run();
+  }
+  const path = `/skus/${skuId}/stock-ledger`;
+  const response = await ownerReq("GET", path);
+  expect(response.status).toBe(200);
+  const raw = await response.text();
+  expect(raw).not.toMatch(/hidden_fixture|evidence_ref|unit_cost/);
+  expect(JSON.parse(raw)).toMatchObject({
+    counts: { lots: 2, unsupported_lots: 1, sellable: 7, reserved: 0, inbound: 0, damaged: 0 },
+    movements: expect.arrayContaining([{ kind: "intake", qty: 7, source_path: "manual_owner", occurred_at: stamp, location: "dushanbe_warehouse" }]),
+  });
+  expect(JSON.parse(raw).movements.map((record: { qty: number }) => record.qty).sort((a: number,b:number)=>a-b)).toEqual([7, 80]);
+  expect((await app.request(`/api/v1/owner${path}`, { headers: { Cookie: `__Host-hsk_shop_owner=${agentToken}` } }, env())).status).toBe(403);
+  expect((await ownerReq("GET", "/skus/sku_bbbbbbbbbbbbbbbbbbbbbb/stock-ledger")).status).toBe(404);
+  expect((await ownerReq("POST", path, {}, key())).status).toBe(404);
+});

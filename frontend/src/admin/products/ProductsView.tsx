@@ -24,6 +24,7 @@ import { AdminBackButton } from "../navigation/BackButton";
 import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
 import { ownerProductCodesPath, ownerSkuMediaPath } from "../queue-record";
+import { StockEvidence } from "./StockEvidence";
 import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
@@ -548,6 +549,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             <ProductFacts fields={[[t.variants, variant], [copy.status, sku.status === "ACTIVE" ? t.active : t.retired], [t.version, sku.revision],
               ...Object.entries(sku.attributes).map(([field, value]) => [field, value] as const),
             ]} />
+            {uzbek && <StockEvidence key={sku.id} lang={lang} sku={sku.id} />}
             {uzbek && mediaPath && <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark" />}
             {sku.sources.length > 0 && <div className="mt-4" data-testid={`sku-sources-${sku.id}`}><h3 className="font-semibold">{copy.sourcesHeading}</h3>
               <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>

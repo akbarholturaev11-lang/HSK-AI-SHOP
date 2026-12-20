@@ -57,6 +57,7 @@ import {
 } from "../pricing/source";
 import { runUpdate, storedResult } from "../operations";
 import { loadEvidence } from "../evidence/store";
+import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { readOverview } from "../overview";
 
@@ -430,6 +431,34 @@ owner.post("/intake/:id/resume", async (c) => {
   });
   if (r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed") return c.json({ draft: r.draft }, 200);
   return intakeError(c, r.outcome);
+});
+
+// A02.4: exact Shop-owned stock and movements. Never substitute LakLak
+// availability or another SKU's history for a missing physical ledger.
+owner.get("/skus/:skuId/stock-ledger", async (c) => {
+  const sku = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  if (!sku.success) return fail(c, "invalid_request");
+  const found = await c.env.SHOP_DB.prepare("SELECT 1 AS present FROM skus WHERE id = ?").bind(sku.data).first();
+  if (!found) return fail(c, "not_found");
+  const summary = c.env.SHOP_DB.prepare(`WITH stock AS (
+    SELECT l.*, EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = l.evidence_ref AND e.kind IN ('supplier_document', 'delivery_proof')
+      AND NOT ${quarantinedSql("evidence", "e.id")}) AS backed
+    FROM stock_lots l WHERE l.sku = ? AND l.ownership_kind = 'shop_owned'
+  ) SELECT COUNT(*) AS lots, COALESCE(SUM(CASE WHEN backed = 0 THEN 1 ELSE 0 END), 0) AS unsupported_lots,
+    SUM(CASE WHEN custody_state = 'sellable' AND backed = 1 AND title_verified = 1 AND buyout_confirmed = 1 THEN qty_available ELSE 0 END) AS sellable,
+    SUM(CASE WHEN backed = 1 THEN qty_reserved ELSE 0 END) AS reserved,
+    SUM(CASE WHEN custody_state = 'inbound' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS inbound,
+    SUM(CASE WHEN custody_state = 'damaged' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS damaged
+    FROM stock`).bind(sku.data);
+  const movements = c.env.SHOP_DB.prepare(`SELECT m.kind, m.qty, m.source_path, m.occurred_at, l.location
+    FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id AND l.sku = m.sku
+    WHERE m.sku = ? AND l.ownership_kind = 'shop_owned'
+    ORDER BY m.occurred_at DESC, m.id DESC LIMIT 21`).bind(sku.data);
+  const [agg, entries] = await c.env.SHOP_DB.batch([summary, movements]);
+  const counts = agg?.results[0];
+  if (!counts) return fail(c, "internal_error");
+  const rows = entries?.results ?? [];
+  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20 }, 200, { "Cache-Control": "private, no-store" });
 });
 
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
