@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { parseStorefrontRoute } from "../src/App";
+import { OfferEditorCard } from "../src/admin/products/ProductsView";
+import { UZ_PRODUCTS_COPY } from "../src/admin/products/copy";
 import { AdminSectionWorkspace } from "../src/admin/sections";
 import { ownerProductCodesPath, ownerSkuMediaPath } from "../src/admin/queue-record";
 
@@ -33,4 +35,16 @@ it("uses a validated exact product reference for its canonical QR registry", () 
   expect(parseStorefrontRoute(path ?? "")).toMatchObject({ kind: "admin", path });
   expect(parseStorefrontRoute(`${path}&record=${ref}`)).toMatchObject({ path: "/admin/product-codes" });
   expect(parseStorefrontRoute("/admin/product-codes?record=sku_0123456789abcdefghijkl")).toMatchObject({ path: "/admin/product-codes" });
+});
+
+it("renders an already published offer as read-only in the new panel, not through the generic edit form", () => {
+  const html = renderToString(<OfferEditorCard offer={{
+    id: "ofr_0123456789abcdefghijkl", sku_id: "sku_0123456789abcdefghijkl", channel: "laklak", status: "PUBLISHED",
+    price_tjs_minor: 4500, availability_state: "in_stock", available_qty: 5,
+    observed_at: null, expires_at: null, fresh: false, eta_min_days: null, eta_max_days: null,
+    destination_ref: "https://laklak.tj/tg/products/10000001", revision: 4, updated_at: "2026-12-20T10:00:00.000Z",
+  }} copy={UZ_PRODUCTS_COPY} onSave={async () => { throw new Error("not editable"); }} busy={false} notice={null} uzbek />);
+  expect(html).toContain("Нашрдаги таклиф фақат кўриш учун");
+  expect(html).toContain("https://laklak.tj/tg/products/10000001");
+  expect(html).not.toMatch(/<form|<input|<select|<button|href=/);
 });

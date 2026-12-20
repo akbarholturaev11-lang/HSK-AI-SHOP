@@ -147,6 +147,27 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
     void onSave(offer.id, body);
   };
 
+  // The existing generic writer may have legacy callers, but the new
+  // operator card cannot change live pricing/availability/destination through
+  // that shortcut while a canonical review path for live revisions is absent.
+  if (uzbek && offer.status === "PUBLISHED") {
+    return <section data-testid={`offer-editor-${offer.channel}`} className="rounded-lg border border-divider bg-card-surface p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="font-semibold">{isLaklak ? copy.channelLaklak : copy.channelChina}</h4>
+        <span className="text-xs text-muted">Версия {offer.revision}</span>
+      </div>
+      <p className="mt-2 text-sm text-ink-secondary">Нашрдаги таклиф фақат кўриш учун. Нарх, қолдиқ ва ҳаволани ўзгартириш ҳали очилмаган.</p>
+      <ProductFacts fields={[
+        [copy.status, uzReviewCopy.state.PUBLISHED],
+        [copy.priceMinor, offer.price_tjs_minor === null ? "—" : money(offer.price_tjs_minor, "TJS")],
+        [copy.availableQty, offer.available_qty ?? "—"],
+        ...(isLaklak ? [[copy.destinationUrl, offer.destination_ref ?? "—"]] as const : [
+          [copy.etaMin, offer.eta_min_days ?? "—"], [copy.etaMax, offer.eta_max_days ?? "—"],
+        ] as const),
+      ]} />
+    </section>;
+  }
+
   return (
     <form
       onSubmit={submit}
@@ -623,7 +644,8 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const channelPending = useRef(false);
   const reload = () => { setEdited({}); initial.retry(); };
   const save = async (offerId: string, body: EditOfferRequest) => {
-    if (busy !== null) return;
+    if (busy !== null || (uzbek && initial.status === "ready" &&
+        (edited[offerId] ?? initial.data.product.skus.flatMap((sku) => sku.offers).find((offer) => offer.id === offerId))?.status === "PUBLISHED")) return;
     setBusy(offerId);
     try {
       const updated = await client.editOffer(offerId, body, client.newKey());

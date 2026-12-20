@@ -86,11 +86,11 @@ it("creates an owner-only, versioned cargo draft without opening a buyer route",
   expect((await save({ ...carrier, status: "active" })).status).toBe(400);
   expect((await save({ ...carrier, eta_max_days: 2 })).status).toBe(400);
   expect((await save(carrier, { ...ownerHeaders, Cookie: "" })).status).toBe(401);
-  const writes = await Promise.all([save(carrier), save(carrier)]);
-  expect(writes[0]?.status).toBe(200);
-  expect(writes[1]?.status).toBe(200);
-  const saved = await writes[0]!.json() as { carrier_id: string; version: number };
-  expect(await writes[1]!.json()).toEqual(saved);
+  const [first, replay] = await Promise.all([save(carrier), save(carrier)]);
+  expect(first.status).toBe(200);
+  expect(replay.status).toBe(200);
+  const saved = await first.json() as { carrier_id: string; version: number };
+  expect(await replay.json()).toEqual(saved);
   expect((await save({ ...carrier, tariff_rate_minor: 960 })).status).toBe(409);
   expect(await db.prepare("SELECT status, evidence_ref, revision FROM carrier_services WHERE id = ?").bind(saved.carrier_id).first())
     .toEqual({ status: "draft", evidence_ref: null, revision: 1 });
