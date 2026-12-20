@@ -72,3 +72,32 @@ describe("A04.1 owner carrier directory", () => {
     expect(archive.items.map((record) => record.id)).toEqual(["csv_archive"]);
   });
 });
+
+it("creates an owner-only, versioned cargo draft without opening a buyer route", async () => {
+  const carrier = { provider_code: "fixture_cargo_admin", provider_name: "Fixture Cargo",
+    service_mode: "ordinary", billing_basis: "weight_kg", tariff_rate_minor: 950, tariff_currency: "TJS",
+    eta_min_days: 5, eta_max_days: 8, pickup_warehouse_address: "Fixture Depot", pickup_contact: "Fixture contact" };
+  const env = testEnvBindings({ SHOP_DB: db });
+  const ownerHeaders = { Origin: "http://localhost:5173", Cookie: `__Host-hsk_shop_owner=${token}`,
+    "Content-Type": "application/json", "Idempotency-Key": "owner_cargo_draft_fixture_123" };
+  const save = (body: unknown, headers = ownerHeaders) => app.request("/api/v1/owner/carrier-directory/drafts", {
+    method: "POST", headers, body: JSON.stringify(body),
+  }, env);
+  expect((await save({ ...carrier, status: "active" })).status).toBe(400);
+  expect((await save({ ...carrier, eta_max_days: 2 })).status).toBe(400);
+  expect((await save(carrier, { ...ownerHeaders, Cookie: "" })).status).toBe(401);
+  const writes = await Promise.all([save(carrier), save(carrier)]);
+  expect(writes[0]?.status).toBe(200);
+  expect(writes[1]?.status).toBe(200);
+  const saved = await writes[0]!.json() as { carrier_id: string; version: number };
+  expect(await writes[1]!.json()).toEqual(saved);
+  expect((await save({ ...carrier, tariff_rate_minor: 960 })).status).toBe(409);
+  expect(await db.prepare("SELECT status, evidence_ref, revision FROM carrier_services WHERE id = ?").bind(saved.carrier_id).first())
+    .toEqual({ status: "draft", evidence_ref: null, revision: 1 });
+  expect(await db.prepare("SELECT status, count(*) n FROM carrier_service_versions WHERE carrier_service_id = ?").bind(saved.carrier_id).first())
+    .toEqual({ status: "draft", n: 1 });
+  expect(await db.prepare("SELECT count(*) n FROM carrier_locality_coverage WHERE carrier_service_id = ?").bind(saved.carrier_id).first()).toEqual({ n: 0 });
+  const visible = carrierDirectoryPageSchema.parse(await (await route("", token)).json());
+  expect(visible.items.some(x => x.id === saved.carrier_id && x.status === "draft" && x.coverage.length === 0)).toBe(true);
+  expect(JSON.stringify(visible)).not.toContain("Fixture contact");
+});

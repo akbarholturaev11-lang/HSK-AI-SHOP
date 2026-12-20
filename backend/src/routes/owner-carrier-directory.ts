@@ -1,7 +1,9 @@
-// A04.1 read-only projection: no customer contacts, evidence IDs or mutations.
+// A04.1: redacted directory plus the owner-only inactive service draft.
 import { Hono } from "hono";
-import type { CarrierDirectoryPage } from "@hsk-ai-shop/shared";
-import { fail, type AppEnv } from "../http";
+import { OPERATION_KEY_HEADER, operationKeySchema, type CarrierDirectoryPage } from "@hsk-ai-shop/shared";
+import { z } from "zod";
+import { createCarrierService } from "../carriers";
+import { fail, jsonBody, type AppEnv } from "../http";
 
 export const ownerCarrierDirectory = new Hono<AppEnv>();
 const PAGE_SIZE = 20;
@@ -74,4 +76,39 @@ ownerCarrierDirectory.get("/carrier-directory", async (c) => {
     items, next_offset: result.results.length > PAGE_SIZE && offset < 20_000 ? offset + PAGE_SIZE : null,
   };
   return c.json(page, 200, { "Cache-Control": "no-store" });
+});
+
+const carrierDraftSchema = z.object({
+  provider_code: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,47}$/),
+  provider_name: z.string().trim().min(2).max(120),
+  service_mode: z.enum(["ordinary", "air"]),
+  billing_basis: z.enum(["weight_kg", "volume_m3", "max_weight_or_volume", "flat_parcel"]),
+  tariff_rate_minor: z.number().int().positive().max(100_000_000),
+  tariff_currency: z.enum(["TJS", "CNY", "USD"]),
+  eta_min_days: z.number().int().min(1).max(365),
+  eta_max_days: z.number().int().min(1).max(365),
+  pickup_warehouse_address: z.string().trim().min(3).max(240),
+  pickup_contact: z.string().trim().min(3).max(120),
+}).strict().refine((body) => body.eta_max_days >= body.eta_min_days);
+
+ownerCarrierDirectory.post("/carrier-directory/drafts", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = carrierDraftSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const d = body.data;
+  const r = await createCarrierService(c.env.SHOP_DB, principal, {
+    key: key.data, providerCode: d.provider_code, providerName: d.provider_name,
+    serviceMode: d.service_mode, priority: 100, status: "draft", billingBasis: d.billing_basis,
+    tariffRateMinor: d.tariff_rate_minor, tariffCurrency: d.tariff_currency,
+    etaMinDays: d.eta_min_days, etaMaxDays: d.eta_max_days,
+    pickupWarehouseAddress: d.pickup_warehouse_address, pickupContact: d.pickup_contact,
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ carrier_id: r.id, version: r.version }, 200);
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  if (r.outcome === "conflict" || r.outcome === "evidence_missing") return fail(c, "state_conflict");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  return fail(c, r.outcome);
 });

@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { carrierDirectoryPageSchema, type CarrierDirectoryPage } from "@hsk-ai-shop/shared";
+import { Button } from "../../ui/Button";
+import { requestAdminLeave } from "../navigation/leave";
+import { CarrierDraftEditor } from "./CarrierDraftEditor";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { CARRIERS_COPY, UZ_CARRIERS_COPY, type CarriersLang } from "./copy";
 
@@ -56,6 +59,8 @@ export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: Carr
   const [view, setView] = useState<View>("route");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState("");
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
   const archive = view === "archive";
   const state = useOwnerRead(`/api/v1/owner/carrier-directory?offset=${offset}&archive=${archive ? 1 : 0}`, carrierDirectoryPageSchema);
   const page = state.status === "ready" ? state.data : undefined;
@@ -92,6 +97,8 @@ export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: Carr
     <div className={uzbek ? "mt-4 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" : "mt-[32px] flex flex-wrap items-center gap-2.5"}>
       <div role="group" aria-label={t.select} className={uzbek ? "flex min-w-0 gap-2 overflow-x-auto" : "contents"} data-admin-no-swipe>
       {views.map((mode, index) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => {
+        if (!requestAdminLeave()) return;
+        setDraftOpen(false);
         if (archive !== (mode === "archive")) { setOffset(0); setSelected(""); }
         setView(mode);
       }} className={`min-h-10 min-w-[99px] rounded-[10px] px-3 text-sm font-medium ${view === mode ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink"}`}>{t.tabs[index]}</button>)}
@@ -100,6 +107,12 @@ export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: Carr
         {page.items.map((entry) => <option key={entry.id} value={entry.id}>{entry.provider_name} · {entry.service_mode === "air" ? c.modeAir : c.modeOrdinary} · {entry.provider_code}</option>)}
       </select>}
     </div>
+    {uzbek && view === "route" && <div className="mt-3">
+      {draftOpen ? <CarrierDraftEditor close={() => setDraftOpen(false)} saved={(id) => {
+        setDraftOpen(false); setDraftSaved(true); setOffset(0); setSelected(id); state.retry();
+      }} /> : <Button onClick={() => { setDraftSaved(false); setDraftOpen(true); }}>Карго қораламасини қўшиш</Button>}
+      {draftSaved && <p role="status" className="mt-3 text-sm">Карго қораламаси сақланди. Хизмат ёқилмади.</p>}
+    </div>}
     <div data-testid="carrier-directory-panels" className={uzbek ? "mt-5 grid gap-4 lg:grid-cols-2" : "mt-[26px] grid gap-5 xl:grid-cols-[minmax(0,674fr)_minmax(0,380fr)]"}>
       <section className={uzbek ? surface : `${surface} xl:min-h-[664px]`} aria-busy={state.status === "loading" || undefined}>
         <h2 className="text-[19px] font-bold leading-[27px]">{item ? `${item.provider_name} · ${status(item.status)}` : t.select}</h2>
