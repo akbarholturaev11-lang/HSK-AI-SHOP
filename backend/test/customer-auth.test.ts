@@ -1,6 +1,6 @@
 // Step 7.6: Shop customer sign-in start, callback, session lookup/rotation,
 // and guarded local owner mapping tests (Miniflare D1).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { Hono } from "hono";
 import {
@@ -19,6 +19,7 @@ import {
   rotateCustomerSession,
   startCustomerAuth,
   validateReturnPath,
+  type CodeExchangeRequest,
 } from "../src/auth/exchange";
 import { validateEnv, type Env } from "../src/env";
 import { responseHeaders, type AppEnv } from "../src/http";
@@ -469,6 +470,7 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
     );
     if (!tx.ok) throw new Error("tx failed");
 
+    const exchangeCode = vi.fn(async (req: CodeExchangeRequest) => makeValidAssertion({ nonce: req.nonce }));
     const wrongBrowser = await completeCustomerAuthCallback(
       db,
       SYNTHETIC_ISSUER_CONFIG,
@@ -477,7 +479,7 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
         code: "code_1",
         callbackUri: CALLBACK_URI,
         browserToken: "different_browser_cookie_value",
-        exchangeCode: async (req) => makeValidAssertion({ nonce: req.nonce }),
+        exchangeCode,
       },
       NOW,
     );
@@ -493,12 +495,14 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
         code: "code_1",
         callbackUri: CALLBACK_URI,
         browserToken: tx.value.browserToken,
-        exchangeCode: async (req) => makeValidAssertion({ nonce: req.nonce }),
+        exchangeCode,
       },
       NOW,
     );
     expect(replay.accepted).toBe(false);
     expect(replay.errorCode).toBe("state_replayed");
+
+    expect(exchangeCode).not.toHaveBeenCalled();
 
     // Unsupported issuer fixture from 7.1
     const badIssFixture = SHARED_AUTH_FIXTURES_V1.cases.find((c) => c.id === "unsupported_issuer");
@@ -585,7 +589,33 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
     expect(await resolveCredential(db, rotated.token, NOW)).toBeNull();
   });
 
+  it("keeps default Worker issuer start and callback disabled without runtime configuration", async () => {
+    const env = makeEnv();
+    const start = await app.fetch(new Request("http://localhost:5173/api/v1/auth/start", {
+      method: "POST",
+      headers: { Origin: "http://localhost:5173", "Content-Type": "application/json" },
+      body: JSON.stringify({ method_hint: "google" }),
+    }), env);
+    const callback = await app.fetch(new Request(
+      "http://localhost:5173/api/v1/auth/callback?state=synthetic_state&code=synthetic_code",
+    ), env);
+    expect(start.status).toBe(403);
+    expect(callback.status).toBe(403);
+    expect(start.headers.get("Set-Cookie")).toBeNull();
+    expect(callback.headers.get("Set-Cookie")).toBeNull();
+    expect(await db.prepare("SELECT COUNT(*) AS count FROM customer_auth_transactions")
+      .first<{ count: number }>()).toEqual({ count: 0 });
+  });
+
   it("serves /api/v1/auth start, callback, session, rotate, and logout with no-store and no-referrer headers", async () => {
+    // Stand-in for the parent's authorization_code exchange contract.
+    const exchangeCode = vi.fn(async (req: CodeExchangeRequest) => makeValidAssertion({
+      sub: "sub_shop_http_flow_001",
+      nonce: req.nonce,
+      iat: Math.floor(Date.now() / 1000) - 5,
+      exp: Math.floor(Date.now() / 1000) + 300,
+      authTime: Math.floor(Date.now() / 1000) - 5,
+    }));
     const testApp = new Hono<AppEnv>();
     testApp.use("*", async (c, next) => {
       c.set("requestId", "req_auth_test");
@@ -598,14 +628,7 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
       createCustomerAuthRoutes({
         issuerConfig: SYNTHETIC_ISSUER_CONFIG,
         callbackUri: CALLBACK_URI,
-        exchangeCode: async (req) =>
-          makeValidAssertion({
-            sub: "sub_shop_http_flow_001",
-            nonce: req.nonce,
-            iat: Math.floor(Date.now() / 1000) - 5,
-            exp: Math.floor(Date.now() / 1000) + 300,
-            authTime: Math.floor(Date.now() / 1000) - 5,
-          }),
+        exchangeCode,
       }),
     );
 
@@ -662,6 +685,14 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
       env,
     );
     expect(cbRes.status).toBe(200);
+    expect(exchangeCode).toHaveBeenCalledExactlyOnceWith({
+      code: "code_http_1",
+      state,
+      callbackUri: CALLBACK_URI,
+      pkceVerifier: expect.stringMatching(/^[a-zA-Z0-9_-]{43}$/),
+      pkceChallenge: authUrl.searchParams.get("code_challenge"),
+      nonce: authUrl.searchParams.get("nonce"),
+    });
     expect(cbRes.headers.get("Cache-Control")).toBe("no-store");
     expect(cbRes.headers.get("Referrer-Policy")).toBe("no-referrer");
     const cbJson = (await cbRes.json()) as { customer_id: string; rotated: boolean; return_path: string };
