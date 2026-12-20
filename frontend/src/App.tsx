@@ -47,7 +47,7 @@ import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
 import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
-import { initialLang, saveLang, type Lang } from "./locales";
+import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
   parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
 } from "./account/shop-customer";
@@ -206,7 +206,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const route = useMemo(() => parseStorefrontRoute(path), [path]);
   const [preferredLang, setPreferredLang] = useState<Lang>(() => {
     if (route.lang === "ru") return "ru";
-    if (typeof window !== "undefined") return initialLang(window.localStorage);
+    if (typeof window !== "undefined") return initialLang(languageStorage());
     return "tj";
   });
   const lang: Lang = route.lang === "ru" ? "ru" : preferredLang;
@@ -662,7 +662,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const handleChangeLang = useCallback(
     (next: Lang) => {
       setPreferredLang(next);
-      if (typeof window !== "undefined") saveLang(window.localStorage, next);
+      if (typeof window !== "undefined") saveLang(languageStorage(), next);
       if (route.kind !== "admin") {
         navigate(buildStorefrontPath(route.basePath, next));
       }

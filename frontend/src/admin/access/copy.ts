@@ -142,10 +142,17 @@ const LANG_KEY = "hsk_shop_lang";
 
 // TJ first (owner decision 2026-12-17); the choice is kept on this device.
 export function initialLang(storage: Pick<Storage, "getItem"> | undefined): Lang {
-  const saved = storage?.getItem(LANG_KEY);
-  return saved === "ru" ? "ru" : "tj";
+  try {
+    return storage?.getItem(LANG_KEY) === "ru" ? "ru" : "tj";
+  } catch {
+    return "tj";
+  }
 }
 
 export function saveLang(storage: Pick<Storage, "setItem"> | undefined, lang: Lang): void {
-  storage?.setItem(LANG_KEY, lang);
+  try {
+    storage?.setItem(LANG_KEY, lang);
+  } catch {
+    // Language can still be changed for the current page.
+  }
 }

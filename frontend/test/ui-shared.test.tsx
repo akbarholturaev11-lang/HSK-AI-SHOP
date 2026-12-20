@@ -1,8 +1,9 @@
 // Step 6.1: Tests for shared product card, canonical navigation, TJ/RU locales,
 // independent per-block states/retry, scroll restoration, user-switch private
 // state clearing, keyboard/accessibility semantics, safe areas, and WCAG AA contrast.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
+import { initialLang as initialAdminLang, saveLang as saveAdminLang } from "../src/admin/access/copy";
 import {
   DEFAULT_LANG,
   formatTjs,
@@ -10,6 +11,7 @@ import {
   htmlLang,
   initialLang,
   LANG_STORAGE_KEY,
+  languageStorage,
   MESSAGES,
   saveLang,
   toggleLang,
@@ -427,4 +429,19 @@ it("allows product information links without dormant favorite actions in sensiti
     showFavorite={false} onOpen={() => {}} onToggleFavorite={() => {}} />);
   expect(html).toContain("product-open-");
   expect(html).not.toContain("product-favorite-");
+});
+
+
+it("keeps both Shop language selectors usable when browser storage is blocked", () => {
+  const blocked = () => { throw new Error("Browser denied access to storage"); };
+  vi.stubGlobal("window", Object.defineProperty({}, "localStorage", { get: blocked }));
+  try {
+    expect(languageStorage()).toBeUndefined();
+    expect(initialLang({ getItem: blocked })).toBe(DEFAULT_LANG);
+    expect(initialAdminLang({ getItem: blocked })).toBe("tj");
+    expect(() => saveLang({ setItem: blocked }, "ru")).not.toThrow();
+    expect(() => saveAdminLang({ setItem: blocked }, "ru")).not.toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
