@@ -152,10 +152,11 @@ async function seedSkuWithSource() {
     },
     observation: {
       evidenceRef: srcEv.id,
-      observedAt: new Date("2026-12-18T00:00:00Z"),
+      // Observations expire; this fixture represents a freshly captured listing.
+      observedAt: new Date(),
     },
   });
-  if (src.outcome !== "applied") throw new Error("expected source");
+  if (src.outcome !== "applied") throw new Error(`expected source: ${src.outcome}`);
   return { skuId: sku.skuId, sourceId: src.sourceId, evidenceId: srcEv.id };
 }
 
