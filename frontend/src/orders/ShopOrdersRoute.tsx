@@ -3,6 +3,7 @@ import { z } from "zod";
 import { loadCustomerRequests } from "../inquiry/requests-api";
 import { getMessages, type Lang } from "../locales";
 import { Button, IconButton } from "../ui";
+import { quoteUnavailableTitle } from "../quotes/C054QuoteUnavailable";
 
 const tabs = ["active", "requests", "history"] as const;
 export type ShopOrdersTab = typeof tabs[number];
@@ -22,6 +23,7 @@ const requestResponse = z.object({
     revision: z.number().int().positive(),
     request_text: z.string().min(1).max(2000),
     request_quantity: z.number().int().min(1).max(99),
+    quote_unavailable_reason: z.enum(["not_found", "unsupported"]).nullish(),
   })).max(50),
   has_more: z.boolean(),
 });
@@ -39,7 +41,7 @@ const copy = {
     historyUnavailable: "Таърихи фармоишҳо ҳоло дар ин саҳифа дастрас нест.",
     pending: "Дар ҳоли санҷиш", quote: "Пешниҳоди нарх", expired: "Муҳлат гузашт",
     openQuote: "Кушодани пешниҳод", openExpired: "Дидани пешниҳоди муҳлатгузашта",
-    unknownStatus: "Ҷузъиёти ҳолат дастрас нест", unit: "дона",
+    unknownStatus: "Ҷузъиёти ҳолат дастрас нест", unit: "дона", support: "Дастгирӣ",
   },
   ru: {
     title: "Мои заказы", tabs: { active: "Активные", requests: "Запросы", history: "История" },
@@ -52,7 +54,7 @@ const copy = {
     historyUnavailable: "История заказов пока недоступна на этой странице.",
     pending: "На проверке", quote: "Предложение цены", expired: "Срок истёк",
     openQuote: "Открыть предложение", openExpired: "Посмотреть истёкшее предложение",
-    unknownStatus: "Подробности статуса недоступны", unit: "шт.",
+    unknownStatus: "Подробности статуса недоступны", unit: "шт.", support: "Поддержка",
   },
 } as const;
 
@@ -63,6 +65,7 @@ export interface ShopOrdersRouteProps {
   onBack: () => void;
   onSelectTab: (tab: ShopOrdersTab) => void;
   onOpenQuote: (ref: string) => void;
+  onOpenSupport?: () => void;
   onSignIn?: () => void;
   onRetrySession?: () => void;
   records?: { active?: ReactNode; history?: ReactNode };
@@ -86,10 +89,11 @@ type RequestState =
   | { kind: "loading" | "error" | "unauthorized" }
   | { kind: "ready"; result: RequestResponse };
 
-function RequestPanel({ lang, t, onOpenQuote, onSignIn }: {
+function RequestPanel({ lang, t, onOpenQuote, onOpenSupport, onSignIn }: {
   lang: Lang;
   t: Copy;
   onOpenQuote: ShopOrdersRouteProps["onOpenQuote"];
+  onOpenSupport: ShopOrdersRouteProps["onOpenSupport"];
   onSignIn: ShopOrdersRouteProps["onSignIn"];
 }) {
   const [state, setState] = useState<RequestState>({ kind: "loading" });
@@ -131,6 +135,7 @@ function RequestPanel({ lang, t, onOpenQuote, onSignIn }: {
           const quote = status === "quote_ready" || status === "awaiting_payment";
           const expired = status === "expired";
           const pending = status === "quote_pending" || status === "inquiry_submitted";
+          const unavailable = status === "cancelled" ? item.quote_unavailable_reason : undefined;
           return (
             <li key={item.public_ref} className="grid gap-2">
               <article className="flex min-h-[156px] flex-col gap-4 rounded-[16px] bg-card-surface p-4.5">
@@ -138,7 +143,8 @@ function RequestPanel({ lang, t, onOpenQuote, onSignIn }: {
                 <h2 className="break-words text-[17px] font-semibold">{item.request_text} <span className="whitespace-nowrap">· {item.request_quantity} {t.unit}</span></h2>
                 <p className={`flex items-center gap-2 text-[15px] font-semibold ${quote ? "text-cinnabar-dark" : pending ? "text-gold-ink" : "text-ink-secondary"}`}>
                   {pending && <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9" /><path strokeLinecap="round" d="M12 7v5l3 2" /></svg>}
-                  {quote ? t.quote : expired ? t.expired : pending ? t.pending : t.unknownStatus}
+                  {unavailable ? quoteUnavailableTitle(lang, unavailable) :
+                    quote ? t.quote : expired ? t.expired : pending ? t.pending : t.unknownStatus}
                 </p>
               </article>
               {(quote || expired) && <Button
@@ -147,6 +153,10 @@ function RequestPanel({ lang, t, onOpenQuote, onSignIn }: {
                 className={`min-h-12 w-full border-0 text-base font-semibold ${quote ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-card-surface"}`}
                 onClick={() => onOpenQuote(item.public_ref)}
               >{quote ? t.openQuote : t.openExpired}</Button>}
+              {unavailable && onOpenSupport && <Button
+                variant="secondary" onClick={onOpenSupport}
+                data-testid="shop-request-support"
+              >{t.support}</Button>}
             </li>
           );
         })}
@@ -156,9 +166,10 @@ function RequestPanel({ lang, t, onOpenQuote, onSignIn }: {
   );
 }
 
-function SignedInOrders({ lang, tab, t, onOpenQuote, onSignIn, records }: {
+function SignedInOrders({ lang, tab, t, onOpenQuote, onOpenSupport, onSignIn, records }: {
   lang: Lang; tab: ShopOrdersTab; t: Copy; records: ShopOrdersRouteProps["records"];
-  onOpenQuote: ShopOrdersRouteProps["onOpenQuote"]; onSignIn: ShopOrdersRouteProps["onSignIn"];
+  onOpenQuote: ShopOrdersRouteProps["onOpenQuote"]; onOpenSupport: ShopOrdersRouteProps["onOpenSupport"];
+  onSignIn: ShopOrdersRouteProps["onSignIn"];
 }) {
   const [requestsVisited, setRequestsVisited] = useState(tab === "requests");
   useEffect(() => {
@@ -167,7 +178,7 @@ function SignedInOrders({ lang, tab, t, onOpenQuote, onSignIn, records }: {
   return (
     <>
       {(requestsVisited || tab === "requests") && <div hidden={tab !== "requests"} data-testid="shop-requests-panel">
-        <RequestPanel lang={lang} t={t} onOpenQuote={onOpenQuote} onSignIn={onSignIn} />
+        <RequestPanel lang={lang} t={t} onOpenQuote={onOpenQuote} onOpenSupport={onOpenSupport} onSignIn={onSignIn} />
       </div>}
       {tab !== "requests" && (records?.[tab] ?? <p className="rounded-[16px] bg-card-surface p-4.5" role="status">
         {tab === "active" ? t.activeUnavailable : t.historyUnavailable}
@@ -176,7 +187,7 @@ function SignedInOrders({ lang, tab, t, onOpenQuote, onSignIn, records }: {
   );
 }
 
-export function ShopOrdersRoute({ lang, tab, session, onBack, onSelectTab, onOpenQuote, onSignIn, onRetrySession, records, recommendations, navigation }: ShopOrdersRouteProps) {
+export function ShopOrdersRoute({ lang, tab, session, onBack, onSelectTab, onOpenQuote, onOpenSupport, onSignIn, onRetrySession, records, recommendations, navigation }: ShopOrdersRouteProps) {
   const t = copy[lang];
   return (
     <div data-testid="shop-orders" className="min-h-dvh bg-paper-raised text-ink">
@@ -197,7 +208,7 @@ export function ShopOrdersRoute({ lang, tab, session, onBack, onSelectTab, onOpe
           ><span className={`flex min-h-9 items-center justify-center rounded-full px-1 ${tab === item ? "bg-cinnabar-dark text-paper-raised" : "bg-card-surface text-ink"}`}>{t.tabs[item]}</span></button>)}
         </nav>
         <section aria-label={t.tabs[tab]} className={tab === "requests" ? "mt-[38px]" : "mt-[34px]"} data-testid="shop-orders-content">
-          {session.status === "signed-in" ? <SignedInOrders key={session.ownerKey} lang={lang} tab={tab} t={t} records={records} onOpenQuote={onOpenQuote} onSignIn={onSignIn} />
+          {session.status === "signed-in" ? <SignedInOrders key={session.ownerKey} lang={lang} tab={tab} t={t} records={records} onOpenQuote={onOpenQuote} onOpenSupport={onOpenSupport} onSignIn={onSignIn} />
             : session.status === "loading" ? <OrdersSkeleton label={t.sessionLoading} />
             : session.status === "guest" ? <div className="space-y-3 rounded-[16px] bg-card-surface p-4.5"><p>{t.unauthorized}</p>{onSignIn && <Button variant="primary" onClick={onSignIn}>{t.signin}</Button>}</div>
             : <div className="space-y-3 rounded-[16px] bg-card-surface p-4.5"><p role="alert">{t.sessionError}</p>{onRetrySession && <Button onClick={onRetrySession}>{t.retry}</Button>}</div>}

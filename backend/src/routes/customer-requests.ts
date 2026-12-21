@@ -86,10 +86,20 @@ customerRequests.get("/custom-requests", async (c) => {
   if (!decision.allow) return fail(c, decision.code);
   if (!(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
 
-  // Bounded recent requests, one tenant-scoped read; no address/receipt data.
+  // Bounded, owner-scoped read. Older clients retain the original receipt
+  // shape; only the exact owner rejection on this revision can explain it.
+  const outcomes = c.req.query("outcomes") === "1";
+  const outcomeColumn = outcomes ? `, CASE
+    WHEN o.order_status = 'cancelled' AND o.contract_model = 'wakalah_agency' THEN (
+      SELECT CASE e.reason WHEN 'source_unavailable' THEN 'not_found'
+        WHEN 'unsupported_item' THEN 'unsupported' END
+      FROM order_material_events e WHERE e.order_id = o.id AND e.operation_key = o.last_operation_key
+        AND e.event_type = 'quote_rejected_by_owner' AND e.actor_type = 'owner'
+      LIMIT 1
+    ) END AS quote_unavailable_reason` : "";
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref AS public_ref, o.order_status, o.revision,
-            i.inquiry_description AS request_text, i.quantity AS request_quantity
+            i.inquiry_description AS request_text, i.quantity AS request_quantity${outcomeColumn}
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      WHERE o.customer_id = ? AND o.order_kind = 'custom_inquiry' AND i.line_no = 1
      ORDER BY o.created_at DESC, o.id DESC LIMIT 51`,

@@ -63,8 +63,13 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
   }
 }
 
-export async function loadCustomerRequests(signal: AbortSignal): Promise<{ requests: CustomerRequestReceipt[]; has_more: boolean }> {
-  const response = await fetch(REQUESTS_API, { cache: "no-store", signal });
+type CustomerRequestListItem = CustomerRequestReceipt & {
+  quote_unavailable_reason?: "not_found" | "unsupported" | null;
+};
+type CustomerRequestList = { requests: CustomerRequestListItem[]; has_more: boolean };
+
+export async function loadCustomerRequests(signal: AbortSignal): Promise<CustomerRequestList> {
+  const response = await fetch(`${REQUESTS_API}?outcomes=1`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(response.status === 401 ? "unauthorized" : "request_unavailable");
-  return await response.json() as { requests: CustomerRequestReceipt[]; has_more: boolean };
+  return await response.json() as CustomerRequestList;
 }
