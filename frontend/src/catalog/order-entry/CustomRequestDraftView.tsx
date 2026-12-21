@@ -8,7 +8,7 @@ import { validateCustomDraft, type OrderEntryOrigin } from "./state";
 
 const DRAFT_COPY = {
   tj: {
-    heading: "Дархости нарх",
+    heading: "Фармоиш аз Чин",
     descriptionLabel: "Ном ё тавсифи мол *",
     descriptionPlaceholder: "Масалан: Планшет барои хат ё дигар моли зарурӣ",
     descriptionRequired: "Ном ё тавсифи молро нависед.",
@@ -24,7 +24,7 @@ const DRAFT_COPY = {
     eligibilityNotice:
       "Ҳама дархостҳо аз рӯи қонун, талаботи шариат, бехатарӣ, интиқол ва манбаи воқеӣ санҷида мешаванд. Моли тасдиқнашуда ба каталоги умумӣ намедарояд.",
     resultHint: "Натиҷаро дар «Дархостҳои ман» мебинед.",
-    submitCta: "Нархро фаҳмидан",
+    submitCta: "Фармоиш додан",
     signInCta: "Ворид шудан",
     submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
     checkingSession: "Ҳисоб санҷида мешавад…",
@@ -34,7 +34,7 @@ const DRAFT_COPY = {
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
   },
   ru: {
-    heading: "Запрос цены",
+    heading: "Заказ из Китая",
     descriptionLabel: "Название или описание товара *",
     descriptionPlaceholder: "Например: Планшет для письма или другой нужный товар",
     descriptionRequired: "Укажите название или описание товара.",
@@ -50,7 +50,7 @@ const DRAFT_COPY = {
     eligibilityNotice:
       "Все запросы проверяются на соответствие закону, требованиям шариата, безопасности, доставки и реальному источнику. Неодобренные товары не попадают в публичный каталог.",
     resultHint: "Результат вы увидите в «Моих запросах».",
-    submitCta: "Узнать цену",
+    submitCta: "Заказать",
     signInCta: "Войти",
     submissionPendingNote: "Для отправки войдите в свой аккаунт.",
     checkingSession: "Проверяем аккаунт…",
@@ -75,6 +75,7 @@ export interface CustomRequestDraftViewProps {
   // the form preserves the draft safely without claiming a confirmed order.
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
+  confirmationPending?: boolean;
   submissionNotice?: string;
   submissionBlocked?: string;
   checkingSession?: boolean;
@@ -94,6 +95,7 @@ export function CustomRequestDraftView({
   draft,
   onSubmitDraft,
   submitting = false,
+  confirmationPending = false,
   submissionNotice,
   submissionBlocked,
   checkingSession = false,
@@ -109,6 +111,7 @@ export function CustomRequestDraftView({
   const validation = validateCustomDraft(draft);
   const canOpenSignIn = !authenticated && onRequireAuth !== undefined;
   const submissionWired = onSubmitDraft !== undefined || canOpenSignIn;
+  const editingLocked = submitting || confirmationPending;
   const invalidReason = validation.invalidUrl ? copy.linkInvalid : copy.descriptionRequired;
   const disabledReason = checkingSession ? copy.checkingSession : !validation.valid ? invalidReason
     : submissionBlocked ?? (!submissionWired ? copy.submissionPendingNote : undefined);
@@ -159,7 +162,7 @@ export function CustomRequestDraftView({
               rows={1}
               maxLength={2000}
               required
-              disabled={submitting}
+              disabled={editingLocked}
               data-testid="custom-draft-query"
               value={draft.query}
               placeholder={copy.descriptionPlaceholder}
@@ -172,7 +175,7 @@ export function CustomRequestDraftView({
           </label>
 
           {/* Quantity */}
-          <fieldset disabled={submitting} className="mt-2 flex min-h-11 items-center justify-between gap-3 border-0">
+          <fieldset disabled={editingLocked} className="mt-2 flex min-h-11 items-center justify-between gap-3 border-0">
             <span className="text-base font-semibold text-ink">{copy.quantityLabel}</span>
             <QuantityControl
               value={draft.quantity}
@@ -184,7 +187,7 @@ export function CustomRequestDraftView({
           </fieldset>
 
           {/* Optional section */}
-          <fieldset disabled={submitting} className="mt-4 flex flex-col gap-5 border-0">
+          <fieldset disabled={editingLocked} className="mt-4 flex flex-col gap-5 border-0">
             <legend className="mb-2 text-xl font-bold text-ink">{copy.optionalHeading}</legend>
             <p className="text-sm text-ink-secondary">{copy.optionalHint}</p>
             <div className="flex min-h-16 items-center gap-3 rounded-md bg-card-surface p-3.5" data-testid="custom-attachment-unavailable">
@@ -248,7 +251,7 @@ export function CustomRequestDraftView({
                 pending={submitting || checkingSession}
                 {...(disabledReason ? { disabledReason } : {})}
                 className="w-full text-base font-semibold"
-              >{canOpenSignIn ? copy.signInCta : copy.submitCta}</Button>
+              >{canOpenSignIn ? copy.signInCta : confirmationPending ? t.states.retry : copy.submitCta}</Button>
             </div>
           </div>
         </form>

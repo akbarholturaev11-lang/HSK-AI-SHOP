@@ -3,7 +3,7 @@
 import type { OrderDraft } from "../ui";
 
 const SLOT = "hsk_shop_custom_draft_v1";
-export type SavedRequestIntent = { fingerprint: string; key: string };
+export type SavedRequestIntent = { fingerprint: string; key: string; confirmationPending?: true };
 export interface SavedRequestDraft {
   draft: OrderDraft;
   intent: SavedRequestIntent | null;
@@ -36,8 +36,11 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
     return {
       draft: d,
       ownerKey: typeof value.ownerKey === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.ownerKey) ? value.ownerKey : null,
-      intent: intent && intent.fingerprint === customDraftFingerprint(d) &&
-        /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? intent : null,
+      intent: intent && intent.fingerprint === customDraftFingerprint(d) && typeof intent.key === "string" &&
+        /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? {
+          fingerprint: intent.fingerprint, key: intent.key,
+          ...(intent.confirmationPending === true ? { confirmationPending: true } : {}),
+        } : null,
     };
   } catch {
     return null;

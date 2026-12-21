@@ -393,9 +393,11 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [savedRequest] = useState(readRequestDraft);
   const [draftOwner, bindDraftOwner] = useState(savedRequest?.ownerKey ?? null);
   const draftMatchesOwner = !draftOwner || (ownerKey !== null && draftOwner === ownerKey);
-  const [orderEntryState, setOrderEntryState] = useState(() => createOrderEntryState({
-    ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null,
-  }));
+  const [confirmationPending, setConfirmationPending] = useState(savedRequest?.intent?.confirmationPending === true);
+  const [orderEntryState, setOrderEntryState] = useState(() => {
+    const entry = createOrderEntryState({ ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null });
+    return savedRequest?.intent?.confirmationPending === true ? openCustomRequestDraft(entry) : entry;
+  });
   const canSubmitDraft = draftMatchesOwner && ownerKey !== null && customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted && !offline;
   const guestSignIn = customerSession.kind === "guest";
   const [submittingDraft, setSubmittingDraft] = useState(false);
@@ -444,6 +446,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     saveRequestDraft(cleared.draft, null);
     clearRequestDraftResume();
     nextIntent.current = null;
+    setConfirmationPending(false);
     bindDraftOwner(null);
     setRequestReceipt(undefined);
     setSubmitError(undefined);
@@ -463,27 +466,43 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
   const submitDraft = useCallback(async (draft: OrderDraft) => {
     if (isSending.current || !canSubmitDraft || ownerKey === null) return;
+    const fingerprint = customDraftFingerprint(draft);
+    const prior = nextIntent.current;
+    const wasUnconfirmed = prior?.confirmationPending === true;
+    // A retry resolves this exact intent through the existing idempotent
+    // submit route. A modified draft must not become a second request while
+    // the first attempt could already have committed.
+    if (wasUnconfirmed && prior.fingerprint !== fingerprint) return;
+    let key: string | undefined;
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
     markDraftChannelVerified(null);
     try {
-      const fingerprint = customDraftFingerprint(draft);
-      if (nextIntent.current?.fingerprint !== fingerprint) {
-        nextIntent.current = { fingerprint, key: crypto.randomUUID() };
-      }
+      key = prior?.fingerprint === fingerprint ? prior.key : crypto.randomUUID();
+      nextIntent.current = { fingerprint, key, confirmationPending: true };
       bindDraftOwner(ownerKey);
+      // Persist before the POST: a reload during the send can also lose the response.
       saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
-      const receipt = await sendCustomerRequest(draft, nextIntent.current.key);
+      const receipt = await sendCustomerRequest(draft, key);
       if (activeDraftOwner.current !== ownerKey) return;
       setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
+      setConfirmationPending(false);
       bindDraftOwner(null);
       const cleared = createOrderEntryState(createInitialSessionState());
       saveRequestDraft(cleared.draft, null);
       setOrderEntryState(cleared);
     } catch (err) {
-      if (activeDraftOwner.current === ownerKey) setSubmitError(err instanceof Error ? err.message : "request_unavailable");
+      if (activeDraftOwner.current === ownerKey) {
+        const code = err instanceof Error ? err.message : "request_unavailable";
+        setSubmitError(code);
+        if (key === undefined) return;
+        const pending = wasUnconfirmed || code === "submission_timeout" || code === "receipt_unconfirmed";
+        nextIntent.current = { fingerprint, key, ...(pending ? { confirmationPending: true } : {}) };
+        saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
+        setConfirmationPending(pending);
+      }
     } finally {
       isSending.current = false;
       setSubmittingDraft(false);
@@ -872,7 +891,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             searchDraftReturnPath.current = currentPath.current;
             setSubmitError(undefined);
             if (noMatchQuery !== undefined) saveSearchTerm(noMatchQuery);
-            setOrderEntryState((prev) => noMatchQuery === undefined
+            setOrderEntryState((prev) => nextIntent.current?.confirmationPending ? openCustomRequestDraft(prev) : noMatchQuery === undefined
               ? openCustomRequestDraft({ ...prev, origin: "order_tab", sourceSearchQuery: null })
               : applyNoMatchPrefill(prev, noMatchQuery));
             navigate(buildStorefrontPath("/order", lang));
@@ -985,7 +1004,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             setOrderEntryState((prev) => closeCustomRequestDraft(prev));
             if (fromSearch) goBackFrom(fromSearch, ["search", "hsk"]);
           }}
-          onChangeDraft={(patch) => { if (draftMatchesOwner) setOrderEntryState((prev) => updateCustomDraft(prev, patch)); }}
+          onChangeDraft={(patch) => {
+            if (draftMatchesOwner && !nextIntent.current?.confirmationPending) setOrderEntryState((prev) => updateCustomDraft(prev, patch));
+          }}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
           {...(draftMatchesOwner && guestSignIn && !offline ? { onRequireAuthForDraft: (draft: OrderDraft) => {
             saveRequestDraft(draft, nextIntent.current);
@@ -999,14 +1020,15 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           {...(customerSession.kind === "customer" && !canSubmitDraft && !offline ? { submissionBlocked: lang === "ru"
             ? "С этого аккаунта пока нельзя отправить запрос. Черновик сохранён." : "Аз ин ҳисоб ҳоло дархост фиристода намешавад. Пешнавис нигоҳ дошта шуд." } : {})}
           submitting={submittingDraft}
+          confirmationPending={draftMatchesOwner && confirmationPending}
           {...(submitError === "reachability_required" && ownerKey ? { onConfigureChannel: () => {
             resumeDraftChannel.current = ownerKey;
             navigateAccount("/settings/notifications");
           } } : {})}
           channelVerified={Boolean(ownerKey && ownerKey === draftChannelVerifiedFor)}
-          {...(submitError ? { submissionNotice: submitError === "reachability_required"
+          {...(submitError || (draftMatchesOwner && confirmationPending) ? { submissionNotice: submitError === "reachability_required"
             ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
-            : submitError === "submission_timeout" || submitError === "receipt_unconfirmed"
+            : confirmationPending
               ? (lang === "ru" ? "Отправка не подтверждена. Проверьте «Мои запросы» или повторите отправку без изменения черновика." : "Фиристодан тасдиқ нашуд. «Дархостҳои ман»-ро санҷед ё пешнависи бетағйирро дубора фиристед.")
               : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
           onRetryRecommendations={retryHome}

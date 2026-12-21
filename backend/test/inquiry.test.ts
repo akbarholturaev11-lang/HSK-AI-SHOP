@@ -218,6 +218,28 @@ describe("Custom request — real Worker router and isolated D1", () => {
     testEnvBindings({ SHOP_DB: db }),
   );
 
+  it("reconciles a lost inquiry receipt through one unchanged intent and no financial commitment", async () => {
+    const owner = "cust_inquiry_lost_receipt";
+    await seedCustomer(owner);
+    await activateChannel(owner, "tg_inquiry_lost_receipt");
+    const token = (await issueCredential(db, { kind: "customer", ref: owner, ttlSeconds: 3600 })).token;
+    const body = { intent_key: "fixture-inquiry-lost-receipt", request_text: "  Test workbook  " };
+    const first = await req(token, body);
+    expect(first.status).toBe(201);
+    await first.body?.cancel(); // Response not consumed by the buyer.
+
+    const retry = await req(token, body);
+    expect(retry.status).toBe(200);
+    const receipt = await retry.json();
+    expect(receipt).toMatchObject({ public_ref: expect.stringMatching(/^HSK-/), order_status: "inquiry_submitted",
+      revision: 1, request_text: "Test workbook", request_quantity: 1 });
+    expect((await req(token, { ...body, request_quantity: 2 })).status).toBe(409);
+    expect(await (await req(token)).json()).toEqual({ requests: [receipt], has_more: false });
+    expect((await db.prepare("SELECT payment_state,quoted_total_tjs_minor FROM orders WHERE customer_id=?").bind(owner).all()).results)
+      .toEqual([{ payment_state: "not_started", quoted_total_tjs_minor: null }]);
+    expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
+  }, 15_000);
+
   it.each([
     { label: "exact", payment: 17100, late: false, routeLost: false, allocate: true },
     { label: "partial", payment: 7000, late: false, routeLost: false, allocate: false },

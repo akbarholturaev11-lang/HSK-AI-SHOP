@@ -32,7 +32,8 @@ async function run(browser, size, ru) {
  const context=await browser.newContext({viewport:{width:size,height:846},serviceWorkers:"block", reducedMotion:"reduce"});
  const page=await context.newPage();
  page.setDefaultTimeout(12000);
- let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
+ let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
+ let inquiryReceipt="matching";
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let handoverForRead=null;
@@ -46,8 +47,11 @@ async function run(browser, size, ru) {
   const send=json=>route.fulfill({json});
   if(x.endsWith("/customer/orders/custom-requests") && req.method()==="POST"){
     postKeys.push(req.headers()["idempotency-key"]);
+   const draft=req.postDataJSON(); postDrafts.push(draft);
     return !channelReady ? route.fulfill({status:409,json:{error_code:"reachability_required"}})
-      : send({public_ref:REF,revision:1,order_status:"inquiry_submitted",request_text:"Preserved fixture draft",request_quantity:1});
+      : send({public_ref:REF,revision:1,order_status:"inquiry_submitted",
+        request_text:inquiryReceipt==="mismatched"?"Different inquiry in fixture":draft.request_text,
+        request_quantity:inquiryReceipt==="mismatched"?2:draft.request_quantity});
   }
   assert.equal(req.method(),"GET","only the intercepted fixture submit may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
@@ -148,6 +152,65 @@ async function run(browser, size, ru) {
   await get("custom-draft-submit").click();
   await page.locator('[data-c052-action="open-requests"]').waitFor();
   assert.equal(postKeys.length,2); assert.equal(postKeys[0],postKeys[1]);
+ });
+ await verify("C05.1-review / approved Order CTA is still a no-payment inquiry",async()=>{
+  await goto("/order"); await get("order-open-custom-cta").click();
+  await byText("Фармоиш аз Чин","Заказ из Китая","heading").waitFor({timeout:3000});
+  const submit=byText("Фармоиш додан","Заказать"); await submit.waitFor({timeout:3000});
+  await get("custom-draft-query").fill("   "); assert.equal(await submit.isDisabled(),true);
+  await get("custom-draft-query").fill("One synthetic workbook");
+  await page.getByText(ru?"Сейчас оплата не нужна. Это запрос на проверку цены и возможности покупки."
+    :"Ҳоло пардохт лозим нест. Ин дархост барои санҷиши нарх ва имкони харид аст.",{exact:true}).waitFor();
+  assert.deepEqual(await get("custom-request-form").locator("textarea[name],input[name]").evaluateAll(els=>els.map(el=>el.name)),["query","sourceUrl","notes"]);
+  await get("custom-draft-back").click(); await overflow();
+ });
+ await verify("C05.1-review / mismatched receipt preserves the one deliberate retry",async()=>{
+  const initialChannel=channelReady, before=postKeys.length, text="One synthetic workbook", notes="Blue cover";
+  channelReady=true; inquiryReceipt="mismatched";
+  const input=get("custom-draft-query"), submit=get("custom-draft-submit");
+  const warning=page.getByRole("alert").filter({hasText:/Отправка не подтверждена|Фиристодан тасдиқ нашуд/});
+  try {
+   await goto("/order"); await get("order-open-custom-cta").click();
+   await input.fill(text); await get("custom-draft-notes").fill(notes); await submit.click();
+   await warning.waitFor({timeout:3000});
+   assert.equal(await page.locator('[data-c052-inquiry-submitted]').count(),0);
+   assert.equal(await input.inputValue(),text); assert.equal(await input.isDisabled(),true);
+   assert.equal(await get("custom-draft-notes").isDisabled(),true);
+   assert.equal(postKeys.length,before+1);
+
+   await page.reload(); await get("custom-request-draft-screen").waitFor({timeout:3000}); await warning.waitFor();
+   assert.equal(await input.inputValue(),text); assert.equal(await input.isDisabled(),true);
+   assert.equal(await get("custom-draft-notes").inputValue(),notes);
+   assert.equal(postKeys.length,before+1,"refresh must not submit automatically");
+   inquiryReceipt="matching"; await submit.click();
+   await page.locator('[data-c052-action="open-requests"]').waitFor();
+   assert.equal(postKeys.length,before+2);
+   assert.equal(postKeys[before],postKeys[before+1]);
+   assert.deepEqual(postDrafts[before],postDrafts[before+1]);
+   assert.deepEqual(Object.keys(postDrafts[before]).sort(),["intent_key","request_preferences","request_quantity","request_text"]);
+   assert.equal(await page.locator('[data-c052-description]').textContent(),text);
+  } finally {channelReady=initialChannel; inquiryReceipt="matching";}
+ });
+ await verify("C05.1-review / guest draft returns to one deliberate submission",async()=>{
+  const initialChannel=channelReady, before=postKeys.length, text="Synthetic guest workbook", notes="Paper cover";
+  guest=true; channelReady=true;
+  try {
+   await goto("/order"); await get("order-open-custom-cta").click();
+   await get("custom-draft-query").fill(text); await get("custom-draft-notes").fill(notes);
+   await byText("Ворид шудан","Войти").click(); await page.waitForURL(/\/auth(?:[/?]|$)/);
+   assert.equal(postKeys.length,before,"the guest can save a draft but not submit it");
+   guest=false; // Synthetic authenticated browser state; no issuer is contacted.
+   await goto("/order");
+   await byText("Фармоиш додан","Заказать").waitFor();
+   assert.equal(await get("custom-draft-query").inputValue(),text);
+   assert.equal(await get("custom-draft-notes").inputValue(),notes);
+   assert.equal(postKeys.length,before,"return alone must not submit");
+   await get("custom-draft-submit").click();
+   await page.locator('[data-c052-action="open-requests"]').waitFor();
+   assert.equal(postKeys.length,before+1);
+   assert.equal(postDrafts[before]?.request_quantity,1);
+   assert.equal(await page.locator('[data-c052-description]').textContent(),text);
+  } finally {guest=false; channelReady=initialChannel;}
  });
  await verify("C06.1 / C06.2 / C06.3",async()=>{
   await goto("/orders/"+REF+"/checkout");

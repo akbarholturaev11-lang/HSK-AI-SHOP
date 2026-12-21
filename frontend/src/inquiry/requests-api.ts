@@ -29,6 +29,8 @@ const submissionReceipt = z.object({
 export async function sendCustomerRequest(draft: OrderDraft, key: string, timeoutMs = 15_000): Promise<CustomerRequestReceipt> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const description = draft.query.trim();
+  const quantity = draft.quantity;
   // Without a readable success receipt, the request may already have
   // committed. The caller keeps the original draft and operation key.
   const unconfirmed = (cause: unknown) => new Error(
@@ -43,12 +45,13 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       body: JSON.stringify({
         intent_key: key,
-        request_text: draft.query.trim(),
-        request_quantity: draft.quantity,
+        request_text: description,
+        request_quantity: quantity,
         ...(draft.notes.trim() ? { request_preferences: draft.notes.trim() } : {}),
         ...(draft.sourceUrl.trim() ? { request_source_url: draft.sourceUrl.trim() } : {}),
       }),
     }).catch((cause: unknown) => { throw unconfirmed(cause); });
+    if (response.status === 408 || response.status >= 500) throw unconfirmed(new Error(`HTTP ${response.status}`));
     const result: unknown = await response.json().catch((cause: unknown) => {
       if (response.ok) throw unconfirmed(cause);
       throw new Error("request_unavailable", { cause });
@@ -61,7 +64,9 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
       throw new Error(error.success ? error.data.error_code ?? error.data.error?.code ?? "request_unavailable" : "request_unavailable");
     }
     const received = submissionReceipt.safeParse(result);
-    if (!received.success) throw new Error("receipt_unconfirmed");
+    if (!received.success || received.data.request_text !== description || received.data.request_quantity !== quantity) {
+      throw unconfirmed(new Error("unexpected inquiry receipt"));
+    }
     return received.data;
   } finally {
     clearTimeout(timer);

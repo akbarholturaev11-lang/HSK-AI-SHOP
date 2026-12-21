@@ -14,6 +14,9 @@ it("preserves the same intent across a tab reload but does not reuse it for chan
   expect(readRequestDraft(store)).toEqual({ draft, intent, ownerKey: null });
   saveRequestDraft(draft, intent, store, "customer_fixture_a");
   expect(readRequestDraft(store)).toEqual({ draft, intent, ownerKey: "customer_fixture_a" });
+  const pending = { ...intent, confirmationPending: true } as const;
+  saveRequestDraft(draft, pending, store, "customer_fixture_a");
+  expect(readRequestDraft(store)).toEqual({ draft, intent: pending, ownerKey: "customer_fixture_a" });
   saveRequestDraft({ ...draft, quantity: 2 }, intent, store);
   expect(readRequestDraft(store)?.intent).toBeNull();
   saveRequestDraft({ ...draft, query: "" }, null, store);

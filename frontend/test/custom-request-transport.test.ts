@@ -53,6 +53,24 @@ it("surfaces timeout for reconciliation without an implicit retry", async () => 
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it.each([{request_text:"Different fixture"},{request_quantity:3}])("does not confirm a well-shaped receipt for a different draft: %o",async (mismatch)=>{
+  const receipt={ public_ref:"HSK-FIXTURE-C051",order_status:"inquiry_submitted",revision:1,request_text:draft.query,request_quantity:draft.quantity };
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({...receipt,...mismatch},{status:201}))
+    .mockResolvedValueOnce(Response.json(receipt,{status:200}));
+  vi.stubGlobal("fetch",fetcher);
+  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent")).resolves.toEqual(receipt);
+  expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
+});
+
+it.each([408,500,503])("treats HTTP %d after posting as unconfirmed, not as a definite refusal", async (status)=>{
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({error:{code:"temporarily_unavailable"}},{status}));
+  vi.stubGlobal("fetch",fetcher);
+  await expect(sendCustomerRequest(draft,"explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 
 it("leaves an interrupted send or unreadable success unconfirmed without posting again", async () => {
   const fetcher = vi.fn()

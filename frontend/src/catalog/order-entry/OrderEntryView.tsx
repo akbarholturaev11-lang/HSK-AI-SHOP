@@ -66,6 +66,7 @@ export interface OrderEntryViewProps {
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
+  confirmationPending?: boolean;
   submissionNotice?: string;
   submissionBlocked?: string;
   checkingSession?: boolean;
@@ -97,6 +98,7 @@ export function OrderEntryView({
   onChangeDraft,
   onSubmitDraft,
   submitting = false,
+  confirmationPending = false,
   submissionNotice,
   submissionBlocked,
   checkingSession,
@@ -120,6 +122,7 @@ export function OrderEntryView({
         onChangeDraft={onChangeDraft}
         onBack={onCloseCustomDraft}
         submitting={submitting}
+        confirmationPending={confirmationPending}
         {...(submissionNotice ? { submissionNotice } : {})}
         {...(submissionBlocked ? { submissionBlocked } : {})}
         {...(checkingSession === undefined ? {} : { checkingSession })}
