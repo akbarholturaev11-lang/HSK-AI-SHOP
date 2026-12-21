@@ -35,13 +35,15 @@ const fundingJoins = `${acceptedJoins} ${customCheckoutRouteJoins}
 const funding = `FROM orders o ${fundingJoins}`;
 const params = (ref: string, p: Principal) => [ref,p.ref,p.credentialId,...customCheckoutCurrentDocs];
 
-export async function readReviewedCustomerPayment(db: D1Database, p: Principal, ref: string) {
+export async function readReviewedCustomerPayment(db: D1Database, p: Principal, ref: string, receiptOperationKey?:string) {
   if (p.kind !== "customer") return { state: "unavailable" } as const;
   // Existing obligations remain visible even when new submission, seller or
   // route is temporarily unavailable. Never prompt repeat payment on them.
   const known = await db.prepare(`SELECT i.id, i.payment_state, i.exact_amount_tjs_minor, i.currency,
       i.expires_at, i.receiving_method_version, x.funds_certainty, o.payment_state AS order_payment_state,
       EXISTS (SELECT 1 FROM payment_instruction_receipts r WHERE r.instruction_id = i.id) AS has_receipt,
+      EXISTS (SELECT 1 FROM operation_journal op WHERE op.operation_key = ? AND op.actor = c.id
+        AND op.action = 'payment.submit_receipt' AND op.resource_type = 'payment_instructions' AND op.resource_id = i.id) AS receipt_operation_recorded,
       EXISTS (SELECT 1 FROM bank_reconciliation_transactions b WHERE b.instruction_id = i.id) AS has_bank_record,
       EXISTS (SELECT 1 FROM bank_reconciliation_transactions b JOIN payment_receipt_commits r ON r.bank_tx_id = b.id
         WHERE b.instruction_id = i.id AND b.reconciliation_status = 'exact' AND b.is_late = 0 AND r.funds_protected = 1)
@@ -49,15 +51,16 @@ export async function readReviewedCustomerPayment(db: D1Database, p: Principal, 
     FROM orders o JOIN payment_instructions i ON i.order_ref = o.order_ref AND i.screen_code = 'C07'
     JOIN custom_quote_checkout_acceptances a ON a.quote_id = i.custom_quote_id AND a.order_id = o.id AND a.customer_id = o.customer_id
     JOIN payable_intentions x ON x.id = i.intention_id JOIN customers c ON c.id = o.customer_id
-    WHERE o.order_ref = ? AND c.id = ? AND (${customCheckoutValidCustomer})`).bind(ref,p.ref,p.credentialId).first<{
+    WHERE o.order_ref = ? AND c.id = ? AND (${customCheckoutValidCustomer})`).bind(receiptOperationKey??null,ref,p.ref,p.credentialId).first<{
       id:string;payment_state:string;exact_amount_tjs_minor:number;currency:string;expires_at:string;receiving_method_version:number;funds_certainty:string;
-      order_payment_state:string;has_receipt:number;has_bank_record:number;has_booked_exact:number;
+      order_payment_state:string;has_receipt:number;has_bank_record:number;has_booked_exact:number;receipt_operation_recorded:number;
     }>();
   if (known) {
     if (known.order_payment_state === "refunded") return {state:"refunded",can_submit_receipt:false} as const;
     if (known.has_receipt === 1 || known.has_bank_record === 1 || known.funds_certainty !== "none" || known.payment_state === "verified_paid") {
       return { state: known.payment_state === "verified_paid" && known.has_booked_exact === 1 ? "verified" as const : "review" as const,
-        can_submit_receipt:known.payment_state !== "verified_paid" };
+        can_submit_receipt:known.payment_state !== "verified_paid",
+        ...(receiptOperationKey===undefined?{}:{receipt_operation_recorded:known.receipt_operation_recorded===1}) };
     }
     // Project the actual account only from this single statement; there is
     // no second, weaker read after a policy/route/evidence check.
