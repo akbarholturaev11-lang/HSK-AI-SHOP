@@ -5,37 +5,52 @@ import { withCustomerReadDeadline } from "../account/customerRead";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { C07ManualPayment } from "./C07ManualPayment";
+import { classifyReceiptRead, readReceiptCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "./receiptRecovery";
 
 const shape = z.discriminatedUnion("state",[
   z.object({state:z.literal("ready")}).strict(),z.object({state:z.literal("unavailable"),can_submit_receipt:z.boolean().optional()}).strict(),
-  z.object({state:z.literal("review"),can_submit_receipt:z.boolean()}).strict(),z.object({state:z.literal("verified"),can_submit_receipt:z.literal(false)}).strict(),
+  z.object({state:z.literal("review"),can_submit_receipt:z.boolean(),receipt_operation_recorded:z.boolean().optional()}).strict(),
+  z.object({state:z.literal("verified"),can_submit_receipt:z.literal(false),receipt_operation_recorded:z.boolean().optional()}).strict(),
   z.object({state:z.literal("refunded"),can_submit_receipt:z.literal(false)}).strict(),
   z.object({state:z.literal("payable"),orderRef:z.string(),bankName:z.string(),recipientName:z.string(),accountOrCard:z.string(),
     exactAmountTjsMinor:z.number().int().positive(),currency:z.literal("TJS"),expiresAt:z.string().datetime(),receiving_version:z.number().int().positive(),can_submit_receipt:z.boolean()}).strict(),
 ]);
 const resubmit = z.object({state:z.literal("review")}).strict();
+type PaymentView = z.infer<typeof shape>;
 const langCopy = {
   tj:{ none:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", prepare:"Дастури пардохт",wait:"Боргирӣ…",check:"Аз нав санҷидан",
-    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptFailed:"Расид сабт нашуд. Бо ҳамон файл такрор кунед.", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст.",refunded:"Баргардонии маблағ тасдиқ шуд." },
+    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptRetry:"Ҳамон расидро дубора фиристед", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст.",refunded:"Баргардонии маблағ тасдиқ шуд." },
   ru:{ none:"Подтверждённых реквизитов пока нет. Не переводите деньги.", prepare:"Платёжные инструкции",wait:"Загрузка…",check:"Проверить снова",
-    failed:"Результат не подтверждён. Проверьте снова.", receiptFailed:"Квитанция не записана. Повторите с тем же файлом.", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено.",refunded:"Возврат денег подтверждён." },
+    failed:"Результат не подтверждён. Проверьте снова.", receiptRetry:"Отправить ту же квитанцию снова", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено.",refunded:"Возврат денег подтверждён." },
+} as const;
+const anotherCopy={
+  tj:{upload:"Расиди дигар фиристед",unknown:"Сабти расиди нав ҳанӯз тасдиқ нашудааст."},
+  ru:{upload:"Отправить другую квитанцию",unknown:"Сохранение новой квитанции пока не подтверждено."},
 } as const;
 
 export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string;lang:Lang;fetcher:typeof fetch}) {
   const t=langCopy[lang],path=`/api/v1/customer/orders/custom-requests/${encodeURIComponent(orderRef)}/payment`;
-  const [view,setView]=useState<z.infer<typeof shape>|{state:"attachment_unconfirmed";can_submit_receipt:true}|null>(null);
+  const [view,setView]=useState<PaymentView|null>(null);
   const [attempt,refresh]=useState(0);
   const [pending,setPending]=useState(false);
-  const [alert,setAlert]=useState<"receipt"|"payment"|null>(null);
+  const [alert,setAlert]=useState(false);
   const [copied,setCopied]=useState(false);
+  const [checkpoint,setCheckpoint]=useState(()=>readReceiptCheckpoint(orderRef));
+  const receiptCheckpoint=useRef(checkpoint);
+  const [retryAllowed,setRetryAllowed]=useState(false);
+  const allowRetry=useRef(false);
   const inFlight=useRef(false);
   const prepareKey=useRef<string|null>(null);
   const freshnessEpoch=useRef(0);
-  const pendingFile=useRef<{file:File;uploadKey:string;attachKey:string;evidence:string|null}|null>(null);
+  const pendingFile=useRef<{file:File;evidence:string|null}|null>(null);
+  const uploadAbort=useRef<AbortController|null>(null);
   const fileInput=useRef<HTMLInputElement>(null);
+  const pickerIntent=useRef<"another"|"retry"|null>(null);
   useEffect(()=>{
     function recheck(){
       freshnessEpoch.current++;
+      allowRetry.current=false;
+      setRetryAllowed(false);
       setCopied(false);
       setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
       if(document.visibilityState!=="hidden")refresh((n)=>n+1);
@@ -47,6 +62,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       document.removeEventListener("visibilitychange",recheck);
       window.removeEventListener("pageshow",recheck);
       window.removeEventListener("focus",recheck);
+      uploadAbort.current?.abort();
     };
   },[]);
   useEffect(()=>{
@@ -54,11 +70,35 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     const controller=new AbortController();
     const expected=freshnessEpoch.current;
     void withCustomerReadDeadline(controller.signal,async(signal)=>{
-      const data=await freshView(path,orderRef,fetcher,signal);
-      if(!controller.signal.aborted&&expected===freshnessEpoch.current&&document.visibilityState!=="hidden"&&
-        !(data.state==="payable"&&pendingFile.current))setView(data);
+      const saved=receiptCheckpoint.current;
+      const key=saved?.mode==="pending"&&saved.additional?saved.attachKey:undefined;
+      const data=await freshView(path,orderRef,fetcher,signal,key);
+      if(controller.signal.aborted||expected!==freshnessEpoch.current||document.visibilityState==="hidden"||uploadAbort.current)return;
+      if(receiptCheckpoint.current){
+        const outcome=classifyReceiptRead(data,key!==undefined);
+        if(outcome==="recorded"){
+          const recorded={mode:"recorded"} as const;
+          receiptCheckpoint.current=recorded;
+          setCheckpoint(recorded);
+          saveReceiptCheckpoint(orderRef,recorded);
+          pendingFile.current=null;
+          setView(data);
+        }else{
+          // Even an authoritative "no receipt yet" is not a prompt to pay
+          // again. It only permits a deliberate retry with the original keys.
+          setView(key!==undefined&&data.state==="review"?data:null);
+          const retry=receiptCheckpoint.current.mode==="pending"&&outcome==="retry_same";
+          allowRetry.current=retry;
+          setRetryAllowed(retry);
+        }
+        return;
+      }
+      setView(data);
     }).catch(()=>{
-      if(!controller.signal.aborted&&expected===freshnessEpoch.current)setView({state:"unavailable"});
+      if(controller.signal.aborted||expected!==freshnessEpoch.current)return;
+      allowRetry.current=false;
+      setRetryAllowed(false);
+      setView(receiptCheckpoint.current?null:{state:"unavailable"});
     });
     return ()=>controller.abort();
   },[path,fetcher,orderRef,attempt]);
@@ -78,7 +118,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     return ()=>window.clearTimeout(timer);
   },[expiresAt]);
   async function copyAccount(expectedAccount:string){
-    if(inFlight.current||document.visibilityState==="hidden")return;
+    if(inFlight.current||receiptCheckpoint.current||document.visibilityState==="hidden")return;
     const expected=freshnessEpoch.current;
     async function checked(){
       const data=await withCustomerReadDeadline(new AbortController().signal,(signal)=>freshView(path,orderRef,fetcher,signal));
@@ -100,8 +140,8 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     }
   }
   async function prepare(){
-    if(inFlight.current)return;
-    inFlight.current=true;setPending(true);setAlert(null);prepareKey.current??=crypto.randomUUID();
+    if(inFlight.current||receiptCheckpoint.current)return;
+    inFlight.current=true;setPending(true);setAlert(false);prepareKey.current??=crypto.randomUUID();
     const expected=freshnessEpoch.current;
     try{
       const result=await fetcher(path,{method:"POST",cache:"no-store",credentials:"same-origin",body:"{}",
@@ -110,55 +150,101 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       const data=shape.parse(await result.json());
       if(expected===freshnessEpoch.current&&document.visibilityState!=="hidden")setView(fresh(data,orderRef));
       else if(document.visibilityState!=="hidden")refresh((n)=>n+1);
-    }catch{setAlert("payment");}
+    }catch{setAlert(true);}
     finally{inFlight.current=false;setPending(false);}
   }
-  async function upload(file:File){
-    if(inFlight.current)return;
-    inFlight.current=true;setPending(true);setAlert(null);
+  async function upload(file:File,another=false){
+    const current=receiptCheckpoint.current;
+    const previous=current?.mode==="pending"?current:null;
+    if(inFlight.current||(current?.mode==="recorded"&&!another)||(previous&&another))return;
+    inFlight.current=true;setPending(true);setAlert(false);
+    allowRetry.current=false;
+    setRetryAllowed(false);
     // The buyer says funds may already have been sent. Cancel any pre-upload
     // view/copy immediately and don't restore payment details on response loss.
     freshnessEpoch.current++;
     setCopied(false);
-    setView({state:"attachment_unconfirmed",can_submit_receipt:true});
+    setView(null);
+    const next:ReceiptCheckpoint=previous??{mode:"pending",uploadKey:crypto.randomUUID(),attachKey:crypto.randomUUID(),...(another?{additional:true as const}:{})};
+    receiptCheckpoint.current=next;
+    setCheckpoint(next);
+    saveReceiptCheckpoint(orderRef,next);
+    const controller=new AbortController();
+    uploadAbort.current=controller;
+    const timeout=window.setTimeout(()=>controller.abort("receipt_timeout"),30_000);
+    const entry=pendingFile.current??{file,evidence:null};
+    pendingFile.current=entry;
     try{
-      if(pendingFile.current?.file!==file)pendingFile.current={file,uploadKey:crypto.randomUUID(),attachKey:crypto.randomUUID(),evidence:null};
-      if(!pendingFile.current.evidence){
-        const result=await fetcher("/api/v1/customer/evidence?kind=payment_receipt",{method:"POST",cache:"no-store",credentials:"same-origin",body:file,
-          headers:{"Content-Type":file.type,[OPERATION_KEY_HEADER]:pendingFile.current.uploadKey}});
+      // The native chooser can sit open or change focus. Reconcile again
+      // immediately before any retry post, not only before offering the CTA.
+      if(previous||another){
+        const status=await withCustomerReadDeadline(controller.signal,(signal)=>freshView(path,orderRef,fetcher,signal,next.additional?next.attachKey:undefined));
+        if(classifyReceiptRead(status,next.additional)!=="retry_same"||document.visibilityState==="hidden")throw new Error("receipt_not_retryable");
+      }
+      if(!entry.evidence){
+        const result=await fetcher("/api/v1/customer/evidence?kind=payment_receipt",{method:"POST",cache:"no-store",credentials:"same-origin",body:entry.file,signal:controller.signal,
+          headers:{"Content-Type":entry.file.type,[OPERATION_KEY_HEADER]:next.uploadKey}});
         if(!result.ok)throw new Error("receipt");
-        pendingFile.current.evidence=evidenceRecordSchema.parse(await result.json()).id;
+        entry.evidence=evidenceRecordSchema.parse(await result.json()).id;
       }
       const result=await fetcher(`${path}/receipt`,{method:"POST",cache:"no-store",credentials:"same-origin",
-        body:JSON.stringify({evidence_ref:pendingFile.current.evidence}),headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:pendingFile.current.attachKey}});
+        body:JSON.stringify({evidence_ref:entry.evidence}),signal:controller.signal,headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:next.attachKey}});
       if(!result.ok)throw new Error("receipt");resubmit.parse(await result.json());
       freshnessEpoch.current++;
       setCopied(false);
-      pendingFile.current=null;setView({state:"review",can_submit_receipt:true});
-    }catch{setAlert("receipt");}
-    finally{inFlight.current=false;setPending(false);}
+      const recorded={mode:"recorded"} as const;
+      receiptCheckpoint.current=recorded;
+      setCheckpoint(recorded);
+      saveReceiptCheckpoint(orderRef,recorded);
+      pendingFile.current=null;
+      setView({state:"review",can_submit_receipt:false});
+      if(document.visibilityState!=="hidden")refresh((n)=>n+1);
+    }catch{
+      if(!controller.signal.aborted||controller.signal.reason==="receipt_timeout"){
+        freshnessEpoch.current++;
+        refresh((n)=>n+1);
+      }
+    }finally{
+      window.clearTimeout(timeout);
+      uploadAbort.current=null;
+      inFlight.current=false;
+      setPending(false);
+    }
   }
-  const hasReceiptControl=(view!==null&&"can_submit_receipt" in view&&view.can_submit_receipt===true);
-  const payable=view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
-  if(!view)return <p role="status">{t.wait}</p>;
+  const hasReceiptControl=(!checkpoint&&view!==null&&view.state!=="review"&&"can_submit_receipt" in view&&view.can_submit_receipt===true);
+  const canUploadAnother=checkpoint?.mode!=="pending"&&view?.state==="review"&&view.can_submit_receipt;
+  const payable=!checkpoint&&view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
+  const receiptUnconfirmed=checkpoint?.mode==="pending"||Boolean(checkpoint&&!view);
+  if(!view&&!checkpoint)return <p role="status">{t.wait}</p>;
   return <div className="space-y-3" data-testid="reviewed-customer-payment">
-    {view.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending}>{t.prepare}</button>
+    {view?.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending}>{t.prepare}</button>
       : view?.state==="unavailable"&&!hasReceiptControl ? <p>{t.none}</p> : <C07ManualPayment locale={lang} orderRef={orderRef} orderId={orderRef}
         instruction={payable?{receivingMethodId:"verified",receivingRevision:payable.receiving_version,methodLabel:payable.bankName,recipientName:payable.recipientName,
           accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",
           expiresAt:formatDushanbeTime(payable.expiresAt,lang)}:null} p4GateAvailable={Boolean(payable)}
         uploadedReceiptStatus={view?.state==="verified" ? "matched" : view?.state==="review" ? "pending_review":"none"}
-        allowExistingReceipt={hasReceiptControl} showUnavailableGate={view?.state!=="review"&&view?.state!=="verified"&&view?.state!=="attachment_unconfirmed"}
+        allowExistingReceipt={hasReceiptControl} showUnavailableGate={!receiptUnconfirmed&&view?.state!=="review"&&view?.state!=="verified"}
         {...(hasReceiptControl ? {onUploadReceipt:()=>{if(!inFlight.current)fileInput.current?.click();}} : {})}/>}
-    {view?.state==="attachment_unconfirmed"&&<p role="status" className="text-sm">{t.unconfirmed}</p>}
-    {(view?.state==="review"||view?.state==="attachment_unconfirmed")&&<p className="text-sm">{t.noRepeat}</p>}
+    {receiptUnconfirmed&&<p role="status" data-testid="receipt-result-unknown" className="text-sm">{checkpoint?.mode==="pending"&&checkpoint.additional?anotherCopy[lang].unknown:t.unconfirmed}</p>}
+    {(view?.state==="review"||receiptUnconfirmed)&&<p className="text-sm">{t.noRepeat}</p>}
     {payable&&<button type="button" className="min-h-11 text-cinnabar-dark" onClick={()=>void copyAccount(payable.accountOrCard)}>{copied?t.copied:t.copy}</button>}
-    {hasReceiptControl&&<input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
-      onChange={(event)=>{const file=event.target.files?.[0];event.target.value="";if(file)void upload(file);}}/>}
-    {alert&&<p role="alert">{alert==="receipt"?t.receiptFailed:t.failed}</p>}
-    {alert==="receipt"&&pendingFile.current&&<button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>{if(pendingFile.current)void upload(pendingFile.current.file);}}>{t.check}</button>}
-    <button type="button" className="min-h-11 text-cinnabar-dark" disabled={pending} onClick={()=>{
+    {(hasReceiptControl||canUploadAnother||checkpoint?.mode==="pending")&&<input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
+      onChange={(event)=>{
+        const file=event.target.files?.[0],intent=pickerIntent.current;
+        pickerIntent.current=null;event.target.value="";
+        if(file&&(intent||hasReceiptControl))void upload(file,intent==="another");
+      }}/>}
+    {canUploadAnother&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="upload-another-receipt" disabled={pending} onClick={()=>{
+      pickerIntent.current="another";fileInput.current?.click();
+    }}>{anotherCopy[lang].upload}</button>}
+    {alert&&<p role="alert">{t.failed}</p>}
+    {retryAllowed&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="retry-receipt" disabled={pending} onClick={()=>{
+      if(pendingFile.current)void upload(pendingFile.current.file);else if(allowRetry.current){pickerIntent.current="retry";fileInput.current?.click();}
+    }}>{t.receiptRetry}</button>}
+    <button type="button" className="min-h-11 text-cinnabar-dark" data-testid="check-receipt-status" disabled={pending} onClick={()=>{
       freshnessEpoch.current++;
+      allowRetry.current=false;
+      setRetryAllowed(false);
       setCopied(false);
       setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
       refresh((n)=>n+1);
@@ -172,7 +258,7 @@ function fresh(data:z.infer<typeof shape>,ref:string):z.infer<typeof shape>{
   return Date.parse(data.expiresAt)>Date.now()?data:{state:"unavailable",can_submit_receipt:true};
 }
 
-async function freshView(path:string,ref:string,fetcher:typeof fetch,signal:AbortSignal){
-  const result=await fetcher(path,{cache:"no-store",credentials:"same-origin",signal});
+async function freshView(path:string,ref:string,fetcher:typeof fetch,signal:AbortSignal,receiptKey?:string){
+  const result=await fetcher(path,{cache:"no-store",credentials:"same-origin",signal,...(receiptKey?{headers:{[OPERATION_KEY_HEADER]:receiptKey}}:{})});
   return result.ok?fresh(shape.parse(await result.json()),ref):{state:"unavailable" as const};
 }

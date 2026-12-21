@@ -42,7 +42,7 @@ const acceptResult = z.object({state:z.literal("accepted"),order_revision:revisi
 export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher, support }: { lang: Lang; orderRef: string; fetcher: typeof fetch; support: () => void }) {
   const t = agreementCopy[lang];
   return <div className="space-y-4 py-8" data-testid="bound-quote-accepted">
-    <h2 className="text-xl font-bold">{t.accepted}</h2><ReviewedCustomerPayment orderRef={orderRef} lang={lang} fetcher={fetcher} />
+    <h2 className="text-xl font-bold">{t.accepted}</h2><ReviewedCustomerPayment key={orderRef} orderRef={orderRef} lang={lang} fetcher={fetcher} />
     <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
   </div>;
 }

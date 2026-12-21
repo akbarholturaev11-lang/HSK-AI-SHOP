@@ -226,7 +226,9 @@ customerRequests.get("/custom-requests/:ref/payment", async (c) => {
   const ref = c.req.param("ref");
   const principal = c.get("principal");
   if (!/^[A-Z0-9-]{8,64}$/.test(ref) || !(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
-  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref), 200, { "Cache-Control": "private, no-store" });
+  const receiptKey = operationKeySchema.optional().safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!receiptKey.success) return fail(c, "invalid_request");
+  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref, receiptKey.data), 200, { "Cache-Control": "private, no-store" });
 });
 
 customerRequests.post("/custom-requests/:ref/payment", async (c) => {

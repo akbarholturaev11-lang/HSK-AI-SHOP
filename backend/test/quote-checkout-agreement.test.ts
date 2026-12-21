@@ -282,6 +282,10 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect((await call(receiptPath,customerToken.token,{evidence_ref:statement},"fixture-foreign-evidence",false)).status).toBe(404);
     expect(await (await call(receiptPath,customerToken.token,{evidence_ref:screenshot},"fixture-buyer-receipt",false)).json()).toEqual({state:"review"});
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+    const checkReceipt = (token:string,key:string) => call(paymentPath,token,undefined,undefined,false,{"Idempotency-Key":key});
+    expect(await (await checkReceipt(customerToken.token,"fixture-buyer-receipt")).json()).toEqual({state:"review",can_submit_receipt:true,receipt_operation_recorded:true});
+    expect(await (await checkReceipt(customerToken.token,"fixture-other-receipt")).json()).toEqual({state:"review",can_submit_receipt:true,receipt_operation_recorded:false});
+    expect(await (await checkReceipt(strangerToken.token,"fixture-buyer-receipt")).json()).toEqual({state:"unavailable"});
     expect(await db.prepare("SELECT count(*) AS n FROM bank_reconciliation_transactions").first("n")).toBe(0);
     const reviewPath=`/api/v1/owner/custom-commerce/payments/${ref}/bank-review`;
     const bank=await (await call(reviewPath,login.token)).json() as {instruction:{instruction_id:string;revision:number}};
