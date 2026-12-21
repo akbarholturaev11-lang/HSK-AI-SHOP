@@ -5,7 +5,7 @@ Use this branch to read the handoff. Start implementation from fresh `origin/mai
 ## Start here
 
 1. Read [AGENTS.md](../../AGENTS.md), [PLAN.md](../../PLAN.md), and the [OpenSpec change](../../openspec/changes/hsk-ai-shop-discovery). Use its [tasks](../../openspec/changes/hsk-ai-shop-discovery/tasks.md), [design](../../openspec/changes/hsk-ai-shop-discovery/design.md), and [open decisions](../../openspec/changes/hsk-ai-shop-discovery/open-decisions-register.md). The individual spec scenario's **WHEN/THEN** defines acceptance; a mockup or a passing unit test is not a complete substitute.
-2. Read [shop-scenarios.json](shop-scenarios.json) for all 312 canonical IDs. Each `acceptance_ref` is a repository-root-relative path and line in the pinned spec. `number` is the inventory ordinal, not a pull request number. Check for newer release or spec changes before relying on the historical status.
+2. Read [shop-scenarios.json](shop-scenarios.json) for all 312 canonical IDs. Each `acceptance_ref` is a repository-root-relative path and line in the pinned spec. `number` is the inventory ordinal, not a pull request number. Prefer `continuation.result` when present, then `verification.result`; top-level `continuation_review` explains the adjusted counts. The original `status` and `verification_run` are historical. A local PASS is not a live acceptance result.
 3. Shop owns its routes, data and user journeys. Unified sign-in or shared admin entry in the parent HSK AI app belongs to the separate parent-app workstream. Treat it as an integration dependency, not a reason to add a parallel sign-in.
 
 ## Release baseline
