@@ -18,6 +18,7 @@ const tcopy = {
     materialRecord: "Барои тасдиқи нашр сабти каналро бинед.", channelNote: "Иҷозати сабтшуда маънои фиристодани нашрро надорад.",
     archived: "Дар бойгонӣ", unknown: "Номаълум", emptyGroup: "Дар ин гурӯҳ мавод нест.",
     schedule: "Вақти ба нақша гирифташуда", receipt: "Далели беруна сабт шудааст", reconciled: "Санҷиши сабт",
+    priceChanged: "Нархи дар матн зикршуда кӯҳна шудааст.", priceUnverified: "Нархи дар матн зикршуда тасдиқ нашуд.",
   },
   ru: {
     title: "Маркетинг и публикации", nav: "Аналитика / Органические публикации", panel: "Материалы и следующий шаг",
@@ -29,6 +30,7 @@ const tcopy = {
     materialRecord: "Подтверждение смотрите в записи канала.", channelNote: "Разрешение для канала не означает, что пост был отправлен.",
     archived: "В архиве", unknown: "Неизвестно", emptyGroup: "В этой группе нет материалов.",
     schedule: "Запланировано на", receipt: "Внешнее подтверждение сохранено", reconciled: "Сверка записи",
+    priceChanged: "Цена в тексте устарела.", priceUnverified: "Цена в тексте не подтверждена.",
   },
 } as const;
 const UZ = {
@@ -39,6 +41,7 @@ const UZ = {
   materialRecord: "Нашр юборилганини канал ёзувидан текширинг.", channelNote: "Канал тасдиғи пост юборилганини билдирмайди.",
   unknown: "Номаълум", emptyGroup: "Бу бўлимда материал йўқ.", emptyChannels: "Ҳали канал ёзуви йўқ.",
   schedule: "Режадаги вақт", receipt: "Ташқи тасдиқ сақланган", reconciled: "Текширилган вақт",
+  priceChanged: "Матндаги нарх эскирган.", priceUnverified: "Матндаги нарх тасдиқланмаган.",
   voluntaryShare: "Ихтиёрий улашиш", verified: "Канал тасдиқланган", unverified: "Тасдиқланмаган",
   review: "Материал тафсилоти", blocker: "Материалда ҳали тўсиқ бор.",
 } as const;
@@ -55,6 +58,10 @@ function PublicationCard({ publication: p, locale, uzbek = false }: { publicatio
   return <li className="space-y-1 py-3">
     <p className="font-semibold">{platform[p.channel]}{p.provider === "zernio" ? ` · ${provider[p.provider]}` : ""}</p>
     <p className={p.confirmed ? "font-semibold text-jade-ink" : "text-ink-secondary"}>{p.confirmed ? t.confirmed : t.states[p.state]}</p>
+    {!p.confirmed && (p.blockerCode === "offer_price_changed" || p.blockerCode === "offer_price_unverified") &&
+      <p className="text-sm text-cinnabar-dark" data-testid="marketing-price-blocker">
+        {p.blockerCode === "offer_price_changed" ? t.priceChanged : t.priceUnverified}
+      </p>}
     {p.confirmed && <p className="text-sm">{t.receipt}</p>}
     {p.publishedAt && <p className="text-sm">{t.dated}: <time dateTime={p.publishedAt}>{time(p.publishedAt, locale, uzbek)}</time></p>}
     {p.scheduledFor && !p.confirmed && <p className="text-sm">{t.schedule}: <time dateTime={p.scheduledFor}>{time(p.scheduledFor, locale, uzbek)}</time></p>}

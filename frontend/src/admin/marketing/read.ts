@@ -24,6 +24,7 @@ export const publicationSchema = z.object({
   channel: z.enum(["instagram", "telegram"]),
   provider: z.enum(["zernio", "telegram_channel"]),
   state: z.enum(["QUEUED", "DISPATCHING", "PUBLISHED", "UNKNOWN", "BLOCKED", "HELD", "CANCELLED"]),
+  blockerCode: z.string().nullable().optional(),
   externalPostId: z.string().nullable(),
   zernioReceiptRef: z.string().nullable(),
   scheduledFor: z.iso.datetime({ offset: true }).nullable(),

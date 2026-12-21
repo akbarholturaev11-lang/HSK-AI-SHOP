@@ -3,7 +3,8 @@
 // spec marketing-recommendations S12.02a).
 //
 // Invariants:
-// - Revalidates stock (with eligible fallback offer adaptation), media rights,
+// - Revalidates exact advertised text price, stock (with offer adaptation when
+//   no price is claimed), media rights,
 //   policy, pause, and scope immediately before each destination dispatch.
 // - One confirmed and one unknown channel NEVER cause duplicate publication.
 // - Pausing (`shop_pauses.id = 'automation'`) blocks BOTH scheduled dispatch
@@ -11,6 +12,8 @@
 // - No live network post can ever fire from tests: live adapters are refused
 //   unless `allowLiveNetwork: true` is explicitly granted by release policy.
 import type { Principal } from "../auth/policy";
+import { hasFreshOfferObservation } from "../catalog/offers";
+import { advertisedTextPrice } from "./advertised-price";
 import { prefixedHexId, randomHex } from "../lib/ids";
 import { createJob } from "../jobs";
 import {
@@ -50,6 +53,8 @@ export type PublishGateBlockerCode =
   | "personalized_share_identifier"
   | "public_link_paused"
   | "offer_out_of_stock"
+  | "offer_price_changed"
+  | "offer_price_unverified"
   | "live_publish_disabled"
   | "provider_unknown";
 
@@ -264,10 +269,39 @@ function isOfferEligible(offer: OfferRow, nowIso: string): boolean {
   return true;
 }
 
+// No price may be inferred from a different SKU, another seller/channel or
+// a fallback row. The check uses the same stored observation window as the
+// storefront; price-free copy keeps the existing stock fallback.
+async function advertisedPriceBlocker(
+  db: D1Database,
+  material: MarketingMaterialRow,
+  activeOfferId: string | null,
+  nowIso: string,
+): Promise<"offer_price_changed" | "offer_price_unverified" | null> {
+  const claim = advertisedTextPrice(material.headline, material.body_copy);
+  if (claim.kind === "none") return null;
+  if (claim.kind === "unverified" || activeOfferId === null) return "offer_price_unverified";
+  const offer = await db.prepare(
+    'SELECT o.price_tjs_minor, o.observed_at, o.expires_at FROM material_products b ' +
+    'JOIN offers o ON o.id=b.offer_id AND o.id=?2 ' +
+    "JOIN skus s ON s.id=o.sku_id AND s.product_id=b.product_id AND s.status='ACTIVE' " +
+    "JOIN products p ON p.id=s.product_id AND p.status='PUBLISHED' " +
+    "WHERE b.material_id=?1 AND (b.sku_id IS NULL OR s.id=b.sku_id) AND o.status='PUBLISHED' " +
+    "AND o.availability_state='in_stock' AND (o.available_qty IS NULL OR o.available_qty>0) " +
+    'AND (SELECT COUNT(*) FROM material_products WHERE material_id=?1)=1',
+  ).bind(material.id, activeOfferId).first<{
+    price_tjs_minor: number | null; observed_at: string | null; expires_at: string | null;
+  }>();
+  if (!offer || offer.price_tjs_minor === null || !Number.isSafeInteger(offer.price_tjs_minor) ||
+      offer.price_tjs_minor <= 0 || !hasFreshOfferObservation(offer.observed_at, offer.expires_at, nowIso)) {
+    return "offer_price_unverified";
+  }
+  return claim.minor === offer.price_tjs_minor ? null : "offer_price_changed";
+}
+
 /**
  * Revalidates pause, scope, destination, creative rights, voluntary-share policy,
- * public link status, and product/offer stock (adapting to an independently
- * eligible offer on the same product if the bound offer went out of stock).
+ * public link status, product/offer stock and exact advertised text price.
  */
 export async function revalidatePublicationGate(
   db: D1Database,
@@ -428,6 +462,8 @@ export async function revalidatePublicationGate(
     }
   }
 
+  const priceBlocker = await advertisedPriceBlocker(db, material, resolvedOfferId, nowIso);
+  if (priceBlocker) return { allowed: false, blockerCode: priceBlocker, activeOfferId: null, adaptedFromOfferId: null };
   return {
     allowed: true,
     blockerCode: null,
@@ -643,10 +679,7 @@ function createGuardedZernioSender(
         return { status: "sent", receipt: pub.zernio_receipt_ref };
       }
 
-      // Final just-in-time revalidation immediately before external call
-      const gate = await revalidatePublicationGate(db, principal, pub.material_id, pub.destination_id, now);
-      if (!gate.allowed) {
-        const blocker = gate.blockerCode ?? "material_not_ready";
+      const hold = async (blocker: PublishGateBlockerCode): Promise<SendOutcome> => {
         await db
           .prepare(
             `UPDATE marketing_publications
@@ -656,7 +689,10 @@ function createGuardedZernioSender(
           .bind(blocker, delivery.id, nowIso, nowIso, pub.id)
           .run();
         return { status: "failed", code: blocker };
-      }
+      };
+      // Final just-in-time revalidation immediately before external call.
+      const gate = await revalidatePublicationGate(db, principal, pub.material_id, pub.destination_id, now);
+      if (!gate.allowed) return hold(gate.blockerCode ?? "material_not_ready");
 
       const material = await db
         .prepare("SELECT * FROM marketing_materials WHERE id = ?")
@@ -685,6 +721,11 @@ function createGuardedZernioSender(
         )
         .bind(delivery.id, gate.activeOfferId, nowIso, nowIso, pub.id)
         .run();
+
+      // Validate the exact text being sent as well as the gate's earlier read.
+      // A material reread or an offer change between those reads cannot reuse a stale price.
+      const priceBlocker = await advertisedPriceBlocker(db, material, gate.activeOfferId, nowIso);
+      if (priceBlocker) return hold(priceBlocker);
 
       const res = await adapter.publish(
         {
