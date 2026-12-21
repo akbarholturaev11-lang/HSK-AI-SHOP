@@ -8,6 +8,7 @@ import { journalEntry } from "../db";
 import { prefixedHexId } from "../lib/ids";
 import { maskPhoneForPreview } from "../profile/addresses";
 import { quarantinedSql } from "../recovery/gates";
+import { previewCustomCheckoutCosts, type CustomCheckoutCostInput } from "./checkout-costs";
 import {
   customCheckoutCurrentDocs, customCheckoutCustomerEligible, customCheckoutMatchPinnedRoute, customCheckoutNoExistingObligation,
   customCheckoutPolicyEligible, customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation,
@@ -21,7 +22,7 @@ const acceptBody = z.object({
   terms_accepted: z.literal(true), displayed_locale: z.enum(["tj", "ru"]),
 }).strict();
 
-const consentContext = `FROM orders o
+const consentBase = `FROM orders o
   JOIN customers c ON c.id = o.customer_id
   JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
   JOIN custom_quote_checkout_bindings binding ON binding.quote_id = q.id AND binding.order_id = o.id AND binding.quote_revision = q.quote_revision
@@ -29,16 +30,17 @@ const consentContext = `FROM orders o
   JOIN custom_checkout_source_reviews review ON review.id = binding.source_review_id AND review.order_id = o.id
     AND review.draft_id = q.draft_id AND review.supplier_evidence_ref = q.source_evidence_ref
   JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document' AND se.owner_kind = 'owner'
-    AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}
-  ${customCheckoutRouteJoins}`;
-const eligible = `o.customer_id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
+    AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}`;
+const consentContext = `${consentBase} ${customCheckoutRouteJoins}`;
+const preConsentEligible = `o.customer_id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
   AND o.order_status = 'quote_ready' AND (${customCheckoutNoExistingObligation})
   AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency' AND q.status = 'issued' AND q.accepted_at IS NULL
   AND q.currency = 'TJS' AND q.quoted_total_tjs_minor > 0 AND julianday(q.expires_at) > julianday('now')
   AND julianday(review.observed_at) <= julianday('now') AND julianday(review.valid_until) > julianday('now')
   AND julianday(binding.delivery_deadline_at) > julianday(q.expires_at)
-  AND (${customCheckoutMatchPinnedRoute}) AND (${pinnedCustomQuoteCalculation}) AND (${customCheckoutValidCustomer}) AND (${customCheckoutCustomerEligible}) AND (${newShopOrderAllowed})
+  AND (${pinnedCustomQuoteCalculation}) AND (${customCheckoutValidCustomer}) AND (${customCheckoutCustomerEligible}) AND (${newShopOrderAllowed})
   AND NOT EXISTS (SELECT 1 FROM accepted_order_address_snapshots snap WHERE snap.order_id = o.id)`;
+const eligible = `${preConsentEligible} AND (${customCheckoutMatchPinnedRoute})`;
 const guardParams = (p: Principal, ref: string) => [p.ref, ref, p.credentialId, ...customCheckoutCurrentDocs];
 
 export async function readCustomerCheckoutAgreement(db: D1Database, p: Principal, ref: string) {
@@ -63,12 +65,80 @@ export async function readCustomerCheckoutAgreement(db: D1Database, p: Principal
       freight_tjs_minor: number; freight_fx_micros: number;
     }>();
   if (!context) return { state: "unavailable" } as const;
+  return { state: "available", ...context, recipients: await checkoutRecipients(db, p.ref, context.delivery_locality_id) } as const;
+}
+
+async function checkoutRecipients(db: D1Database, owner: string, localityId: string) {
   const addresses = await db.prepare(`SELECT id, revision, recipient_name, contact_phone, is_default FROM customer_addresses
     WHERE customer_id = ? AND locality_id = ? ORDER BY is_default DESC, updated_at DESC, id LIMIT 50`)
-    .bind(p.ref, context.delivery_locality_id).all<{ id: string; revision: number; recipient_name: string; contact_phone: string; is_default: number }>();
-  return { state: "available", ...context, recipients: addresses.results.map((a) => ({
+    .bind(owner, localityId).all<{ id: string; revision: number; recipient_name: string; contact_phone: string; is_default: number }>();
+  return addresses.results.map((a) => ({
     id: a.id, revision: a.revision, name: a.recipient_name, masked_phone: maskPhoneForPreview(a.contact_phone), is_default: a.is_default === 1,
-  })) } as const;
+  }));
+}
+
+type AlternatePickupRow = Pick<CustomCheckoutCostInput, "source_unit_minor" | "source_currency" | "quantity" |
+  "freight_currency" | "billing_basis" | "tariff_rate_minor" | "min_charge_minor" | "verified_parcel_grams" | "verified_parcel_cm3"> & {
+    coverage_id: string; coverage_revision: number; carrier_version: number; carrier_locality_revision: number; link_revision: number;
+    expires_at: string; order_revision: number; quote_revision: number; policy_version: number;
+    seller_legal_name: string; terms_tj: string; terms_ru: string;
+    locality_id: string; locality_tj: string; locality_ru: string; pickup_point_name: string; pickup_point_address: string;
+    earliest_delivery_days: number; latest_delivery_days: number; delivery_deadline_at: string;
+    freight_mode: "carrier_direct" | "entrusted_agency_funds"; fee: number | null;
+  };
+
+/** Read-only recalculation for a buyer-selected city, never a new issued or accepted quote. */
+export async function readCustomerPickupPreview(db: D1Database, p: Principal, ref: string, localityId: string,
+  orderRevision: number, quoteRevision: number) {
+  const unavailable = { state: "unavailable", locality_id: localityId } as const;
+  if (p.kind !== "customer") return unavailable;
+  const where = `WITH anchor AS (
+      SELECT q.id AS quote_id ${consentContext} WHERE ${eligible} AND o.revision = ? AND q.quote_revision = ?
+    ) SELECT cov.id AS coverage_id, cov.revision AS coverage_revision, cs.version AS carrier_version,
+      loc.revision AS carrier_locality_revision, map.revision AS link_revision,
+      q.expires_at, o.revision AS order_revision, q.quote_revision, policy.version AS policy_version,
+      policy.seller_legal_name, policy.terms_tj, policy.terms_ru,
+      locality.id AS locality_id, locality.label_tj AS locality_tj, locality.label_ru AS locality_ru,
+      cov.pickup_point_name, cov.pickup_point_address, cs.eta_min_days AS earliest_delivery_days, cs.eta_max_days AS latest_delivery_days,
+      strftime('%Y-%m-%dT%H:%M:%fZ', q.expires_at, '+' || cs.eta_max_days || ' days') AS delivery_deadline_at,
+      review.source_unit_cost_minor AS source_unit_minor, review.source_currency, q.quantity,
+      cs.tariff_currency AS freight_currency, cs.billing_basis, cs.tariff_rate_minor, sv.min_charge_minor,
+      review.verified_parcel_grams, review.verified_parcel_cm3, binding.freight_mode, q.service_fee_tjs_minor AS fee
+    ${consentContext} WHERE q.id = (SELECT quote_id FROM anchor)
+      AND locality.id = ? AND locality.id <> binding.delivery_locality_id
+      AND (binding.freight_mode = 'carrier_direct' OR policy.entrusted_freight_approved = 1)
+    ORDER BY cov.id LIMIT 21`;
+  const args = [...guardParams(p, ref), orderRevision, quoteRevision, localityId];
+  const found = await db.prepare(where).bind(...args).all<AlternatePickupRow>();
+  if (!found.results.length) return unavailable;
+  if (found.results.length === 21) return { state: "choice_required", locality_id: localityId } as const;
+  const now = new Date();
+  const priced = [];
+  for (const row of found.results) {
+    const price = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), now);
+    if (price) priced.push({ row, price });
+  }
+  if (!priced.length) return unavailable;
+  if (priced.length !== 1) return { state: "choice_required", locality_id: localityId } as const;
+  const selected = priced[0];
+  if (!selected) return unavailable;
+  const { row, price } = selected;
+  const recipients = await checkoutRecipients(db, p.ref, localityId);
+  // Recheck exact current quote and all eligible route identities after the
+  // async FX/recipient reads instead of showing a stale selection as usable.
+  const current = await db.prepare(where).bind(...args).all<AlternatePickupRow>();
+  if (JSON.stringify(current.results) !== JSON.stringify(found.results)) return unavailable;
+  const fresh = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), new Date());
+  if (JSON.stringify(fresh) !== JSON.stringify(price)) return unavailable;
+  const {
+    order_revision, quote_revision, policy_version, seller_legal_name, terms_tj, terms_ru, locality_id, locality_tj, locality_ru,
+    pickup_point_name, pickup_point_address, earliest_delivery_days, latest_delivery_days, delivery_deadline_at,
+  } = row;
+  return { state: "review_required", order_revision, quote_revision, policy_version, seller_legal_name, terms_tj, terms_ru,
+    locality_id, locality_tj, locality_ru, pickup_point_name, pickup_point_address, earliest_delivery_days, latest_delivery_days,
+    delivery_deadline_at, currency: "TJS", exact_total_minor: price.exact_total_minor, service_fee_minor: price.service_fee_minor,
+    supplier_tjs_minor: price.supplier_tjs_minor, freight_tjs_minor: price.freight_tjs_minor,
+    freight_deposit_minor: price.freight_deposit_minor, freight_mode: price.freight_mode, recipients } as const;
 }
 
 export async function acceptCustomerReviewedQuote(db: D1Database, p: Principal, ref: string, key: string, raw: unknown) {
