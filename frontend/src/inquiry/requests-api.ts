@@ -29,6 +29,11 @@ const submissionReceipt = z.object({
 export async function sendCustomerRequest(draft: OrderDraft, key: string, timeoutMs = 15_000): Promise<CustomerRequestReceipt> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Without a readable success receipt, the request may already have
+  // committed. The caller keeps the original draft and operation key.
+  const unconfirmed = (cause: unknown) => new Error(
+    controller.signal.aborted ? "submission_timeout" : "receipt_unconfirmed", { cause },
+  );
   try {
     const response = await fetch(REQUESTS_API, {
       method: "POST",
@@ -43,8 +48,11 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
         ...(draft.notes.trim() ? { request_preferences: draft.notes.trim() } : {}),
         ...(draft.sourceUrl.trim() ? { request_source_url: draft.sourceUrl.trim() } : {}),
       }),
+    }).catch((cause: unknown) => { throw unconfirmed(cause); });
+    const result: unknown = await response.json().catch((cause: unknown) => {
+      if (response.ok) throw unconfirmed(cause);
+      throw new Error("request_unavailable", { cause });
     });
-    const result: unknown = await response.json();
     if (!response.ok) {
       const error = z.object({
         error_code: z.string().optional(),
@@ -55,16 +63,18 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
     const received = submissionReceipt.safeParse(result);
     if (!received.success) throw new Error("receipt_unconfirmed");
     return received.data;
-  } catch (err) {
-    if (controller.signal.aborted) throw new Error("submission_timeout", { cause: err });
-    throw err;
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function loadCustomerRequests(signal: AbortSignal): Promise<{ requests: CustomerRequestReceipt[]; has_more: boolean }> {
-  const response = await fetch(REQUESTS_API, { cache: "no-store", signal });
+type CustomerRequestListItem = CustomerRequestReceipt & {
+  quote_unavailable_reason?: "not_found" | "unsupported" | null;
+};
+type CustomerRequestList = { requests: CustomerRequestListItem[]; has_more: boolean };
+
+export async function loadCustomerRequests(signal: AbortSignal): Promise<CustomerRequestList> {
+  const response = await fetch(`${REQUESTS_API}?outcomes=1`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(response.status === 401 ? "unauthorized" : "request_unavailable");
-  return await response.json() as { requests: CustomerRequestReceipt[]; has_more: boolean };
+  return await response.json() as CustomerRequestList;
 }

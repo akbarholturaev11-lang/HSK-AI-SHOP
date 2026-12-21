@@ -72,6 +72,36 @@ async function approveContracts(collect:boolean) {
     VALUES ('loc_dushanbe',?,?,?,1,1)`).bind(locality, link, owner).run();
 }
 
+async function approveAlternativePickup() {
+  const proofs = ["kh-carrier", "kh-link", "kh-route"].map(evidence);
+  const [cargoDoc, linkDoc, routeDoc] = proofs;
+  for (const id of proofs) {
+    await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id, owner, "7".repeat(64), `evidence/${id}`, `pickup-fixture-${id}`).run();
+  }
+  await db.prepare(`INSERT INTO localities (id,code,name_tj,name_ru,region_type,actor_ref,last_operation_key)
+    VALUES ('loc_fixture_kh','fixture-khujand','Хуҷанд','Худжанд','city',?,'fixture-kh-city')`).bind(owner).run();
+  await db.prepare(`INSERT INTO carrier_services (id,provider_code,provider_name,service_mode,status,billing_basis,tariff_rate_minor,tariff_currency,
+    eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,evidence_ref,actor_ref,last_operation_key)
+    VALUES ('csv_fixture_kh','kh-fixture','Fixture carrier Khujand','ordinary','active','flat_parcel',550,'TJS',8,12,
+      'Fixture alternate warehouse','No real contact',?,?,'fixture-kh-service')`).bind(cargoDoc,owner).run();
+  await db.prepare(`INSERT INTO carrier_service_versions (id,carrier_service_id,version,status,billing_basis,tariff_rate_minor,tariff_currency,
+    min_charge_minor,eta_min_days,eta_max_days,pickup_warehouse_address,evidence_ref,actor_ref)
+    VALUES ('cvr_fixture_kh','csv_fixture_kh',1,'active','flat_parcel',550,'TJS',0,8,12,'Fixture alternate warehouse',?,?)`).bind(cargoDoc,owner).run();
+  await db.prepare(`INSERT INTO carrier_locality_coverage (id,carrier_service_id,locality_id,pickup_point_name,pickup_point_address,actor_ref,last_operation_key)
+    VALUES ('clc_fixture_kh','csv_fixture_kh','loc_fixture_kh','Fixture Alternate Pickup','Fixture alternate warehouse',?,'fixture-kh-coverage')`).bind(owner).run();
+  await db.prepare(`INSERT INTO custom_checkout_locality_links (delivery_locality_id,carrier_locality_id,evidence_ref,approved_by,enabled,revision)
+    VALUES ('loc_khujand','loc_fixture_kh',?,?,1,1)`).bind(linkDoc,owner).run();
+  await db.prepare(`INSERT INTO carrier_service_reviews (id,carrier_id,version,proof_ref,verified_by,effective_at)
+    VALUES ('csr_fixture_kh','csv_fixture_kh',1,?,?,?)`).bind(cargoDoc,owner,at(-1)).run();
+  await db.prepare(`INSERT INTO carrier_route_reviews (id,coverage_id,coverage_revision,carrier_service_id,carrier_version,delivery_locality_id,
+    carrier_locality_revision,location_link_revision,location_link_proof,proof_ref,verified_by,effective_at)
+    VALUES ('crr_fixture_kh','clc_fixture_kh',1,'csv_fixture_kh',1,'loc_khujand',1,1,?,?,?,?)`).bind(linkDoc,routeDoc,owner,at(-1)).run();
+  await db.prepare(`INSERT INTO customer_addresses (id,customer_id,label,recipient_name,contact_phone,locality_id,street_details,delivery_note,is_default)
+    VALUES ('fixture-kh-address',?,'Alternative','Fixture Khujand recipient','+992000000042','loc_khujand','PRIVATE ALTERNATE STREET',NULL,0),
+      ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
+}
+
 it.each(["unconfigured","partial_excess","exact","refund"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
   const collect = mode !== "unconfigured";
   const settles = mode === "exact" || mode === "refund";
@@ -140,8 +170,40 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
   expect(JSON.stringify(shown)).not.toContain(fxEvidence);
   expect(JSON.stringify(shown)).not.toContain(supplier);
   expect(JSON.stringify(shown)).not.toContain("+992123456789");
+  const pickupPath = (locality: string, orderRevision = 2) =>
+    `${buyerPath}?pickup_preview=${locality}&order_revision=${orderRevision}&quote_revision=1`;
+  if (mode === "exact" || mode === "partial_excess") {
+    await approveAlternativePickup();
+    const readPickup = (to: string, token = customerToken.token, revision = 2) =>
+      call(pickupPath(to, revision),token,undefined,undefined,false);
+    const preview = await readPickup("loc_khujand");
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get("cache-control")).toMatch(/\bno-store\b/);
+    const calculated = await preview.json();
+    expect(calculated).toMatchObject({state:"review_required",quote_revision:1,order_revision:2,policy_version:1,locality_id:"loc_khujand",
+      pickup_point_name:"Fixture Alternate Pickup",earliest_delivery_days:8,latest_delivery_days:12,terms_tj:"Шартҳои санҷишӣ",
+      terms_ru:"Условия изолированного теста",supplier_tjs_minor:7700,freight_tjs_minor:550,
+      freight_deposit_minor:mode==="exact"?0:550,service_fee_minor:mode==="exact"?400:300,
+      exact_total_minor:mode==="exact"?8100:8550,recipients:[{id:"fixture-kh-address",name:"Fixture Khujand recipient"}]});
+    expect(JSON.stringify(calculated)).not.toMatch(/PRIVATE ALTERNATE STREET|Other Khujand recipient|\+992000000042|fx_fixture_cny/);
+    expect(await (await readPickup("loc_khorog")).json()).toEqual({state:"unavailable",locality_id:"loc_khorog"});
+    expect(await (await readPickup("loc_khujand",customerToken.token,1)).json()).toEqual({state:"unavailable",locality_id:"loc_khujand"});
+    expect(await (await readPickup("loc_khujand",strangerToken.token)).json()).toEqual({state:"unavailable",locality_id:"loc_khujand"});
+    expect((await call(pickupPath("loc_khujand")+"&quote_revision=1",customerToken.token,undefined,undefined,false)).status).toBe(400);
+    expect(await db.prepare("SELECT active_quote_revision,consent_revision,payment_state FROM orders WHERE order_ref = ?").bind(ref).first())
+      .toEqual({active_quote_revision:1,consent_revision:0,payment_state:"not_started"});
+    expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
+    expect(await db.prepare("SELECT count(*) n FROM custom_quote_checkout_acceptances").first("n")).toBe(0);
+    expect(await db.prepare("SELECT count(*) n FROM quote_versions WHERE order_id = ?").bind(inquiry.order.id).first("n")).toBe(1);
+    await db.prepare("UPDATE custom_checkout_locality_links SET enabled=0 WHERE delivery_locality_id='loc_khujand'").run();
+    expect(await (await readPickup("loc_khujand")).json()).toEqual({state:"unavailable",locality_id:"loc_khujand"});
+  }
   const accept = { expected_order_revision:2,expected_quote_revision:1,policy_version:1,
     recipient_address_id:"fixture-address",recipient_address_revision:1,terms_accepted:true,displayed_locale:"tj" };
+  if (mode === "exact" || mode === "partial_excess") {
+    expect((await call(buyerPath,customerToken.token,{...accept,recipient_address_id:"fixture-kh-address"},
+      "fixture-alt-without-issue",false)).status).toBe(404);
+  }
   expect((await call(buyerPath,strangerToken.token,accept,"fixture-other-account",false)).status).toBe(404);
   expect((await call(buyerPath,customerToken.token,{...accept,terms_accepted:false},"fixture-no-checkbox",false)).status).toBe(400);
   expect((await call(buyerPath,customerToken.token,{...accept,recipient_address_id:"fixture-foreign-address"},"fixture-foreign-recipient",false)).status).toBe(404);
@@ -153,6 +215,8 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     call(buyerPath,customerToken.token,acceptedBody,"fixture-customer-accept",false)]);
   expect(result.map((r)=>r.status)).toEqual([200,200]);
   expect((await (await call(buyerPath,customerToken.token,undefined,undefined,false)).json())).toEqual({state:"accepted"});
+  expect(await (await call(pickupPath("loc_khujand",3),customerToken.token,undefined,undefined,false)).json())
+    .toEqual({state:"unavailable",locality_id:"loc_khujand"});
   const paymentPath=`/api/v1/customer/orders/custom-requests/${ref}/payment`;
   expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toMatchObject({state:"unavailable"});
   if (collect) {
@@ -218,12 +282,36 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect((await call(receiptPath,customerToken.token,{evidence_ref:statement},"fixture-foreign-evidence",false)).status).toBe(404);
     expect(await (await call(receiptPath,customerToken.token,{evidence_ref:screenshot},"fixture-buyer-receipt",false)).json()).toEqual({state:"review"});
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+    const checkReceipt = (token:string,key:string) => call(paymentPath,token,undefined,undefined,false,{"Idempotency-Key":key});
+    expect(await (await checkReceipt(customerToken.token,"fixture-buyer-receipt")).json()).toEqual({state:"review",can_submit_receipt:true,receipt_operation_recorded:true});
+    expect(await (await checkReceipt(customerToken.token,"fixture-other-receipt")).json()).toEqual({state:"review",can_submit_receipt:true,receipt_operation_recorded:false});
+    expect(await (await checkReceipt(strangerToken.token,"fixture-buyer-receipt")).json()).toEqual({state:"unavailable"});
     expect(await db.prepare("SELECT count(*) AS n FROM bank_reconciliation_transactions").first("n")).toBe(0);
     const reviewPath=`/api/v1/owner/custom-commerce/payments/${ref}/bank-review`;
     const bank=await (await call(reviewPath,login.token)).json() as {instruction:{instruction_id:string;revision:number}};
+    const readQueue=async()=>{
+      const response=await call("/api/v1/owner/overview",login.token);
+      expect(response.status).toBe(200);
+      return await response.json() as {queue:{total:number;items:Array<{action_id:string;reason:string}>}};
+    };
+    const queueId=`payment:${bank.instruction.instruction_id}`;
+    if(mode==="exact"){
+      await db.prepare(`INSERT INTO agent_jobs(id,kind,target_kind,target_ref,business_key,runner,agent_scope,priority,state,
+        blocker_code,created_by,created_at,updated_at,last_operation_key)
+        VALUES ('job_queue_payment_exception','source_evidence_review','order',?,'checkout-queue-exception','agent','catalog.prepare',
+        0,'BLOCKED','needs_owner_evidence',?,?,?,'checkout-queue-exception-key')`).bind(ref,owner,now(),now()).run();
+      const projected=await readQueue();
+      expect(projected.queue).toMatchObject({total:2,items:[
+        {action_id:"job:job_queue_payment_exception",target_ref:ref,order_ref:ref,reason:"blocked"},
+        {action_id:queueId,job_id:null,kind:"payment_receipt_review",order_ref:ref,target_ref:ref,reason:"receipt_pending"},
+      ]});
+      expect(JSON.stringify(projected.queue)).not.toMatch(/9999999999993141|SYNTHETIC-FIRST-01|receipt_fingerprint/);
+      expect(JSON.stringify(projected.queue)).not.toContain(screenshot);
+    }
     const partial={expected_revision:bank.instruction.revision,statement_evidence:statement,bank_reference:"SYNTHETIC-FIRST-01",amount_minor:settles?8100:5000,received_at:now(),
       receiving_version:2,account_suffix:"3141",actual_bank_entry_verified:true};
     expect((await call(reviewPath,login.token,partial,"fixture-no-match-native")).status).toBe(403);
+    if(mode==="exact")expect((await readQueue()).queue.items.map((i)=>i.action_id)).toContain(queueId);
     const bankApprovalHeader=await proof("payment.reconcile_bank",bank.instruction.instruction_id,partial);
     if(mode==="exact"){
       // Synthetic infrastructure fault at the last receipt-posting insert:
@@ -238,6 +326,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await db.prepare("SELECT count(*) n FROM operation_journal WHERE operation_key = 'fixture-actual-bank-first'").first("n")).toBe(0);
       expect(await db.prepare("SELECT funds_certainty FROM payable_intentions").first("funds_certainty")).toBe("uncertain");
       expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual(["job:job_queue_payment_exception",queueId]);
       await db.prepare("DROP TRIGGER fixture_reject_ledger").run();
     }
     const paid=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
@@ -248,6 +337,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
       .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
     if(mode==="exact"){
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual(["job:job_queue_payment_exception"]);
       const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
       const handover=evidence("warehouse-handover");
       for(const id of [arrived,ready,handover]){
@@ -364,6 +454,9 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(auth.status,await auth.clone().text()).toBe(200);
       const draft=await auth.json() as {id:string;state:string;paid:boolean};
       expect(draft).toMatchObject({state:"approved_pending",paid:false});
+      const refundQueueId=`refund:${draft.id}`;
+      expect((await readQueue()).queue.items).toMatchObject([{action_id:refundQueueId,job_id:null,kind:"refund_review",
+        order_ref:ref,case_ref:caseId,target_ref:draft.id,reason:"refund_pending"}]);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"active",refunded_minor:0});
       expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer'").first("n")).toBe(0);
       const transfer={expected_revision:1,receiving_destination_version:1,statement_evidence:documents.payout,
@@ -379,11 +472,13 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect((await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).status).toBe(500);
       expect(await db.prepare("SELECT status FROM refund_intents WHERE id=?").bind(draft.id).first("status")).toBe("approved_pending");
       expect(await db.prepare("SELECT count(*) n FROM owner_actual_refund_transfers").first("n")).toBe(0);
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual([refundQueueId]);
       await db.prepare("DROP TRIGGER fixture_outgoing_ledger_failure").run();
       const finished=await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative);
       expect(finished.status,await finished.clone().text()).toBe(200);
       const refundOutcome={id:draft.id,state:"verified_refund",paid:true};
       expect(await finished.json()).toEqual(refundOutcome);
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).not.toContain(refundQueueId);
       expect(await (await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"refunded",refunded_minor:8100});
       const wrongBankRef={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,
@@ -412,4 +507,4 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
   expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(collect?1:0);
   expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(settles?4:collect?5:0);
   expect(await db.prepare("SELECT count(*) n FROM dispatch_deliveries").first("n")).toBe(0);
-});
+}, 20_000);

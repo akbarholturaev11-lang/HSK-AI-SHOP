@@ -16,9 +16,15 @@ function browserCredential(c: AppContext): string | null {
 
 export const customerBot = new Hono<AppEnv>();
 customerBot.use("*", async (c, next) => {
-  if (!c.get("config").telegram) return fail(c, "forbidden");
   if (browserCredential(c) === null) return fail(c, "unauthorized");
   if (!sameOriginWrite(c)) return fail(c, "forbidden");
+  await next();
+});
+
+// Pairing needs the live bot configuration. Reading or revoking one's stored
+// Shop delivery choice is local and must still work after configuration is lost.
+customerBot.use("/pair/*", async (c, next) => {
+  if (!c.get("config").telegram) return fail(c, "forbidden");
   await next();
 });
 

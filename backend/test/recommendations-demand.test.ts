@@ -156,6 +156,7 @@ describe("16.6 Demand/evidence dashboard & eligible complementary recommendation
       channel: "laklak",
       priceTjsMinor: 6500,
       availabilityState: "in_stock",
+      expiresAt: DAY_END,
     });
     await seedProductWithOffer({
       productId: "prd_hsk1_cards_0003",
@@ -168,6 +169,7 @@ describe("16.6 Demand/evidence dashboard & eligible complementary recommendation
       priceTjsMinor: 5000,
       availabilityState: "out_of_stock",
       availableQty: 0,
+      expiresAt: DAY_END,
     });
 
     await linkComplementaryProduct(db, {
@@ -256,6 +258,57 @@ describe("16.6 Demand/evidence dashboard & eligible complementary recommendation
     });
     expect(optedOut.decision).toBe("NO_SHOW");
     expect(optedOut.reason).toBe("privacy_opt_out");
+  });
+
+  it("requires a current observation before ranking or displacing a fresh offer for the same product", async () => {
+    const source = "prd_freshness_source01";
+    const product = "prd_freshness_target01";
+    const sku = "sku_freshness_target01";
+    const cheap = "ofr_freshness_cheap01";
+    const alternative = "ofr_freshness_fresh01";
+    await seedProductWithOffer({
+      productId: source, slug: "freshness-source", titleTj: "Китоб", titleRu: "Учебник",
+      skuId: "sku_freshness_source01", offerId: "ofr_freshness_source01", channel: "laklak",
+      priceTjsMinor: 8000, availabilityState: "in_stock", expiresAt: DAY_END,
+    });
+    await seedProductWithOffer({
+      productId: product, slug: "freshness-target", titleTj: "Дафтар", titleRu: "Тетрадь",
+      skuId: sku, offerId: cheap, channel: "laklak", priceTjsMinor: 4000,
+      availabilityState: "in_stock", expiresAt: DAY_END,
+    });
+    await db.prepare(`INSERT INTO offers (
+        id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty,
+        observed_at, expires_at, eta_min_days, eta_max_days, created_by, created_at, updated_at, revision, last_operation_key
+      ) VALUES (?, ?, 'china', 'PUBLISHED', 6500, 'in_stock', 4, ?, ?, 10, 15, 'owner:op_owner', ?, ?, 1, ?)`)
+      .bind(alternative, sku, DAY_START, DAY_END, DAY_START, DAY_START, "fresh-ordinary-alternative").run();
+    await linkComplementaryProduct(db, {
+      sourceProductId: source, complementaryProductId: product, relationKind: "writing_practice",
+      actor: "owner:op_owner", operationKey: "freshness-link", now: NOW,
+    });
+
+    const rank = (allowedChannels: readonly ("laklak" | "china")[]) => rankComplementaryRecommendations(db, {
+      sourceProductId: source, placement: "product_detail", signal: { viewCount: 2 }, now: NOW, allowedChannels, limit: 1,
+    });
+    const setWindow = (observed: string | null, expires: string | null) => db
+      .prepare("UPDATE offers SET observed_at=?,expires_at=? WHERE id=?").bind(observed, expires, cheap).run();
+
+    for (const [observed, expires] of [
+      [null, null], [null, DAY_END], [DAY_START, null],
+      ["2026-12-19T12:00:00.001Z", DAY_END], [DAY_START, NOW], [DAY_START, "2026-12-19T11:59:59.999Z"],
+    ] as const) {
+      await setWindow(observed, expires);
+      expect(await rank(["laklak"])).toMatchObject({
+        decision: "NO_SHOW", reason: "no_eligible_complementary_offer", items: [],
+      });
+      expect((await rank(["laklak", "china"])).items).toMatchObject([
+        { offerId: alternative, availabilityState: "in_stock", priceTjsMinor: 6500 },
+      ]);
+    }
+
+    await setWindow(NOW, "2026-12-19T12:00:00.001Z");
+    expect(await rank(["laklak", "china"])).toMatchObject({
+      decision: "SHOW", items: [{ offerId: cheap, availabilityState: "in_stock", priceTjsMinor: 4000 }],
+    });
   });
 
   it("builds A07.1 demand evidence separating external clicks from sales, reported vs operational causes, and search error != stockout", async () => {

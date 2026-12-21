@@ -2,6 +2,8 @@ import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
+import { app } from "../src/index";
+import { advertisedTextPrice } from "../src/marketing/advertised-price";
 import {
   continuePublicationByOwner,
   createMarketingMaterial,
@@ -10,12 +12,13 @@ import {
   listPublicationsForMaterial,
   queueMarketingPublication,
   registerSocialDestination,
+  revalidatePublicationGate,
   type ZernioLookupResult,
   type ZernioPublishAdapter,
   type ZernioPublishRequest,
   type ZernioPublishResult,
 } from "../src/marketing";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -166,6 +169,17 @@ async function seedCatalogAndChannels(owner: Principal): Promise<{
   };
 }
 
+describe("bounded exact text price recognition", () => {
+  it("recognizes one explicit fixed TJS amount and never guesses ambiguous notation", () => {
+    expect(advertisedTextPrice("Китоби HSK 3", "Арзиш — 120 TJS.")).toEqual({ kind: "fixed", minor: 12_000 });
+    expect(advertisedTextPrice("120 сомонӣ", "Цена: TJS 120,00.")).toEqual({ kind: "fixed", minor: 12_000 });
+    expect(advertisedTextPrice("Китоби HSK 3", "2 дафтар")).toEqual({ kind: "none" });
+    for (const body of ["120 USD", "аз 120 TJS", "120–150 TJS", "1 200 TJS", "120 TJS и 150 TJS", "120 TJS – 150", "1,200 TJS", "TJS"]) {
+      expect(advertisedTextPrice("Китоби HSK 3", body), body).toEqual({ kind: "unverified" });
+    }
+  });
+});
+
 beforeEach(async () => {
   const local = await localD1();
   mf = local.mf;
@@ -258,6 +272,100 @@ describe("16.3 Automatic gated publishing via existing jobs, outbox, and Zernio 
     expect(tg3?.state).toBe("PUBLISHED");
     expect(tg3?.zernioReceiptRef).toBe("zernio_rcpt_tg_002");
     expect(tg3?.reconciledAt).not.toBeNull();
+  });
+
+  it("blocks a genuine 120 TJS queued claim after the exact offer moves to 150 TJS", async () => {
+    const owner = await makeOwner();
+    const { productId, skuId, primaryOfferId, mediaId, igDestId } = await seedCatalogAndChannels(owner);
+    const at = (offset: number) => new Date(T0.getTime() + offset).toISOString();
+    await db.prepare("UPDATE offers SET observed_at=?,expires_at=? WHERE id=?")
+      .bind(at(-60_000), at(3_600_000), primaryOfferId).run();
+    const body = "Нарх: 120 TJS.";
+    const entry = await createMarketingMaterial(db, owner, {
+      creativeKey: "hsk3_fixed_price_test", locale: "tg", headline: "Китоби HSK 3", bodyCopy: body,
+      mediaRefs: [mediaId], products: [{ productId, skuId, offerId: primaryOfferId }], destinationId: igDestId, now: T0,
+    });
+    if (entry.outcome !== "created") throw new Error("fixture material missing");
+    const materialId = entry.material.id;
+    const { token } = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+    const queue = (op: string) => app.request("http://localhost:5173/api/v1/owner/marketing/publications", {
+      method: "POST", headers: {
+        Cookie: '__Host-hsk_shop_owner=' + token, Origin: "http://localhost:5173", "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ material_id: materialId, destination_ids: [igDestId], scheduled_for: at(60_000), operation_key: op }),
+    }, testEnvBindings({ SHOP_DB: db }));
+
+    expect(await revalidatePublicationGate(db, owner, materialId, igDestId, T0))
+      .toMatchObject({ allowed: true, activeOfferId: primaryOfferId });
+    expect((await queue("fixture_shop_claim_initial_queue")).status).toBe(201);
+    await db.prepare("UPDATE offers SET price_tjs_minor=15000,observed_at=?,revision=revision+1 WHERE id=?")
+      .bind(at(60_000), primaryOfferId).run();
+    const sendTime = new Date(at(120_000));
+    expect(await revalidatePublicationGate(db, owner, materialId, igDestId, sendTime))
+      .toMatchObject({ allowed: false, blockerCode: "offer_price_changed", activeOfferId: null });
+
+    let attempts = 0;
+    const adapter: ZernioPublishAdapter = {
+      isLiveNetwork: false,
+      async publish() { attempts += 1; throw new Error("must not call the isolated provider"); },
+      async lookupByOperationKey() { attempts += 1; throw new Error("must not call the isolated provider"); },
+    };
+    await dispatchMarketingPublications(db, owner, { adapter, now: sendTime });
+    expect(attempts).toBe(0);
+    const pubs = await listPublicationsForMaterial(db, materialId);
+    const publication = pubs[0];
+    if (!publication) throw new Error("fixture publication missing");
+    expect(publication).toMatchObject({ state: "HELD", blockerCode: "offer_price_changed", publishedAt: null, externalPostId: null });
+    expect(await continuePublicationByOwner(db, owner, { publicationId: publication.id, action: "resume_held", now: sendTime }))
+      .toMatchObject({ outcome: "blocked", blockerCode: "offer_price_changed" });
+    // A new scheduling attempt cannot bypass the same guard. At real wall
+    // time the fixture's newest observed_at must already be considered valid.
+    await db.prepare("UPDATE offers SET observed_at=? WHERE id=?").bind(at(-30_000), primaryOfferId).run();
+    const rejected = await queue("fixture_shop_claim_blocked_queue");
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({ error: { code: "offer_price_changed" } });
+    expect(await db.prepare("SELECT body_copy,state FROM marketing_materials WHERE id=?").bind(materialId).first())
+      .toEqual({ body_copy: body, state: "READY" });
+    expect(await db.prepare("SELECT count(*) n FROM marketing_publications WHERE material_id=?").bind(materialId).first("n")).toBe(1);
+  });
+
+  it("holds declined price evidence without treating another channel or uncertain currency as the claimed offer", async () => {
+    const owner = await makeOwner();
+    const { productId, skuId, primaryOfferId, fallbackOfferId, mediaId, igDestId, materialId } = await seedCatalogAndChannels(owner);
+    let pricedMaterial: string | undefined;
+    for (const [tag, body, offer] of [
+      ["unbound", "Нарх: 120 TJS", null],
+      ["foreign", "Нарх: 120 USD", primaryOfferId],
+      ["range", "Нарх: 120–150 TJS", primaryOfferId],
+      ["undated", "Нарх: 120 TJS", primaryOfferId],
+    ] as const) {
+      const entry = await createMarketingMaterial(db, owner, {
+        creativeKey: "hsk3_price_" + tag, locale: "tg", headline: "Китоби HSK 3", bodyCopy: body,
+        mediaRefs: [mediaId], products: [{ productId, skuId, offerId: offer }], destinationId: igDestId, now: T0,
+      });
+      if (entry.outcome !== "created") throw new Error("fixture material missing");
+      expect(await queueMarketingPublication(db, owner, { materialId: entry.material.id, destinationIds: [igDestId], now: T0 }))
+        .toMatchObject({ outcome: "blocked", blockerCode: "offer_price_unverified", publications: [] });
+      if (tag === "undated") pricedMaterial = entry.material.id;
+    }
+    if (!pricedMaterial) throw new Error("fixture price material missing");
+    const expires = new Date(T0.getTime() + 60_000).toISOString();
+    await db.prepare("UPDATE offers SET price_tjs_minor=NULL,observed_at=?,expires_at=? WHERE id=?")
+      .bind(T0.toISOString(), expires, primaryOfferId).run();
+    expect(await revalidatePublicationGate(db, owner, pricedMaterial, igDestId, T0))
+      .toMatchObject({ allowed: false, blockerCode: "offer_price_unverified" });
+
+    await db.batch([
+      db.prepare("UPDATE offers SET price_tjs_minor=12000,availability_state='out_of_stock',available_qty=0 WHERE id=?")
+        .bind(primaryOfferId),
+      db.prepare("UPDATE offers SET price_tjs_minor=12000,observed_at=?,expires_at=? WHERE id=?")
+        .bind(T0.toISOString(), expires, fallbackOfferId),
+    ]);
+    expect(await revalidatePublicationGate(db, owner, pricedMaterial, igDestId, T0))
+      .toMatchObject({ allowed: false, blockerCode: "offer_price_unverified" });
+    expect(await revalidatePublicationGate(db, owner, materialId, igDestId, T0))
+      .toMatchObject({ allowed: true, activeOfferId: fallbackOfferId, adaptedFromOfferId: primaryOfferId });
+    expect(await db.prepare("SELECT count(*) n FROM marketing_publications").first("n")).toBe(0);
   });
 
   it("revalidates stock before dispatch: adapts to eligible fallback offer, or holds when all offers are out of stock", async () => {

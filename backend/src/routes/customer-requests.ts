@@ -8,7 +8,7 @@ import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { submitCustomInquiry } from "../inquiry/submit";
 import { customerOrderRecords } from "./customer-order-records";
-import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement } from "../quotes/customer-checkout";
+import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement, readCustomerPickupPreview } from "../quotes/customer-checkout";
 import { prepareReviewedCustomerPayment, readReviewedCustomerPayment, submitReviewedCustomerReceipt } from "../payments/customer-reviewed-payment";
 
 const inquirySchema = z.object({
@@ -86,10 +86,20 @@ customerRequests.get("/custom-requests", async (c) => {
   if (!decision.allow) return fail(c, decision.code);
   if (!(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
 
-  // Bounded recent requests, one tenant-scoped read; no address/receipt data.
+  // Bounded, owner-scoped read. Older clients retain the original receipt
+  // shape; only the exact owner rejection on this revision can explain it.
+  const outcomes = c.req.query("outcomes") === "1";
+  const outcomeColumn = outcomes ? `, CASE
+    WHEN o.order_status = 'cancelled' AND o.contract_model = 'wakalah_agency' THEN (
+      SELECT CASE e.reason WHEN 'source_unavailable' THEN 'not_found'
+        WHEN 'unsupported_item' THEN 'unsupported' END
+      FROM order_material_events e WHERE e.order_id = o.id AND e.operation_key = o.last_operation_key
+        AND e.event_type = 'quote_rejected_by_owner' AND e.actor_type = 'owner'
+      LIMIT 1
+    ) END AS quote_unavailable_reason` : "";
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref AS public_ref, o.order_status, o.revision,
-            i.inquiry_description AS request_text, i.quantity AS request_quantity
+            i.inquiry_description AS request_text, i.quantity AS request_quantity${outcomeColumn}
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      WHERE o.customer_id = ? AND o.order_kind = 'custom_inquiry' AND i.line_no = 1
      ORDER BY o.created_at DESC, o.id DESC LIMIT 51`,
@@ -174,6 +184,12 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
   return c.json(result, 200);
 });
 
+const pickupPreviewQuery = z.object({
+  pickup_preview: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+  order_revision: z.string().regex(/^[1-9][0-9]{0,15}$/).transform(Number).pipe(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)),
+  quote_revision: z.string().regex(/^[1-9][0-9]{0,15}$/).transform(Number).pipe(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)),
+}).strict();
+
 customerRequests.get("/custom-requests/:ref/agreement", async (c) => {
   const principal = c.get("principal");
   const ref = c.req.param("ref");
@@ -181,6 +197,15 @@ customerRequests.get("/custom-requests/:ref/agreement", async (c) => {
   const auth = authorize(principal, { action: "order.read", resource: { type: "order", ownerRef: principal.ref } });
   if (!auth.allow) return fail(c, auth.code);
   if (!(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
+  const queries = c.req.queries();
+  if ("pickup_preview" in queries || "order_revision" in queries || "quote_revision" in queries) {
+    if (Object.values(queries).some((values) => values?.length !== 1)) return fail(c, "invalid_request");
+    const request = pickupPreviewQuery.safeParse(c.req.query());
+    if (!request.success) return fail(c, "invalid_request");
+    const v = request.data;
+    return c.json(await readCustomerPickupPreview(c.env.SHOP_DB, principal, ref, v.pickup_preview, v.order_revision, v.quote_revision),
+      200, { "Cache-Control": "private, no-store" });
+  }
   const agreement = await readCustomerCheckoutAgreement(c.env.SHOP_DB, principal, ref);
   return c.json(agreement, 200, { "Cache-Control": "private, no-store" });
 });
@@ -201,7 +226,9 @@ customerRequests.get("/custom-requests/:ref/payment", async (c) => {
   const ref = c.req.param("ref");
   const principal = c.get("principal");
   if (!/^[A-Z0-9-]{8,64}$/.test(ref) || !(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
-  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref), 200, { "Cache-Control": "private, no-store" });
+  const receiptKey = operationKeySchema.optional().safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!receiptKey.success) return fail(c, "invalid_request");
+  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref, receiptKey.data), 200, { "Cache-Control": "private, no-store" });
 });
 
 customerRequests.post("/custom-requests/:ref/payment", async (c) => {

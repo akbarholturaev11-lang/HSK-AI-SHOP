@@ -19,6 +19,8 @@ export interface VerifiedFinanceFact {
   recognizedRevenueMinor: number;
   /** Null when actual cost is unknown (marks report partial; never replaced with 0). */
   recognizedCostMinor: number | null;
+  /** Verified variable costs and selling fees not already deducted from net recognized revenue. Fixed overhead excluded. Missing is unknown. */
+  attributableVariableCostMinor?: number | null;
   cashDeltaMinor: number;
   liabilityDeltaMinor: number;
   receivableDeltaMinor: number;
@@ -32,6 +34,8 @@ export interface OwnerTimeInput {
   hourlyRateMinor: number | null;
   /** True when owner time/salary is already included in recognized costs (prevents double deduction). */
   alreadyIncludedInCosts?: boolean;
+  /** Present only for verified actual owner hours attributable to this exact report window and channel, without shared time duplication. */
+  matchedContributionScope?: { period: ReportPeriod; channel: ReportChannelFilter };
 }
 
 export interface FinanceMetricsInput {
@@ -83,6 +87,31 @@ function matchesChannel(direction: FinanceDirection, filter: ReportChannelFilter
   return direction === filter;
 }
 
+function contributionPerMatchedHour(input: BuildA061ReportInput, facts: VerifiedFinanceFact[], currency: string): number | null {
+  const time = input.ownerTime;
+  const scope = time?.matchedContributionScope;
+  const hours = time?.actualHours;
+  if (currency !== "TJS" || !scope || scope.period !== input.period || scope.channel !== input.channel ||
+      typeof hours !== "number" || !Number.isFinite(hours) || hours <= 0 || facts.length === 0) return null;
+
+  const accounted = new Map<string, { direction: FinanceDirection; revenue: number; variableCost: number }>();
+  let contribution = 0;
+  for (const { id, direction, recognizedRevenueMinor: revenue, attributableVariableCostMinor: variableCost } of facts) {
+    if (!id.trim() || !Number.isSafeInteger(revenue) || typeof variableCost !== "number" || !Number.isSafeInteger(variableCost)) return null;
+    const previous = accounted.get(id);
+    if (previous) {
+      if (previous.direction !== direction || previous.revenue !== revenue || previous.variableCost !== variableCost) return null;
+      continue;
+    }
+    accounted.set(id, { direction, revenue, variableCost });
+    const delta = revenue - variableCost;
+    if (!Number.isSafeInteger(delta) || !Number.isSafeInteger(contribution + delta)) return null;
+    contribution += delta;
+  }
+  const rounded = Math.round(contribution / hours);
+  return Number.isSafeInteger(rounded) ? rounded || 0 : null;
+}
+
 /**
  * Builds the A06.1 finance report strictly from verified facts filtered by channel & period:
  * - Separates recognized profit from cash, liabilities, receivables, and inventory.
@@ -123,7 +152,6 @@ export function buildA061FinanceReport(input: BuildA061ReportInput): A061Finance
   let ownerTimeCostMinor: number | null = null;
   let ownerTimeDeductedMinor = 0;
   let economicProfitMinor: number | null = null;
-  let contributionPerOwnerHourMinor: number | null = null;
 
   if (
     input.ownerTime &&
@@ -137,10 +165,6 @@ export function buildA061FinanceReport(input: BuildA061ReportInput): A061Finance
       input.ownerTime.alreadyIncludedInCosts === true ? 0 : ownerTimeCostMinor;
     economicProfitMinor =
       netProfitMinor === null ? null : netProfitMinor - ownerTimeDeductedMinor;
-    contributionPerOwnerHourMinor =
-      input.ownerTime.actualHours > 0 && netProfitMinor !== null
-        ? Math.round(netProfitMinor / input.ownerTime.actualHours)
-        : null;
   }
 
   // Metric definitions (S08.04c): missing or zero denominator => null (unavailable)
@@ -170,10 +194,11 @@ export function buildA061FinanceReport(input: BuildA061ReportInput): A061Finance
       ? Math.ceil(m.fixedCostsMinor / m.unitContributionMinor)
       : null;
 
+  const currency = input.currency?.trim() || "TJS";
   return {
     period: input.period,
     channel: input.channel,
-    currency: input.currency?.trim() || "TJS",
+    currency,
     factCount: matched.length,
     partial: hasUnknownCost,
     recognizedRevenueMinor,
@@ -182,7 +207,7 @@ export function buildA061FinanceReport(input: BuildA061ReportInput): A061Finance
     ownerTimeCostMinor,
     ownerTimeDeductedMinor,
     economicProfitMinor,
-    contributionPerOwnerHourMinor,
+    contributionPerOwnerHourMinor: contributionPerMatchedHour(input, matched, currency),
     cashBalanceMinor,
     liabilitiesMinor,
     receivablesMinor,

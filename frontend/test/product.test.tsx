@@ -26,6 +26,7 @@ import {
   setQuantity,
   verifiedLaklakUrl,
 } from "../src/catalog/product";
+import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
 
 const PRODUCT_ID = "prd_1111111111111111111111";
 const SKU_BLUE_1 = "sku_1111111111111111111111";
@@ -166,6 +167,7 @@ function renderProduct(
   state = createInitialProductState(SAMPLE_PRODUCT),
   lang: "tj" | "ru" = "tj",
   authenticated = false,
+  verification: VariantVerification = "idle",
 ): string {
   return renderToString(
     <ProductDetailView
@@ -173,6 +175,8 @@ function renderProduct(
       authenticated={authenticated}
       product={SAMPLE_PRODUCT}
       state={state}
+      variantVerification={verification}
+      onRetryVariant={() => undefined}
       favoriteIds={new Set()}
       onBack={() => undefined}
       onShare={() => undefined}
@@ -262,6 +266,33 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     });
   });
 
+  it("suppresses both old offer actions and purchase amounts while a selected variant is unverified", () => {
+    const exact = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
+    for (const [lang, status] of [["ru", "checking"], ["tj", "failed"]] as const) {
+      const html = renderProduct(exact, lang, false, status);
+      expect(html).toContain('data-testid="product-variant-check"');
+      expect(html).toContain('data-testid="variant-sheet-check"');
+      expect(html).toContain('data-testid="product-cta-unavailable"');
+      expect(html).toContain('id="variant-continue-reason"');
+      expect(html).toContain("Кабуд");
+      expect(html).not.toContain('data-testid="product-price"');
+      expect(html).not.toContain('data-testid="variant-sheet-unit-price"');
+      expect(html).not.toContain('data-testid="product-cta-laklak"');
+      expect(html).not.toContain('data-testid="product-cta-china"');
+      expect(html.includes('data-testid="variant-sheet-retry"')).toBe(status === "failed");
+    }
+  });
+
+  it("never reuses a known SKU ID for changed dimensions or silently changes selected channel after verification", () => {
+    const exact = createInitialProductState(SAMPLE_PRODUCT);
+    const sku = SAMPLE_PRODUCT.skus[0];
+    if (!sku) throw new Error("fixture requires an exact SKU");
+    const changed = { ...SAMPLE_PRODUCT, skus: [{ ...sku, pack_qty: 3 }] };
+    expect(getSelectedSku(changed, exact)).toBeNull();
+    expect(buildSingleSkuOrderIntent(changed, exact)).toBeNull();
+    expect(getSelectedOffer({ ...sku, offers: sku.offers.filter((offer) => offer.channel === "china") }, "laklak", true)).toBeNull();
+  });
+
   it("renders C03.2 gallery lightbox bound to selected SKU media and closes cleanly", () => {
     let state = openGallery(createInitialProductState(SAMPLE_PRODUCT), 1);
     const openHtml = renderProduct(state, "tj", true);
@@ -276,9 +307,11 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
 
   it("fetches canonical product detail via createProductDetailClient and keeps TJ/RU copy Uzbek-free", async () => {
     let capturedUrl = "";
+    let capturedOptions: RequestInit | undefined;
     const client = createProductDetailClient({
-      fetch: (async (url: string) => {
+      fetch: (async (url: string, options?: RequestInit) => {
         capturedUrl = url;
+        capturedOptions = options;
         return new Response(JSON.stringify(SAMPLE_PRODUCT), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -289,6 +322,11 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     const result = await client.fetchProduct("hsk-writing-set");
     expect(result.product_id).toBe(PRODUCT_ID);
     expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set");
+    expect(capturedOptions?.cache).toBeUndefined();
+    const controller = new AbortController();
+    expect(await client.fetchProduct("hsk-writing-set", "shop", { fresh: true, signal: controller.signal })).toEqual(result);
+    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set?surface=shop");
+    expect(capturedOptions).toMatchObject({ method: "GET", cache: "no-store", signal: controller.signal });
 
     const allCopy = JSON.stringify([
       getProductDetailCopy("tj"),

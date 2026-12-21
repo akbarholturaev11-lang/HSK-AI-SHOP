@@ -20,11 +20,18 @@ let mf: Miniflare;
 let db: D1Database;
 
 const BASE_NOW = new Date("2026-12-19T08:00:00.000Z");
+const SOURCE_PROOF="ev_q94_verified_supplier";
+
+async function seedEvidence(id:string, kind="supplier_document", owner="owner_1") {
+  await db.prepare("INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key) VALUES (?,?,'owner',?,'application/pdf',50,?,?,?)")
+    .bind(id,kind,owner,"a".repeat(64),"evidence/"+id,"fixture-proof-"+id).run();
+}
 
 async function seedCustomerAndQuote(
   customerId: string,
   intentKey: string,
   autoRenew = true,
+  evidenceRef = SOURCE_PROOF,
 ) {
   const nowIso = BASE_NOW.toISOString();
   await db
@@ -80,7 +87,7 @@ async function seedCustomerAndQuote(
     actorType: "owner",
     actorId: "owner_1",
     operationKey: `op_issue_${intentKey}`,
-    sourceEvidenceRef: "ev_sup_94",
+    sourceEvidenceRef: evidenceRef,
     sourceUnitCostMinor: 3000,
     sourceCurrency: "CNY",
     costVerified: true,
@@ -96,6 +103,7 @@ async function seedCustomerAndQuote(
 beforeEach(async () => {
   ({ mf, db } = await localD1());
   await applyMigrations(db);
+  await seedEvidence(SOURCE_PROOF);
 });
 
 afterEach(async () => {
@@ -255,6 +263,55 @@ describe("9.4 Quote expiry, ON/OFF renewal and unresolved-funds hold", () => {
       expect(await Promise.all([count("order_material_events"), count("operation_journal"), count("outbox_events")]))
         .toEqual(baseline);
     }
+  });
+
+  it("does not renew with missing, wrong-kind, foreign or quarantined supplier evidence",async()=>{
+    const missing="ev_q94_missing_supplier", wrong="ev_q94_customer_receipt", foreign="ev_q94_unrelated_owner", quarantined="ev_q94_quarantined_supplier";
+    await seedEvidence(wrong,"payment_receipt");
+    await seedEvidence(foreign,"supplier_document","unrelated-owner");
+    await seedEvidence(quarantined);
+    await db.prepare("INSERT INTO recovery_runs (id,fixture_sha256,fixture_version,backup_at,restored_at,restored_by,state,unlocked_by,unlocked_at) VALUES ('rcv_q94_fixture',?,1,'2026-12-20','2026-12-20','owner_1','UNLOCKED','owner_1','2026-12-20')").bind("5".repeat(64)).run();
+    await db.prepare("INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at) VALUES ('rq_q94_fixture','rcv_q94_fixture','missing_media','evidence',?,'2026-12-20')").bind(quarantined).run();
+    const changes=()=>db.prepare("SELECT (SELECT count(*) FROM order_material_events WHERE event_type='quote_auto_renewed') renewals,(SELECT count(*) FROM outbox_events) outbox,(SELECT count(*) FROM payment_instructions) instructions,(SELECT count(*) FROM custom_quote_checkout_acceptances) approvals,(SELECT count(*) FROM procurement_purchase_attempts) purchases").first();
+    for(const [i,evidence] of [missing,wrong,foreign,quarantined].entries()){
+      const {orderId,quote}=await seedCustomerAndQuote("cust_q94_proof_"+i,"iq_q94_proof_"+i,true,evidence);
+      const before=await changes();
+      const versions=await listQuoteVersionsForOrder(db,orderId);
+      expect(await processExpiredQuote(db,{orderId,quoteId:quote.id,workerId:"fixture-proof-check",now:new Date("2026-12-20T10:01:00Z")}))
+        .toEqual({ok:false,outcome:"invalid_state",error:"Verified source evidence unavailable for renewal"});
+      expect(await listQuoteVersionsForOrder(db,orderId)).toEqual(versions);
+      expect(await changes()).toEqual(before);
+    }
+  });
+
+  it("rechecks proof at the winning write and never returns a now-unproved successor as usable",async()=>{
+    const replacement="ev_q94_lost_at_commit";
+    await seedEvidence(replacement);
+    const trial=await seedCustomerAndQuote("cust_q94_deleted","iq_q94_deleted",true,replacement);
+    const args={orderId:trial.orderId,quoteId:trial.quote.id,workerId:"fixture-renewal-proof-race",now:new Date("2026-12-20T10:01:00Z")};
+    let removed=false;
+    const interleaved=new Proxy(db,{
+      get(target,key){
+        if(key==="batch")return async(statements:D1PreparedStatement[])=>{
+          await target.prepare("DELETE FROM evidence_objects WHERE id=?").bind(replacement).run();
+          removed=true;
+          return target.batch(statements);
+        };
+        const value:unknown=Reflect.get(target,key,target);
+        return typeof value==="function"?value.bind(target):value;
+      },
+    });
+    expect(await processExpiredQuote(interleaved,args)).toMatchObject({ok:false,outcome:"invalid_state"});
+    expect(removed).toBe(true);
+    expect((await listQuoteVersionsForOrder(db,trial.orderId)).map((q)=>q.status)).toEqual(["issued"]);
+    const eligible=await seedCustomerAndQuote("cust_q94_replay_valid","iq_q94_replay_valid");
+    const valid={...args,orderId:eligible.orderId,quoteId:eligible.quote.id};
+    expect(await processExpiredQuote(db,valid)).toMatchObject({ok:true,outcome:"renewed"});
+    expect(await processExpiredQuote(db,valid)).toMatchObject({ok:true,outcome:"already_renewed"});
+    const history=await listQuoteVersionsForOrder(db,eligible.orderId);
+    await db.prepare("DELETE FROM evidence_objects WHERE id=?").bind(SOURCE_PROOF).run();
+    expect(await processExpiredQuote(db,valid)).toMatchObject({ok:true,outcome:"expired_awaiting_manual"});
+    expect(await listQuoteVersionsForOrder(db,eligible.orderId)).toEqual(history);
   });
 
 });

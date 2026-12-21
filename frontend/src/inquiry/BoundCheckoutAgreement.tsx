@@ -6,6 +6,7 @@ import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { CheckoutFrame } from "./CheckoutFrame";
 import { ReviewedCustomerPayment } from "../payments/ReviewedCustomerPayment";
+import { CheckoutPickupChoice, CheckoutPickupPreview, readPickupDraft, savePickupDraft } from "./CheckoutPickupDraft";
 
 const agreementCopy = {
   tj: { heading:"Тасдиқи фармоиш", terms:"Шартҳои фармоиш", read:"Хондани шартҳо", consent:"Ман ба шартҳои ин фармоиш розӣ ҳастам",
@@ -41,7 +42,7 @@ const acceptResult = z.object({state:z.literal("accepted"),order_revision:revisi
 export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher, support }: { lang: Lang; orderRef: string; fetcher: typeof fetch; support: () => void }) {
   const t = agreementCopy[lang];
   return <div className="space-y-4 py-8" data-testid="bound-quote-accepted">
-    <h2 className="text-xl font-bold">{t.accepted}</h2><ReviewedCustomerPayment orderRef={orderRef} lang={lang} fetcher={fetcher} />
+    <h2 className="text-xl font-bold">{t.accepted}</h2><ReviewedCustomerPayment key={orderRef} orderRef={orderRef} lang={lang} fetcher={fetcher} />
     <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
   </div>;
 }
@@ -81,6 +82,8 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   const fx = (currency:string,value:number) => `${t.rate}: 1 ${currency} = ${number.format(value/1_000_000)} TJS`;
   const [showTerms,setShowTerms] = useState(false);
   const [address,setAddress] = useState("");
+  const [pickup,setPickup] = useState(() => readPickupDraft(quote.public_ref, value.delivery_locality_id));
+  const alternatePickup = pickup !== value.delivery_locality_id;
   const [consent,setConsent] = useState(false);
   const [pending,setPending] = useState(false);
   const [error,setError] = useState<"conflict"|"unknown"|null>(null);
@@ -88,8 +91,16 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   const request = useRef<{key:string;body:string}|null>(null);
   const recipient = value.recipients.find((r) => r.id === address);
   const frozen = pending || error !== null;
+  const changePickup = (locality: string) => {
+    if (frozen || locality === pickup) return;
+    savePickupDraft(quote.public_ref, locality, value.delivery_locality_id);
+    setPickup(locality);
+    setAddress("");
+    setConsent(false);
+    request.current = null;
+  };
   async function accept() {
-    if (!recipient || !consent || inFlight.current || error === "conflict" || Date.parse(quote.deadline) <= Date.now()) return;
+    if (alternatePickup || !recipient || !consent || inFlight.current || error === "conflict" || Date.parse(quote.deadline) <= Date.now()) return;
     const body = JSON.stringify({expected_order_revision:value.order_revision, expected_quote_revision:value.quote_revision,
       policy_version:value.policy_version, recipient_address_id:recipient.id, recipient_address_revision:recipient.revision,
       terms_accepted:true, displayed_locale:lang});
@@ -117,6 +128,9 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
     <div className="shop-bound-agreement py-6" data-testid="bound-quote-agreement">
       <div className="contents lg:block">
       <h2 className="text-xl font-semibold break-words">{quote.item_label} · {quote.quantity}</h2>
+      <CheckoutPickupChoice lang={lang} selected={pickup} current={value.delivery_locality_id}
+        currentLabel={lang === "ru" ? value.locality_ru : value.locality_tj} disabled={frozen} fetcher={fetcher} choose={changePickup} />
+      {!alternatePickup && <>
       <dl className="grid gap-2 text-sm"><div><dt className="font-semibold">{t.supplier}</dt><dd>{value.seller_legal_name}</dd></div>
         <div><dt className="font-semibold">{t.route}</dt><dd>{lang === "ru" ? value.locality_ru : value.locality_tj} · {value.pickup_point_name}</dd><dd>{value.pickup_point_address}</dd></div>
         <div><dt>{t.until}</dt><dd><time dateTime={value.delivery_deadline_at}>{formatDushanbeTime(value.delivery_deadline_at, lang)}</time></dd></div>
@@ -126,8 +140,11 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         <option value="">{t.select}</option>{value.recipients.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.masked_phone}</option>)}</select></label>
       {!value.recipients.length && <p className="text-sm text-ink-secondary">{t.addNote}</p>}
       {openAddresses && <button type="button" disabled={frozen} className="min-h-11 text-sm text-cinnabar-dark" onClick={openAddresses}>{t.add}</button>}
+      </>}
       </div>
       <div className="contents lg:block lg:rounded-2xl lg:border lg:border-divider lg:p-6">
+      {alternatePickup ? <CheckoutPickupPreview key={pickup} lang={lang} path={path} locality={pickup}
+        orderRevision={value.order_revision} quoteRevision={value.quote_revision} support={support} fetcher={fetcher} /> : <>
       <dl className="grid gap-3 text-sm" data-testid="bound-quote-cost-basis">
         <div><dt className="font-semibold">{t.sourceCost}</dt><dd>{amount(value.supplier_unit_minor,value.supplier_currency)} × {quote.quantity} = {amount(value.supplier_original_minor,value.supplier_currency)}
           {value.supplier_currency !== "TJS" && ` · ${amount(value.supplier_tjs_minor,"TJS")}`}</dd>
@@ -147,6 +164,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         {error === "unknown" ? t.retry : t.accept}</button>
       {error === "conflict" && <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refresh}>{t.retry}</button>}
       <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+      </>}
       </div>
     </div>
   </CheckoutFrame>;

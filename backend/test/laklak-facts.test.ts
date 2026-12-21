@@ -173,6 +173,7 @@ it("exposes only authenticated, verified LakLak D1 evidence, not fake zero stock
   const response = await get(ownerToken);
   const raw = await response.text();
   expect(raw).not.toContain("must-not-render");
+  expect(raw).not.toMatch(/cac|ltv|cohort|contribution|owner.work.time/i);
   expect(ownerLakLakSnapshotSchema.parse(JSON.parse(raw))).toMatchObject({
     sale_count: 1, gross_sales_minor: 6500, has_unknown_fee: true,
     receivable_minor: null, latest_stock: { sku: "HSK3", quantity: 0, observed_at: prior },

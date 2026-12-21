@@ -13,6 +13,7 @@
 //   quote in `held_unresolved_funds`.
 import { quoteNoticeSource } from "../notifications/sources";
 import { prefixedHexId } from "../lib/ids";
+import { quarantinedSql } from "../recovery/gates";
 import type { QuoteVersionRecord, QuoteVersionStatus } from "./issue";
 
 export interface AcceptQuoteInput {
@@ -108,6 +109,23 @@ const FUNDS_HOLD_PAYMENT_STATES = new Set([
 ]);
 
 const randomId = (prefix: "qtv" | "ome") => prefixedHexId(prefix, 12);
+
+// A copied ref is not proof. Only an exact registered supplier artifact can
+// pass this necessary guard. Its upload time is not an observation or a new
+// verification; no provider freshness or checkout authority is created here.
+function hasRecordedRenewalSourceProof(quote: "q" | "quote_versions"): string {
+  return `EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = ${quote}.source_evidence_ref
+    AND NOT ${quarantinedSql("evidence", "e.id")}
+    AND ((${quote}.channel = 'china_catalog' AND e.owner_kind IN ('owner', 'agent')
+           AND e.kind IN ('listing_capture', 'supplier_document'))
+      OR (${quote}.channel = 'custom_inquiry' AND e.kind = 'supplier_document' AND e.owner_kind = 'owner'
+        AND ((${quote}.issued_by_actor_type = 'owner' AND e.owner_ref = ${quote}.issued_by_actor_id)
+          OR (${quote}.issued_by_actor_type = 'system' AND EXISTS (SELECT 1 FROM quote_versions approved
+            WHERE approved.order_id = ${quote}.order_id AND approved.quote_revision < ${quote}.quote_revision
+              AND approved.source_evidence_ref = e.id AND approved.issued_by_actor_type = 'owner'
+              AND approved.issued_by_actor_id = e.owner_ref AND approved.source_unit_cost_minor = ${quote}.source_unit_cost_minor
+              AND approved.source_currency = ${quote}.source_currency AND approved.quantity = ${quote}.quantity))))))`;
+}
 
 function mapQuoteRow(row: QuoteVersionRow): QuoteVersionRecord {
   return {
@@ -314,7 +332,7 @@ export async function processExpiredQuote(
     `SELECT q.* FROM quote_versions q JOIN orders o ON o.id = q.order_id
      WHERE o.id = ? AND q.operation_key = ? AND o.active_quote_revision = q.quote_revision
        AND o.order_status IN ('quote_ready', 'awaiting_payment')
-       AND q.status IN ('issued', 'accepted')`,
+       AND q.status IN ('issued', 'accepted') AND ${hasRecordedRenewalSourceProof("q")}`,
   ).bind(order.id, renewalOpKey).first<QuoteVersionRow>();
   const alreadyRenewed = (renewed: QuoteVersionRow): ProcessExpiredQuoteResult => ({
     ok: true, outcome: "already_renewed", expiredQuoteId: quote.id, renewedQuote: mapQuoteRow(renewed),
@@ -351,6 +369,13 @@ export async function processExpiredQuote(
       AND o.order_status = ? AND o.payment_state = ?)`;
   const expiryArgs = [quote.id, nowIso, order.order_status, order.payment_state] as const;
   const stateChanged = { ok: false, outcome: "invalid_state", error: "Quote or order changed during expiry" } as const;
+  const blockedRenewal = async (): Promise<ProcessExpiredQuoteResult> => {
+    const winner = await readCurrentRenewal();
+    if (winner !== null) return alreadyRenewed(winner);
+    const proof = await db.prepare(`SELECT 1 FROM quote_versions q WHERE q.id = ? AND q.order_id = ?
+      AND ${hasRecordedRenewalSourceProof("q")}`).bind(quote.id, order.id).first();
+    return proof === null ? { ok: false, outcome: "invalid_state", error: "Verified source evidence unavailable for renewal" } : stateChanged;
+  };
 
   // Late or unresolved actual funds MUST stop renewal and hold the quote.
   const customFunds = quote.channel === "custom_inquiry" && await db.prepare(`
@@ -483,9 +508,10 @@ export async function processExpiredQuote(
         .prepare(
           `UPDATE quote_versions
            SET status = 'expired'
-           WHERE ${canExpire} AND auto_renew = 1`,
+           WHERE ${canExpire} AND auto_renew = 1 AND source_evidence_ref = ?
+             AND ${hasRecordedRenewalSourceProof("quote_versions")}`,
         )
-        .bind(...expiryArgs),
+        .bind(...expiryArgs, quote.source_evidence_ref),
       db
         .prepare(
           `INSERT INTO quote_versions (
@@ -558,14 +584,9 @@ export async function processExpiredQuote(
       ...await quoteNoticeSource(db, renewedId, input.workerId, nowIso),
     ]);
 
-    const renewed = await db
-      .prepare("SELECT * FROM quote_versions WHERE id = ?")
-      .bind(renewedId)
-      .first<QuoteVersionRow>();
-    if (renewed === null) {
-      const winner = await readCurrentRenewal();
-      return winner === null ? stateChanged : alreadyRenewed(winner);
-    }
+    const renewed = await readCurrentRenewal();
+    if (renewed === null) return blockedRenewal();
+    if (renewed.id !== renewedId) return alreadyRenewed(renewed);
     return {
       ok: true,
       outcome: "renewed",
@@ -577,7 +598,6 @@ export async function processExpiredQuote(
       return processExpiredQuote(db, { ...input, hasUnresolvedFunds: true });
     }
     // A competing legitimate worker may have committed the current successor.
-    const winner = await readCurrentRenewal();
-    return winner === null ? stateChanged : alreadyRenewed(winner);
+    return blockedRenewal();
   }
 }

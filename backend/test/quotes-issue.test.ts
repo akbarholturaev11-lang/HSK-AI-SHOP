@@ -325,7 +325,8 @@ it("saves only an exact owner draft across concurrent, lost, stale and paused re
   expect((await go(initial, keyed)).status).toBe(404);
 });
 
-it("holds/rejects the exact unformed quote via existing Admin and projects truthful buyer states without posting funds", async () => {
+it.each([["source_unavailable", "not_found"], ["unsupported_item", "unsupported"]] as const)(
+  "holds/rejects the exact unformed quote and projects owned Requests outcome %s without posting funds", async (reason, outcome) => {
   await seedOperators(db, ["quote-owner"]);
   const owner = await issueCredential(db, { kind: "owner", ref: "quote-owner", ttlSeconds: 3600 });
   await seedReachableCustomer("cust_q_decision", "tg_q_decision");
@@ -368,17 +369,38 @@ it("holds/rejects the exact unformed quote via existing Admin and projects truth
   expect((await buyer(foreign.token)).status).toBe(404);
   const draftRead = await app.request(`${base}/draft`, { headers: { Cookie: holder } }, env);
   expect(await draftRead.json()).toMatchObject({ draft: { order_revision: held.order_revision, draft_revision: 0 } });
-  const reject = { decision: "reject", expected_order_revision: held.order_revision, expected_quote_revision: 1, reason_code: "source_unavailable" };
+  const reject = { decision: "reject", expected_order_revision: held.order_revision, expected_quote_revision: 1, reason_code: reason };
   expect((await command(reject, "quote-decision-reject")).status).toBe(200);
   expect((await command(reject, "quote-decision-reject")).status).toBe(200);
   expect((await (await buyer(customer.token)).json())).toMatchObject({ status: "rejected" });
   expect((await buyer(customer.token, "")).status).toBe(409);
+  const list = (token: string, suffix = "") => app.request(`/api/v1/customer/orders/custom-requests${suffix}`,
+    { headers: { Authorization: `Bearer ${token}` } }, env);
+  const legacyItem = {
+    public_ref: ref, order_status: "cancelled", revision: held.order_revision + 1,
+    request_text: "Synthetic quote", request_quantity: 1,
+  };
+  expect(await (await list(customer.token)).json()).toEqual({ requests: [legacyItem], has_more: false });
+  expect(await (await list(customer.token, "?outcomes=1")).json()).toEqual({
+    requests: [{ ...legacyItem, quote_unavailable_reason: outcome }], has_more: false,
+  });
+  expect(await (await list(foreign.token, "?outcomes=1")).json()).toEqual({ requests: [], has_more: false });
+  // An ordinary historical cancellation is not evidence of an unavailable quote.
+  const cancelled = await submitCustomInquiry(db, {
+    customerId: "cust_q_decision", originHost: "browser", intentKey: "iq_q_cancelled_0001", description: "Synthetic cancellation",
+  }, BASE_NOW);
+  if (!cancelled.ok) throw new Error("missing cancelled inquiry fixture");
+  await db.prepare("UPDATE orders SET order_status = 'cancelled' WHERE id = ?").bind(cancelled.order.id).run();
+  expect(await (await list(customer.token, "?outcomes=1")).json()).toMatchObject({
+    requests: expect.arrayContaining([expect.objectContaining({ public_ref: cancelled.order.orderRef, order_status: "cancelled", quote_unavailable_reason: null })]),
+  });
   expect(await db.prepare("SELECT order_status, consent_revision, payment_state FROM orders WHERE id = ?").bind(inquiry.order.id).first())
     .toEqual({ order_status: "cancelled", consent_revision: 0, payment_state: "not_started" });
   expect(await db.prepare("SELECT count(*) n FROM order_material_events WHERE event_type IN ('quote_held_by_owner','quote_rejected_by_owner')").first("n")).toBe(2);
   expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
   expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(0);
-});
+  },
+);
 
 it("never applies a competing owner decision to accepted or payment-bearing orders", async () => {
   await seedOperators(db, ["quote-owner"]);

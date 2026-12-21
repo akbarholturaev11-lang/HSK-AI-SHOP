@@ -320,23 +320,31 @@ export type AdminSectionOverview = z.infer<typeof adminSectionOverviewSchema>;
 
 export const ownerQueueRecordRefSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-export const QUEUE_REASONS = ["effect_unknown", "blocked", "owner_holding"] as const;
-export const adminQueueItemSchema = z
-  .object({
-    // Distinct action id; one per canonical job (S11.03a).
-    action_id: z.string(),
-    job_id: z.string(),
-    section: adminSectionSchema,
-    kind: z.string(),
-    target_kind: z.string(),
-    target_ref: z.string(),
-    reason: z.enum(QUEUE_REASONS),
-    blocker_code: z.string().nullable(),
-    priority: z.number().int().min(0).max(4),
-    created_at: z.string(),
-    age_seconds: z.number().int().min(0),
-  })
-  .strict();
+export const QUEUE_REASONS = ["effect_unknown", "blocked", "owner_holding", "receipt_pending", "refund_pending"] as const;
+const adminQueueFields = {
+  action_id: z.string(),
+  section: adminSectionSchema,
+  blocker_code: z.string().nullable(),
+  priority: z.number().int().min(0).max(4),
+  created_at: z.string(),
+  age_seconds: z.number().int().min(0),
+};
+const ownerFinanceQueueFields = {
+  ...adminQueueFields,
+  section: z.literal("finance"),
+  job_id: z.null(), // A domain obligation is not an agent job.
+  target_ref: ownerQueueRecordRefSchema,
+  order_ref: ownerQueueRecordRefSchema,
+};
+export const adminQueueItemSchema = z.union([
+  z.object({ ...adminQueueFields, job_id: z.string(), kind: z.string(), target_kind: z.string(), target_ref: z.string(),
+    order_ref: ownerQueueRecordRefSchema.optional(), // Exact Custom order, resolved by the owner read model.
+    reason: z.enum(["effect_unknown", "blocked", "owner_holding"]) }).strict(),
+  z.object({ ...ownerFinanceQueueFields, kind: z.literal("payment_receipt_review"), target_kind: z.literal("payment"),
+    reason: z.enum(["receipt_pending", "blocked"]) }).strict(),
+  z.object({ ...ownerFinanceQueueFields, kind: z.literal("refund_review"), target_kind: z.literal("refund"),
+    case_ref: ownerQueueRecordRefSchema, reason: z.enum(["refund_pending", "effect_unknown"]) }).strict(),
+]);
 export type AdminQueueItem = z.infer<typeof adminQueueItemSchema>;
 
 export const adminOverviewSchema = z

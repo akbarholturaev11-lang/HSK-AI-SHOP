@@ -17,6 +17,7 @@ import {
   type ProductSelectionState,
   type SingleSkuOrderIntent,
 } from "./state";
+import { variantOfferBlocked, variantVerificationCopy, type VariantVerification } from "./variant-revalidation";
 
 const SHEET_COPY = {
   tj: {
@@ -50,6 +51,8 @@ export interface VariantSheetProps {
   lang: Lang;
   product: PublicProductDetailResponse;
   state: ProductSelectionState;
+  variantVerification?: VariantVerification;
+  onRetryVariant?: () => void;
   onSelectAttribute: (key: string, value: string) => void;
   onSelectPack: (packQty: number) => void;
   onChangeQuantity: (qty: number) => void;
@@ -62,6 +65,8 @@ export function VariantSheet({
   lang,
   product,
   state,
+  variantVerification = "idle",
+  onRetryVariant,
   onSelectAttribute,
   onSelectPack,
   onChangeQuantity,
@@ -78,13 +83,17 @@ export function VariantSheet({
   if (!open) return null;
   const t = getMessages(lang);
   const copy = SHEET_COPY[lang];
+  const verificationCopy = variantVerificationCopy(lang);
+  const blocked = variantOfferBlocked(variantVerification);
+  const verificationLabel = variantVerification === "failed" ? verificationCopy.failed : verificationCopy.checking;
 
   const sku = getSelectedSku(product, state);
-  const selectedOffer = sku?.offers.find((o) => o.channel === "china") ?? getSelectedOffer(sku, state.selectedChannel);
+  const selectedOffer = blocked ? null : sku?.offers.find((o) => o.channel === "china") ??
+    getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
   const primaryMedia = sku?.media[0] ?? null;
   const attrOptions = collectAttributeOptions(product.skus);
   const packOptions = collectPackOptions(product.skus);
-  const intent = buildSingleSkuOrderIntent(product, state);
+  const intent = blocked ? null : buildSingleSkuOrderIntent(product, state);
 
   const unitPriceText =
     selectedOffer && selectedOffer.price_tjs_minor !== null && selectedOffer.action !== null
@@ -94,7 +103,7 @@ export function VariantSheet({
       : t.offer.unverified;
 
   const disabledReason =
-    sku === null ? copy.invalidVariant : intent === null ? copy.unavailableOffer : undefined;
+    blocked ? verificationLabel : sku === null ? copy.invalidVariant : intent === null ? copy.unavailableOffer : undefined;
 
   return (
     <dialog
@@ -140,9 +149,12 @@ export function VariantSheet({
             <p className="break-words text-base font-semibold">
               {lang === "ru" ? product.title_ru : product.title_tj}
             </p>
-            <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">
-              {unitPriceText}
-            </p>
+            {!sku && state.selectedSkuId && state.selectedPackQty !== null &&
+              <p className="mt-1 break-words text-sm text-ink-secondary">{[...Object.values(state.selectedAttributes), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
+            {blocked ? <p role="status" data-testid="variant-sheet-check" className="mt-1.5 text-sm text-ink-secondary">{verificationLabel}</p> :
+              <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">{unitPriceText}</p>}
+            {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
+              className="min-h-11 font-semibold text-cinnabar-dark" onClick={onRetryVariant}>{verificationCopy.retry}</button>}
           </div>
         </div>
 

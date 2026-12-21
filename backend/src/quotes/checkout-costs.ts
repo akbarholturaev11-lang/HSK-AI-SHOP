@@ -42,11 +42,12 @@ async function orderFx(db: D1Database, currency: QuoteCurrency, deadline: Date, 
   return supported ? fx : null;
 }
 
-export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostInput, at = new Date(),
-  cache = new Map<string, Promise<VerifiedFxRate | null>>()): Promise<CheckoutCosts | null> {
-  const total = s.quoted_total_minor, deposit = s.freight_deposit_minor, fee = s.service_fee_minor;
-  if (total === null || deposit === null || fee === null || ![total,deposit,fee].every((n) => Number.isSafeInteger(n) && n >= 0) ||
-    total <= 0 || (deposit > 0 && s.entrusted_freight_approved !== 1)) return null;
+type RouteQuoteInputs = Pick<CustomCheckoutCostInput, "source_unit_minor" | "source_currency" | "quantity" |
+  "freight_currency" | "billing_basis" | "tariff_rate_minor" | "min_charge_minor" | "verified_parcel_grams" | "verified_parcel_cm3">;
+type QuotedFreightMode = CheckoutCosts["freight_mode"];
+
+async function calculateRouteCosts(db: D1Database, s: RouteQuoteInputs, mode: QuotedFreightMode,
+  until: Date, at: Date, cache: Map<string, Promise<VerifiedFxRate | null>>): Promise<CheckoutCosts | null> {
   const needsWeight = s.billing_basis === "weight_kg" || s.billing_basis === "max_weight_or_volume";
   const needsVolume = s.billing_basis === "volume_m3" || s.billing_basis === "max_weight_or_volume";
   if ((needsWeight && !s.verified_parcel_grams) || (needsVolume && !s.verified_parcel_cm3)) return null;
@@ -55,8 +56,8 @@ export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostI
     ...(s.verified_parcel_cm3 ? {volumeM3:s.verified_parcel_cm3/1_000_000} : {}),
   });
   const original = s.source_unit_minor * s.quantity;
-  if (!freight.ok || !Number.isSafeInteger(freight.amountMinor) || freight.amountMinor <= 0 || !Number.isSafeInteger(original) || original <= 0) return null;
-  const until = new Date(at.getTime() + s.expiry_hours * 3600000);
+  if (!freight.ok || !Number.isSafeInteger(freight.amountMinor) || freight.amountMinor <= 0 || !Number.isSafeInteger(original) || original <= 0 ||
+    !Number.isFinite(until.getTime()) || until <= at) return null;
   const rate = (currency:QuoteCurrency) => {
     const key = `${currency}:${until.toISOString()}`;
     let next = cache.get(key);
@@ -67,11 +68,34 @@ export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostI
   if (!source || !freightFx) return null;
   const supplierTjs = convertToTjsMinor(original,source.rate_micros);
   const freightTjs = convertToTjsMinor(freight.amountMinor,freightFx.rate_micros);
-  if (![supplierTjs,freightTjs].every((n) => Number.isSafeInteger(n) && n > 0) ||
-    (deposit > 0 && deposit !== freightTjs) || total !== supplierTjs + deposit + fee) return null;
+  if (![supplierTjs,freightTjs].every((n) => Number.isSafeInteger(n) && n > 0)) return null;
   return {supplier_original_minor:original,supplier_currency:s.source_currency,supplier_tjs_minor:supplierTjs,
     supplier_fx_id:s.source_currency === "TJS" ? null : source.id,supplier_fx_micros:source.rate_micros,
-    freight_mode:deposit > 0 ? "entrusted_agency_funds" : "carrier_direct",freight_original_minor:freight.amountMinor,
-    freight_currency:s.freight_currency,freight_tjs_minor:freightTjs,
+    freight_mode:mode,freight_original_minor:freight.amountMinor,freight_currency:s.freight_currency,freight_tjs_minor:freightTjs,
     freight_fx_id:s.freight_currency === "TJS" ? null : freightFx.id,freight_fx_micros:freightFx.rate_micros};
+}
+
+export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostInput, at = new Date(),
+  cache = new Map<string, Promise<VerifiedFxRate | null>>()): Promise<CheckoutCosts | null> {
+  const total = s.quoted_total_minor, deposit = s.freight_deposit_minor, fee = s.service_fee_minor;
+  if (total === null || deposit === null || fee === null || ![total,deposit,fee].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    total <= 0 || (deposit > 0 && s.entrusted_freight_approved !== 1)) return null;
+  const calculated = await calculateRouteCosts(db, s, deposit > 0 ? "entrusted_agency_funds" : "carrier_direct",
+    new Date(at.getTime() + s.expiry_hours * 3600000), at, cache);
+  if (!calculated || (deposit > 0 && deposit !== calculated.freight_tjs_minor) ||
+    total !== calculated.supplier_tjs_minor + deposit + fee) return null;
+  return calculated;
+}
+
+// Alternate pickup is a non-binding calculation: keep the approved fee and
+// freight authority; never add direct-to-carrier freight to the Shop total.
+export async function previewCustomCheckoutCosts(db: D1Database, s: RouteQuoteInputs, mode: QuotedFreightMode,
+  fee: number | null, until: Date, at: Date, cache = new Map<string, Promise<VerifiedFxRate | null>>()) {
+  if (fee === null || !Number.isSafeInteger(fee) || fee < 0) return null;
+  const calculated = await calculateRouteCosts(db, s, mode, until, at, cache);
+  if (!calculated) return null;
+  const deposit = mode === "entrusted_agency_funds" ? calculated.freight_tjs_minor : 0;
+  const total = calculated.supplier_tjs_minor + deposit + fee;
+  if (!Number.isSafeInteger(total) || total <= 0) return null;
+  return { ...calculated, service_fee_minor: fee, freight_deposit_minor: deposit, exact_total_minor: total };
 }

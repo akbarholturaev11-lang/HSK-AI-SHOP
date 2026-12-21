@@ -12,7 +12,9 @@ const COPY = {
     metrics: ["Санҷиши пардохт", "Харид", "Дар роҳ", "Дар анбор"],
     urgent: "Аввал вазифаҳои таъҷилӣ", columns: ["Рақам / Сабт", "Бахш", "Марҳила", "Қадами баъдӣ"],
     sections: { orders: "Фармоишҳо", products: "Маҳсулот", finance: "Молия", demand: "Таҳлил" },
-    reasons: { blocked: "Боздошта шуд", effect_unknown: "Натиҷа номаълум", owner_holding: "Дар дасти соҳиб" },
+    reasons: { blocked: "Боздошта шуд", effect_unknown: "Натиҷа номаълум", owner_holding: "Дар дасти соҳиб",
+      receipt_pending: "Расид дар баррасӣ", refund_pending: "Баргардонӣ тасдиқ шуд; интиқол сабт нашудааст" },
+    receiptMissing: "Далели расид дастрас нест", paymentAction: "Санҷидани пардохт", refundAction: "Кушодани баргардонӣ",
     unavailable: "Маълумот дастрас нест", empty: "Ҳоло вазифаи навбатӣ нест.",
     noMatch: "Дар вазифаҳои боршуда натиҷа нест.", details: "Кушодани бахш", announced: "Боргирӣ…",
     showing: "Вазифаҳои боршуда", noSource: "Барои ин бахш манбаи тасдиқшуда ҳоло пайваст нест.",
@@ -25,7 +27,9 @@ const COPY = {
     metrics: ["Проверка оплаты", "Закупка", "В пути", "На складе"],
     urgent: "Сначала срочные задачи", columns: ["Номер / запись", "Раздел", "Этап", "Следующий шаг"],
     sections: { orders: "Заказы", products: "Товары", finance: "Финансы", demand: "Аналитика" },
-    reasons: { blocked: "Приостановлена", effect_unknown: "Результат неизвестен", owner_holding: "У владельца" },
+    reasons: { blocked: "Приостановлена", effect_unknown: "Результат неизвестен", owner_holding: "У владельца",
+      receipt_pending: "Квитанция на проверке", refund_pending: "Возврат одобрен; перевод не зарегистрирован" },
+    receiptMissing: "Подтверждающий документ недоступен", paymentAction: "Проверить оплату", refundAction: "Открыть возврат",
     unavailable: "Данные недоступны", empty: "Открытых задач сейчас нет.",
     noMatch: "Среди загруженных задач совпадений нет.", details: "Открыть раздел", announced: "Загрузка…",
     showing: "Загруженные задачи", noSource: "Подтверждённый источник для этого раздела ещё не подключён.",
@@ -39,7 +43,9 @@ const UZ = {
   metrics: ["Тўловни текшириш", "Харид", "Йўлда", "Омборда"],
   urgent: "Шошилинч ишлар", columns: ["Рақам / Ёзув", "Бўлим", "Ҳолат", "Кейинги амал"],
   sections: { orders: "Буюртмалар", products: "Товарлар", finance: "Молия", demand: "Таҳлил" },
-  reasons: { blocked: "Тўхтатилган", effect_unknown: "Натижа номаълум", owner_holding: "Эгасида" },
+  reasons: { blocked: "Тўхтатилган", effect_unknown: "Натижа номаълум", owner_holding: "Эгасида",
+    receipt_pending: "Квитанция текширувда", refund_pending: "Қайтариш тасдиқланган; ўтказма қайд этилмаган" },
+  receiptMissing: "Квитанция далили йўқ", paymentAction: "Тўловни текшириш", refundAction: "Қайтаришни очиш",
   unavailable: "Маълумот йўқ", empty: "Ҳозир навбатда вазифа йўқ.",
   noMatch: "Юкланган вазифалардан топилмади.", details: "Бўлимни очиш", announced: "Юкланяпти…",
   showing: "Юкланган вазифалар", noSource: "Бу бўлим учун тасдиқланган манба ҳали уланмаган.",
@@ -71,7 +77,8 @@ function displayDate(createdAt: string, lang: Lang, uzbek = false): string {
 
 export function matchesOwnerJob(job: AdminQueueItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  return !needle || [job.target_ref, job.action_id, job.job_id].some((value) => value.toLowerCase().includes(needle));
+  const related = [job.order_ref, job.job_id, "case_ref" in job ? job.case_ref : undefined];
+  return !needle || [job.target_ref, job.action_id, ...related].some((value) => value?.toLowerCase().includes(needle));
 }
 
 export function UnavailableAdminOperations({ lang, label }: { lang: Lang; label: string }) {
@@ -123,12 +130,20 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
           {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} /> : <>
             {jobs.length ? <table className="w-full table-fixed border-separate border-spacing-0 text-left">
               <thead><tr>{t.columns.map((column, index) => <th key={column} scope="col" className={`h-[42px] bg-card-surface px-2 text-xs font-semibold ${index === 1 ? "hidden sm:table-cell" : ""}`}>{column}</th>)}</tr></thead>
-              <tbody>{jobs.map((job) => <tr key={job.action_id} className="text-sm">
-                <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{job.target_ref}</strong><time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang, uzbek)}</time></td>
-                <td className="hidden border-b border-divider px-2 sm:table-cell">{t.sections[job.section]}</td>
-                <td className="border-b border-divider px-2 py-2"><span className={`inline-block break-words rounded-full px-2 py-1 text-xs font-semibold ${job.reason === "effect_unknown" ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-gold-soft text-gold-ink"}`}>{t.reasons[job.reason]}</span></td>
-                <td className="border-b border-divider px-2"><Jump path={ownerQueueRecordPath(job) ?? sectionPaths[job.section]} navigate={navigate} className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{t.details}</Jump></td>
-              </tr>)}</tbody>
+              <tbody>{jobs.map((job) => {
+                const financeRecord = job.job_id === null;
+                const displayRef = job.target_kind === "order" ? job.order_ref ?? job.target_ref : job.target_ref;
+                const actionLabel = financeRecord ? job.target_kind === "payment" ? t.paymentAction : t.refundAction : t.details;
+                const reasonText = job.blocker_code === "receipt_evidence_unavailable" && financeRecord ? t.receiptMissing : t.reasons[job.reason];
+                return <tr key={job.action_id} data-action-id={job.action_id} className="text-sm">
+                  <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{displayRef}</strong>
+                    {financeRecord && job.order_ref !== job.target_ref && <span className="mt-1 block text-xs text-ink-secondary">{job.order_ref}</span>}
+                    <time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang, uzbek)}</time></td>
+                  <td className="hidden border-b border-divider px-2 sm:table-cell">{t.sections[job.section]}</td>
+                  <td className="border-b border-divider px-2 py-2"><span className={`inline-block break-words rounded-full px-2 py-1 text-xs font-semibold ${job.reason === "effect_unknown" ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-gold-soft text-gold-ink"}`}>{reasonText}</span></td>
+                  <td className="border-b border-divider px-2"><Jump path={ownerQueueRecordPath(job) ?? sectionPaths[job.section]} navigate={navigate} className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark">{actionLabel}</Jump></td>
+                </tr>;
+              })}</tbody>
             </table> : <p className="px-2 py-5 text-sm text-ink-secondary">{query.trim() ? t.noMatch : t.empty}</p>}
             {state.data.queue.total > state.data.queue.items.length && <p className="mt-3 text-sm text-ink-secondary">{t.showing}: {state.data.queue.items.length} / {state.data.queue.total}</p>}
           </>}

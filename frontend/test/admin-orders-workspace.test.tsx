@@ -23,6 +23,11 @@ describe("A03.1 order operations workspace", () => {
     expect(matchesOwnerJob(job, "120")).toBe(true);
     expect(matchesOwnerJob(job, "quote")).toBe(false);
     expect(matchesOwnerJob(job, "")).toBe(true);
+    const refund: AdminQueueItem = { ...job, action_id: "refund:rfn_123", job_id: null, section: "finance", kind: "refund_review",
+      target_kind: "refund", target_ref: "rfn_123", order_ref: "HSK-QUEUE-123", case_ref: "rc-1", reason: "refund_pending" };
+    expect(matchesOwnerJob(refund, "hsk-queue-123")).toBe(true);
+    expect(matchesOwnerJob(refund, "rc-1")).toBe(true);
+    expect(matchesOwnerJob(refund, "120")).toBe(false);
   });
 
   it("does not treat an unset cargo data source or a filtered result as an empty verified backlog", () => {
@@ -42,7 +47,15 @@ it("links only known typed queue records and preserves exact refs on direct entr
   expect(parseStorefrontRoute(refund ?? "")).toMatchObject({ kind: "admin", path: refund });
   expect(ownerQueueRecordPath({ target_kind: "product", target_ref: "prd_QA-123" })).toBe("/admin/products?record=prd_QA-123");
   expect(ownerQueueRecordPath({ target_kind: "offer", target_ref: "p_1" })).toBeUndefined();
+  const payment = ownerQueueRecordPath({ target_kind: "payment", target_ref: "HSK-QUEUE-123", kind: "payment_receipt_review", job_id: null });
+  expect(payment).toBe("/admin/payments?record=HSK-QUEUE-123");
+  expect(parseStorefrontRoute(payment ?? "")).toMatchObject({ kind: "admin", path: payment });
+  expect(ownerQueueRecordPath({ target_kind: "payment", target_ref: "p_1", kind: "payment_receipt_review", job_id: "agent-job" })).toBeUndefined();
   expect(ownerQueueRecordPath({ target_kind: "refund", target_ref: "../unrelated" })).toBeUndefined();
+  const order = ownerQueueRecordPath({ target_kind: "order", target_ref: "ord_internal", job_id: "job_source", order_ref: "HSK-QUEUE-123" });
+  expect(order).toBe("/admin/quotes?record=HSK-QUEUE-123");
+  expect(parseStorefrontRoute(order ?? "")).toMatchObject({ kind: "admin", path: order });
+  expect(ownerQueueRecordPath({ target_kind: "order", target_ref: "HSK-UNVERIFIED", job_id: "job_unknown" })).toBeUndefined();
   expect(ownerQueueRecordRef("/admin/refunds?record=x&record=y")).toBeUndefined();
   expect(parseStorefrontRoute("/admin/settings?record=a")).toMatchObject({ path: "/admin/settings" });
 });

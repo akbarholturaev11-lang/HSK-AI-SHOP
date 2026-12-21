@@ -54,6 +54,10 @@ const C054_COPY: Record<
   },
 };
 
+export function quoteUnavailableTitle(locale: Lang, reason: QuoteUnavailableReason): string {
+  return C054_COPY[locale].titles[reason];
+}
+
 export function C054QuoteUnavailable({
   locale,
   reason,
@@ -64,11 +68,12 @@ export function C054QuoteUnavailable({
   onSupport,
 }: C054QuoteUnavailableProps) {
   const t = C054_COPY[locale];
+  const title = quoteUnavailableTitle(locale, reason);
 
   return (
     <section
       data-c054-unavailable={reason}
-      aria-label={t.titles[reason]}
+      aria-label={title}
       style={{
         background: "var(--color-paper)",
         color: "var(--color-ink)",
@@ -77,7 +82,7 @@ export function C054QuoteUnavailable({
         padding: "20px",
       }}
     >
-      <h1>{t.titles[reason]}</h1>
+      <h1>{title}</h1>
       {orderRef ? (
         <p style={{ fontSize: "13px", color: "var(--color-ink-secondary)" }}>{orderRef}</p>
       ) : null}
