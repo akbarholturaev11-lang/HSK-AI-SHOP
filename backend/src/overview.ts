@@ -7,12 +7,12 @@
 // a zero it did not read. Each section is filled in by its own task as its
 // module lands.
 //
-// The owner queue lists only jobs that wait on the owner: an external effect
-// that must be reconciled, a blocked job, or a job the owner has taken over.
-// Queued, running, retrying and finished automated work is excluded. Urgent
-// first (priority class), then oldest. One action id per job.
+// The single owner queue reads held work and current finance obligations from
+// existing canonical records. It does not write, approve, or execute anything.
+// Urgency then recorded age, with no inferred obligation deadlines.
 import type { AdminOverview, AdminQueueItem, AdminSection, AdminSectionOverview, PauseState } from "@hsk-ai-shop/shared";
 import { CATALOG_JOB_TARGETS, pauseScopeSchema } from "@hsk-ai-shop/shared";
+import { quarantinedSql } from "./recovery/gates";
 
 export const QUEUE_LIMIT = 50;
 
@@ -72,49 +72,89 @@ async function productCounts(db: D1Database, now: string): Promise<ProductCounts
 }
 
 interface QueueRow {
+  source: "job" | "receipt" | "refund";
   id: string;
   kind: string;
   target_kind: string;
   target_ref: string;
   state: string;
   priority: number;
-  lease_owner_kind: string | null;
   blocker_code: string | null;
   external_effect_state: string;
   created_at: string;
+  order_ref: string | null;
+  case_ref: string | null;
+  queue_total: number;
 }
 
 const WAITS_ON_OWNER = `state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED')
   AND (external_effect_state = 'UNKNOWN' OR state = 'BLOCKED' OR (state = 'RUNNING' AND lease_owner_kind = 'owner'))`;
 
 function queueItem(r: QueueRow, nowMs: number): AdminQueueItem {
-  const reason = r.external_effect_state === "UNKNOWN" ? "effect_unknown" : r.state === "BLOCKED" ? "blocked" : "owner_holding";
+  const elapsed = Math.floor((nowMs - Date.parse(r.created_at)) / 1000);
+  const fields = {
+    priority: r.priority, created_at: r.created_at, age_seconds: Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0,
+    blocker_code: r.blocker_code, target_ref: r.target_ref,
+  };
+  if (r.source === "receipt" && r.order_ref) return {
+    ...fields, action_id: `payment:${r.id}`, job_id: null, section: "finance", kind: "payment_receipt_review",
+    target_kind: "payment", order_ref: r.order_ref, reason: r.blocker_code ? "blocked" : "receipt_pending",
+  };
+  if (r.source === "refund" && r.order_ref && r.case_ref) return {
+    ...fields, action_id: `refund:${r.id}`, job_id: null, section: "finance", kind: "refund_review", target_kind: "refund",
+    order_ref: r.order_ref, case_ref: r.case_ref, reason: r.external_effect_state === "UNKNOWN" ? "effect_unknown" : "refund_pending",
+  };
+  if (r.source !== "job") throw new Error("missing canonical queue reference");
   return {
-    action_id: `job:${r.id}`,
-    job_id: r.id,
-    section: sectionOfTarget(r.target_kind, r.priority),
-    kind: r.kind,
-    target_kind: r.target_kind,
-    target_ref: r.target_ref,
-    reason,
-    blocker_code: r.blocker_code,
-    priority: r.priority,
-    created_at: r.created_at,
-    age_seconds: Math.max(0, Math.floor((nowMs - Date.parse(r.created_at)) / 1000)),
+    ...fields, action_id: `job:${r.id}`, job_id: r.id, section: sectionOfTarget(r.target_kind, r.priority),
+    kind: r.kind, target_kind: r.target_kind,
+    reason: r.external_effect_state === "UNKNOWN" ? "effect_unknown" : r.state === "BLOCKED" ? "blocked" : "owner_holding",
   };
 }
 
 async function ownerQueue(db: D1Database, nowMs: number): Promise<AdminOverview["queue"]> {
-  const total = await db.prepare(`SELECT count(*) AS n FROM agent_jobs WHERE ${WAITS_ON_OWNER}`).first<{ n: number }>();
-  const rows = await db
-    .prepare(
-      `SELECT id, kind, target_kind, target_ref, state, priority, lease_owner_kind, blocker_code, external_effect_state, created_at
-       FROM agent_jobs WHERE ${WAITS_ON_OWNER}
-       ORDER BY priority ASC, created_at ASC, id ASC LIMIT ?`,
-    )
-    .bind(QUEUE_LIMIT)
-    .all<QueueRow>();
-  return { total: total?.n ?? 0, items: rows.results.map((r) => queueItem(r, nowMs)) };
+  const rows = await db.prepare(
+    `WITH obligations AS (
+       -- One review per instruction, not one per attached image. In particular a
+       -- legitimate late receipt can coexist with an expired instruction.
+       SELECT 'receipt' AS source, p.id, 'payment_receipt_review' AS kind, 'payment' AS target_kind,
+         o.order_ref AS target_ref, 'OPEN' AS state, 2 AS priority,
+         CASE WHEN max(e.id IS NOT NULL) = 0 THEN 'receipt_evidence_unavailable' END AS blocker_code,
+         'NONE' AS external_effect_state, min(r.submitted_at) AS created_at, o.order_ref, NULL AS case_ref
+       FROM payment_instruction_receipts r JOIN payment_instructions p ON p.id = r.instruction_id
+       JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = r.submitted_by
+       LEFT JOIN evidence_objects e ON e.id = r.evidence_ref AND e.kind = 'payment_receipt'
+         AND e.owner_kind = 'customer' AND e.owner_ref = o.customer_id AND NOT ${quarantinedSql("evidence", "e.id")}
+       WHERE o.order_kind = 'custom_inquiry' AND p.screen_code = 'C07' AND p.payment_state <> 'verified_paid'
+         AND r.status = 'pending_owner_verification'
+       GROUP BY p.id, o.order_ref
+       UNION ALL
+       -- Exact existing Custom finance record. Approval is not transfer, and
+       -- recorded age is not a due date. Non-authoritative in-flight work waits.
+       SELECT 'refund', r.id, 'refund_review', 'refund', r.id, 'OPEN',
+         CASE WHEN r.status = 'unknown_reconciling' OR k.status = 'refunded'
+           OR r.transfer_evidence_ref IS NOT NULL OR r.verified_at IS NOT NULL THEN 0 ELSE 1 END,
+         NULL, CASE WHEN r.status = 'unknown_reconciling' OR k.status = 'refunded'
+           OR r.transfer_evidence_ref IS NOT NULL OR r.verified_at IS NOT NULL THEN 'UNKNOWN' ELSE 'NONE' END,
+         r.created_at, o.order_ref, k.id
+       FROM refund_intents r JOIN return_cases k ON k.id = r.case_id AND k.authorized_customer_ref = r.customer_id
+       JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = r.customer_id
+       WHERE r.contract_kind = 'custom_agency' AND r.entitlement_source = 'agency_12_3'
+         AND k.contract_kind = 'custom_agency' AND o.order_kind = 'custom_inquiry'
+         AND r.status IN ('approved_pending', 'unknown_reconciling')
+     ), actions AS (
+       SELECT * FROM obligations
+       UNION ALL
+       SELECT 'job', j.id, j.kind, j.target_kind, j.target_ref, j.state, j.priority, j.blocker_code,
+         j.external_effect_state, j.created_at, NULL, NULL
+       FROM agent_jobs j WHERE ${WAITS_ON_OWNER}
+         AND NOT EXISTS (SELECT 1 FROM obligations o WHERE o.kind = j.kind AND o.target_kind = j.target_kind
+           AND o.id = j.target_ref AND (j.external_effect_state <> 'UNKNOWN' OR o.external_effect_state = 'UNKNOWN'))
+     )
+     SELECT actions.*, count(*) OVER () AS queue_total FROM actions
+     ORDER BY priority ASC, created_at ASC, source ASC, id ASC LIMIT ?`,
+  ).bind(QUEUE_LIMIT).all<QueueRow>();
+  return { total: rows.results[0]?.queue_total ?? 0, items: rows.results.map((r) => queueItem(r, nowMs)) };
 }
 
 async function pauses(db: D1Database): Promise<PauseState[]> {

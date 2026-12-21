@@ -34,6 +34,7 @@ interface JobSeed {
   id: string;
   state: "QUEUED" | "RUNNING" | "RETRY_WAIT" | "BLOCKED" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   priority: number;
+  kind?: string;
   targetKind?: string;
   targetRef?: string;
   effect?: "NONE" | "PENDING" | "UNKNOWN" | "DONE";
@@ -49,10 +50,11 @@ async function job(s: JobSeed) {
       `INSERT INTO agent_jobs (id, kind, target_kind, target_ref, business_key, runner, agent_scope, priority, state,
          not_before, lease_owner_kind, lease_owner_ref, lease_until, blocker_code, external_effect_state,
          created_by, created_at, updated_at, last_operation_key)
-       VALUES (?, 'check_price', ?, ?, ?, 'agent', 'catalog.prepare', ?, ?, ?, ?, ?, ?, ?, ?, 'owner:akbarshoh', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'agent', 'catalog.prepare', ?, ?, ?, ?, ?, ?, ?, ?, 'owner:akbarshoh', ?, ?, ?)`,
     )
     .bind(
       s.id,
+      s.kind ?? "check_price",
       s.targetKind ?? "offer",
       s.targetRef ?? `ref_${s.id}`,
       `bk-${s.id}-0000`,
@@ -238,12 +240,24 @@ it("reads exactly the canonical Custom refund requested by the authenticated own
     titleTj: "Маҳсулоти санҷишӣ", titleRu: "Товар для проверки", scope: "educational", categories: ["writing"] });
   if (product.outcome !== "applied") throw new Error("product fixture");
   await job({ id: "job_queue_product", targetKind: "product", targetRef: product.productId, state: "BLOCKED", priority: 3, createdHoursAgo: 48 });
-  await job({ id: "job_queue_refund", targetKind: "refund", targetRef: "queue_refund_a", state: "BLOCKED", priority: 0, createdHoursAgo: 24 });
   const headers = { Cookie: `__Host-hsk_shop_owner=${ownerToken}` };
-  const queue = await app.request("/api/v1/owner/overview", { headers }, env);
-  expect(adminOverviewSchema.parse(await queue.json()).queue.items.map((row) => row.target_ref)).toEqual([
-    "queue_refund_a", product.productId,
-  ]);
+  const read = async () => {
+    const response = await app.request("/api/v1/owner/overview", { headers }, env);
+    expect(response.status).toBe(200);
+    return adminOverviewSchema.parse(await response.json());
+  };
+  const overview = await read();
+  expect(overview.queue).toMatchObject({ total: 2, items: [
+    { action_id: "refund:queue_refund_a", job_id: null, target_ref: "queue_refund_a", kind: "refund_review",
+      order_ref: "HSK-QUEUE-QA", case_ref: "queue_case", reason: "refund_pending" },
+    { action_id: "job:job_queue_product", target_ref: product.productId },
+  ] });
+  expect(overview.sections.find((section) => section.section === "finance")?.counts.refunds_due).toBeNull();
+  // If an old explicit same-kind job points to this exact intent, don't
+  // duplicate it. Preserve independent or different canonical actions.
+  await job({ id: "job_queue_refund", kind: "refund_review", targetKind: "refund", targetRef: "queue_refund_a",
+    state: "BLOCKED", priority: 0, createdHoursAgo: 24 });
+  expect((await read()).queue.items.map((row) => row.action_id)).toEqual(overview.queue.items.map((row) => row.action_id));
   const detail = await app.request(`/api/v1/owner/products/${product.productId}`, { headers }, env);
   expect(detail.status).toBe(200);
   expect(await detail.json()).toMatchObject({ product: { id: product.productId, title_ru: "Товар для проверки" } });

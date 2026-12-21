@@ -289,9 +289,29 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect(await db.prepare("SELECT count(*) AS n FROM bank_reconciliation_transactions").first("n")).toBe(0);
     const reviewPath=`/api/v1/owner/custom-commerce/payments/${ref}/bank-review`;
     const bank=await (await call(reviewPath,login.token)).json() as {instruction:{instruction_id:string;revision:number}};
+    const readQueue=async()=>{
+      const response=await call("/api/v1/owner/overview",login.token);
+      expect(response.status).toBe(200);
+      return await response.json() as {queue:{total:number;items:Array<{action_id:string;reason:string}>}};
+    };
+    const queueId=`payment:${bank.instruction.instruction_id}`;
+    if(mode==="exact"){
+      await db.prepare(`INSERT INTO agent_jobs(id,kind,target_kind,target_ref,business_key,runner,agent_scope,priority,state,
+        blocker_code,created_by,created_at,updated_at,last_operation_key)
+        VALUES ('job_queue_payment_exception','source_evidence_review','order',?,'checkout-queue-exception','agent','catalog.prepare',
+        0,'BLOCKED','needs_owner_evidence',?,?,?,'checkout-queue-exception-key')`).bind(ref,owner,now(),now()).run();
+      const projected=await readQueue();
+      expect(projected.queue).toMatchObject({total:2,items:[
+        {action_id:"job:job_queue_payment_exception",target_ref:ref,reason:"blocked"},
+        {action_id:queueId,job_id:null,kind:"payment_receipt_review",order_ref:ref,target_ref:ref,reason:"receipt_pending"},
+      ]});
+      expect(JSON.stringify(projected.queue)).not.toMatch(/9999999999993141|SYNTHETIC-FIRST-01|receipt_fingerprint/);
+      expect(JSON.stringify(projected.queue)).not.toContain(screenshot);
+    }
     const partial={expected_revision:bank.instruction.revision,statement_evidence:statement,bank_reference:"SYNTHETIC-FIRST-01",amount_minor:settles?8100:5000,received_at:now(),
       receiving_version:2,account_suffix:"3141",actual_bank_entry_verified:true};
     expect((await call(reviewPath,login.token,partial,"fixture-no-match-native")).status).toBe(403);
+    if(mode==="exact")expect((await readQueue()).queue.items.map((i)=>i.action_id)).toContain(queueId);
     const bankApprovalHeader=await proof("payment.reconcile_bank",bank.instruction.instruction_id,partial);
     if(mode==="exact"){
       // Synthetic infrastructure fault at the last receipt-posting insert:
@@ -306,6 +326,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await db.prepare("SELECT count(*) n FROM operation_journal WHERE operation_key = 'fixture-actual-bank-first'").first("n")).toBe(0);
       expect(await db.prepare("SELECT funds_certainty FROM payable_intentions").first("funds_certainty")).toBe("uncertain");
       expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual(["job:job_queue_payment_exception",queueId]);
       await db.prepare("DROP TRIGGER fixture_reject_ledger").run();
     }
     const paid=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
@@ -316,6 +337,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
       .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
     if(mode==="exact"){
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual(["job:job_queue_payment_exception"]);
       const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
       const handover=evidence("warehouse-handover");
       for(const id of [arrived,ready,handover]){
@@ -432,6 +454,9 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(auth.status,await auth.clone().text()).toBe(200);
       const draft=await auth.json() as {id:string;state:string;paid:boolean};
       expect(draft).toMatchObject({state:"approved_pending",paid:false});
+      const refundQueueId=`refund:${draft.id}`;
+      expect((await readQueue()).queue.items).toMatchObject([{action_id:refundQueueId,job_id:null,kind:"refund_review",
+        order_ref:ref,case_ref:caseId,target_ref:draft.id,reason:"refund_pending"}]);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"active",refunded_minor:0});
       expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer'").first("n")).toBe(0);
       const transfer={expected_revision:1,receiving_destination_version:1,statement_evidence:documents.payout,
@@ -447,11 +472,13 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect((await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).status).toBe(500);
       expect(await db.prepare("SELECT status FROM refund_intents WHERE id=?").bind(draft.id).first("status")).toBe("approved_pending");
       expect(await db.prepare("SELECT count(*) n FROM owner_actual_refund_transfers").first("n")).toBe(0);
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual([refundQueueId]);
       await db.prepare("DROP TRIGGER fixture_outgoing_ledger_failure").run();
       const finished=await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative);
       expect(finished.status,await finished.clone().text()).toBe(200);
       const refundOutcome={id:draft.id,state:"verified_refund",paid:true};
       expect(await finished.json()).toEqual(refundOutcome);
+      expect((await readQueue()).queue.items.map((i)=>i.action_id)).not.toContain(refundQueueId);
       expect(await (await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"refunded",refunded_minor:8100});
       const wrongBankRef={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,
