@@ -6,12 +6,14 @@
 // - Single product view NEVER becomes a confirmed need.
 // - Pending payment or external click NEVER counts as a completed purchase.
 // - Recommendations NEVER appear in checkout placement (`NO_SHOW`).
-// - Unavailable / out-of-stock / expired / unpublished offers are excluded.
+// - Unavailable, out-of-stock, unproven, stale and unpublished offers are excluded.
 // - Unknown eligibility or privacy opt-out returns `NO_SHOW`.
 // - No secondary personalization control or speculative numeric weights.
 // - Demand evidence separates external clicks from verified sales, reported
 //   voluntary reasons from verified operational causes, and unknown/error
 //   search states from stockout.
+
+import { hasFreshOfferObservation } from "../catalog/offers";
 
 export type InterestSignalTier =
   | "weak_single_view"
@@ -306,6 +308,8 @@ interface CandidateRow {
   sku_id: string;
   channel: OfferChannel;
   price_tjs_minor: number;
+  observed_at: string | null;
+  expires_at: string | null;
 }
 
 export async function rankComplementaryRecommendations(
@@ -395,7 +399,9 @@ export async function rankComplementaryRecommendations(
          o.id AS offer_id,
          o.sku_id AS sku_id,
          o.channel AS channel,
-         o.price_tjs_minor AS price_tjs_minor
+         o.price_tjs_minor AS price_tjs_minor,
+         o.observed_at AS observed_at,
+         o.expires_at AS expires_at
        FROM complementary_product_links c
        JOIN products p ON p.id = c.complementary_product_id
        JOIN skus s ON s.product_id = p.id AND s.status = 'ACTIVE'
@@ -408,7 +414,7 @@ export async function rankComplementaryRecommendations(
          AND o.status = 'PUBLISHED'
          AND o.availability_state = 'in_stock'
          AND (o.available_qty IS NULL OR o.available_qty > 0)
-         AND (o.expires_at IS NULL OR o.expires_at > ?2)
+         AND o.expires_at > ?2
        ORDER BY o.price_tjs_minor ASC, o.id ASC`,
     )
     .bind(input.sourceProductId, now)
@@ -417,6 +423,9 @@ export async function rankComplementaryRecommendations(
   const channelSet = new Set<OfferChannel>(allowedChannels);
   const byProduct = new Map<string, CandidateRow>();
   for (const row of rows.results) {
+    // Recheck the same observation window as public offers. An unproven
+    // cheaper row must not displace a fresh offer for the same product.
+    if (!hasFreshOfferObservation(row.observed_at, row.expires_at, now)) continue;
     if (!channelSet.has(row.channel)) continue;
     if (excludedProducts.has(row.product_id)) continue;
     if (!byProduct.has(row.product_id)) {
