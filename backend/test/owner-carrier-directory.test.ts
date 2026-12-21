@@ -103,7 +103,7 @@ it("creates an owner-only, versioned cargo draft without opening a buyer route",
   expect(JSON.stringify(visible)).not.toContain("Fixture contact");
 });
 
-it("requires typed cargo proof and explicitly links the exact covered warehouse and customer city, then revocation stops new routing",async()=>{
+it("S09.03a: carrier disable stops new routing while an existing parcel and its buyer tracking stay unchanged",async()=>{
   const env=testEnvBindings({SHOP_DB:db}), prefix="/api/v1/owner/carrier-directory";
   const post=(path:string,body:unknown,key:string,cookie=token)=>app.request(prefix+path,{method:"POST",body:JSON.stringify(body),
     headers:{Cookie:`__Host-hsk_shop_owner=${cookie}`,Origin:"http://localhost:5173","Content-Type":"application/json","Idempotency-Key":key}},env);
@@ -138,9 +138,56 @@ it("requires typed cargo proof and explicitly links the exact covered warehouse 
   expect(await (await post(`/${id}/coverage`,config,"fixture-reviewed-locality")).json()).toEqual(first);
   expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"available",routes:[{carrier_service_id:id,carrier_version:2,supports_last_mile:false}]});
   expect(await db.prepare("SELECT count(*) n FROM carrier_route_reviews").first("n")).toBe(1);
+
+  // An already dispatched obligation belongs to its actual carrier and order,
+  // not to whatever service currently qualifies for a new quote.
+  const orderRef="HSK-CARRIER-IN-TRANSIT", customer="cust_cargo_transit_fixture";
+  const batchId=`cb_${"T".repeat(22)}`, parcelId=`cp_${"T".repeat(22)}`;
+  const dispatchedAt=new Date(Date.now()-30_000).toISOString();
+  const eta=new Date(Date.now()+24*60*60*1000).toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO customers (id,status,min_revocation_epoch,created_at,updated_at) VALUES (?,'active',0,?,?)`)
+      .bind(customer,dispatchedAt,dispatchedAt),
+    db.prepare(`INSERT INTO customer_notification_bindings
+      (id,customer_id,channel,destination_key,evidence_kind,evidence_ref,evidence_hash,status)
+      VALUES ('nb_cargo_transit',?,'telegram','fixture-cargo-transit','telegram_private_chat','synthetic-fixture','synthetic-fixture-hash','revoked')`).bind(customer),
+    db.prepare(`INSERT INTO orders (id,order_ref,customer_id,intent_key,intent_payload_hash,order_kind,contract_model,origin_host,
+      notification_binding_id,notification_binding_revision,order_status,logistics_state,payment_state,procurement_state,created_at,updated_at,last_operation_key)
+      VALUES ('ord_cargo_transit',?,?, 'intent-cargo-transit',?,'custom_inquiry','wakalah_agency','browser',
+        'nb_cargo_transit',1,'active','in_transit','verified_paid','purchased',?,?,'transit-fixture-ord')`)
+      .bind(orderRef,customer,"a".repeat(64),dispatchedAt,dispatchedAt),
+    db.prepare(`INSERT INTO order_items (id,order_id,customer_id,line_no,item_kind,quantity,inquiry_description,created_at)
+      VALUES ('oi_cargo_transit','ord_cargo_transit',?,1,'custom_inquiry',1,'Transit fixture',?)`).bind(customer,dispatchedAt),
+    db.prepare(`INSERT INTO cargo_batches (id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,accepted_at,dispatched_at,eta_at,evidence_ref,actor_ref,last_operation_key)
+      VALUES (?,?,'TRANSIT-BATCH',?,'air','dispatched',?,?,?,?,?,'qa-owner','transit-fixture-batch')`)
+      .bind(batchId,id,loc,dispatchedAt,dispatchedAt,dispatchedAt,eta,serviceProof),
+    db.prepare(`INSERT INTO cargo_parcels (id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,tracking_code,custody_state,
+      booked_at,accepted_at,dispatched_at,eta_at,evidence_ref,actor_ref,last_operation_key)
+      VALUES (?,?,?,'oi_cargo_transit',1,1,'TRANSIT-PARCEL','TRANSIT-TRACK-123','in_transit',?,?,?,?,?,'qa-owner','transit-fixture-parcel')`)
+      .bind(parcelId,batchId,orderRef,dispatchedAt,dispatchedAt,dispatchedAt,eta,routeProof),
+  ]);
+  const buyer=(await issueCredential(db,{kind:"customer",ref:customer,ttlSeconds:900})).token;
+  async function readTransit() {
+    const buyerView=await app.request(`/api/v1/customer/orders/records/${orderRef}`,
+      {headers:{Authorization:`Bearer ${buyer}`}},env);
+    expect(buyerView.status).toBe(200);
+    const operatorView=await app.request(`/api/v1/owner/logistics/batches/${batchId}`,
+      {headers:{Cookie:`__Host-hsk_shop_owner=${token}`}},env);
+    expect(operatorView.status).toBe(200);
+    return {buyer:await buyerView.json(),operator:await operatorView.json(),
+      batch:await db.prepare(`SELECT * FROM cargo_batches WHERE id=?`).bind(batchId).first(),
+      parcel:await db.prepare(`SELECT * FROM cargo_parcels WHERE id=?`).bind(parcelId).first(),
+      order:await db.prepare(`SELECT * FROM orders WHERE order_ref=?`).bind(orderRef).first()};
+  }
+  const transit=await readTransit();
+  expect(transit.buyer).toMatchObject({status:"active",logistics:"in_transit",
+    parcels:[{tracking_code:"TRANSIT-TRACK-123",dispatched_at:dispatchedAt,arrived_at:null,eta_at:eta}]});
+  expect(transit.batch).toMatchObject({carrier_id:id,status:"dispatched"});
+  expect(transit.parcel).toMatchObject({batch_id:batchId,custody_state:"in_transit"});
   const disable=await post(`/${id}/state`,{status:"disabled",expected_revision:2},"fixture-disable-carrier");
   expect(await disable.json()).toEqual({version:3,revision:3});
-  expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
+  expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable",reason:"no_eligible_route",routes:[]});
+  expect(await readTransit()).toEqual(transit);
   expect(await db.prepare("SELECT status FROM carrier_service_versions WHERE carrier_service_id = ? AND version = 2").bind(id).first()).toEqual({status:"active"});
   expect(await (await post(`/${id}/state`,{...active,expected_revision:3},"fixture-reactivate-carrier")).json()).toEqual({version:4,revision:4});
   expect(await projectEligibleRoutes(db,{localityId:loc})).toMatchObject({status:"unavailable"});
