@@ -247,3 +247,28 @@ describe("Step 13.1 — Shop-owned stock lots, FIFO provenance & A02.4", () => {
     expect(pos.lots[0]?.qty_consumed).toBe(1);
   });
 });
+
+it("rolls back every FIFO slice if the later lot changes inside the batch and then permits exact retry once",async()=>{
+  const location="dushanbe_warehouse" as const,occurredAt="2026-12-10T10:00:00.000Z";
+  for(const [i,time] of [[1,"2026-12-01T00:00:00.000Z"],[2,"2026-12-02T00:00:00.000Z"]] as const){
+    expect((await postStockLot(db,owner,{key:`atomic-fifo-lot-${i}`,sku:"FIFO-RACE",location,ownershipKind:"shop_owned",
+      custodyState:"sellable",titleVerified:true,qty:3,unitCostMinor:125,intakeAt:time,evidenceRef:`fifo-title-proof-${i}`})).outcome).toBe("applied");
+  }
+  await db.prepare(`CREATE TRIGGER fixture_fail_second_fifo BEFORE INSERT ON stock_movements
+    WHEN NEW.movement_key='fifo-stock-fixture:1' BEGIN
+      UPDATE stock_lots SET revision=revision+1 WHERE id=NEW.lot_id;
+    END`).run();
+  const input={movementKey:"fifo-stock-fixture",sku:"FIFO-RACE",qty:4,mode:"reserve" as const,sourcePath:"manual_owner" as const,location,
+    referenceId:"order-fixture-for-race",occurredAt};
+  expect(await allocateStockFifo(db,owner,input)).toEqual({outcome:"invalid",reason:"fifo_changed_retry"});
+  expect(await db.prepare("SELECT SUM(qty_available) available,SUM(qty_reserved) reserved FROM stock_lots WHERE sku='FIFO-RACE'").first())
+    .toEqual({available:6,reserved:0});
+  expect(await db.prepare("SELECT count(*) n FROM stock_movements WHERE sku='FIFO-RACE'").first("n")).toBe(0);
+  expect(await db.prepare("SELECT count(*) n FROM operation_journal WHERE action='stock.fifo_allocate'").first("n")).toBe(0);
+  await db.prepare("DROP TRIGGER fixture_fail_second_fifo").run();
+  const results=await Promise.all([allocateStockFifo(db,owner,input),allocateStockFifo(db,owner,input)]);
+  expect(results.map(r=>r.outcome).sort()).toEqual(["applied","replayed"]);
+  expect(await allocateStockFifo(db,owner,{...input,qty:3})).toEqual({outcome:"invalid",reason:"movement_key_reused"});
+  expect(await db.prepare("SELECT SUM(qty_available) available,SUM(qty_reserved) reserved FROM stock_lots WHERE sku='FIFO-RACE'").first())
+    .toEqual({available:2,reserved:4});
+});

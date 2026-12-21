@@ -1,9 +1,14 @@
+import { PickupReadinessControl } from "./PickupReadinessControl";
+import { HandoverEvidenceControl } from "./HandoverEvidenceControl";
+import { TrackingEditor } from "./TrackingEditor";
 import {
   ownerLogisticsBatchDetailSchema, ownerLogisticsBatchesSchema, ownerLogisticsHandoverSchema,
 } from "@hsk-ai-shop/shared";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
+import { AdminBackButton } from "../navigation/BackButton";
+import { useNestedAdminReadBack } from "../navigation/nested";
 
 const copy = {
   tj: {
@@ -42,41 +47,71 @@ const copy = {
     custody: { booked: "Забронировано", carrier_accepted: "Принято", in_transit: "В пути", arrived_unreleased: "Прибыло, ещё не передано", released_to_warehouse: "Передано на склад", held_disputed: "На рассмотрении" },
     release: { pending_readiness: "Ожидание", held_missing_carrier_id: "Не хватает инструкции перевозчика", ready_for_pickup: "Готово к выдаче", delivery_requested: "Доставка запрошена", delivery_outcome_unknown: "Результат доставки неизвестен", handed_over: "Передано" },
   },
+  uz: {
+    crumbs: "Буюртмалар / Жўнатмалар", title: "Жўнатмалар", batch: "Жўнатма", handover: "Юкни топшириш", back: "Орқага",
+    carrier: "Карго", locality: "Шаҳар ёки туман", transport: "Транспорт", land: "Ер орқали", air: "Авиа", state: "Ҳолат",
+    parcels: "Қутилар", route: "Йўналиш", evidence: "Ҳужжатлар", history: "Ўзгаришлар тарихи",
+    list: "Рўйхат", open: "Тафсилот", warehouse: "Омбор", ops: "Далил ва ҳисоб",
+    noBatches: "Ҳали жўнатма йўқ.", noParcels: "Бу саҳифада қути йўқ.",
+    noHistory: "Бу ерда ўзгаришлар тарихи кўрсатилмайди.", unknown: "Тасдиқланмаган", recorded: "Қайд этилган",
+    detail: "Омбордан олиш", parcelHeading: "Харидор жўнатмаси", parcelRef: "Қути рақами", tracking: "Кузатув рақами", quantity: "Миқдор",
+    cost: "Қайд этилган карго ҳақи", arrival: "Етиб келган вақт", acceptance: "Карго қабул қилган вақт", dispatch: "Хитойдан жўнатилган вақт",
+    released: "Омборга топширилган", ready: "Омбордан олиш ҳолати", mode: "Олиш усули",
+    pickup: "Олиб кетиш", delivery: "Манзилга етказиш", delivered: "Топшириш тасдиғи",
+    freight: "Сотувчи карго ҳақини тўлагани", consent: "Харидор нархга рози бўлгани", fee: "Келишилган ҳақ",
+    storage: "Сақлаш истисноси", receipt: "Олинган дона", dispute: "Кўриб чиқилаётган дона",
+    next: "Кейинги", prev: "Олдинги", handoverTabs: ["Қабул", "Олиб кетиш", "Етказиш", "Топшириш"],
+    carrierFee: "Маҳсулотни олганда каргога тўланади.",
+    phase: { booked: "Банд қилинган", accepted: "Қабул қилинган", dispatched: "Йўлда", arrived: "Етиб келган", released: "Омборга берилган" },
+    custody: { booked: "Банд қилинган", carrier_accepted: "Карго қабул қилган", in_transit: "Йўлда", arrived_unreleased: "Етиб келган, ҳали берилмаган", released_to_warehouse: "Омборга берилган", held_disputed: "Кўриб чиқилмоқда" },
+    release: { pending_readiness: "Кутилмоқда", held_missing_carrier_id: "Карго маълумоти тўлиқ эмас", ready_for_pickup: "Олиб кетиш мумкин", delivery_requested: "Етказиш сўралган", delivery_outcome_unknown: "Етказиш натижаси номаълум", handed_over: "Топширилган" },
+  },
 } as const;
-type Copy = typeof copy[Lang];
+type Copy = typeof copy[keyof typeof copy];
 const api = "/api/v1/owner/logistics/batches";
-const btn = "inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft";
+const btn = "inline-flex min-h-11 shrink-0 items-center rounded-xl px-3 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft";
 const panel = "min-w-0 rounded-2xl bg-paper-raised px-5 py-5";
 type SelectedBatch = { id: string; code: string };
 type SelectedParcel = { id: string; code: string };
 
-export function LogisticsEvidence({ lang }: { lang: Lang }) {
-  const t = copy[lang];
+export function LogisticsEvidence({ lang, uzbek = false, navigate }: { lang: Lang; uzbek?: boolean; navigate?: ((path: string) => void) | undefined }) {
+  const t = copy[uzbek ? "uz" : lang];
   const [batch, setBatch] = useState<SelectedBatch | null>(null);
   const [parcel, setParcel] = useState<SelectedParcel | null>(null);
   const [offset, setOffset] = useState(0);
   const [parcelOffset, setParcelOffset] = useState(0);
   const title = parcel ? t.handover : batch ? `${t.batch} ${batch.code}` : t.title;
-  return <div data-testid="owner-logistics">
-    <div className="min-h-5 text-sm text-ink-secondary">
+  const close = useCallback(() => { if (parcel) setParcel(null); else setBatch(null); }, [parcel]);
+  const frames = useNestedAdminReadBack(uzbek, parcel ? "parcel" : batch ? "batch" : "list", parcel ? 2 : batch ? 1 : 0, close);
+  return <div ref={frames.bodyRef} data-testid="owner-logistics">
+    {!uzbek && <div className="min-h-5 text-sm text-ink-secondary">
       {t.crumbs}{batch && <> / <button type="button" className="min-h-11 text-cinnabar-dark" onClick={() => { setParcel(null); setBatch(null); }}>{batch.code}</button></>}
-    </div>
+    </div>}
+    {uzbek && batch && <AdminBackButton onBack={frames.back} />}
     <header className="mb-6 mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="min-w-0 break-words text-[29px] font-bold leading-[42px]">{title}</h1>
-      {batch && <button className={btn} type="button" onClick={() => { if (parcel) setParcel(null); else setBatch(null); }}>{t.back}</button>}
+      {!uzbek && batch && <button className={btn} type="button" onClick={frames.back}>{t.back}</button>}
+      {uzbek && !batch && <a className={btn} href="/admin/carriers" onClick={(event) => {
+        if (!navigate || event.button || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault(); navigate("/admin/carriers");
+      }}>Карго маълумотномаси</a>}
     </header>
-    <div hidden={Boolean(batch)}><BatchList lang={lang} offset={offset} onOffset={setOffset} onOpen={(next) => { setParcelOffset(0); setBatch(next); }} /></div>
-    {batch && <div hidden={Boolean(parcel)}><BatchView key={batch.id} lang={lang} selected={batch} offset={parcelOffset} onOffset={setParcelOffset} onOpen={setParcel} /></div>}
-    {parcel && batch && <HandoverView lang={lang} batch={batch} parcel={parcel} />}
+    <div hidden={Boolean(batch)}><BatchList lang={lang} uzbek={uzbek} offset={offset} onOffset={setOffset} onOpen={(next) => {
+      frames.forward(); setParcelOffset(0); setBatch(next);
+    }} /></div>
+    {batch && <div hidden={Boolean(parcel)}><BatchView key={batch.id} lang={lang} uzbek={uzbek} selected={batch} offset={parcelOffset} onOffset={setParcelOffset} onOpen={(next) => {
+      frames.forward(); setParcel(next);
+    }} /></div>}
+    {parcel && batch && <HandoverView lang={lang} uzbek={uzbek} batch={batch} parcel={parcel} />}
   </div>;
 }
 
-function BatchList({ lang, offset, onOffset, onOpen }: { lang: Lang; offset: number; onOffset: (n: number) => void; onOpen: (value: SelectedBatch) => void }) {
-  const t = copy[lang];
+function BatchList({ lang, uzbek, offset, onOffset, onOpen }: { lang: Lang; uzbek: boolean; offset: number; onOffset: (n: number) => void; onOpen: (value: SelectedBatch) => void }) {
+  const t = copy[uzbek ? "uz" : lang];
   const state = useOwnerRead(`${api}?offset=${offset}`, ownerLogisticsBatchesSchema, 5_000);
   return <section className={panel}>
     <h2 className="text-[19px] font-bold">{t.list}</h2>
-    {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={3} />
+    {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={3} uzbek={uzbek} />
       : <>
         {state.data.items.length ? <ul className="mt-3 divide-y divide-divider">
           {state.data.items.map((batch) => <li key={batch.id}>
@@ -92,16 +127,16 @@ function BatchList({ lang, offset, onOffset, onOpen }: { lang: Lang; offset: num
   </section>;
 }
 
-function BatchView({ lang, selected, offset, onOffset, onOpen }: { lang: Lang; selected: SelectedBatch; offset: number; onOffset: (n: number) => void; onOpen: (value: SelectedParcel) => void }) {
-  const t = copy[lang];
+function BatchView({ lang, uzbek, selected, offset, onOffset, onOpen }: { lang: Lang; uzbek: boolean; selected: SelectedBatch; offset: number; onOffset: (n: number) => void; onOpen: (value: SelectedParcel) => void }) {
+  const t = copy[uzbek ? "uz" : lang];
   const [tab, setTab] = useState<"parcels" | "route" | "evidence" | "history">("parcels");
   const state = useOwnerRead(`${api}/${encodeURIComponent(selected.id)}?offset=${offset}`, ownerLogisticsBatchDetailSchema, 5_000);
   return <>
-    <div className="mb-6 flex flex-wrap gap-2">
+    <div className={uzbek ? "mb-4 flex gap-2 overflow-x-auto" : "mb-6 flex flex-wrap gap-2"} data-admin-no-swipe>
       {(["parcels", "route", "evidence", "history"] as const).map((id) => <button key={id} type="button" aria-pressed={tab === id}
         className={`${btn} ${tab === id ? "bg-cinnabar-soft" : "bg-paper-raised"}`} onClick={() => setTab(id)}>{t[id]}</button>)}
     </div>
-    {state.status !== "ready" ? <section className={panel}><OwnerReadMessage lang={lang} state={state} rows={4} /></section> : (() => {
+    {state.status !== "ready" ? <section className={panel}><OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} /></section> : (() => {
       const d = state.data;
       const metrics = [[t.carrier, d.batch.carrier_name], [t.transport, t[d.batch.mode]], [t.cost, money(d.cost)], [t.state, t.phase[d.batch.state]]];
       return <>
@@ -114,9 +149,9 @@ function BatchView({ lang, selected, offset, onOffset, onOpen }: { lang: Lang; s
           <h2 className="text-[19px] font-bold">{t[tab]}</h2>
           {tab === "route" ? <Facts values={[
             [t.locality, (lang === "ru" ? d.batch.locality_ru : d.batch.locality_tj) ?? t.unknown],
-            [t.tracking, d.tracking_code ?? t.unknown], [t.acceptance, date(d.accepted_at, lang) ?? t.unknown],
-            [t.dispatch, date(d.dispatched_at, lang) ?? t.unknown], [t.arrival, date(d.arrived_at, lang) ?? t.unknown],
-            [t.released, date(d.released_at, lang) ?? t.unknown],
+            [t.tracking, d.tracking_code ?? t.unknown], [t.acceptance, date(d.accepted_at, lang, uzbek) ?? t.unknown],
+            [t.dispatch, date(d.dispatched_at, lang, uzbek) ?? t.unknown], [t.arrival, date(d.arrived_at, lang, uzbek) ?? t.unknown],
+            [t.released, date(d.released_at, lang, uzbek) ?? t.unknown],
           ]} /> : tab === "evidence" ? <Facts values={[[t.evidence, d.has_carrier_evidence ? t.recorded : t.unknown]]} />
           : tab === "history" ? <p role="status" className="mt-4 text-sm text-ink-secondary">{t.noHistory}</p>
           : <>
@@ -135,32 +170,42 @@ function BatchView({ lang, selected, offset, onOffset, onOpen }: { lang: Lang; s
   </>;
 }
 
-function HandoverView({ lang, batch, parcel }: { lang: Lang; batch: SelectedBatch; parcel: SelectedParcel }) {
-  const t = copy[lang];
+function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boolean; batch: SelectedBatch; parcel: SelectedParcel }) {
+  const t = copy[uzbek ? "uz" : lang];
   const [tab, setTab] = useState(0);
-  const state = useOwnerRead(`${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`, ownerLogisticsHandoverSchema, 5_000);
-  const tabs = <div className="mb-6 flex flex-wrap gap-2">
+  const [trackingSaved, setTrackingSaved] = useState(false);
+  const path = `${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`;
+  const state = useOwnerRead(path, ownerLogisticsHandoverSchema, 5_000);
+  const tabs = <div className={uzbek ? "mb-4 flex gap-2 overflow-x-auto" : "mb-6 flex flex-wrap gap-2"} data-admin-no-swipe>
     {t.handoverTabs.map((label, i) => <button key={label} type="button" aria-pressed={tab === i}
-      className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}
+      className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}
       onClick={() => setTab(i)}>{label}</button>)}
   </div>;
-  if (state.status !== "ready") return <>{tabs}<section className={panel}><OwnerReadMessage lang={lang} state={state} rows={4} /></section></>;
+  if (state.status !== "ready") return <>{tabs}<section className={panel}><OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} /></section></>;
   const d = state.data;
   const parcelRows = [
     [t.parcelRef, d.parcel.code], [t.tracking, d.parcel.tracking_code ?? t.unknown], [t.quantity, d.parcel.quantity],
-    [t.arrival, date(d.parcel.arrived_at, lang) ?? t.unknown], [t.evidence, d.parcel.has_evidence ? t.recorded : t.unknown],
+    [t.arrival, date(d.parcel.arrived_at, lang, uzbek) ?? t.unknown], [t.evidence, d.parcel.has_evidence ? t.recorded : t.unknown],
     [t.ready, d.release ? t.release[d.release.state] : t.unknown],
     [t.warehouse, d.release?.warehouse_name ?? t.unknown],
     [t.mode, d.release ? t[d.release.mode === "self_pickup" ? "pickup" : "delivery"] : t.unknown],
-    [t.delivered, d.release?.has_evidence ? (date(d.release.handed_over_at, lang) ?? t.recorded) : t.unknown],
+    [t.delivered, d.release?.has_evidence ? (date(d.release.handed_over_at, lang, uzbek) ?? t.recorded) : t.unknown],
   ] as const;
   const shownRows = tab === 1 ? [parcelRows[0], parcelRows[3], parcelRows[5], parcelRows[6]]
     : tab === 2 ? [parcelRows[0], parcelRows[5], parcelRows[7]]
     : tab === 3 ? [parcelRows[0], parcelRows[8]] : parcelRows;
-  return <>{tabs}<div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+  return <>{tabs}<div className={uzbek ? "grid gap-4 lg:grid-cols-2" : "grid gap-4 lg:grid-cols-[2fr_1fr]"}>
     <section className={panel}>
       <h2 className="text-[19px] font-bold">{t.parcelHeading}</h2>
       <Facts values={shownRows} />
+      {uzbek && d.tracking_edit_revision && <div hidden={tab !== 0}><TrackingEditor key={d.tracking_edit_revision}
+        path={`${path}/tracking`} initial={d.parcel.tracking_code} revision={d.tracking_edit_revision}
+        saved={() => { setTrackingSaved(true); state.retry(); }} /></div>}
+      {uzbek && tab === 1 && d.pickup_edits && <PickupReadinessControl path={`${path}/pickup-ready`}
+        versions={d.pickup_edits} changed={state.retry}/>}
+      {uzbek && tab === 3 && d.handover_edits && <div className="mt-3"><HandoverEvidenceControl
+        key={d.handover_edits.release_revision} path={`${path}/handover`} versions={d.handover_edits} reload={state.retry}/></div>}
+      {uzbek && trackingSaved && <p role="status" className="mt-2 text-sm">Кузатув рақами сақланди.</p>}
     </section>
     <section className={panel}>
       <h2 className="text-[19px] font-bold">{t.ops}</h2>
@@ -193,9 +238,9 @@ function Paging({ t, offset, size, next, change }: { t: Copy; offset: number; si
 function money(value: { minor: number; currency: string } | null) {
   return value ? `${(value.minor / 100).toFixed(2)} ${value.currency}` : "—";
 }
-function date(value: string | null, lang: Lang) {
+function date(value: string | null, lang: Lang, uzbek: boolean) {
   const parsed = value ? Date.parse(value) : NaN;
-  return Number.isFinite(parsed) ? new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "tg-TJ", {
+  return Number.isFinite(parsed) ? new Intl.DateTimeFormat(uzbek ? "uz-Cyrl-UZ" : lang === "ru" ? "ru-RU" : "tg-TJ", {
     dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Dushanbe",
   }).format(parsed) : null;
 }

@@ -2,6 +2,12 @@
 // non-urgent quiet hours, bounded retry, distinct UNKNOWN delivery state
 // (never blindly resent), and acknowledged != resolved semantics.
 
+import { operationKeySchema } from "@hsk-ai-shop/shared";
+import { digestToken } from "../auth/credentials";
+import { actorLabel, type Principal } from "../auth/policy";
+import { journalEntry } from "../db";
+import { quarantinedSql } from "../recovery/gates";
+
 export type OwnerAlertCategory =
   | "payment_exception"
   | "stock_reorder"
@@ -499,6 +505,55 @@ export async function resolveOwnerAlert(
 
   const updated = await db.prepare(`SELECT * FROM owner_alerts WHERE id = ?1`).bind(alertId).first<AlertRow>();
   return updated ? toAlertView(updated) : null;
+}
+
+// Manage the existing alert record only. No delivery, provider retry or
+// clearing of the underlying business evidence is implied by acknowledgement.
+export async function reviewOwnerAlert(
+  db: D1Database, principal: Principal, id: string, expectedRevision: number,
+  action: "acknowledge" | "resolve", key: string,
+) {
+  if (principal.kind !== "owner" || principal.via === "bridge") return { outcome: "forbidden" } as const;
+  if (!operationKeySchema.safeParse(key).success || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    return { outcome: "invalid_request" } as const;
+  }
+  const actor = actorLabel(principal);
+  const name = `alert.${action}`;
+  const old = action === "acknowledge" ? "OPEN" : "ACKNOWLEDGED";
+  const state = action === "acknowledge" ? "ACKNOWLEDGED" : "RESOLVED";
+  const hash = await digestToken(JSON.stringify([name, id, expectedRevision]));
+  const session = `EXISTS (SELECT 1 FROM auth_credentials a JOIN operators p ON p.id = a.principal_ref
+    WHERE a.id = ? AND a.principal_ref = ? AND a.principal_kind = 'owner' AND a.via = 'direct' AND p.status = 'active'
+    AND a.revoked_at IS NULL AND julianday(a.expires_at) > julianday('now') AND NOT ${quarantinedSql("credential", "a.id")})`;
+  if (!await db.prepare(`SELECT 1 WHERE ${session}`).bind(principal.credentialId, principal.ref).first()) return { outcome: "unauthorized" } as const;
+  const prior = async () => {
+    const recorded = await journalEntry(db, key);
+    if (!recorded) return null;
+    if (recorded.actor !== actor || recorded.action !== name || recorded.payload_hash !== hash ||
+       recorded.resource_type !== "owner_alerts" || recorded.resource_id !== id || recorded.expected_revision !== expectedRevision) {
+      return { outcome: "operation_key_reused" } as const;
+    }
+    return { outcome: "replayed", state, revision: recorded.result_revision } as const;
+  };
+  const earlier = await prior();
+  if (earlier) return earlier;
+  const actorColumn = action === "acknowledge" ? "acknowledged_by" : "resolved_by";
+  const timeColumn = action === "acknowledge" ? "acknowledged_at" : "resolved_at";
+  const now = new Date().toISOString();
+  const next = expectedRevision + 1;
+  const [change] = await db.batch([
+    db.prepare(`UPDATE owner_alerts SET state = ?, ${actorColumn} = ?, ${timeColumn} = ?, updated_at = ?, revision = ?
+      WHERE id = ? AND state = ? AND revision = ? AND ${session}
+      AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`)
+      .bind(state, actor, now, now, next, id, old, expectedRevision, principal.credentialId, principal.ref, key),
+    db.prepare(`INSERT INTO operation_journal (operation_key,actor,action,payload_hash,resource_type,resource_id,expected_revision,result_revision)
+      SELECT ?,?,?,?,'owner_alerts',?,?,? WHERE changes() = 1`)
+      .bind(key, actor, name, hash, id, expectedRevision, next),
+    db.prepare(`INSERT INTO audit_events (actor,action,resource_type,resource_id,outcome)
+      SELECT ?,?,'owner_alert',?,'applied' WHERE changes() = 1`).bind(actor, name, id),
+  ]);
+  if ((change?.meta.changes ?? 0) === 1) return { outcome: "applied", state, revision: next } as const;
+  return await prior() ?? { outcome: "revision_conflict" } as const;
 }
 
 export async function listOwnerAlerts(

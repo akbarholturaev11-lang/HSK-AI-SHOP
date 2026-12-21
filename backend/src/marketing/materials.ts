@@ -94,6 +94,7 @@ export interface MarketingMaterialRow {
   readonly state: MaterialState;
   readonly blocker_code: MaterialBlockerCode | null;
   readonly revision: number;
+  readonly shop_private_draft?: number;
   readonly created_by: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -567,7 +568,7 @@ export async function updateMarketingMaterial(
     .bind(input.materialId)
     .first<MarketingMaterialRow>();
   if (!current) return { outcome: "not_found", error: "material not found" };
-  if (current.state === "PUBLISHED") {
+  if (current.state === "PUBLISHED" || current.shop_private_draft === 1) {
     return { outcome: "immutable_published", error: "published revisions are immutable; create a new version" };
   }
   if (current.revision !== input.expectedRevision) {
@@ -650,7 +651,7 @@ export async function listMarketingMaterials(
 ): Promise<readonly MarketingMaterialView[] | null> {
   if (principal.kind !== "owner" && principal.kind !== "agent") return null;
   const rows = await db
-    .prepare("SELECT * FROM marketing_materials ORDER BY updated_at DESC, id DESC LIMIT 200")
+    .prepare("SELECT * FROM marketing_materials WHERE shop_private_draft=0 ORDER BY updated_at DESC, id DESC LIMIT 200")
     .all<MarketingMaterialRow>();
   return Promise.all(rows.results.map((r) => toMaterialView(db, r)));
 }

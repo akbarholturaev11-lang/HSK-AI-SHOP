@@ -1,7 +1,9 @@
+import { changeReviewedReceivingMethod, readReceivingPolicy } from "../payments/owner-receiving-activation";
 // Step 3.2. Owner routes: who is signed in, pause controls and step-up.
 // Reached only through the owner group guard in index.ts (session cookie of
 // kind owner, same-origin writes).
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import {
   bindSkuMediaRequestSchema,
@@ -10,6 +12,8 @@ import {
   editOfferRequestSchema,
   OPERATION_KEY_HEADER,
   operationKeySchema,
+  ownerCreateProductDraftRequestSchema,
+  ownerResolveVariantRequestSchema,
   pauseScopeSchema,
   pauseStateSchema,
   publishWebsiteOfferRequestSchema,
@@ -23,7 +27,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { createOffer } from "../catalog";
+import { createOffer, createProduct, resolveSku } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -53,8 +57,12 @@ import {
   type SourceMonitorDenial,
 } from "../pricing/source";
 import { runUpdate, storedResult } from "../operations";
+import { loadEvidence } from "../evidence/store";
+import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
+import { createReceivingMethod } from "../payments/instructions";
 import { readOverview } from "../overview";
+import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
 export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
@@ -255,10 +263,52 @@ owner.get("/products", async (c) => {
   return c.json({ products: r.products }, 200);
 });
 
+// The owner opens an empty product editor using the existing private draft
+// operation. Sources, SKU, offers and publication are separate existing actions.
+owner.post("/products", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success) return fail(c, "invalid_request");
+  const input = ownerCreateProductDraftRequestSchema.safeParse(await jsonBody(c, 36_864));
+  if (!input.success) return fail(c, "invalid_request");
+  const d = input.data;
+  const result = await createProduct(c.env.SHOP_DB, principal, {
+    key: key.data, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru,
+    scope: "educational", categories: d.categories,
+    ...(d.description_tj ? { descriptionTj: d.description_tj } : {}),
+    ...(d.description_ru ? { descriptionRu: d.description_ru } : {}),
+  });
+  if (result.outcome === "applied" || result.outcome === "replayed") {
+    return c.json({ product_id: result.productId }, result.outcome === "applied" ? 201 : 200);
+  }
+  return catalogError(c, result.outcome);
+});
+
 owner.get("/products/:id", async (c) => {
   const r = await getAdminProduct(c.env.SHOP_DB, c.get("principal"), c.req.param("id"));
   if (r.outcome !== "ok") return catalogError(c, r.outcome);
   return c.json({ product: r.product }, 200);
+});
+
+// Exact SKU identity only: no offer, stock, cost, rights or publication.
+owner.post("/products/:id/variants", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const productId = c.req.param("id");
+  const input = ownerResolveVariantRequestSchema.safeParse(await jsonBody(c, 4096));
+  if (!key.success || !/^prd_[A-Za-z0-9_-]{22}$/.test(productId) || !input.success) return fail(c, "invalid_request");
+  const { attributes, pack_qty, barcode } = input.data;
+  const defined = Object.fromEntries(Object.entries(attributes).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const result = await resolveSku(c.env.SHOP_DB, principal, {
+    key: key.data, productId, attributes: defined, packQty: pack_qty, ...(barcode ? { barcode } : {}),
+  });
+  if (result.outcome === "created" || result.outcome === "matched" || result.outcome === "replayed") {
+    return c.json({ sku_id: result.skuId, outcome: result.outcome }, result.outcome === "created" ? 201 : 200);
+  }
+  if (result.outcome === "needs_review") return fail(c, "state_conflict");
+  return catalogError(c, result.outcome);
 });
 
 owner.post("/offers", async (c) => {
@@ -386,12 +436,170 @@ owner.post("/intake/:id/resume", async (c) => {
   return intakeError(c, r.outcome);
 });
 
+// A06.5 uses the existing versioned bank registry, but this route can
+// only prepare an inactive draft. No customer payment instruction can use it.
+const receivingDraftSchema = z.object({
+  bank_name: z.string().trim().min(2).max(120),
+  recipient_name: z.string().trim().min(2).max(160),
+  account_or_card: z.string().trim().min(8).max(80).regex(/^[A-Za-z0-9 .-]+$/),
+}).strict();
+
+owner.get("/receiving-methods", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  const { results } = await c.env.SHOP_DB.prepare(`SELECT id, bank_name, CASE WHEN length(account_or_card) > 4 THEN substr(account_or_card, -4) ELSE '' END AS suffix,
+      active, verified, version, revision FROM receiving_methods ORDER BY updated_at DESC, id DESC LIMIT 21`).all<{
+      id: string; bank_name: string; suffix: string; active: number; verified: number; version: number; revision: number;
+    }>();
+  return c.json({ methods: results.slice(0, 20).map((item) => ({
+    id: item.id, bank_name: item.bank_name, account_or_card: `•••• ${item.suffix}`, active: item.active === 1,
+    verified: item.verified === 1, version: item.version, revision: item.revision,
+  })), more: results.length > 20 }, 200, { "Cache-Control": "private, no-store" });
+});
+
+owner.post("/receiving-methods/drafts", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = receivingDraftSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const receipt = c.req.header(STEP_UP_HEADER);
+  if (!receipt) return fail(c, "step_up_required");
+  const auth = authorize(principal, { action: "receiving.prepare_draft", resource: { type: "payment" },
+    fields: Object.keys(body.data), operationKey: key.data });
+  if (!auth.allow) return fail(c, auth.code);
+  const r = await createReceivingMethod(c.env.SHOP_DB, principal, {
+    key: key.data, bankName: body.data.bank_name, recipientName: body.data.recipient_name,
+    accountOrCard: body.data.account_or_card, active: false, verified: false,
+    ownerDraftApproval: { receipt, body: body.data },
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ version: r.version, inactive: true }, 200);
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  return fail(c, r.outcome);
+});
+
+owner.get("/receiving-methods/activation-policy", async (c) => {
+  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
+  return c.json({ policy: await readReceivingPolicy(c.env.SHOP_DB) }, 200, { "Cache-Control": "private, no-store" });
+});
+
+owner.post("/receiving-methods/:id/state", async (c) => {
+  const id = z.string().regex(/^rm_[A-Za-z0-9_-]{10,60}$/).safeParse(c.req.param("id"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!id.success || !key.success) return fail(c, "invalid_request");
+  const r = await changeReviewedReceivingMethod(c.env.SHOP_DB, c.get("principal"), id.data, key.data, await jsonBody(c), c.req.header(STEP_UP_HEADER));
+  if (r.outcome === "saved") return c.json(r.method, 200, { "Cache-Control": "private, no-store" });
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  return fail(c, r.outcome);
+});
+
+// A02.4: exact Shop-owned stock and movements. Never substitute LakLak
+// availability or another SKU's history for a missing physical ledger.
+owner.get("/skus/:skuId/stock-ledger", async (c) => {
+  const sku = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  if (!sku.success) return fail(c, "invalid_request");
+  const found = await c.env.SHOP_DB.prepare("SELECT 1 AS present FROM skus WHERE id = ?").bind(sku.data).first();
+  if (!found) return fail(c, "not_found");
+  const summary = c.env.SHOP_DB.prepare(`WITH stock AS (
+    SELECT l.*, EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = l.evidence_ref AND e.kind IN ('supplier_document', 'delivery_proof')
+      AND NOT ${quarantinedSql("evidence", "e.id")}) AND ${reviewedStockLotEligible("l.id")} AS backed
+    FROM stock_lots l WHERE l.sku = ? AND l.ownership_kind = 'shop_owned'
+  ) SELECT COUNT(*) AS lots, COALESCE(SUM(CASE WHEN backed = 0 THEN 1 ELSE 0 END), 0) AS unsupported_lots,
+    SUM(CASE WHEN custody_state = 'sellable' AND backed = 1 AND title_verified = 1 AND buyout_confirmed = 1 THEN qty_available ELSE 0 END) AS sellable,
+    SUM(CASE WHEN backed = 1 THEN qty_reserved ELSE 0 END) AS reserved,
+    SUM(CASE WHEN custody_state = 'inbound' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS inbound,
+    SUM(CASE WHEN custody_state = 'damaged' AND backed = 1 THEN qty_initial - qty_consumed ELSE 0 END) AS damaged,
+    SUM(CASE WHEN custody_state = 'disputed_frozen' AND backed = 1 THEN qty_available ELSE 0 END) AS disputed_frozen
+    FROM stock`).bind(sku.data);
+  const movements = c.env.SHOP_DB.prepare(`SELECT m.kind, m.qty, m.source_path, m.occurred_at, l.location
+    FROM stock_movements m JOIN stock_lots l ON l.id = m.lot_id AND l.sku = m.sku
+    WHERE m.sku = ? AND l.ownership_kind = 'shop_owned'
+    ORDER BY m.occurred_at DESC, m.id DESC LIMIT 21`).bind(sku.data);
+  const loans=c.env.SHOP_DB.prepare(`SELECT id,revision,qty_available AS quantity FROM stock_lots l
+    WHERE sku=? AND ownership_kind='shop_owned' AND custody_state='sellable' AND qty_available>0
+    ORDER BY l.intake_at DESC,l.id DESC LIMIT 20`).bind(sku.data);
+  const editable=c.get("principal").via!=="bridge";
+  const [agg, entries, candidates] = await c.env.SHOP_DB.batch(editable?[summary,movements,loans]:[summary,movements]);
+  const counts = agg?.results[0];
+  if (!counts) return fail(c, "internal_error");
+  const rows = entries?.results ?? [];
+  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20, ...(editable?{freeze_candidates:candidates?.results??[]}:{}), }, 200, { "Cache-Control": "private, no-store" });
+});
+
+const skuStockIntake=z.object({
+  title_evidence:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),custody_evidence:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),
+  quantity:z.number().int().min(1).max(1000),unit_cost_minor:z.number().int().min(1).max(100_000_000),
+  currency:z.enum(["TJS","CNY","USD"]),intake_at:z.string().datetime(),confirmed_shop_title_and_actual_sellable_custody:z.literal(true),
+}).strict();
+owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
+  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER)),body=skuStockIntake.safeParse(await jsonBody(c));
+  if(!id.success||!key.success||!body.success)return fail(c,"invalid_request");
+  if(!await c.env.SHOP_DB.prepare("SELECT 1 FROM skus WHERE id=?").bind(id.data).first())return fail(c,"not_found");
+  const b=body.data;
+  const r=await postStockLot(c.env.SHOP_DB,p,{key:key.data,sku:id.data,location:"dushanbe_warehouse",ownershipKind:"shop_owned",custodyState:"sellable",
+    titleVerified:true,qty:b.quantity,unitCostMinor:b.unit_cost_minor,currency:b.currency,intakeAt:b.intake_at,
+    evidenceRef:b.title_evidence,ownerCustodyProof:b.custody_evidence});
+  if(r.outcome==="applied"||r.outcome==="replayed")return c.json({lot_id:r.lot.id,quantity:r.lot.qty_initial},200,{"Cache-Control":"private,no-store"});
+  if(r.outcome==="blocked"||r.outcome==="duplicate_evidence"||r.outcome==="conflict")return fail(c,"state_conflict");
+  if(r.outcome==="invalid")return fail(c,"invalid_request");
+  if(r.outcome==="key_reused")return fail(c,"operation_key_reused");
+  if(r.outcome==="revoked")return fail(c,"unauthorized");
+  if(r.outcome==="step_up_required")return fail(c,"forbidden");
+  return fail(c,r.outcome);
+});
+
+owner.post("/skus/:skuId/stock-ledger/:lotId/freeze",async(c)=>{
+  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const lot=z.string().regex(/^lot_[A-Za-z0-9_-]{8,60}$/).safeParse(c.req.param("lotId"));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body=z.object({expected_revision:z.number().int().positive().max(Number.MAX_SAFE_INTEGER-1),
+    evidence_ref:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),confirmed_disputed_custody:z.literal(true)}).strict().safeParse(await jsonBody(c));
+  if(!lot.success||!id.success||!key.success||!body.success)return fail(c,"invalid_request");
+  const r=await freezeDisputedLot(c.env.SHOP_DB,p,{key:key.data,lotId:lot.data,expectedRevision:body.data.expected_revision,
+    exactIncident:{sku:id.data,proof:body.data.evidence_ref}});
+  if(r.outcome==="applied"||r.outcome==="replayed")return c.json({revision:r.lot.revision,status:"disputed_frozen"},200,{"Cache-Control":"private, no-store"});
+  if(r.outcome==="conflict")return fail(c,"state_conflict");
+  if(r.outcome==="key_reused")return fail(c,"operation_key_reused");
+  if(r.outcome==="revoked")return fail(c,"unauthorized");
+  if(r.outcome==="step_up_required")return fail(c,"forbidden");
+  return fail(c,r.outcome);
+});
+
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
 
 owner.get("/skus/:skuId/media", async (c) => {
   const r = await listSkuMedia(c.env.SHOP_DB, c.get("principal"), c.req.param("skuId"));
   if (r.outcome !== "ok") return mediaError(c, r.outcome);
   return c.json({ media: r.media }, 200);
+});
+
+// Product-card evidence attachment never sets rights, clears a block, or publishes an image.
+const cardMediaDraftSchema = bindSkuMediaRequestSchema.pick({ evidence_id: true, alt_tj: true, alt_ru: true }).strict();
+owner.post("/skus/:skuId/media", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const sku = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
+  const body = cardMediaDraftSchema.safeParse(await jsonBody(c));
+  if (!key.success || !sku.success || !body.success) return fail(c, "invalid_request");
+  const ev = await loadEvidence(c.env.SHOP_DB, body.data.evidence_id);
+  if (!ev || ev.owner_kind !== "owner" || ev.owner_ref !== principal.ref || ev.kind !== "listing_capture" ||
+      !["image/jpeg", "image/png", "image/webp"].includes(ev.content_type)) return fail(c, "not_found");
+  const r = await bindSkuMedia(c.env.SHOP_DB, principal, {
+    key: key.data, skuId: sku.data, evidenceId: ev.id, rightsState: "UNKNOWN",
+    ...(body.data.alt_tj ? { altTj: body.data.alt_tj } : {}),
+    ...(body.data.alt_ru ? { altRu: body.data.alt_ru } : {}),
+  });
+  if (r.outcome === "applied") return c.json({ media: r.media }, 201);
+  if (r.outcome === "replayed") return c.json({ media: r.media }, 200);
+  return mediaError(c, r.outcome);
 });
 
 owner.post("/media", async (c) => {

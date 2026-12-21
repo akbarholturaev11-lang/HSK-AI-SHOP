@@ -1,3 +1,4 @@
+import { z } from "zod";
 // Step 4.6. Owner catalog API client for A02.1 product list and A02.2 offer
 // editor. Talks to /api/v1/owner/products and /api/v1/owner/offers using the
 // same session cookie + Idempotency-Key contract as access/api.ts.
@@ -7,20 +8,30 @@ import {
   adminProductSummarySchema,
   errorEnvelopeSchema,
   OPERATION_KEY_HEADER,
+  ownerCreateProductDraftResponseSchema,
+  ownerResolveVariantResponseSchema,
+  publicationBlockerSchema,
+  type PublicationBlocker,
+  type OwnerResolveVariantRequest,
+  type OwnerResolveVariantResponse,
+  type OwnerCreateProductDraftRequest,
   type AdminOffer,
   type AdminProductDetail,
   type AdminProductSummary,
   type CatalogChannel,
   type EditOfferRequest,
 } from "@hsk-ai-shop/shared";
-import { ApiError, newOperationKey, type FailureCode } from "../access/api";
+import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT, type FailureCode } from "../access/api";
 
 export interface ProductsClient {
   listProducts(): Promise<AdminProductSummary[]>;
   getProduct(id: string): Promise<AdminProductDetail>;
+  resolveVariant(productId: string, body: OwnerResolveVariantRequest, key: string): Promise<OwnerResolveVariantResponse>;
+  createDraft(body: OwnerCreateProductDraftRequest, key: string): Promise<string>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
   publishLaklak(offerId: string, revision: number, key?: string): Promise<void>;
+  checkPublication(offer: AdminOffer): Promise<{ eligible: boolean; blockers: PublicationBlocker[] }>;
   newKey(): string;
 }
 
@@ -71,6 +82,46 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
     },
+    async createDraft(body, key) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 20_000);
+      try {
+        const data = await req<unknown>("/api/v1/owner/products", {
+          method: "POST", signal: request.signal,
+          headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+          body: JSON.stringify(body),
+        });
+        const parsed = ownerCreateProductDraftResponseSchema.safeParse(data);
+        if (!parsed.success) throw new ApiError("bad_response", 200);
+        return parsed.data.product_id;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    async resolveVariant(productId, body, key) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 20_000);
+      try {
+        const data = await req<unknown>(`/api/v1/owner/products/${encodeURIComponent(productId)}/variants`, {
+          method: "POST", signal: request.signal,
+          headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+          body: JSON.stringify(body),
+        });
+        const parsed = ownerResolveVariantResponseSchema.safeParse(data);
+        if (!parsed.success) throw new ApiError("bad_response", 200);
+        return parsed.data;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      } finally { clearTimeout(timeout); }
+    },
     async createOffer(skuId, channel, key = nextKey()) {
       const data = await req<{ offer_id: string }>("/api/v1/owner/offers", {
         method: "POST",
@@ -89,6 +140,20 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       const parsed = adminOfferSchema.safeParse(data.offer);
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
+    },
+    async checkPublication(offer) {
+      const data = await req<unknown>(`/api/v1/owner/offers/${encodeURIComponent(offer.id)}/publish`, {
+        method: "POST", headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: nextKey() },
+        body: JSON.stringify({ expected_revision: offer.revision, dry_run: true, dispatch_social: false }),
+      });
+      const checked = z.object({ evaluation: z.object({
+        offerId: z.literal(offer.id), skuId: z.literal(offer.sku_id), channel: z.literal(offer.channel),
+        eligible: z.boolean(), blockers: z.array(publicationBlockerSchema),
+      }) }).safeParse(data);
+      if (!checked.success || checked.data.evaluation.eligible !== (checked.data.evaluation.blockers.length === 0)) {
+        throw new ApiError("bad_response", 200);
+      }
+      return checked.data.evaluation;
     },
     async publishLaklak(offerId, revision, key = nextKey()) {
       await req(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {

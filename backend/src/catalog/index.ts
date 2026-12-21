@@ -94,7 +94,7 @@ interface SkuRow {
 export type SkuMatch =
   | { match: "exact"; skuId: string }
   | { match: "none" }
-  | { match: "ambiguous"; reason: "pack_unknown" | "attributes_incomplete" | "barcode_conflict"; candidates: string[] };
+  | { match: "ambiguous"; reason: "pack_unknown" | "attributes_incomplete" | "barcode_conflict" | "retired_variant"; candidates: string[] };
 
 export interface MatchInput {
   productId: string;
@@ -118,10 +118,10 @@ export async function matchSku(db: D1Database, input: MatchInput): Promise<SkuMa
   const variant = normalizeVariant(input.attributes, input.packQty ?? 1);
   if (!variant.ok) return { match: "invalid" };
   const rows = await db
-    .prepare("SELECT id, product_id, variant_key, variant_attributes, pack_qty, barcode, status FROM skus WHERE product_id = ? AND status = 'ACTIVE'")
+    .prepare("SELECT id, product_id, variant_key, variant_attributes, pack_qty, barcode, status FROM skus WHERE product_id = ?")
     .bind(input.productId)
     .all<SkuRow>();
-  const skus = rows.results;
+  const skus = rows.results.filter((s) => s.status === "ACTIVE");
 
   if (input.barcode != null) {
     const owner = await db
@@ -130,11 +130,14 @@ export async function matchSku(db: D1Database, input: MatchInput): Promise<SkuMa
       .first<SkuRow>();
     if (owner !== null) {
       const same = owner.product_id === input.productId && input.packQty !== null && owner.variant_key === variant.key;
-      return same ? { match: "exact", skuId: owner.id } : { match: "ambiguous", reason: "barcode_conflict", candidates: [owner.id] };
+      return same && owner.status === "ACTIVE" ? { match: "exact", skuId: owner.id }
+        : { match: "ambiguous", reason: same ? "retired_variant" : "barcode_conflict", candidates: [owner.id] };
     }
   }
 
   if (input.packQty !== null) {
+    const retired = rows.results.find((s) => s.status !== "ACTIVE" && s.variant_key === variant.key);
+    if (retired) return { match: "ambiguous", reason: "retired_variant", candidates: [retired.id] };
     const exact = skus.find((s) => s.variant_key === variant.key);
     if (exact !== undefined) {
       // The same key under another barcode is conflicting evidence.
@@ -413,7 +416,7 @@ export interface SkuInput {
 export type SkuResult =
   | { outcome: "matched"; skuId: string }
   | { outcome: "created" | "replayed"; skuId: string }
-  | { outcome: "needs_review"; reason: "pack_unknown" | "attributes_incomplete" | "barcode_conflict"; candidates: string[] }
+  | { outcome: "needs_review"; reason: "pack_unknown" | "attributes_incomplete" | "barcode_conflict" | "retired_variant"; candidates: string[] }
   | Denied;
 
 const SKU_FIELDS = (i: SkuInput) => ["product_id", "attributes", "pack_qty", ...(i.barcode === undefined ? [] : ["barcode"]), ...(i.weightG === undefined ? [] : ["weight_g"])];

@@ -18,7 +18,7 @@ it("reads first-party quote and erases money on expiry, no pending or wrong-ref 
   const fetcher = response(quote);
   const result = await readQuotePreview(quote.public_ref, controller(), fetcher);
   expect(result).toEqual({ status: "ready", quote });
-  expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/customer/orders/custom-requests/HSK-QUOTE-1/checkout?breakdown=1");
+  expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/customer/orders/custom-requests/HSK-QUOTE-1/checkout?breakdown=1&decisions=1");
   expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ cache: "no-store", credentials: "same-origin" });
   const detailedQuote = { ...quote, service_fee_minor: 445, shipping_estimate_minor: 725 };
   expect(await readQuotePreview(quote.public_ref, controller(), response(detailedQuote))).toEqual({ status: "ready", quote: detailedQuote });

@@ -43,7 +43,7 @@ Set `WRANGLER_SEND_METRICS=false` when running wrangler locally.
 - Every API route lives under `/api/v1`. New route groups deny by default.
 - Every state write goes through `guardedWrite` with an expected revision and an
   `Idempotency-Key`.
-- User-facing text: TJ first, RU second. No Uzbek in the Shop interface.
+- Customer storefront and listing content: TJ first, RU second. The owner-approved standalone admin redesign uses Uzbek Cyrillic for operator UI; do not change the customer locale, listing data contract, or auth.
 
 ## Agent Continuation, Ordered Failover & Verified Lessons (S06.07a / S06.07b)
 

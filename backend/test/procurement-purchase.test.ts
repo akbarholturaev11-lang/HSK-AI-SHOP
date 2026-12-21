@@ -392,6 +392,10 @@ describe("Step 11.1 A03.3 source comparison, owner-only manual purchase, timeout
       attempt_status: "outcome_unknown", approved_ceiling_minor: 8000, approved_currency: "CNY",
       actual_cost_minor: null, purchased_at: null,
     }] });
+    const exactHeader={headers:{Cookie:`${OWNER_COOKIE}=${ownerToken}`}};
+    expect(await (await app.request(path+"?record=ORD_TIMEOUT_SALAM",exactHeader,env)).json()).toEqual(JSON.parse(raw));
+    expect(await (await app.request(path+"?record=ORD_OTHER",exactHeader,env)).json()).toEqual({items:[]});
+    expect((await app.request(path+"?record=ORD_OTHER&record=ORD_TIMEOUT_SALAM",exactHeader,env)).status).toBe(400);
     const secondBuy = await startOwnerPurchase(db, owner, {
       taskId,
       sourceId: src.sourceId,

@@ -1,18 +1,24 @@
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminApp, ENROLL_PATH, SETTINGS_PATH } from "./AdminApp";
 import { createClient, newOperationKey } from "./access/api";
 import { AdminRouteSkeleton, takeGrant } from "./access/entry";
 import { buildPrivateRouteSeo, useSeoHead } from "../seo";
 import { catalogAgentGrantSchema, type CatalogAgentGrant } from "@hsk-ai-shop/shared";
 import { languageStorage } from "../locales";
+import { useAdminHistory } from "./navigation/history";
+import { useAdminBackGesture } from "./navigation/gesture";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
 
 export default function BrowserAdmin({ initialPath }: { initialPath: string }) {
-  const [path, setPath] = useState(initialPath);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const locateBody = useCallback(() => bodyRef.current, []);
+  const routes = useAdminHistory(initialPath, locateBody);
+  const path = routes.view.path;
+  useAdminBackGesture({ path: `${path}:${routes.view.serial}`, active: routes.canGoBack, locateBody, previous: routes.previousFrame, onBack: routes.back });
   const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
-  const adminSeo = useMemo(() => buildPrivateRouteSeo(origin, path, "tj"), [origin, path]);
+  const adminSeo = useMemo(() => ({ ...buildPrivateRouteSeo(origin, path.split("?")[0] ?? path, "tj"), htmlLang: "uz-Cyrl" as const }), [origin, path]);
   useSeoHead(adminSeo);
 
   const [agentGrant, setAgentGrant] = useState<CatalogAgentGrant | null>(null);
@@ -46,13 +52,6 @@ export default function BrowserAdmin({ initialPath }: { initialPath: string }) {
       }),
     [],
   );
-  const navigate = useMemo(
-    () => (p: string) => {
-      window.history.replaceState(null, "", p);
-      setPath(p);
-    },
-    [],
-  );
   if (!enrollmentReady) return <AdminRouteSkeleton />;
   return (
     <AdminApp
@@ -62,7 +61,10 @@ export default function BrowserAdmin({ initialPath }: { initialPath: string }) {
       agentGrant={agentGrant}
       supported={browserSupportsWebAuthn()}
       storage={languageStorage()}
-      navigate={navigate}
+      navigate={routes.navigate}
+      bodyRef={bodyRef}
+      onSessionState={routes.setAuthorization}
+      {...(routes.canGoBack ? { onBack: routes.back } : {})}
     />
   );
 }

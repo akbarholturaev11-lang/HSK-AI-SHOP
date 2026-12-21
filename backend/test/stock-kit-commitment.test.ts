@@ -93,3 +93,26 @@ it("S06.01c does not receive two complete kits when only their two notebooks arr
   expect(position.sellableQty).toBe(2);
   expect(position.lots).toEqual([expect.objectContaining({ id: receipt.lot.id, qty_consumed: 0, unit_cost_minor: 125 })]);
 });
+
+it("does not compensate later: rejected kit posting rolls back all physical component slices and evidence",async()=>{
+  const location="dushanbe_warehouse" as const,occurredAt="2026-12-10T10:00:00.000Z";
+  for(const sku of ["PACK-FAIL-A","PACK-FAIL-B"]){
+    expect((await postStockLot(db,owner,{key:`atomic-packing-${sku}`,sku,location,ownershipKind:"shop_owned",custodyState:"sellable",
+      titleVerified:true,qty:3,unitCostMinor:25,intakeAt:"2026-12-01T00:00:00.000Z",evidenceRef:`atomic-pack-proof-${sku}`})).outcome).toBe("applied");
+  }
+  const input={key:"atomic-packing-failure",packKey:"atomic-packing-race",kitSku:"PACK-FAIL-OUT",componentVersion:1,kitQty:2,location,occurredAt,
+    components:[{sku:"PACK-FAIL-A",qtyPerKit:1},{sku:"PACK-FAIL-B",qtyPerKit:1}]};
+  await db.prepare(`CREATE TRIGGER fixture_pack_late_failure BEFORE INSERT ON stock_exact_pack_provenance
+    BEGIN SELECT RAISE(ABORT,'stock_fifo_slice_conflict'); END`).run();
+  expect(await packPhysicalKits(db,owner,input)).toEqual({outcome:"conflict"});
+  expect((await getStockPositionForA024(db,"PACK-FAIL-A")).sellableQty).toBe(3);
+  expect((await getStockPositionForA024(db,"PACK-FAIL-B")).sellableQty).toBe(3);
+  expect((await getStockPositionForA024(db,"PACK-FAIL-OUT")).sellableQty).toBe(0);
+  expect(await db.prepare("SELECT count(*) n FROM stock_movements WHERE kind='consume'").first("n")).toBe(0);
+  await db.prepare("DROP TRIGGER fixture_pack_late_failure").run();
+  const results=await Promise.all([packPhysicalKits(db,owner,input),packPhysicalKits(db,owner,{...input,key:"atomic-packing-a-second-key"})]);
+  expect(results.map(x=>x.outcome).sort()).toEqual(["applied","replayed"]);
+  const made=results.find(x=>x.outcome==="applied");
+  expect(results.find(x=>x.outcome==="replayed")).toEqual({...made,outcome:"replayed"});
+  expect((await getStockPositionForA024(db,"PACK-FAIL-A")).sellableQty).toBe(1);
+});

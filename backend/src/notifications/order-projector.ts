@@ -45,7 +45,9 @@ const TARGETS: Record<CustomerNoticeSource, ReadTarget> = {
     type: "order.ready_for_pickup", key: "resource_id",
     sql: `FROM warehouse_releases p JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = p.authorized_customer_ref
       JOIN order_items i ON i.order_id = o.id AND i.id = p.item_ref
-      WHERE p.id = ? AND p.status = 'ready_for_pickup' AND p.handover_mode = 'self_pickup'`,
+      WHERE p.id = ? AND p.status = 'ready_for_pickup' AND p.handover_mode = 'self_pickup'
+        AND (NOT EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=p.id)
+          OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=p.id))`,
   },
   refund_completed: {
     type: "refund.completed", key: "resource_id",

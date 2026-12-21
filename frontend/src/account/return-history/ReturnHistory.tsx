@@ -1,3 +1,4 @@
+import { ProvidePrivateRefundDestination, RequestOrderCancellation } from "./PrivateReturnActions";
 import { withCustomerReadDeadline } from "../customerRead";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { customerReturnsSchema, type CustomerReturn, type CustomerReturns } from "@hsk-ai-shop/shared";
@@ -115,6 +116,7 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack, orderR
         {saved.data.has_more && <p className="text-sm text-ink-secondary">{t.more}</p>}
       </div> : <p className="rounded-2xl bg-card-surface p-4 text-sm text-ink-secondary" role="status">{t.empty}</p>}
     </div>
+    {orderRef&&tab==="active"&&<RequestOrderCancellation key={orderRef} ref={orderRef} lang={lang} onSaved={()=>setCache({})}/>}
     {recommendations}
     <p className="mt-8 text-sm text-ink-secondary">{t.needHelp}</p>
     <Button className="mt-2" onClick={onSupport}>{t.support}</Button>
@@ -180,6 +182,7 @@ function ReturnDetail({ item, lang, t, onSupport }: { item: CustomerReturn; lang
         {when && <p className="mt-1 text-sm text-ink-secondary">{t.updated}: {when}</p>}
       </div>
     </section>
+    {item.status==="active"&&item.reason==="cancel_before_purchase"&&<ProvidePrivateRefundDestination caseRef={item.case_ref} lang={lang}/>}
     <div className="mt-auto pt-10"><Button className="w-full min-h-12 rounded-xl" variant="primary" onClick={onSupport}>{t.support}</Button></div>
   </>;
 }

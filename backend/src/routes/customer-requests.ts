@@ -8,6 +8,8 @@ import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { submitCustomInquiry } from "../inquiry/submit";
 import { customerOrderRecords } from "./customer-order-records";
+import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement } from "../quotes/customer-checkout";
+import { prepareReviewedCustomerPayment, readReviewedCustomerPayment, submitReviewedCustomerReceipt } from "../payments/customer-reviewed-payment";
 
 const inquirySchema = z.object({
   intent_key: operationKeySchema,
@@ -111,7 +113,13 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
   const row = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, o.order_status, i.inquiry_description, i.quantity, q.quote_revision,
             q.status AS quote_status, q.expires_at, q.quoted_total_tjs_minor, q.currency,
-            q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor
+            q.quantity AS offered_quantity, q.service_fee_tjs_minor, q.shipping_estimate_tjs_minor,
+            EXISTS (SELECT 1 FROM custom_quote_checkout_bindings a WHERE a.quote_id = q.id AND a.order_id = o.id) AS agreement_configured,
+            EXISTS (SELECT 1 FROM custom_quote_checkout_acceptances a WHERE a.quote_id = q.id AND a.order_id = o.id
+              AND a.customer_id = o.customer_id AND q.accepted_at IS NOT NULL) AS agreement_accepted,
+            (SELECT e.event_type FROM order_material_events e WHERE e.order_id = o.id
+              AND e.event_type IN ('quote_held_by_owner', 'quote_rejected_by_owner', 'quote_issued', 'quote_reissued')
+              ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1) AS owner_decision
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
         AND q.channel = 'custom_inquiry' AND q.contract_model = 'wakalah_agency'
@@ -121,16 +129,27 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     order_ref: string; order_status: string; inquiry_description: string; quantity: number;
     quote_revision: number | null; quote_status: string | null; expires_at: string | null; offered_quantity: number | null;
     quoted_total_tjs_minor: number | null; currency: string | null;
-    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null;
+    service_fee_tjs_minor: number | null; shipping_estimate_tjs_minor: number | null; owner_decision: string | null; agreement_configured: number; agreement_accepted: number;
   }>();
   if (row === null) return fail(c, "not_found");
+  const decisionStates = c.req.query("decisions") === "1";
+  const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
+  // An expired offer cannot be newly accepted. But its already committed
+  // consent is historical evidence and must never look expired or payable.
+  if (decisionStates && row.agreement_accepted === 1) {
+    return c.json({ ...identity, status: "accepted" } satisfies CustomerCustomCheckout, 200);
+  }
+  if (decisionStates && row.order_status === "cancelled" && row.owner_decision === "quote_rejected_by_owner") {
+    return c.json({ public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity, status: "rejected" } satisfies CustomerCustomCheckout, 200);
+  }
   if (!["inquiry_submitted", "quote_pending", "quote_ready", "awaiting_payment", "expired"].includes(row.order_status)) {
     return fail(c, "state_conflict");
   }
-  const identity = { public_ref: row.order_ref, item_label: row.inquiry_description, quantity: row.quantity };
   const deadline = row.expires_at === null ? NaN : Date.parse(row.expires_at);
   let result: CustomerCustomCheckout;
-  if (row.order_status === "expired" || row.quote_status === "expired" ||
+  if (decisionStates && row.order_status === "quote_pending" && row.owner_decision === "quote_held_by_owner") {
+    result = { ...identity, status: "held" };
+  } else if (row.order_status === "expired" || row.quote_status === "expired" ||
       (Number.isFinite(deadline) && deadline <= Date.now() && ["issued", "accepted"].includes(row.quote_status ?? ""))) {
     result = { ...identity, status: "expired" };
   } else if ((row.order_status === "quote_ready" || row.order_status === "awaiting_payment") &&
@@ -143,6 +162,7 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     result = {
       ...identity, quantity: row.offered_quantity, status: "review", currency: "TJS", quote_revision: row.quote_revision,
       exact_total_minor: row.quoted_total_tjs_minor as number, deadline: new Date(deadline).toISOString(),
+      ...(decisionStates && row.agreement_configured === 1 ? { agreement_configured: true } : {}),
       ...(includeBreakdown && hasDisclosedQuoteCost(row.service_fee_tjs_minor)
         ? { service_fee_minor: row.service_fee_tjs_minor } : {}),
       ...(includeBreakdown && hasDisclosedQuoteCost(row.shipping_estimate_tjs_minor)
@@ -152,4 +172,57 @@ customerRequests.get("/custom-requests/:ref/checkout", async (c) => {
     result = { ...identity, status: "pending" };
   }
   return c.json(result, 200);
+});
+
+customerRequests.get("/custom-requests/:ref/agreement", async (c) => {
+  const principal = c.get("principal");
+  const ref = c.req.param("ref");
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  const auth = authorize(principal, { action: "order.read", resource: { type: "order", ownerRef: principal.ref } });
+  if (!auth.allow) return fail(c, auth.code);
+  if (!(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
+  const agreement = await readCustomerCheckoutAgreement(c.env.SHOP_DB, principal, ref);
+  return c.json(agreement, 200, { "Cache-Control": "private, no-store" });
+});
+
+customerRequests.post("/custom-requests/:ref/agreement", async (c) => {
+  const ref = c.req.param("ref");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  if (!key.success) return fail(c, "invalid_request");
+  const result = await acceptCustomerReviewedQuote(c.env.SHOP_DB, c.get("principal"), ref, key.data, await jsonBody(c));
+  if (result.outcome === "applied" || result.outcome === "replayed") {
+    return c.json({ order_revision: result.order_revision, state: "accepted" }, 200, { "Cache-Control": "private, no-store" });
+  }
+  return fail(c, result.outcome);
+});
+
+customerRequests.get("/custom-requests/:ref/payment", async (c) => {
+  const ref = c.req.param("ref");
+  const principal = c.get("principal");
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref) || !(await canAccessRestrictedService(c.env.SHOP_DB, principal.ref)).allowed) return fail(c, "not_found");
+  return c.json(await readReviewedCustomerPayment(c.env.SHOP_DB, principal, ref), 200, { "Cache-Control": "private, no-store" });
+});
+
+customerRequests.post("/custom-requests/:ref/payment", async (c) => {
+  const ref = c.req.param("ref");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  if (!key.success || !z.object({}).strict().safeParse(await jsonBody(c, 1024)).success) return fail(c, "invalid_request");
+  const result = await prepareReviewedCustomerPayment(c.env.SHOP_DB, c.get("principal"), ref, key.data);
+  if (!result) return fail(c, "not_found");
+  return c.json(result, 200, { "Cache-Control": "private, no-store" });
+});
+
+customerRequests.post("/custom-requests/:ref/payment/receipt", async (c) => {
+  const ref = c.req.param("ref");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = z.object({ evidence_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/) }).strict().safeParse(await jsonBody(c, 1024));
+  if (!/^[A-Z0-9-]{8,64}$/.test(ref)) return fail(c, "not_found");
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const r = await submitReviewedCustomerReceipt(c.env.SHOP_DB, c.get("principal"), ref, key.data, body.data.evidence_ref);
+  if (r.outcome === "recorded" || r.outcome === "deduplicated") return c.json({ state: "review" }, 200, { "Cache-Control": "private, no-store" });
+  if (r.outcome === "not_found" || r.outcome === "evidence_missing") return fail(c, "not_found");
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  return fail(c, "state_conflict");
 });

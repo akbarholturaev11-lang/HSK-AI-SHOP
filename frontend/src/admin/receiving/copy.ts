@@ -1,7 +1,7 @@
 // Step 10.6. TJ/RU copy for A06.5 Receiving methods under Finance settings (S08.01b).
 // Zero Uzbek characters; never mentions or requests PIN/CVV/password.
 
-export type ReceivingLang = "tj" | "ru";
+export type ReceivingLang = "tj" | "ru" | "uz";
 
 export interface ReceivingCopy {
   title: string;
@@ -24,6 +24,16 @@ export interface ReceivingCopy {
 }
 
 export const RECEIVING_COPY: Record<ReceivingLang, ReceivingCopy> = {
+  uz: {
+    title: "Банк реквизитлари",
+    subtitle: "Реквизитни қораламага сақлаш тўловни очмайди.",
+    securityNote: "ПИН, махфий код ёки парол киритманг.",
+    noActiveWarning: "Тасдиқланган фаол ҳисоб йўқ. Янги тўлов очилмаган.",
+    bankNameLabel: "Банк номи", recipientNameLabel: "Олувчининг исми", accountOrCardLabel: "Ҳисоб ёки карта рақами",
+    qrRefLabel: "QR далили", activeLabel: "Фаол", saveButton: "Қораламани сақлаш", deactivateButton: "Ўчириш",
+    activateButton: "Ёқиш", versionPrefix: "Версия", statusActive: "Фаол", statusInactive: "Фаол эмас",
+    errRequired: "Банк, олувчи ва ҳисоб рақамини текширинг.", errForbiddenSecret: "Махфий код ёки парол киритманг.",
+  },
   tj: {
     title: "Реквизитҳои қонунии қабули пардохт (A06.5)",
     subtitle: "Ҳисоб ё корти фаъол барои дастурҳои пардохти C06/C07. Ҳар тағйирот версияи нав месозад.",

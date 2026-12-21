@@ -4,7 +4,7 @@ import { ownerCustomRequestQueueSchema } from "@hsk-ai-shop/shared";
 import { useEffect, useState } from "react";
 import type { ZodType } from "zod";
 import type { Lang } from "./access/copy";
-import { newOperationKey } from "./access/api";
+import { newOperationKey, OWNER_SESSION_INVALID_EVENT } from "./access/api";
 
 import { A031ActionQueue } from "./queue/A031ActionQueue";
 
@@ -31,7 +31,10 @@ export function useOwnerRead<T>(path: string, schema: ZodType<T>, timeoutMs?: nu
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error("owner_read_failed");
+        if (!response.ok) {
+          if (response.status === 401 && !controller.signal.aborted) window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+          throw new Error("owner_read_failed");
+        }
         const data = schema.parse(await response.json());
         if (!controller.signal.aborted) setResult({ path, attempt, state: { status: "ready", data } });
       } catch {
@@ -46,16 +49,16 @@ export function useOwnerRead<T>(path: string, schema: ZodType<T>, timeoutMs?: nu
   return { ...state, retry: () => setAttempt((n) => n + 1) };
 }
 
-export function OwnerReadMessage({ lang, state, rows = 3 }: {
-  lang: Lang; state: { status: "loading" } | { status: "failed"; offline: boolean; timeout?: true; retry: () => void }; rows?: number;
+export function OwnerReadMessage({ lang, state, rows = 3, uzbek = false }: {
+  lang: Lang; state: { status: "loading" } | { status: "failed"; offline: boolean; timeout?: true; retry: () => void }; rows?: number; uzbek?: boolean;
 }) {
   const ru = lang === "ru";
   return state.status === "failed"
     ? <div role="alert" className="flex min-h-20 flex-wrap items-center justify-between gap-3 rounded-xl bg-card-surface px-4 py-3">
-        <span>{state.offline ? (ru ? "Нет подключения к интернету." : "Ба интернет пайваст нестед.") : (state.timeout ? (ru ? "Источник не ответил вовремя." : "Манбаъ сари вақт ҷавоб надод.") : (ru ? "Не удалось загрузить данные." : "Маълумот бор нашуд."))}</span>
-        <button type="button" onClick={state.retry} className="min-h-11 rounded-lg px-3 font-semibold text-cinnabar-dark">{ru ? "Повторить" : "Такрор"}</button>
+        <span>{uzbek ? state.offline ? "Интернетга уланмаган." : state.timeout ? "Манба ўз вақтида жавоб бермади." : "Маълумот юкланмади." : state.offline ? (ru ? "Нет подключения к интернету." : "Ба интернет пайваст нестед.") : (state.timeout ? (ru ? "Источник не ответил вовремя." : "Манбаъ сари вақт ҷавоб надод.") : (ru ? "Не удалось загрузить данные." : "Маълумот бор нашуд."))}</span>
+        <button type="button" onClick={state.retry} className="min-h-11 rounded-lg px-3 font-semibold text-cinnabar-dark">{uzbek ? "Қайта уриниш" : ru ? "Повторить" : "Такрор"}</button>
       </div>
-    : <div role="status" aria-label={ru ? "Загрузка…" : "Боргирӣ…"} className="divide-y divide-divider">{Array.from({ length: rows }, (_, index) =>
+    : <div role="status" aria-label={uzbek ? "Юкланяпти…" : ru ? "Загрузка…" : "Боргирӣ…"} className="divide-y divide-divider">{Array.from({ length: rows }, (_, index) =>
       <div key={index} aria-hidden="true" className="flex min-h-20 items-center gap-6 px-2">
         <span className="h-5 w-1/3 animate-pulse rounded-md bg-card-surface motion-reduce:animate-none" />
         <span className="h-5 w-1/4 animate-pulse rounded-md bg-card-surface motion-reduce:animate-none" />

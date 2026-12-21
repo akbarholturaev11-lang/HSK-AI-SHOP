@@ -1,5 +1,7 @@
 // Step 16.6: Owner HTTP routes for A07.1 demand & evidence dashboard and
 // A07.2 eligible complementary recommendations (no secondary personalization control).
+import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
+import { directCurator, curateComplement } from "./owner-curation";
 import { Hono } from "hono";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
@@ -137,4 +139,26 @@ ownerRecommendations.post("/rank", async (c) => {
 
   const result = await rankComplementaryRecommendations(c.env.SHOP_DB, rankInput);
   return c.json(result, 200);
+});
+
+
+ownerRecommendations.get("/reviewed-complementary",async(c)=>{
+  if(!directCurator(c.get("principal")))return fail(c,"forbidden");
+  const [products,links]=await Promise.all([
+    c.env.SHOP_DB.prepare("SELECT id,title_tj AS tj,title_ru AS ru FROM products WHERE status='PUBLISHED' ORDER BY title_tj,id LIMIT 81").all(),
+    c.env.SHOP_DB.prepare(`SELECT c.id,c.source_product_id AS source,c.complementary_product_id AS complement,c.active,c.revision,c.relation_kind AS relation,
+      a.title_tj AS source_title,b.title_tj AS complement_title,
+      EXISTS(SELECT 1 FROM currently_reviewed_complementary_links verified WHERE verified.id=c.id) AS reviewed
+      FROM complementary_product_links c JOIN products a ON a.id=c.source_product_id JOIN products b ON b.id=c.complementary_product_id
+      ORDER BY c.updated_at DESC,c.id LIMIT 81`).all(),
+  ]);
+  return c.json({products:products.results.slice(0,80),links:links.results.slice(0,80),more:products.results.length>80||links.results.length>80},
+    200,{"Cache-Control":"private, no-store"});
+});
+ownerRecommendations.post("/reviewed-complementary",async(c)=>{
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if(!key.success)return fail(c,"invalid_request");
+  const r=await curateComplement(c.env.SHOP_DB,c.get("principal"),key.data,await c.req.json().catch(()=>null));
+  if(r.outcome!=="saved")return fail(c,r.outcome);
+  return c.json({id:r.id,revision:r.revision},200,{"Cache-Control":"private,no-store"});
 });

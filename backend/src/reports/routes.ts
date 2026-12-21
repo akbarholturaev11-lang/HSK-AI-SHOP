@@ -1,14 +1,16 @@
 // Step 16.7: Owner HTTP routes for A07.4 deterministic daily/weekly/monthly
 // reports, resource/quota checks, and owner Telegram-only alerts.
 import { Hono } from "hono";
+import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
+import { readOwnerWorkTime } from "../finance/owner-time";
+import { reviewedReportPeriod } from "./owner-report-period";
 import { evaluateApprovedRevisionExperiment } from "./experiments";
 import {
-  acknowledgeOwnerAlert,
   listOwnerAlerts,
   registerOwnerTelegramChannel,
-  resolveOwnerAlert,
+  reviewOwnerAlert,
   type OwnerAlertState,
 } from "./alerts";
 import {
@@ -78,6 +80,30 @@ ownerReports.post("/generate", async (c) => {
   return c.json({ report }, 200);
 });
 
+// Only the calendar day and grain come from the Admin UI. Financial input
+// completeness and costs cannot be overridden from this screen.
+ownerReports.post("/generate-reviewed",async(c)=>{
+  const p=c.get("principal");
+  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const parsed=z.object({grain:z.enum(["daily","weekly","monthly"]),date:z.string().length(10)}).strict()
+    .safeParse(await c.req.json().catch(()=>null));
+  if(!parsed.success)return fail(c,"invalid_request");
+  const period=reviewedReportPeriod(parsed.data.grain,parsed.data.date);
+  if(!period)return fail(c,"invalid_request");
+  // Attach only the requesting direct owner's work log, never to the
+  // shared/generated snapshot, Telegram/report workers, or finance exports.
+  // The immutable source version is selected for the exact same week.
+  const work=period.grain==="weekly"?await readOwnerWorkTime(c.env.SHOP_DB,p,period.periodKey):null;
+  const time=work?.outcome==="ok"?work.value:null;
+  const report=await generateDeterministicReport(c.env.SHOP_DB,period);
+  return c.json({report:{period_key:report.periodKey,grain:report.grain,completeness:report.completeness,
+    generated_at:report.generatedAt,sales:report.facts.sales,...(period.grain==="weekly"?{owner_work_time:{
+      source_version:time?.version||null,worked_minutes:time?.worked_minutes??null,
+      hourly_value_tjs_minor:time?.hourly_value_tjs_minor??null,time_cost_tjs_minor:time?.time_cost_tjs_minor??null,
+      economic_profit_tjs_minor:null,is_cash_expense:false,
+    }}:{})}},200,{"Cache-Control":"private, no-store"});
+});
+
 ownerReports.get("/quotas", async (c) => {
   const quotas = await listLatestQuotaSnapshots(c.env.SHOP_DB);
   return c.json({ quotas }, 200);
@@ -134,19 +160,20 @@ ownerReports.get("/alerts", async (c) => {
   return c.json({ alerts }, 200);
 });
 
-ownerReports.post("/alerts/:id/acknowledge", async (c) => {
-  const principal = c.get("principal");
-  const alert = await acknowledgeOwnerAlert(c.env.SHOP_DB, c.req.param("id"), principal.ref);
-  if (!alert) return fail(c, "not_found");
-  return c.json({ alert }, 200);
-});
-
-ownerReports.post("/alerts/:id/resolve", async (c) => {
-  const principal = c.get("principal");
-  const alert = await resolveOwnerAlert(c.env.SHOP_DB, c.req.param("id"), principal.ref);
-  if (!alert) return fail(c, "not_found");
-  return c.json({ alert }, 200);
-});
+for (const decision of ["acknowledge", "resolve"] as const) {
+  ownerReports.post(`/alerts/:id/${decision}`, async (c) => {
+    const id = z.string().regex(/^alt_[A-Za-z0-9_-]{6,60}$/).safeParse(c.req.param("id"));
+    const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+    const body = z.object({ expected_revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }).strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !key.success || !body.success) return fail(c, "invalid_request");
+    const alert = await reviewOwnerAlert(c.env.SHOP_DB, c.get("principal"), id.data, body.data.expected_revision, decision, key.data);
+    if (alert.outcome === "applied" || alert.outcome === "replayed") {
+      return c.json({ state: alert.state, revision: alert.revision }, 200);
+    }
+    return fail(c, alert.outcome);
+  });
+}
 
 const ExperimentEvaluateSchema = z.object({
   experimentKind: z.string().min(3).max(64),

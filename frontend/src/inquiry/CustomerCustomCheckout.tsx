@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
+import { AcceptedCheckoutAgreement, BoundCheckoutAgreement } from "./BoundCheckoutAgreement";
 import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
 import {
   checkoutFetch, effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview,
@@ -18,6 +19,8 @@ const COPY = {
   tj: {
     ready: "Тасдиқи фармоиш", quote: "Пешниҳоди нарх", expired: "Муҳлат гузашт",
     expiredStatus: "Пешниҳод ба охир расид", pending: "Пешниҳод ҳоло омода нест.",
+    held: "Пешниҳод муваққатан боздошта шуд", rejected: "Ин дархост иҷро намешавад",
+    rejectedNote: "Барои ин дархост пардохт накунед. Агар савол дошта бошед, бо мо тамос гиред.",
     pendingNote: "Ҳанӯз нархи тасдиқшуда нест. Дархости шумо нигоҳ дошта шудааст.",
     expiredNote: "Пешниҳоди қаблӣ дигар амал намекунад. Агар нарх иваз шавад, пешниҳоди нав алоҳида нишон дода мешавад.",
     unavailable: "Пешниҳод дастрас нест.", guest: "Барои дидани пешниҳод ба ҳисоби худ ворид шавед.",
@@ -45,6 +48,8 @@ const COPY = {
   ru: {
     ready: "Подтверждение заказа", quote: "Предложение цены", expired: "Срок истёк",
     expiredStatus: "Срок предложения истёк", pending: "Предложение пока не готово.",
+    held: "Предложение временно приостановлено", rejected: "Этот запрос не может быть выполнен",
+    rejectedNote: "Не оплачивайте этот запрос. Если остались вопросы, свяжитесь с нами.",
     pendingNote: "Подтверждённой цены пока нет. Ваш запрос сохранён.",
     expiredNote: "Прежние условия больше не действуют. Если цена изменится, новое предложение будет показано отдельно.",
     unavailable: "Предложение недоступно.", guest: "Войдите в аккаунт, чтобы посмотреть предложение.",
@@ -361,8 +366,11 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
   const [clock, setClock] = useState(() => Date.now());
   const read: PreviewResult = access === "owner" && value?.ref === ref && value.revision === revision ? value.result
     : { status: access === "guest" ? "unauthorized" : access === "error" ? "error" : "loading" };
-  const quote = read.status === "ready" ? effectiveQuoteState(read.quote, Math.max(clock, Date.now())) : null;
-  const quoteDeadline = quote?.status === "review" ? quote.deadline : null;
+  const rawQuote = read.status === "ready" ? read.quote : null;
+  const boundReview = rawQuote?.status === "review" && rawQuote.agreement_configured === true;
+  const quote = rawQuote && !boundReview ? effectiveQuoteState(rawQuote, Math.max(clock, Date.now())) : rawQuote;
+  const quoteDeadline = rawQuote?.status === "review" ? rawQuote.deadline : null;
+  const deadlineReloads = useRef(new Set<string>());
 
   useEffect(() => {
     if (access !== "owner") return;
@@ -382,15 +390,29 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       const wait = Date.parse(quoteDeadline) - Date.now();
-      if (wait <= 0) setClock(Date.now());
-      else timer = setTimeout(tick, Math.min(wait, 2_147_000_000));
+      if (wait <= 0) {
+        if (boundReview) {
+          // Re-read bound state at cutoff; the device clock cannot erase
+          // a server-committed acceptance whose response is still in flight.
+          const key = `${ref}:${quoteDeadline}`;
+          if (!deadlineReloads.current.has(key)) {
+            deadlineReloads.current.add(key);
+            setRevision((next) => next + 1);
+          }
+        } else setClock(Date.now());
+      } else timer = setTimeout(tick, Math.min(wait, 2_147_000_000));
     };
     tick();
     return () => clearTimeout(timer);
-  }, [quoteDeadline]);
+  }, [quoteDeadline, boundReview, ref]);
 
+  if (quote?.status === "accepted") return <CheckoutFrame lang={lang} title={t.ready} back={back}>
+    <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} />
+  </CheckoutFrame>;
   if (quote?.status === "review") {
     const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);
+    if (quote.agreement_configured) return <BoundCheckoutAgreement key={scope} quote={quote} costs={<CheckoutQuoteCosts quote={quote} lang={lang} />} lang={lang} back={back} support={support}
+      addressesPage={addressesPage} fetcher={fetcher} refreshQuote={() => setRevision((n) => n + 1)} />;
     return <CheckoutReviewScope key={scope} quote={quote} lang={lang} t={t} back={back} support={support}
       addressesPage={addressesPage} fetcher={fetcher}/>;
   }
@@ -402,13 +424,14 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
       : read.status === "loading" ? <CheckoutLoading label={t.loading} />
       : <section className="pb-9 pt-7" data-quote-preview={quote?.status ?? read.status}>
         <h2 className="text-center text-[24px] font-semibold" role="status">{quote?.status === "expired" ? t.expiredStatus :
+          quote?.status === "held" ? t.held : quote?.status === "rejected" ? t.rejected :
           quote?.status === "pending" ? t.pending : read.status === "error" ? t.error : read.status === "unauthorized" ? t.guest : t.unavailable}</h2>
         {quote && <p className="mt-3 break-words text-center text-sm text-ink-secondary">{t.ref} №{quote.public_ref}</p>}
         {quote && <div className="mt-8 min-h-[84px] rounded-md border border-divider p-4">
           <strong className="break-words [overflow-wrap:anywhere]">{quote.item_label}</strong>
           <p className="mt-2 text-sm text-ink-secondary">{t.quantity}: {quote.quantity}</p>
         </div>}
-        {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : t.pendingNote}</p>}
+        {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : quote.status === "rejected" ? t.rejectedNote : t.pendingNote}</p>}
         <button type="button" onClick={support} className="mt-6 min-h-11 w-full text-cinnabar-dark">{t.help}</button>
         {access === "guest" ? (signIn ? <button type="button" onClick={signIn} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">
           {lang === "ru" ? "Войти" : "Ворид шудан"}</button> : null)

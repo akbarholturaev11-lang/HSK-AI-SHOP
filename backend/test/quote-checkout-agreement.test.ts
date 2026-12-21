@@ -1,0 +1,415 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { beginLogin,beginRegistration,createEnrollmentGrant,finishLogin,finishRegistration } from "../src/auth/operator";
+import { updateFinanceSettings } from "../src/finance/capacity";
+import { createReceivingMethod } from "../src/payments/instructions";
+import { FakePasskey } from "./fake-authenticator";
+import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
+import { app } from "../src/index";
+import { submitCustomInquiry } from "../src/inquiry";
+import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
+
+let db: D1Database;
+let mf: Miniflare;
+const owner = "quote-contract-owner";
+const customer = "quote-contract-customer";
+const stranger = "quote-contract-stranger";
+const now = () => new Date(Date.now()).toISOString();
+const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const evidence = (suffix: string) => `ev_${suffix.padEnd(22, "0")}`;
+const fxEvidence = evidence("fx");
+const givenRefundKey=("abcdef0123456789").repeat(4);
+const terms = evidence("terms"), seller = evidence("seller"), carrier = evidence("carrier"), link = evidence("locality"), supplier = evidence("supplier");
+const locality = "loc_synthetic-route";
+const service = "csv_synthetic-service";
+const coverage = "clc_synthetic-coverage";
+
+beforeEach(async () => {
+  ({ mf, db } = await localD1());
+  await applyMigrations(db);
+  await seedOperators(db, [owner]);
+  for (const id of [customer, stranger]) {
+    const time = now();
+    await db.prepare(`INSERT INTO customers (id,status,terms_version,privacy_version,acknowledged_at,created_at,updated_at)
+      VALUES (?,'active',?,?,?,?,?)`).bind(id, CURRENT_LEGAL_DOCS.termsVersion, CURRENT_LEGAL_DOCS.privacyVersion, time, time, time).run();
+  }
+  const staged = await stagePendingNotificationBinding(db, {
+    customerId: customer, channel: "telegram", destinationKey: "tg-quote-synthetic", evidenceRef: "ev-synthetic", evidenceProof: "fixture-proof",
+  });
+  if (!staged.staged) throw new Error("fixture channel not created");
+  const active = await verifyAndSwitchNotificationDestination(db, {
+    customerId: customer, pendingBindingId: staged.bindingId, expectedRevision: 0,
+    verificationEvidenceRef: "ev-verification-synthetic", verificationProof: "fixture-verified-channel",
+  });
+  if (!active.switched) throw new Error("fixture channel not verified");
+});
+afterEach(async () => { await mf?.dispose(); });
+
+async function seedEvidence() {
+  for (const [id, kind] of [[terms, "supplier_document"], [seller, "supplier_document"], [carrier, "delivery_proof"],
+    [link, "delivery_proof"], [supplier, "supplier_document"], [fxEvidence,"supplier_document"]] as const) {
+    await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,?,'owner',?,'application/pdf',40,?,?,?)`).bind(id, kind, owner, "1".repeat(64), `evidence/${id}`, `fixture-${id}`).run();
+  }
+}
+async function approveContracts(collect:boolean) {
+  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until,entrusted_freight_approved,payment_collection_approved)
+    VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',?,?,?,?,?,1,?)`).bind(terms, seller, owner, at(-2), at(100), collect?1:0).run();
+  await db.prepare(`INSERT INTO localities (id, code, name_tj, name_ru, region_type, actor_ref, last_operation_key)
+    VALUES (?,'fixture-city','Шаҳр','Город','city',?,'locality-fixture-001')`).bind(locality, owner).run();
+  await db.prepare(`INSERT INTO carrier_services (id,provider_code,provider_name,service_mode,status,billing_basis,tariff_rate_minor,tariff_currency,
+    eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,evidence_ref,actor_ref,last_operation_key)
+    VALUES (?,'fixture-provider','Private fixture carrier','ordinary','active','flat_parcel',100,'TJS',6,9,'Warehouse #1','Not a real contact',?,?,'carrier-fixture-001')`)
+    .bind(service, carrier, owner).run();
+  await db.prepare(`INSERT INTO carrier_service_versions (id,carrier_service_id,version,status,billing_basis,tariff_rate_minor,tariff_currency,
+    min_charge_minor,eta_min_days,eta_max_days,pickup_warehouse_address,evidence_ref,actor_ref)
+    VALUES ('cvr_synthetic-version',?,1,'active','flat_parcel',100,'TJS',0,6,9,'Warehouse #1',?,?)`).bind(service,carrier,owner).run();
+  await db.prepare(`INSERT INTO carrier_locality_coverage (id,carrier_service_id,locality_id,pickup_point_name,pickup_point_address,actor_ref,last_operation_key)
+    VALUES (?,?,?,'Test Pickup','Warehouse #1',?,'coverage-fixture-001')`).bind(coverage, service, locality, owner).run();
+  await db.prepare(`INSERT INTO custom_checkout_locality_links (delivery_locality_id,carrier_locality_id,evidence_ref,approved_by,enabled,revision)
+    VALUES ('loc_dushanbe',?,?,?,1,1)`).bind(locality, link, owner).run();
+}
+
+it.each(["unconfigured","partial_excess","exact","refund"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
+  const collect = mode !== "unconfigured";
+  const settles = mode === "exact" || mode === "refund";
+  await seedEvidence();
+  const inquiry = await submitCustomInquiry(db, { customerId: customer, intentKey: "inquiry-contract-checkout-fixture",
+    originHost: "browser", description: "Isolated goods", quantity: 2 });
+  if (!inquiry.ok) throw new Error(inquiry.errorCode);
+  const ownerToken = await issueCredential(db,{kind:"owner",ref:owner,ttlSeconds:3600});
+  const customerToken = await issueCredential(db,{kind:"customer",ref:customer,ttlSeconds:3600});
+  const strangerToken = await issueCredential(db,{kind:"customer",ref:stranger,ttlSeconds:3600});
+  const ref = inquiry.order.orderRef, adminPath = `/api/v1/owner/custom-commerce/quotes/${ref}`;
+  const buyerPath = `/api/v1/customer/orders/custom-requests/${ref}/agreement`;
+  let bindingKey:string|undefined=givenRefundKey;
+  async function call(path: string, token: string, body?: unknown, key?: string, isOwner = true,extra:Record<string,string>={}) {
+    const headers: Record<string,string> = { ...(isOwner ? { Cookie: `__Host-hsk_shop_owner=${token}` } : { Authorization: `Bearer ${token}` }) };
+    if (body) Object.assign(headers,{ Origin:"http://localhost:5173", "Content-Type":"application/json", "Idempotency-Key":key });
+    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey}));
+  }
+  const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
+    shipping_estimate_minor:mode==="exact"?0:100,service_fee_minor:mode==="exact"?400:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
+  expect(draft.status).toBe(200);
+  const sourceBody = {expected_order_revision:1,expected_draft_revision:1,evidence_ref:supplier,source_unit_cost_minor:3500,source_currency:"CNY",
+    available_quantity:2,observed_at:at(-1),valid_until:at(30),exact_non_discounted_source_reviewed:true,goods_and_shipment_terms_reviewed:true};
+  expect((await call(`${adminPath}/issuance/source`,ownerToken.token,{ ...sourceBody,evidence_ref:carrier },"fixture-source-wrong-kind")).status).toBe(409);
+  const doc = await call(`${adminPath}/issuance/source`,ownerToken.token,sourceBody,"fixture-source-approved");
+  expect(doc.status).toBe(200);
+  const sourceReview = (await doc.json() as {source_review:string}).source_review;
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[]}});
+  const send = {expected_order_revision:1,expected_draft_revision:1,expected_quote_revision:0,source_review:sourceReview,
+    policy_version:1,coverage_id:coverage,coverage_revision:1,carrier_version:1,delivery_locality_id:"loc_dushanbe",locality_link_revision:1};
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-owner-policy")).status).toBe(409);
+  await approveContracts(collect);
+  if (mode==="exact"){
+    const routeProof=evidence("reviewedroute");
+    await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+      VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(routeProof,owner,"5".repeat(64),`evidence/${routeProof}`,`fixture-${routeProof}`).run();
+    await db.prepare(`INSERT INTO carrier_service_reviews (id,carrier_id,version,proof_ref,verified_by,effective_at)
+      VALUES ('csr_fixture_full',?,1,?,?,?)`).bind(service,carrier,owner,at(-1)).run();
+    await db.prepare(`INSERT INTO carrier_route_reviews (id,coverage_id,coverage_revision,carrier_service_id,carrier_version,delivery_locality_id,
+      carrier_locality_revision,location_link_revision,location_link_proof,proof_ref,verified_by,effective_at)
+      VALUES ('crr_fixture_full',?,1,?,1,'loc_dushanbe',1,1,?,?,?,?)`).bind(coverage,service,link,routeProof,owner,at(-1)).run();
+  }
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{pricing_unconfirmed:true,routes:[]}});
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-evidence-fx")).status).toBe(409);
+  await db.prepare(`INSERT INTO fx_rates (id,base_currency,rate_micros,source_name,evidence_ref,observed_at,expires_at,recorded_by,last_operation_key)
+    VALUES ('fx_fixture_cny','CNY',1100000,'Synthetic actual-rate evidence',?,?,?,?, 'fx-fixture-cny-01')`).bind(fxEvidence,at(-1),at(30),owner).run();
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage,supplier_tjs_minor:7700,freight_tjs_minor:100}]}});
+  await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8200 WHERE order_id = ?").bind(inquiry.order.id).run();
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-inconsistent-total")).status).toBe(409);
+  await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8100 WHERE order_id = ?").bind(inquiry.order.id).run();
+  expect((await call(`${adminPath}/issuance`,ownerToken.token,{...send,delivery_locality_id:"loc_khujand"},"fixture-wrong-route")).status).toBe(409);
+  const issued = await Promise.all([call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send"),
+    call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send")]);
+  expect(issued.map((r)=>r.status)).toEqual([200,200]);
+  expect(await db.prepare("SELECT count(*) n FROM quote_versions WHERE order_id = ?").bind(inquiry.order.id).first("n")).toBe(1);
+  await db.prepare(`INSERT INTO customer_addresses (id,customer_id,label,recipient_name,contact_phone,locality_id,street_details,delivery_note,is_default)
+    VALUES ('fixture-address',?, 'Fixture', 'Fixture recipient', '+992123456789','loc_dushanbe','PRIVATE STREET','PRIVATE NOTE',1),
+      ('fixture-foreign-address',?, 'Other', 'Other recipient', '+992123456780','loc_dushanbe',NULL,NULL,1)`).bind(customer,stranger).run();
+  await db.prepare("UPDATE delivery_localities SET label_tj = 'A later city label', label_ru = 'A later RU label' WHERE id = 'loc_dushanbe'").run();
+  const view = await call(buyerPath,customerToken.token,undefined,undefined,false);
+  expect(view.status).toBe(200);
+  const shown = await view.json();
+  expect(shown).toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1,terms_tj:"Шартҳои санҷишӣ",
+    terms_ru:"Условия изолированного теста",supplier_original_minor:7000,supplier_tjs_minor:7700,supplier_fx_micros:1100000,freight_tjs_minor:100,locality_tj:"Душанбе",locality_ru:"Душанбе",recipients:[{id:"fixture-address",revision:1}]});
+  expect(JSON.stringify(shown)).not.toContain("PRIVATE STREET");
+  expect(JSON.stringify(shown)).not.toContain(fxEvidence);
+  expect(JSON.stringify(shown)).not.toContain(supplier);
+  expect(JSON.stringify(shown)).not.toContain("+992123456789");
+  const accept = { expected_order_revision:2,expected_quote_revision:1,policy_version:1,
+    recipient_address_id:"fixture-address",recipient_address_revision:1,terms_accepted:true,displayed_locale:"tj" };
+  expect((await call(buyerPath,strangerToken.token,accept,"fixture-other-account",false)).status).toBe(404);
+  expect((await call(buyerPath,customerToken.token,{...accept,terms_accepted:false},"fixture-no-checkbox",false)).status).toBe(400);
+  expect((await call(buyerPath,customerToken.token,{...accept,recipient_address_id:"fixture-foreign-address"},"fixture-foreign-recipient",false)).status).toBe(404);
+  expect((await call(buyerPath,customerToken.token,{...accept,policy_version:2},"fixture-terms-conflict",false)).status).toBe(404);
+  await db.prepare("UPDATE customer_addresses SET revision = 2 WHERE id = 'fixture-address'").run();
+  expect((await call(buyerPath,customerToken.token,accept,"fixture-stale-address",false)).status).toBe(404);
+  const acceptedBody = {...accept,recipient_address_revision:2};
+  const result = await Promise.all([call(buyerPath,customerToken.token,acceptedBody,"fixture-customer-accept",false),
+    call(buyerPath,customerToken.token,acceptedBody,"fixture-customer-accept",false)]);
+  expect(result.map((r)=>r.status)).toEqual([200,200]);
+  expect((await (await call(buyerPath,customerToken.token,undefined,undefined,false)).json())).toEqual({state:"accepted"});
+  const paymentPath=`/api/v1/customer/orders/custom-requests/${ref}/payment`;
+  expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toMatchObject({state:"unavailable"});
+  if (collect) {
+    // Actual software Passkey flow; no real device, bank statement or transfer.
+    const passkey=await FakePasskey.create(), origin="http://localhost:5173", rp={origin,rpId:"localhost"};
+    const grant=await createEnrollmentGrant(db,owner);
+    const start=await beginRegistration(db,rp,grant.token);
+    if(!start)throw new Error("fixture native options missing");
+    expect(await finishRegistration(db,rp,grant.token,await passkey.register(start,origin))).toBe(true);
+    const login=await finishLogin(db,rp,await passkey.assert(await beginLogin(db,rp),origin));
+    if(!login)throw new Error("fixture native session missing");
+    const ownerP=await resolveCredential(db,login.token);
+    if(!ownerP)throw new Error("fixture owner missing");
+    async function proof(action:string,resource_id:string,body:object){
+      const options=await call("/api/v1/owner/step-up/options",login?.token??"",{action,resource_id,body});
+      expect(options.status).toBe(200);
+      const option=await options.json() as {public_key:Parameters<FakePasskey["assert"]>[0]};
+      const verified=await call("/api/v1/owner/step-up/verify",login?.token??"",{response:await passkey.assert(option.public_key,origin)});
+      expect(verified.status).toBe(200);
+      return {"X-Step-Up-Receipt":(await verified.json() as {receipt_id:string}).receipt_id};
+    }
+    expect((await updateFinanceSettings(db,ownerP,{key:"fixture-fin-approval-1",expectedVersion:0,budgetTjsMinor:100000,
+      protectedReserveTjsMinor:10000,minMarginBps:2000,targetMarginBps:3000,effectiveAt:now()})).outcome).toBe("applied");
+    const method=await createReceivingMethod(db,ownerP,{key:"fixture-draft-merchant-1",bankName:"Fixture Bank",recipientName:"Isolated fixture seller",
+      accountOrCard:"9999999999993141",active:false,verified:false});
+    if(method.outcome!=="applied")throw new Error("fixture draft not applied");
+    const bankApproval=evidence("bankauth"), screenshot=evidence("buyerscreen"), statement=evidence("bankstatement"),extraStatement=evidence("extrastatement");
+    for(const [id,kind,actorKind,actorRef] of [[bankApproval,"supplier_document","owner",owner],
+      [screenshot,"payment_receipt","customer",customer],[statement,"payment_receipt","owner",owner],[extraStatement,"payment_receipt","owner",owner]] as const){
+      await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+        VALUES (?,?,?,?,'application/pdf',40,?,?,?)`).bind(id,kind,actorKind,actorRef,"8".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
+    }
+    const updatePath=`/api/v1/owner/receiving-methods/${method.id}/state`;
+    const activate={state:"active",expected_revision:1,policy_version:1,bank_authorization_ref:bankApproval,authorization_valid_until:at(48),
+      checked_exact_bank_and_account:true,approved_for_commercial_receipts:true};
+    expect((await call(updatePath,login.token,activate,"fixture-no-bank-approval")).status).toBe(403);
+    const native=await proof("receiving.activate_method",method.id,activate);
+    expect((await call(updatePath,login.token,{...activate,bank_authorization_ref:terms},"fixture-wrong-bank-approval",true,native)).status).toBe(403);
+    const activated=await call(updatePath,login.token,activate,"fixture-bank-typed-approval",true,native);
+    expect(await activated.json()).toEqual({version:2,revision:2,active:true});
+    expect(await (await call(updatePath,login.token,activate,"fixture-bank-typed-approval",true,native)).json()).toEqual({version:2,revision:2,active:true});
+    expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toMatchObject({state:"ready"});
+    expect(await (await call(paymentPath,strangerToken.token,{},"fixture-no-foreign-pay",false)).json()).toEqual({state:"unavailable"});
+    if(mode==="exact"){
+      await db.prepare(`INSERT INTO recovery_runs (id,fixture_sha256,fixture_version,backup_at,restored_at,restored_by,state,unlocked_by,unlocked_at)
+        VALUES ('rcv_c07_fixture',?,1,'2026-12-20','2026-12-20',?,'UNLOCKED',?,'2026-12-20')`).bind("5".repeat(64),owner,owner).run();
+      // Simulate the storage restore flag changing after all pre-reads but
+      // before this exact D1 payment instruction is inserted. Local fixture.
+      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_insert BEFORE INSERT ON payment_instructions BEGIN
+        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          SELECT 'rq_c07_fixture','rcv_c07_fixture','missing_media','evidence',proof_ref,'2026-12-20'
+          FROM carrier_route_reviews WHERE id='crr_fixture_full';
+      END`).run();
+      const blocked=await call(paymentPath,customerToken.token,{},"fixture-late-route-quarantine",false);
+      expect(await blocked.json()).toEqual({state:"unavailable"});
+      expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
+      await db.prepare("DROP TRIGGER fixture_quarantine_at_insert").run();
+    }
+    const issuedPay=await Promise.all([call(paymentPath,customerToken.token,{},"fixture-only-one-instruction",false),call(paymentPath,customerToken.token,{},"fixture-only-one-instruction",false)]);
+    for(const response of issuedPay)expect(await response.json()).toMatchObject({state:"payable",orderRef:ref,exactAmountTjsMinor:8100,accountOrCard:"9999999999993141"});
+    expect(await db.prepare("SELECT count(*) AS n FROM payment_instructions").first("n")).toBe(1);
+    const receiptPath=`${paymentPath}/receipt`;
+    expect((await call(receiptPath,customerToken.token,{evidence_ref:statement},"fixture-foreign-evidence",false)).status).toBe(404);
+    expect(await (await call(receiptPath,customerToken.token,{evidence_ref:screenshot},"fixture-buyer-receipt",false)).json()).toEqual({state:"review"});
+    expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+    expect(await db.prepare("SELECT count(*) AS n FROM bank_reconciliation_transactions").first("n")).toBe(0);
+    const reviewPath=`/api/v1/owner/custom-commerce/payments/${ref}/bank-review`;
+    const bank=await (await call(reviewPath,login.token)).json() as {instruction:{instruction_id:string;revision:number}};
+    const partial={expected_revision:bank.instruction.revision,statement_evidence:statement,bank_reference:"SYNTHETIC-FIRST-01",amount_minor:settles?8100:5000,received_at:now(),
+      receiving_version:2,account_suffix:"3141",actual_bank_entry_verified:true};
+    expect((await call(reviewPath,login.token,partial,"fixture-no-match-native")).status).toBe(403);
+    const bankApprovalHeader=await proof("payment.reconcile_bank",bank.instruction.instruction_id,partial);
+    if(mode==="exact"){
+      // Synthetic infrastructure fault at the last receipt-posting insert:
+      // there must be no verified funds, audit/journal/step-up consumption,
+      // cash entry or transaction left behind after the failing batch.
+      await db.prepare(`CREATE TRIGGER fixture_reject_ledger BEFORE INSERT ON ledger_entries
+        BEGIN SELECT RAISE(ABORT,'fixture rollback'); END`).run();
+      const fault=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
+      expect(fault.status).toBe(500);
+      expect(await db.prepare("SELECT count(*) n FROM bank_reconciliation_transactions").first("n")).toBe(0);
+      expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(0);
+      expect(await db.prepare("SELECT count(*) n FROM operation_journal WHERE operation_key = 'fixture-actual-bank-first'").first("n")).toBe(0);
+      expect(await db.prepare("SELECT funds_certainty FROM payable_intentions").first("funds_certainty")).toBe("uncertain");
+      expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"review",can_submit_receipt:true});
+      await db.prepare("DROP TRIGGER fixture_reject_ledger").run();
+    }
+    const paid=await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader);
+    const outcome={status:settles?"exact":"partial_shortfall",total_received_minor:partial.amount_minor,
+      shortfall_minor:settles?0:3100,paid_amount_verified:settles,ledger_recorded:true,purchase_or_transfer_authorized:false};
+    expect(await paid.json()).toMatchObject(outcome);
+    expect(await (await call(reviewPath,login.token,partial,"fixture-actual-bank-first",true,bankApprovalHeader)).json()).toMatchObject(outcome);
+    expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
+      .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
+    if(mode==="exact"){
+      const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
+      const handover=evidence("warehouse-handover");
+      for(const id of [arrived,ready,handover]){
+        await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+          VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"2".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
+      }
+      const item=await db.prepare("SELECT id FROM order_items WHERE order_id=? AND line_no=1").bind(inquiry.order.id).first<string>("id");
+      if(!item)throw new Error("fixture item missing");
+      // Test-only fixture: external supplier purchase and arrival already documented.
+      // A04.3 must neither set these facts nor infer them from paid status.
+      await db.prepare(`UPDATE orders SET order_status='active',payment_state='verified_paid',procurement_state='purchased',logistics_state='arrived_tj'
+        WHERE id=?`).bind(inquiry.order.id).run();
+      await db.prepare(`INSERT INTO cargo_batches(id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,released_at,actor_ref,last_operation_key)
+        VALUES (?,?,'FIXTURE-PICKUP',?,'land','released',?,?,?,'fixture-pickup-batch')`).bind(batch,service,locality,at(-1),at(-1),owner).run();
+      await db.prepare(`INSERT INTO cargo_parcels(id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,custody_state,booked_at,released_at,evidence_ref,actor_ref,last_operation_key)
+        VALUES (?,?,?,?,2,2,'FIXTURE-PICKUP','released_to_warehouse',?,?,?,?,'fixture-pickup-parcel')`).bind(parcel,batch,ref,item,at(-1),at(-1),arrived,owner).run();
+      const details=`/api/v1/owner/logistics/batches/${batch}/parcels/${parcel}`;
+      const buyerPickup=`/api/v1/customer/orders/records/${ref}/handover`;
+      const pickupDetails=await call(details,login.token);
+      expect(pickupDetails.status,await pickupDetails.clone().text()).toBe(200);
+      const projection=await pickupDetails.json<{pickup_edits:{order_revision:number;parcel_revision:number}}>();
+      expect(projection.pickup_edits).toMatchObject({parcel_revision:1});
+      expect(JSON.stringify(projection)).not.toMatch(/Fixture recipient|992123456789/);
+      const body={expected_order_revision:projection.pickup_edits.order_revision,expected_parcel_revision:1,evidence_ref:ready,
+        id_mode:"phone_only",confirmed_carrier_warehouse_ready_and_identification_reviewed:true};
+      expect((await call(details+"/pickup-ready",login.token,{...body,evidence_ref:arrived},"fixture-same-arrival-proof")).status).toBe(409);
+      expect((await call(details+"/pickup-ready",login.token,{...body,id_mode:"carrier_qr"},"fixture-no-fake-qr")).status).toBe(400);
+      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_readiness BEFORE INSERT ON reviewed_warehouse_pickup BEGIN
+        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_pickup_race','rcv_c07_fixture','missing_media','evidence',NEW.evidence_ref,'2026-12-20');
+        END`).run();
+      expect((await call(details+"/pickup-ready",login.token,body,"fixture-pickup-conflict")).status).toBe(409);
+      expect(await db.prepare("SELECT count(*) n FROM warehouse_releases").first("n")).toBe(0);
+      expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("arrived_tj");
+      await db.prepare("DROP TRIGGER fixture_quarantine_at_readiness").run();
+      const created=await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive");
+      expect(created.status,await created.clone().text()).toBe(200);
+      expect(await created.json()).toEqual({status:"ready_for_pickup",revision:1});
+      expect(await (await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive")).json()).toEqual({status:"ready_for_pickup",revision:1});
+      expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
+        status:"ready_for_pickup",warehouse_name:"Test Pickup",identification:"phone_only",recipient_name:null,recipient_phone:"+992123456789"},receipt:null});
+      expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
+      expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+      const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
+        occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
+      expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:ready},"fixture-not-handover-evidence")).status).toBe(409);
+      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_actual_handover BEFORE UPDATE OF status ON warehouse_releases
+        WHEN NEW.status='handed_over' BEGIN
+        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_pickup_handover_race','rcv_c07_fixture','missing_media','evidence','${ready}','2026-12-20');
+        END`).run();
+      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-raced-proof")).status).toBe(409);
+      await db.prepare("DROP TRIGGER fixture_quarantine_at_actual_handover").run();
+      await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+        VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
+      expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
+        status:"pending_readiness",warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-revoked-proof")).status).toBe(409);
+      expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
+      expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+    }
+    if(mode!=="refund"){
+    const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",
+      amount_minor:mode==="exact"?500:3600,received_at:now()};
+    const excessNative=await proof("payment.reconcile_bank",bank.instruction.instruction_id,excess);
+    expect(await (await call(reviewPath,login.token,excess,"fixture-actual-bank-excess",true,excessNative)).json())
+      .toMatchObject({status:"excess_overpaid",total_received_minor:8600,excess_minor:500,paid_amount_verified:false});
+    }else{
+      const request=`/api/v1/customer/returns/orders/${ref}/cancellation`;
+      expect((await call(request,strangerToken.token,{confirmed_request:true},"fixture-foreign-case-blocked",false)).status).toBe(404);
+      expect(await (await call(request,customerToken.token,undefined,undefined,false)).json()).toEqual({available:true});
+      const newCase=await call(request,customerToken.token,{confirmed_request:true},"fixture-own-return-request",false);
+      expect(newCase.status,await newCase.clone().text()).toBe(200);
+      const resultCase=await newCase.json() as {case_ref:string;state:string};
+      expect(resultCase.state).toBe("active");
+      expect(await (await call(request,customerToken.token,{confirmed_request:true},"fixture-own-return-request",false)).json()).toEqual(resultCase);
+      const caseId=resultCase.case_ref,prefix=`/api/v1/owner/return-cases/${caseId}`;
+      const customerDestination=`/api/v1/customer/returns/${caseId}/refund-destination`;
+      const account="0000000000001141",bankName="Fixture Bank";
+      const parameters={bank:bankName,account,recipient:"Fixture Buyer",confirmed_own_refund_account:true};
+      expect((await call(customerDestination,strangerToken.token,parameters,"fixture-foreign-refund-account",false)).status).toBe(404);
+      expect(await (await call(customerDestination,customerToken.token,parameters,"fixture-private-refund-account",false)).json())
+        .toEqual({version:1,state:"pending_review"});
+      expect(await (await call(customerDestination,customerToken.token,parameters,"fixture-private-refund-account",false)).json())
+        .toEqual({version:1,state:"pending_review"});
+      expect(await db.prepare("SELECT count(*) n FROM exact_customer_refund_destinations").first("n")).toBe(1);
+      const documents={destination:evidence("refund-dest"),payout:evidence("refund-pay"),review:evidence("case-review")};
+      for(const [kind,ref] of [["payment_receipt",documents.destination],["payment_receipt",documents.payout],["delivery_proof",documents.review]]){
+        await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+          VALUES (?,?,'owner',?,'application/pdf',40,?,?,?)`).bind(ref,kind,owner,"7".repeat(64),`evidence/${ref}`,`fixture-${ref}`).run();
+      }
+      expect(await (await call(prefix+"/review",login.token,undefined)).json()).toMatchObject({case_review:{revision:1},eligible:null,destination:{version:1,revision:1,account_suffix:"1141"}});
+      expect((await call(prefix+"/review",customerToken.token,{expected_revision:1,decision:"needs_evidence"},"fixture-not-owner")).status).not.toBe(200);
+      const hold={expected_revision:1,decision:"needs_evidence"};
+      expect(await (await call(prefix+"/review",login.token,hold,"fixture-return-hold-doc")).json()).toEqual({revision:2,decision:"needs_evidence"});
+      expect(await (await call(prefix+"/review",login.token,hold,"fixture-return-hold-doc")).json()).toEqual({revision:2,decision:"needs_evidence"});
+      const caseProof={expected_revision:2,decision:"remedy_reviewed",evidence_ref:documents.review,confirmed_case_evidence:true};
+      expect(await (await call(prefix+"/review",login.token,caseProof,"fixture-return-remedy-review")).json()).toEqual({revision:3,decision:"remedy_reviewed"});
+      const match={expected_revision:1,destination_version:1,bank_statement_proof:documents.destination,confirmed_customer_requested_destination:true,bank_name:bankName,bank_account:account};
+      expect((await call(prefix+"/refund-destination-review",login.token,{...match,bank_statement_proof:statement},"fixture-destination-reuses-incoming")).status).toBe(409);
+      expect((await call(prefix+"/refund-destination-review",login.token,{...match,bank_account:"1111111111111141"},"fixture-wrong-same-suffix-dest")).status).toBe(409);
+      expect(await (await call(prefix+"/refund-destination-review",login.token,match,"fixture-reviewed-destination")).json()).toEqual({revision:2});
+      expect(await (await call(prefix+"/review",login.token,undefined)).json()).toMatchObject({eligible:{amount_minor:8100,case_revision:3,destination_revision:2,account_suffix:"1141"}});
+      const approve={expected_revision:3,destination_version:1,destination_revision:2,confirmed_customer_destination_and_whole_unused_deposit:true};
+      expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-no-native")).status).toBe(403);
+      const refundApproval=await proof("refund.approve_reviewed_return",caseId,approve);
+      for(const unavailable of [undefined,("abcdef0123456788").repeat(4)]){
+        bindingKey=unavailable;
+        expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-absent-or-rotated-key",true,refundApproval)).status).toBe(409);
+        expect(await db.prepare("SELECT count(*) n FROM refund_intents").first("n")).toBe(0);
+      }
+      bindingKey=givenRefundKey;
+      const auth=await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-refund",true,refundApproval);
+      expect(auth.status,await auth.clone().text()).toBe(200);
+      const draft=await auth.json() as {id:string;state:string;paid:boolean};
+      expect(draft).toMatchObject({state:"approved_pending",paid:false});
+      expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"active",refunded_minor:0});
+      expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer'").first("n")).toBe(0);
+      const transfer={expected_revision:1,receiving_destination_version:1,statement_evidence:documents.payout,
+        bank_reference:"SYNTHETIC-REFUND-FAKE-ONLY",bank_amount_minor:8100,account_suffix:"1141",occurred_at:now(),
+        confirmed_actual_outgoing_bank_transfer:true};
+      const secondNative=await proof("refund.record_reviewed_transfer",draft.id,transfer);
+      const bankProofBody={...transfer,bank_name:bankName,bank_account:account};
+      const refundPath=`${prefix}/refunds/${draft.id}/transfer`;
+      expect((await call(refundPath,login.token,{...bankProofBody,bank_amount_minor:8099},"fixture-invalid-refund-amount",true,secondNative)).status).toBe(409);
+      expect((await call(refundPath,login.token,{...bankProofBody,bank_account:"2222222222221141"},"fixture-outgoing-same-suffix-invalid",true,secondNative)).status).toBe(409);
+      await db.prepare(`CREATE TRIGGER fixture_outgoing_ledger_failure BEFORE INSERT ON ledger_entries
+        WHEN NEW.source_kind='refund_transfer' BEGIN SELECT RAISE(ABORT,'fixture refund rollback'); END`).run();
+      expect((await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).status).toBe(500);
+      expect(await db.prepare("SELECT status FROM refund_intents WHERE id=?").bind(draft.id).first("status")).toBe("approved_pending");
+      expect(await db.prepare("SELECT count(*) n FROM owner_actual_refund_transfers").first("n")).toBe(0);
+      await db.prepare("DROP TRIGGER fixture_outgoing_ledger_failure").run();
+      const finished=await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative);
+      expect(finished.status,await finished.clone().text()).toBe(200);
+      const refundOutcome={id:draft.id,state:"verified_refund",paid:true};
+      expect(await finished.json()).toEqual(refundOutcome);
+      expect(await (await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
+      expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"refunded",refunded_minor:8100});
+      const wrongBankRef={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,
+        bank_reference:transfer.bank_reference,amount_minor:500,received_at:now()};
+      const incomingDuplicate=await proof("payment.reconcile_bank",bank.instruction.instruction_id,wrongBankRef);
+      expect((await call(reviewPath,login.token,wrongBankRef,"fixture-bidirectional-bank-reference",true,incomingDuplicate)).status).toBe(409);
+      expect(await db.prepare("SELECT order_status,payment_state FROM orders WHERE id=?").bind(inquiry.order.id).first()).toEqual({order_status:"cancelled",payment_state:"refunded"});
+      expect(await db.prepare("SELECT state FROM payable_intentions").first("state")).toBe("released");
+      expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"refunded",can_submit_receipt:false});
+      expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer' AND accounting_effect='decrease' AND signed_amount_minor=-8100").first("n")).toBe(2);
+    }
+    expect(await db.prepare("SELECT procurement_authorized, salam_formed FROM payment_instructions").first()).toEqual({procurement_authorized:0,salam_formed:0});
+    expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(mode==="refund"?1:2);
+  }
+  await db.prepare("UPDATE quote_versions SET expires_at = ? WHERE order_id = ?").bind(at(-1), inquiry.order.id).run();
+  const checkout = `/api/v1/customer/orders/custom-requests/${ref}/checkout`;
+  expect(await (await call(`${checkout}?decisions=1`,customerToken.token,undefined,undefined,false)).json())
+    .toEqual({status:"accepted",public_ref:ref,item_label:"Isolated goods",quantity:2});
+  expect(await (await call(checkout,customerToken.token,undefined,undefined,false)).json())
+    .toMatchObject((mode==="refund"||mode==="exact")?{error:{code:"state_conflict"}}:{status:"expired"});
+  expect((await call(`${checkout}?decisions=1`,strangerToken.token,undefined,undefined,false)).status).toBe(404);
+  await db.prepare("UPDATE customer_addresses SET recipient_name = 'A later change', revision = 3 WHERE id = 'fixture-address'").run();
+  expect(await db.prepare("SELECT recipient_name, street_details, delivery_note, locality_label_tj, locality_label_ru FROM accepted_order_address_snapshots WHERE order_id = ?")
+    .bind(inquiry.order.id).first()).toEqual({recipient_name:"Fixture recipient",street_details:null,delivery_note:null,locality_label_tj:"Душанбе",locality_label_ru:"Душанбе"});
+  expect(await db.prepare("SELECT count(*) n FROM custom_quote_checkout_acceptances").first("n")).toBe(1);
+  expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(collect?1:0);
+  expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(settles?4:collect?5:0);
+  expect(await db.prepare("SELECT count(*) n FROM dispatch_deliveries").first("n")).toBe(0);
+});

@@ -1,23 +1,31 @@
 // Step 4.6. A02.1 product list and A02.2 independent channel offer editor.
 // Preserves pending supplier sources and open jobs; sends expected_revision
 // and Idempotency-Key on every offer save so stale edits surface a conflict.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   AdminOffer,
   AdminProductDetail,
   AvailabilityState,
   CatalogStatus,
   EditOfferRequest,
+  OwnerResolveVariantRequest,
+  OwnerResolveVariantResponse,
 } from "@hsk-ai-shop/shared";
 import { z } from "zod";
-import { adminProductSummarySchema, adminProductDetailSchema } from "@hsk-ai-shop/shared";
+import { adminProductSummarySchema, adminProductDetailSchema, ownerCreateProductDraftRequestSchema, publicCategorySchema } from "@hsk-ai-shop/shared";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { Button } from "../../ui/Button";
 import { ApiError } from "../access/api";
 import type { Lang } from "../access/copy";
 import type { ProductsClient } from "./api";
-import { PRODUCTS_COPY, type ProductsCopy } from "./copy";
-import { reviewCopy } from "./reviewCopy";
+import { PRODUCTS_COPY, UZ_PRODUCTS_COPY, type ProductsCopy } from "./copy";
+import { reviewCopy, uzReviewCopy } from "./reviewCopy";
+import { AdminBackButton } from "../navigation/BackButton";
+import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
+import { productDraftSlug } from "./draftSlug";
+import { ownerProductCodesPath, ownerSkuMediaPath } from "../queue-record";
+import { StockEvidence } from "./StockEvidence";
+import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
   offer: AdminOffer;
@@ -26,11 +34,34 @@ export interface OfferEditorProps {
   busy: boolean;
   notice: OfferNotice | null;
   onPublish?: ((offer: AdminOffer) => void) | undefined;
+  onCheck?: ProductsClient["checkPublication"] | undefined;
+  uzbek?: boolean;
 }
 
+const publicationCopy: Record<string, string> = {
+  custom_scope: "Бу товар тоифаси оммавий каталогга мос эмас.",
+  no_active_category: "Фаол каталог тоифаси танланмаган.",
+  prohibited_or_unlawful_goods: "Товар нашр талабларига мос эмас.",
+  missing_localized_copy: "Тожикча ва русча номи ёки тавсифи етишмайди.",
+  unsupported_claim: "Тасдиқланмаган даъвони олиб ташланг.",
+  sku_retired: "Товар тури фаол эмас.",
+  invalid_channel: "Савдо канали мос эмас.",
+  missing_channel_destination: "Товарнинг LakLak ҳаволаси тасдиқланмаган.",
+  not_available: "Товар қолдиғи тасдиқланмаган.",
+  stale_availability: "Қолдиқни қайта текшириш керак.",
+  missing_price: "Аниқ нарх киритилмаган.",
+  missing_or_revoked_media_rights: "Расм ёки ундан фойдаланиш ҳуқуқи тасдиқланмаган.",
+  missing_verified_source_cost: "Манба нархи тасдиқланмаган.",
+  missing_source_cost: "Манба нархи тасдиқланмаган.",
+  missing_landed_cost_basis: "Етказиш билан тўлиқ таннарх тасдиқланмаган.",
+  missing_margin_policy: "Нарх ва фойда қоидаси тасдиқланмаган.",
+  below_min_margin: "Нарх тасдиқланган фойда меъёрига мос эмас.",
+  invalid_price: "Нархни текширинг.",
+  price_policy_unwired: "Нархни текшириш йўли ёпиқ.",
+};
 type OfferNotice = "saved" | "conflict" | "error" | "published" | "publishBlocked";
 
-export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }: OfferEditorProps) {
+export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, onCheck, uzbek = false }: OfferEditorProps) {
   const [status, setStatus] = useState<CatalogStatus>(offer.status);
   const [price, setPrice] = useState<string>(offer.price_tjs_minor === null ? "" : String(offer.price_tjs_minor));
   const [availability, setAvailability] = useState<AvailabilityState>(offer.availability_state);
@@ -41,6 +72,21 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
   const [observed, setObserved] = useState("");
   const [expires, setExpires] = useState("");
   const [invalidWindow, setInvalidWindow] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<{
+    revision: number;
+    result: Awaited<ReturnType<ProductsClient["checkPublication"]>> | null;
+  }>();
+  const checkPending = useRef(false);
+  async function check() {
+    if (!onCheck || checkPending.current) return;
+    checkPending.current = true;
+    setChecking(true);
+    setChecked(undefined);
+    try { setChecked({ revision: offer.revision, result: await onCheck(offer) }); }
+    catch { setChecked({ revision: offer.revision, result: null }); }
+    finally { checkPending.current = false; setChecking(false); }
+  }
 
   useEffect(() => {
     setStatus(offer.status);
@@ -61,10 +107,15 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
   const listingUrl = dest.trim() === "" ? null : dest.trim();
   const observedFactsChanged = parsedPrice !== offer.price_tjs_minor || parsedQty !== offer.available_qty
     || availability !== offer.availability_state || listingUrl !== offer.destination_ref;
+  const unchanged = status === offer.status && !observedFactsChanged && !observed && !expires
+    && (etaMin.trim() === "" ? null : Number(etaMin)) === offer.eta_min_days
+    && (etaMax.trim() === "" ? null : Number(etaMax)) === offer.eta_max_days;
+  const verified = checked?.revision === offer.revision ? checked.result : undefined;
   const canPublish = isLaklak && offer.status !== "PUBLISHED" && status === offer.status && !observedFactsChanged
     && !observed && !expires && offer.fresh && offer.expires_at !== null && Date.parse(offer.expires_at) > Date.now()
     && offer.availability_state === "in_stock" && offer.available_qty !== 0
-    && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0 && offer.destination_ref !== null;
+    && offer.price_tjs_minor !== null && offer.price_tjs_minor > 0 && offer.destination_ref !== null
+    && (!onCheck || (unchanged && verified?.eligible === true));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,6 +147,27 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
     void onSave(offer.id, body);
   };
 
+  // The existing generic writer may have legacy callers, but the new
+  // operator card cannot change live pricing/availability/destination through
+  // that shortcut while a canonical review path for live revisions is absent.
+  if (uzbek && offer.status === "PUBLISHED") {
+    return <section data-testid={`offer-editor-${offer.channel}`} className="rounded-lg border border-divider bg-card-surface p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="font-semibold">{isLaklak ? copy.channelLaklak : copy.channelChina}</h4>
+        <span className="text-xs text-muted">Версия {offer.revision}</span>
+      </div>
+      <p className="mt-2 text-sm text-ink-secondary">Нашрдаги таклиф фақат кўриш учун. Нарх, қолдиқ ва ҳаволани ўзгартириш ҳали очилмаган.</p>
+      <ProductFacts fields={[
+        [copy.status, uzReviewCopy.state.PUBLISHED],
+        [copy.priceMinor, offer.price_tjs_minor === null ? "—" : money(offer.price_tjs_minor, "TJS")],
+        [copy.availableQty, offer.available_qty ?? "—"],
+        ...(isLaklak ? [[copy.destinationUrl, offer.destination_ref ?? "—"]] as const : [
+          [copy.etaMin, offer.eta_min_days ?? "—"], [copy.etaMax, offer.eta_max_days ?? "—"],
+        ] as const),
+      ]} />
+    </section>;
+  }
+
   return (
     <form
       onSubmit={submit}
@@ -106,7 +178,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
         <h4 className="font-semibold text-ink">
           {offer.channel === "laklak" ? copy.channelLaklak : copy.channelChina}
         </h4>
-        <span className="text-xs text-muted">rev {offer.revision}</span>
+        <span className="text-xs text-muted">{uzbek ? "Версия" : "rev"} {offer.revision}</span>
       </div>
 
       {offer.channel === "laklak" && <p className="text-xs text-muted">{copy.laklakReadOnlyNote}</p>}
@@ -119,9 +191,9 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
             value={status}
             onChange={(e) => setStatus(e.target.value as CatalogStatus)}
           >
-            <option value="DRAFT">DRAFT</option>
-            {(!isLaklak || offer.status === "PUBLISHED") && <option value="PUBLISHED">PUBLISHED</option>}
-            <option value="UNPUBLISHED">UNPUBLISHED</option>
+            <option value="DRAFT">{uzbek ? uzReviewCopy.state.DRAFT : "DRAFT"}</option>
+            {(offer.status === "PUBLISHED" || (!uzbek && !isLaklak)) && <option value="PUBLISHED">{uzbek ? uzReviewCopy.state.PUBLISHED : "PUBLISHED"}</option>}
+            <option value="UNPUBLISHED">{uzbek ? uzReviewCopy.state.UNPUBLISHED : "UNPUBLISHED"}</option>
           </select>
         </label>
 
@@ -143,9 +215,9 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
             value={availability}
             onChange={(e) => setAvailability(e.target.value as AvailabilityState)}
           >
-            <option value="unknown">unknown</option>
-            <option value="in_stock">in_stock</option>
-            <option value="out_of_stock">out_of_stock</option>
+            <option value="unknown">{uzbek ? "Номаълум" : "unknown"}</option>
+            <option value="in_stock">{uzbek ? "Бор" : "in_stock"}</option>
+            <option value="out_of_stock">{uzbek ? "Йўқ" : "out_of_stock"}</option>
           </select>
         </label>
 
@@ -226,6 +298,17 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish }
       <Button type="submit" variant="primary" pending={busy}>
         {busy ? copy.saving : copy.saveOffer}
       </Button>
+      {onCheck && offer.status !== "PUBLISHED" && <>
+        <Button type="button" className="ml-2" pending={checking} disabled={busy || !unchanged}
+          onClick={() => void check()}>Нашрга тайёрлигини текшириш</Button>
+        {!unchanged && <p className="mt-2 text-sm text-ink-secondary">Аввал ўзгаришларни сақланг.</p>}
+        {unchanged && verified === null && <p role="alert" className="mt-2 text-sm">Нашрга тайёрликни текшириб бўлмади.</p>}
+        {unchanged && verified?.eligible && <p role="status" className="mt-2 text-sm">Сақланган версия нашр текширувидан ўтди.</p>}
+        {unchanged && verified && !verified.eligible && <div role="status" className="mt-2 text-sm">
+          <p>Нашрга ҳали тайёр эмас:</p>
+          <ul className="list-disc pl-5">{verified.blockers.map((code) => <li key={code}>{publicationCopy[code] ?? "Қўшимча текширув керак."}</li>)}</ul>
+        </div>}
+      </>}
       {isLaklak && onPublish && offer.status !== "PUBLISHED" && <Button type="button" className="ml-2"
         disabled={busy || !canPublish} onClick={() => onPublish(offer)}>{copy.publishLaklak}</Button>}
     </form>
@@ -240,8 +323,15 @@ export interface ProductDetailViewProps {
   onBack: () => void;
   onReload: () => void;
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
+  checkPublication?: ProductsClient["checkPublication"] | undefined;
   onPublishLaklak?: ((offer: AdminOffer) => void) | undefined;
   onCreateLaklak?: ((skuId: string) => void) | undefined;
+  onCreateChina?: ((skuId: string) => void) | undefined;
+  resolveVariant?: ((body: OwnerResolveVariantRequest, key: string) => Promise<OwnerResolveVariantResponse>) | undefined;
+  onVariantSaved?: ((result: OwnerResolveVariantResponse) => void) | undefined;
+  operationKey?: (() => string) | undefined;
+  selectedVariant?: OwnerResolveVariantResponse | null | undefined;
+  uzbek?: boolean;
   navigate?: ((path: string) => void) | undefined;
 }
 
@@ -250,22 +340,135 @@ type ReviewTab = typeof reviewTabs[number];
 const reviewControl = "inline-flex min-h-11 items-center justify-center rounded-xl bg-paper-raised px-4 text-sm font-semibold text-ink";
 const reviewPanel = "min-w-0 rounded-2xl bg-paper-raised p-6";
 
-function ReviewHeader({ lang, product, onBack, preview, changePreview }: {
-  lang: Lang; product?: AdminProductDetail; onBack: () => void; preview?: boolean; changePreview?: () => void;
+function ReviewHeader({ lang, product, onBack, preview, changePreview, creation = false, uzbek = false }: {
+  lang: Lang; product?: AdminProductDetail; onBack: () => void; preview?: boolean; changePreview?: () => void; creation?: boolean; uzbek?: boolean;
 }) {
-  const t = reviewCopy[lang];
+  const t = uzbek ? uzReviewCopy : reviewCopy[lang];
+  if (creation) return <>
+    <AdminBackButton onBack={onBack} />
+    <h1 tabIndex={-1} className="mt-2 text-[29px] font-bold leading-[42px]">Янги товар</h1>
+  </>;
   return <>
-    <div className="min-h-5 text-sm leading-5 text-ink-secondary">
+    {uzbek ? <AdminBackButton onBack={onBack} /> : <div className="min-h-5 text-sm leading-5 text-ink-secondary">
       <button type="button" aria-label={PRODUCTS_COPY[lang].backToList} className="relative -my-3 inline-flex min-h-11 items-center underline-offset-4 hover:underline" onClick={onBack}>{t.section}</button>
       {product && <span className="break-words"> / {product.slug} / {t.version} {product.revision}</span>}
-    </div>
+    </div>}
     <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
       {changePreview ? <Button className="min-h-12 w-full sm:w-[264px]" onClick={changePreview} aria-pressed={preview}>
         {preview ? t.closePreview : t.preview}
-      </Button> : <span aria-hidden="true" className="h-12 w-full rounded-xl bg-paper-raised sm:w-[264px]" />}
+      </Button> : !uzbek && <span aria-hidden="true" className="h-12 w-full rounded-xl bg-paper-raised sm:w-[264px]" />}
     </header>
   </>;
+}
+
+const catalogCategories = z.object({ categories: z.array(publicCategorySchema) });
+const uzCategoryLabels: Readonly<Record<string, string>> = { writing: "Ёзув", memorization: "Ёдлаш", books: "Китоблар", sets: "Тўпламлар" };
+
+function ProductDraftEditor({ lang, client, back, saved }: {
+  lang: Lang; client: ProductsClient; back: () => void; saved: (id: string) => void;
+}) {
+  const categories = useOwnerRead("/api/v1/catalog/home", catalogCategories);
+  const [form, setForm] = useState({ tj: "", ru: "", descriptionTj: "", descriptionRu: "", category: "" });
+  const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [message, setMessage] = useState("");
+  const inFlight = useRef(false);
+  const retry = useRef<{ payload: string; key: string } | null>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => { heading.current?.querySelector("h1")?.focus({ preventScroll: true }); }, []);
+  const dirty = Object.values(form).some(Boolean);
+  const canLeave = useCallback(() => {
+    if (inFlight.current) {
+      setMessage("Сақлаш ҳали тугамади. Шу ерда кутинг.");
+      return false;
+    }
+    if (!dirty) return true;
+    return window.confirm(unconfirmed ? "Сақлаш натижаси ноаниқ. Қайта уринишни ташлаб чиқасизми?"
+      : "Сақланмаган маълумотни қолдириб чиқасизми?");
+  }, [dirty, unconfirmed]);
+  useAdminLeaveGuard(dirty || busy || unconfirmed, canLeave);
+  const close = () => { if (requestAdminLeave()) back(); };
+  function change(key: keyof typeof form, value: string) {
+    if (unconfirmed) return;
+    setForm((old) => ({ ...old, [key]: value }));
+    if (message) setMessage("");
+  }
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (inFlight.current || categories.status !== "ready") return;
+    const slug = productDraftSlug(form.ru) || productDraftSlug(form.tj);
+    const parsed = ownerCreateProductDraftRequestSchema.safeParse({
+      slug, title_tj: form.tj, title_ru: form.ru,
+      categories: categories.data.categories.some(({ slug }) => slug === form.category) ? [form.category] : [],
+      ...(form.descriptionTj.trim() ? { description_tj: form.descriptionTj } : {}),
+      ...(form.descriptionRu.trim() ? { description_ru: form.descriptionRu } : {}),
+    });
+    if (!parsed.success) {
+      setMessage(slug.length >= 2 ? "Иккала номни киритиб, бўлимни танланг." : "Товар номини ҳарф ёки рақам билан аниқроқ ёзинг.");
+      return;
+    }
+    const payload = JSON.stringify(parsed.data);
+    if (unconfirmed && retry.current?.payload !== payload) {
+      setMessage("Аввал шу маълумот билан қайта урининг.");
+      return;
+    }
+    if (retry.current?.payload !== payload) retry.current = { payload, key: client.newKey() };
+    inFlight.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      saved(await client.createDraft(parsed.data, retry.current.key));
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "network";
+      const ambiguous = !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || code === "bad_response";
+      setUnconfirmed((prior) => code === "state_conflict" || code === "operation_key_reused" ? false : prior || ambiguous);
+      setMessage(code === "state_conflict" ? "Шу номга мос товар бор. Рўйхатдан текширинг."
+        : code === "operation_key_reused" ? "Олдинги сақлаш натижаси ноаниқ. Рўйхатдан текширинг."
+        : code === "forbidden" || code === "unauthorized" ? "Бу амалга рухсат йўқ."
+        : code === "invalid_request" ? "Ном ва бўлимни текширинг." : "Сақлаш тасдиқланмади. Шу маълумот билан қайта урининг.");
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const styling = "min-h-11 w-full rounded-lg border border-divider bg-paper px-3 py-2 text-base";
+  return <section data-testid="admin-product-detail">
+    <div ref={heading}><ReviewHeader lang={lang} onBack={close} creation /></div>
+    <div className="mt-5 grid gap-4 lg:grid-cols-2">
+      <form data-admin-no-snapshot data-admin-no-swipe className={reviewPanel} onSubmit={submit}>
+        <h2 className="text-xl font-bold">Асосий маълумот</h2>
+        <fieldset className="mt-4 space-y-3" disabled={busy || unconfirmed}>
+          <label className="block text-sm font-semibold">Тожикча номи
+            <input className={styling} lang="tg" value={form.tj} onChange={(e)=>change("tj",e.target.value)} required maxLength={160} />
+          </label>
+          <label className="block text-sm font-semibold">Русча номи
+            <input className={styling} lang="ru" value={form.ru} onChange={(e)=>change("ru",e.target.value)} required maxLength={160} />
+          </label>
+          <label className="block text-sm font-semibold">Бўлим
+            <select className={styling} aria-label="Бўлим" value={form.category} onChange={(e)=>change("category",e.target.value)} required disabled={categories.status !== "ready"}>
+              <option value="">Танланг</option>
+              {categories.status === "ready" && categories.data.categories.map((c)=><option key={c.slug} value={c.slug}>{uzCategoryLabels[c.slug] ?? (lang === "ru" ? c.label_ru : c.label_tj)}</option>)}
+            </select>
+          </label>
+          {categories.status === "ready" ? !categories.data.categories.length && <p role="status" className="text-sm">Фаол бўлим топилмади.</p>
+            : <OwnerReadMessage lang={lang} state={categories} rows={1} uzbek />}
+          <label className="block text-sm font-semibold">Тожикча тавсиф
+            <textarea className={styling} lang="tg" value={form.descriptionTj} onChange={(e)=>change("descriptionTj",e.target.value)} rows={2} maxLength={4000} />
+          </label>
+          <label className="block text-sm font-semibold">Русча тавсиф
+            <textarea className={styling} lang="ru" value={form.descriptionRu} onChange={(e)=>change("descriptionRu",e.target.value)} rows={2} maxLength={4000} />
+          </label>
+        </fieldset>
+        {message && <p role="alert" className="mt-4 text-sm font-semibold text-cinnabar-dark">{message}</p>}
+        <Button type="submit" variant="primary" className="mt-4" pending={busy} disabled={categories.status !== "ready" || !categories.data.categories.length}>Қораламани сақлаш</Button>
+      </form>
+      <aside className={reviewPanel}>
+        <h2 className="text-xl font-bold">Қоралама</h2>
+        <p className="mt-2 text-sm text-ink-secondary">Фақат админда кўринади. Нарх, қолдиқ ва сотув ҳозир ўзгармайди.</p>
+      </aside>
+    </div>
+  </section>;
 }
 
 function ProductFacts({ fields }: { fields: readonly (readonly [string, ReactNode])[] }) {
@@ -285,13 +488,15 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, onPublishLaklak, onCreateLaklak, navigate }: ProductDetailViewProps) {
-  const copy = PRODUCTS_COPY[lang];
-  const t = reviewCopy[lang];
-  const [tab, setTab] = useState<ReviewTab>("product");
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
+  const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
+  const t = uzbek ? uzReviewCopy : reviewCopy[lang];
+  const [tab, setTab] = useState<ReviewTab>(selectedVariant ? "sku" : "product");
   const [preview, setPreview] = useState(false);
-  const [selected, setSelected] = useState(product.skus[0]?.id ?? "");
+  const [addingVariant, setAddingVariant] = useState(false);
+  const [selected, setSelected] = useState(selectedVariant?.sku_id ?? product.skus[0]?.id ?? "");
   const sku = product.skus.find((variant) => variant.id === selected) ?? product.skus[0];
+  const mediaPath = ownerSkuMediaPath(sku?.id);
   const title = lang === "tj" ? product.title_tj : product.title_ru;
   const description = (lang === "tj" ? product.description_tj : product.description_ru) || "—";
   const variant = sku ? `${sku.variant_key} · ${sku.pack_qty} ${t.units}` : "—";
@@ -325,14 +530,22 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
   };
   const panelTitle = t.tabs[reviewTabs.indexOf(tab)];
   return <section data-testid="admin-product-detail">
-    <ReviewHeader lang={lang} product={product} onBack={onBack} preview={preview} changePreview={() => setPreview((value) => !value)} />
+    <ReviewHeader lang={lang} product={product} onBack={() => { if (requestAdminLeave()) onBack(); }} uzbek={uzbek} preview={preview}
+      changePreview={() => { if (requestAdminLeave()) { setAddingVariant(false); setPreview((value) => !value); } }} />
     {!preview && <nav aria-label={t.title} className="mt-8 flex flex-wrap items-center gap-2.5">
-      {reviewTabs.map((id, index) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
+      {reviewTabs.map((id, index) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { if (id !== tab && requestAdminLeave()) { setAddingVariant(false); setTab(id); } }}
         className={`${reviewControl} min-w-[99px] ${tab === id ? "!bg-ink !text-paper-raised" : ""}`}>{t.tabs[index]}</button>)}
     </nav>}
-    <div className="mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]">
+    <div className={uzbek ? "mt-5 grid gap-4 lg:grid-cols-2" : "mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]"}>
       <section className={reviewPanel}>
         <h2 className="text-[19px] font-bold leading-[27px]">{preview ? t.preview : tab === "product" ? t.main : panelTitle}</h2>
+        {!preview && tab === "sku" && resolveVariant && onVariantSaved && operationKey && (
+          addingVariant ? <VariantEditor resolve={resolveVariant} operationKey={operationKey} done={onVariantSaved} cancel={() => setAddingVariant(false)} />
+            : <Button className="mt-3" onClick={() => setAddingVariant(true)}>Янги тур</Button>
+        )}
+        {!preview && tab === "sku" && selectedVariant && !addingVariant && <p role="status" className="mt-3 text-sm">
+          {selectedVariant.outcome === "matched" ? "Мавжуд аниқ тур очилди." : "Товар тури сақланди."}
+        </p>}
         {preview || tab === "product" ? <>
           <div className="mt-5 flex min-h-20 items-center gap-4">
             <span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-card-surface text-ink-secondary">
@@ -342,10 +555,11 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
           </div>
           {preview && <p className="mt-4 rounded-xl bg-card-surface p-3 text-sm text-ink-secondary">{t.editable}</p>}
           <ProductFacts fields={[
-            [t.name, title], [t.description, description], [t.group, [...product.categories, ...product.tags.map((tag) => `#${tag}`)].join(" · ") || "—"], [t.variants, variant], [copy.status, t.state[product.status]],
+            [t.name, title], [t.description, description], [t.group, [...product.categories.map((cat) => uzbek ? uzCategoryLabels[cat] ?? cat : cat), ...product.tags.map((tag) => `#${tag}`)].join(" · ") || "—"], [t.variants, variant], [copy.status, t.state[product.status]],
             ...(!preview ? [
-              [t.media, <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
-              [t.qr, <ProductNav go={navigate} path="/admin/product-codes" name={t.codesLink} className="text-cinnabar-dark underline" />],
+              [t.media, uzbek ? (mediaPath ? <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="text-cinnabar-dark underline" /> : t.noSku)
+                : <><span>{t.pending}</span> · <ProductNav go={navigate} path="/admin/media" name={t.mediaLink} className="text-cinnabar-dark underline" /></>],
+              [t.qr, <ProductNav go={navigate} path={ownerProductCodesPath(product.id) ?? "/admin/product-codes"} name={t.codesLink} className="text-cinnabar-dark underline" />],
             ] as const : []),
           ]} />
         </> : tab === "draft" ? <div className="mt-5 space-y-3">
@@ -356,6 +570,8 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             <ProductFacts fields={[[t.variants, variant], [copy.status, sku.status === "ACTIVE" ? t.active : t.retired], [t.version, sku.revision],
               ...Object.entries(sku.attributes).map(([field, value]) => [field, value] as const),
             ]} />
+            {uzbek && <StockEvidence key={sku.id} lang={lang} sku={sku.id} />}
+            {uzbek && mediaPath && <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark" />}
             {sku.sources.length > 0 && <div className="mt-4" data-testid={`sku-sources-${sku.id}`}><h3 className="font-semibold">{copy.sourcesHeading}</h3>
               <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
                 {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
@@ -364,14 +580,16 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>
             {tab === "laklak" && sku.status === "ACTIVE" && onCreateLaklak && <Button className="mt-3" disabled={busyOffer !== null}
               onClick={() => onCreateLaklak(sku.id)}>{copy.addLaklak}</Button>}
-            {tab === "laklak" && notices[sku.id] === "error" && <p role="alert">{copy.error}</p>}
+            {tab === "china" && sku.status === "ACTIVE" && onCreateChina && <Button className="mt-3" disabled={busyOffer !== null}
+              onClick={() => onCreateChina(sku.id)}>Хитой таклифи қораламаси</Button>}
+            {notices[sku.id] === "error" && <p role="alert">{copy.error}</p>}
           </>}
         </>}
         {/* Existing authorized editors remain mounted for the selected SKU so
             a tab switch does not clear an unfinished form. Only one is visible. */}
         {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
           <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
-            busy={busyOffer === offer.id} onSave={onSaveOffer} onPublish={onPublishLaklak} />
+            busy={busyOffer === offer.id} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} onCheck={checkPublication} />
         </div>)}
         {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
           aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
@@ -393,7 +611,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
           </div>)}
         </dl>
         <p className="mt-auto rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{t.guards}</p>
-        <Button className="mt-3" onClick={onReload}>{copy.reload}</Button>
+        <Button className="mt-3" onClick={() => { if (requestAdminLeave()) onReload(); }}>{copy.reload}</Button>
       </aside>
     </div>
   </section>;
@@ -403,6 +621,7 @@ const listSchema = z.object({ products: z.array(adminProductSummarySchema) });
 const detailSchema = z.object({ product: adminProductDetailSchema });
 const labels = {
   tj: { crumb: "Мағоза / Феҳристи маҳсулот", title: "Маҳсулот", add: "+ Маҳсулоти нав", all: "Ҳама", search: "Ҷустуҷӯи ном ё SKU", status: "Ҳолат", source: "Манбаъ", stock: "Захира", jobs: "Вазифаҳо", media: "Медиа", heading: "Феҳристи мол", categories: "Категория", anyCategory: "Ҳамаи категорияҳо", price: "Нарх", availability: "Мавҷудият", action: "Амал", view: "Кушодан", held: "Дар тафсилоти SKU", stale: "Санҷиш лозим", noMatch: "Маҳсулот ёфт нашуд.", drafts: "Лоиҳа", published: "Нашршуда", unpublished: "Нашр нашудааст" },
+  uz: { crumb: "", title: "Товарлар", add: "Янги товар", all: "Барчаси", search: "Ном ёки SKU", status: "Ҳолат", source: "Манба", stock: "Қолдиқ", jobs: "Вазифалар", media: "Расмлар", heading: "Товар рўйхати", categories: "Бўлим", anyCategory: "Барча бўлимлар", price: "Нарх", availability: "Мавжудлиги", action: "Амал", view: "Очиш", held: "Товар тафсилотида", stale: "Текшириш керак", noMatch: "Товар топилмади.", drafts: "Қоралама", published: "Нашр қилинган", unpublished: "Нашрдан олинган" },
   ru: { crumb: "Магазин / Каталог", title: "Товары", add: "+ Новый товар", all: "Все", search: "Поиск названия или SKU", status: "Статус", source: "Источник", stock: "Остатки", jobs: "Задачи", media: "Медиа", heading: "Каталог товаров", categories: "Категория", anyCategory: "Все категории", price: "Цена", availability: "Наличие", action: "Действие", view: "Открыть", held: "В деталях SKU", stale: "Требуется проверка", noMatch: "Товар не найден.", drafts: "Черновик", published: "Опубликовано", unpublished: "Снято с публикации" },
 } as const;
 
@@ -413,14 +632,20 @@ function ProductNav({ go, path, name, className }: { go?: ((path: string) => voi
   }}>{name}</a>;
 }
 
-function ProductReview({ id, client, lang, back, navigate }: { id: string; client: ProductsClient; lang: Lang; back: () => void; navigate?: ((path: string) => void) | undefined }) {
+function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id: string; client: ProductsClient; lang: Lang; back: () => void; uzbek?: boolean | undefined; navigate?: ((path: string) => void) | undefined }) {
   const initial = useOwnerRead(`/api/v1/owner/products/${encodeURIComponent(id)}`, detailSchema, 5_000);
   const [edited, setEdited] = useState<Record<string, AdminOffer>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, OfferNotice>>({});
+  const [selectedVariant, setSelectedVariant] = useState<OwnerResolveVariantResponse | null>(null);
+  const publicationWrites = useRef(new Map<string, string>());
+  const publicationPending = useRef(false);
+  const channelWrites = useRef(new Map<string, string>());
+  const channelPending = useRef(false);
   const reload = () => { setEdited({}); initial.retry(); };
   const save = async (offerId: string, body: EditOfferRequest) => {
-    if (busy !== null) return;
+    if (busy !== null || (uzbek && initial.status === "ready" &&
+        (edited[offerId] ?? initial.data.product.skus.flatMap((sku) => sku.offers).find((offer) => offer.id === offerId))?.status === "PUBLISHED")) return;
     setBusy(offerId);
     try {
       const updated = await client.editOffer(offerId, body, client.newKey());
@@ -433,55 +658,75 @@ function ProductReview({ id, client, lang, back, navigate }: { id: string; clien
     } finally { setBusy(null); }
   };
   const publish = async (offer: AdminOffer) => {
-    if (busy !== null || offer.channel !== "laklak") return;
+    if (busy !== null || publicationPending.current || offer.channel !== "laklak") return;
+    publicationPending.current = true;
     setBusy(offer.id);
+    const subject = `${offer.id}:${offer.revision}`;
+    const key = publicationWrites.current.get(subject) ?? client.newKey();
+    publicationWrites.current.set(subject, key);
     try {
-      await client.publishLaklak(offer.id, offer.revision);
+      await client.publishLaklak(offer.id, offer.revision, key);
+      publicationWrites.current.delete(subject);
       setNotices((prev) => ({ ...prev, [offer.id]: "published" }));
       reload();
     } catch {
       setNotices((prev) => ({ ...prev, [offer.id]: "publishBlocked" }));
-    } finally { setBusy(null); }
+    } finally { publicationPending.current = false; setBusy(null); }
   };
-  const createLaklak = async (skuId: string) => {
-    if (busy !== null) return;
+  const createChannel = async (skuId: string, channel: AdminOffer["channel"]) => {
+    if (busy !== null || channelPending.current) return;
+    channelPending.current = true;
     setBusy(skuId);
+    const scope = `${skuId}:${channel}`;
+    const key = channelWrites.current.get(scope) ?? client.newKey();
+    channelWrites.current.set(scope, key);
     try {
-      await client.createOffer(skuId, "laklak");
+      await client.createOffer(skuId, channel, key);
+      channelWrites.current.delete(scope);
       reload();
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "state_conflict") {
+        channelWrites.current.delete(scope);
+        reload();
+      }
       setNotices((prev) => ({ ...prev, [skuId]: "error" }));
-    } finally { setBusy(null); }
+    } finally { channelPending.current = false; setBusy(null); }
   };
   if (initial.status !== "ready") return <section data-testid="admin-product-detail">
-    <ReviewHeader lang={lang} onBack={back} />
+    <ReviewHeader lang={lang} onBack={back} uzbek={uzbek} />
     <div className="mt-8 flex min-h-11 flex-wrap gap-2.5" aria-hidden="true">
       {reviewTabs.map((tab) => <span key={tab} className="h-11 w-[99px] rounded-xl bg-paper-raised" />)}
     </div>
-    <div className="mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]">
-      <div className={reviewPanel}><OwnerReadMessage lang={lang} state={initial} rows={4} /></div>
+    <div className={uzbek ? "mt-5 grid gap-4 lg:grid-cols-2" : "mt-[26px] grid gap-4 lg:grid-cols-[1.8fr_1fr]"}>
+      <div className={reviewPanel}><OwnerReadMessage lang={lang} state={initial} rows={4} uzbek={uzbek} /></div>
       <div className={`${reviewPanel} hidden lg:block`} aria-hidden="true"><div className="h-5 w-1/2 rounded bg-card-surface" /></div>
     </div>
   </section>;
   const product = initial.data.product;
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
-  })) }} lang={lang} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
-    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createLaklak(skuId); }} />;
+  })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
+    checkPublication={uzbek ? (offer) => client.checkPublication(offer) : undefined}
+    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
+    onCreateChina={uzbek ? (skuId) => { void createChannel(skuId, "china"); } : undefined}
+    resolveVariant={uzbek ? (body, key) => client.resolveVariant(id, body, key) : undefined}
+    onVariantSaved={uzbek ? (result) => { setSelectedVariant(result); reload(); } : undefined}
+    operationKey={uzbek ? client.newKey : undefined} selectedVariant={selectedVariant} />;
 }
 
-export interface ProductsViewProps { client: ProductsClient; lang: Lang; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined }
+export interface ProductsViewProps { client: ProductsClient; lang: Lang; uzbek?: boolean; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined }
 export function ProductsView(props: ProductsViewProps) {
   const { recordRef, navigate } = props;
   if (recordRef) return <ProductReview id={recordRef} client={props.client} lang={props.lang}
-    back={() => navigate ? navigate("/admin/products") : window.location.assign("/admin/products")} navigate={navigate} />;
+    back={() => navigate ? navigate("/admin/products") : window.location.assign("/admin/products")} navigate={navigate} uzbek={props.uzbek} />;
   return <ProductsList {...props} />;
 }
-function ProductsList({ client, lang, navigate }: ProductsViewProps) {
-  const t = labels[lang];
-  const copy = PRODUCTS_COPY[lang];
+function ProductsList({ client, lang, navigate, uzbek = false }: ProductsViewProps) {
+  const t = labels[uzbek ? "uz" : lang];
+  const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
   const state = useOwnerRead("/api/v1/owner/products", listSchema, 12_000);
   const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const listScroll = useRef(0);
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const open = (id: string, button?: HTMLButtonElement) => {
@@ -492,6 +737,7 @@ function ProductsList({ client, lang, navigate }: ProductsViewProps) {
   };
   const back = () => {
     setSelected(null);
+    setCreating(false);
     requestAnimationFrame(() => {
       window.scrollTo({ top: listScroll.current, behavior: "instant" });
       selectedButton.current?.focus({ preventScroll: true });
@@ -507,32 +753,48 @@ function ProductsList({ client, lang, navigate }: ProductsViewProps) {
     (!status || status === p.status) && (!term ||
     [p.title_ru, p.title_tj, ...(p.variant_keys ?? [])].some((value) => value.toLowerCase().includes(term))));
   const chip = "inline-flex min-h-10 min-w-[99px] items-center justify-center rounded-[10px] bg-paper-raised px-3 text-sm font-medium text-ink";
-  return <>{selected !== null && <ProductReview key={selected} id={selected} client={client} lang={lang} back={back} navigate={navigate} />}
-    <section hidden={selected !== null} data-testid="admin-product-list">
-    <p className="min-h-5 text-sm leading-5 text-ink-secondary">{t.crumb}</p>
+  return <>{creating && <ProductDraftEditor lang={lang} client={client} back={back} saved={(id) => {
+      setCreating(false); setSelected(id); state.retry();
+    }} />}
+    {selected !== null && <ProductReview key={selected} id={selected} client={client} lang={lang} back={back} navigate={navigate} uzbek={uzbek} />}
+    <section hidden={selected !== null || creating} data-testid="admin-product-list">
+    {!uzbek && <p className="min-h-5 text-sm leading-5 text-ink-secondary">{t.crumb}</p>}
     <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
-      <ProductNav go={navigate} path="/admin/intake" name={t.add} className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]" />
+      {uzbek ? <Button variant="primary" className="min-h-11" onClick={(event) => {
+        listScroll.current = window.scrollY;
+        selectedButton.current = event.currentTarget;
+        setCreating(true);
+        requestAnimationFrame(() => window.scrollTo(0, 0));
+      }}>Янги товар</Button> : <ProductNav go={navigate} path="/admin/intake" name={t.add} className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]" />}
     </header>
-    <div className="mt-[32px] flex flex-wrap items-center gap-2.5">
+    {uzbek && <nav aria-label="Товар бўлимлари" className="mt-4 flex gap-2 overflow-x-auto">
+      {([
+        ["/admin/intake", "Қабул"], ["/admin/marketplace", t.stock], ["/admin/media", t.media],
+        ["/admin/product-codes", "QR кодлар"], ["/admin/catalog-jobs", t.jobs],
+      ] as const).map(([path, label]) => <ProductNav key={path} go={navigate} path={path} name={label} className={`${chip} shrink-0`} />)}
+    </nav>}
+    <div className={`flex flex-wrap items-center gap-2.5 ${uzbek ? "mt-4" : "mt-[32px]"}`}>
       <button type="button" className={`${chip} ${!term && !category && !status ? "!bg-ink !text-paper-raised" : ""}`} onClick={() => { setQuery(""); setCategory(""); setStatus(""); }}>{t.all}</button>
       <input type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)}
         className="min-h-10 min-w-0 grow rounded-[10px] bg-paper-raised px-3 text-base sm:w-[189px] sm:grow-0 sm:text-sm" />
       <select aria-label={t.status} value={status} onChange={(e) => setStatus(e.target.value)} className={chip}>
         <option value="">{t.status}</option><option value="DRAFT">{t.drafts}</option><option value="PUBLISHED">{t.published}</option><option value="UNPUBLISHED">{t.unpublished}</option>
       </select>
-      <span aria-disabled="true" title={t.held} className={`${chip} text-ink-secondary`}>{t.source} · —</span>
-      <ProductNav go={navigate} path="/admin/marketplace" name={t.stock} className={chip} />
-      <ProductNav go={navigate} path="/admin/catalog-jobs" name={t.jobs} className={chip} />
+      {!uzbek && <>
+        <span aria-disabled="true" title={t.held} className={`${chip} text-ink-secondary`}>{t.source} · —</span>
+        <ProductNav go={navigate} path="/admin/marketplace" name={t.stock} className={chip} />
+        <ProductNav go={navigate} path="/admin/catalog-jobs" name={t.jobs} className={chip} />
+      </>}
     </div>
     <section data-testid="admin-product-list-panel" aria-busy={state.status === "loading" || undefined} className="mt-[26px] min-w-0 rounded-2xl bg-paper-raised px-4 pb-5 pt-5 lg:min-h-[664px]">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
         <h2 className="text-[19px] font-bold leading-[27px]">{t.heading}</h2>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3">
           <select aria-label={t.categories} value={category} onChange={(e) => setCategory(e.target.value)} className="min-h-9 max-w-full rounded-lg bg-paper-raised px-2 text-sm lg:-my-2 lg:min-h-8">
-            <option value="">{t.anyCategory}</option>{categories.map((item) => <option value={item} key={item}>{item}</option>)}
+            <option value="">{t.anyCategory}</option>{categories.map((item) => <option value={item} key={item}>{uzbek ? uzCategoryLabels[item] ?? item : item}</option>)}
           </select>
-          <ProductNav go={navigate} path="/admin/media" name={t.media} className="inline-flex min-h-9 items-center text-sm font-medium text-cinnabar-dark lg:-my-2 lg:min-h-8" />
+          {!uzbek && <ProductNav go={navigate} path="/admin/media" name={t.media} className="inline-flex min-h-9 items-center text-sm font-medium text-cinnabar-dark lg:-my-2 lg:min-h-8" />}
         </div>
       </div>
       <div role="region" aria-label={t.heading} tabIndex={0} className="mt-[15px] overflow-x-auto">
@@ -549,7 +811,7 @@ function ProductsList({ client, lang, navigate }: ProductsViewProps) {
           </tr>)}</tbody>
         </table>
       </div>
-      {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} />
+      {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} />
         : shown.length === 0 && <p className="px-2 py-5 text-sm text-ink-secondary">{products.length ? t.noMatch : copy.empty}</p>}
     </section>
   </section></>;

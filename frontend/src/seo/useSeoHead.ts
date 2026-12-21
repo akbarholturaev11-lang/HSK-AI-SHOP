@@ -83,7 +83,7 @@ export function applySeoHead(
   upsertMeta(doc, 'meta[property="og:title"]', { property: "og:title" }, meta.title);
   upsertMeta(doc, 'meta[property="og:description"]', { property: "og:description" }, meta.description);
   upsertMeta(doc, 'meta[property="og:url"]', { property: "og:url" }, meta.canonical);
-  upsertMeta(doc, 'meta[property="og:locale"]', { property: "og:locale" }, meta.htmlLang === "ru" ? "ru_RU" : "tg_TJ");
+  upsertMeta(doc, 'meta[property="og:locale"]', { property: "og:locale" }, meta.htmlLang === "uz-Cyrl" ? "uz_UZ" : meta.htmlLang === "ru" ? "ru_RU" : "tg_TJ");
 
   // Edge dimensions/type are not authoritative after a client route change.
   removeManaged(doc, `meta[property^="og:image:"][${MANAGED_ATTR}="true"]`);

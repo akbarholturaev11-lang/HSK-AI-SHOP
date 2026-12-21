@@ -413,6 +413,10 @@ describe("Custom request — real Worker router and isolated D1", () => {
     expect((await computeAvailableCapacity(db)).outstanding_commitments_minor).toBe(0);
     expect((await summarizeLedger(db, { currency: "TJS" })).agency_principal_liability_minor).toBe(0);
     expect(await (await ownerRead("payments")).json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null, received_at: null, expires_at: payment.instruction.expires_at }] });
+    const exactOwnerRead = await ownerRead(`payments?record=${encodeURIComponent(ref)}`);
+    expect(exactOwnerRead.headers.get("Cache-Control")).toBe("no-store");
+    expect(await exactOwnerRead.json()).toMatchObject({ items: [{ order_ref: ref, verified_minor: null, received_at: null }] });
+    expect(await (await ownerRead("payments?record=ABSENT-FIXTURE-ORDER")).json()).toEqual({ items: [] });
 
     const submission = { key: "fixture-c07-screenshot", instructionId: payment.instruction.id,
       evidenceRef: "ev_test_customer_image", receiptFingerprint: "fixture-screenshot-shape", submittedBy: customerPrincipal.ref };
@@ -433,6 +437,32 @@ describe("Custom request — real Worker router and isolated D1", () => {
       key: "fixture-keep-uncertain", intentionId, expectedRevision: uncertain.revision,
       now: new Date(payment.instruction.expires_at),
     })).outcome).toBe("held_uncertain_funds");
+
+    const pendingReceipts = await ownerRead(`payments/${ref}/receipts`);
+    expect(await pendingReceipts.json()).toMatchObject({ receipts: [{
+      id: receiptSubmitted.submissionId, revision: 1, status: "pending_owner_verification",
+      evidence_id: submission.evidenceRef, reason_code: null,
+    }], more: false });
+    const reject = (orderRef: string, operationKey = "fixture-reject-pending-image") => app.request(
+      `/api/v1/owner/custom-commerce/payments/${orderRef}/receipts/${receiptSubmitted.submissionId}/reject`,
+      { method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${owner}`, Origin: "http://localhost:5173",
+        "Content-Type": "application/json", "Idempotency-Key": operationKey },
+      body: JSON.stringify({ expected_revision: 1, reason_code: "unreadable_image" }) }, env);
+    expect((await reject("WRONG-ORDER")).status).toBe(404);
+    if (scenario.allocate) {
+      const repeats = await Promise.all([reject(ref), reject(ref)]);
+      for (const decision of repeats) {
+        expect(decision.status, await decision.clone().text()).toBe(200);
+        expect(await decision.json()).toEqual({ receipt_id: receiptSubmitted.submissionId, cancelled: false, proof_of_no_funds: false });
+      }
+      expect((await reject(ref, "fixture-reject-second-intent")).status).toBe(409);
+      expect(await (await ownerRead(`payments/${ref}/receipts`)).json()).toMatchObject({
+        receipts: [{ status: "rejected", revision: 2, reason_code: "unreadable_image" }],
+      });
+      expect(await readFunds()).toMatchObject({ funds_certainty: "uncertain", order_capital_applied_minor: 0, reservation_id: null });
+      expect(await db.prepare("SELECT COUNT(*) n FROM receipt_rejections").first()).toMatchObject({ n: 1 });
+      expect(await db.prepare("SELECT COUNT(*) n FROM bank_reconciliation_transactions").first()).toMatchObject({ n: 0 });
+    }
 
     const bankInput = {
       instructionId: payment.instruction.id, bankReference: "fixture-bank-proof-not-external",

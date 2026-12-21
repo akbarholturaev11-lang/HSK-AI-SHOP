@@ -134,6 +134,52 @@ export const POLICY = {
     write: false,
     ownership: true,
   },
+  "order.save_quote_draft": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
+  "order.decide_quote": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+  },
+  "order.verify_quote_source": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
+  "order.issue_reviewed_quote": {
+    resource: "order",
+    actors: ["owner"],
+    write: "update",
+    pauseScope: "new_orders",
+  },
+  "order.accept_reviewed_quote": {
+    resource: "order",
+    actors: ["customer"],
+    write: "update",
+    ownership: true,
+    pauseScope: "new_orders",
+  },
+  "receiving.prepare_draft": {
+    resource: "payment",
+    actors: ["owner"],
+    fields: ["bank_name", "recipient_name", "account_or_card"],
+    write: "create",
+    stepUp: true,
+  },
+  "receiving.activate_method": {
+    resource: "payment", actors: ["owner"], write: "update", money: true, stepUp: true,
+  },
+  "receiving.deactivate_method": {
+    resource: "payment", actors: ["owner"], write: "update", obligation: true,
+  },
+  "payment.reconcile_bank": {
+    resource: "payment", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true,
+  },
   "payment.confirm_receipt": {
     resource: "payment",
     actors: ["owner"],
@@ -143,6 +189,8 @@ export const POLICY = {
     obligation: true,
     stepUp: true,
   },
+  "refund.approve_reviewed_return": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
+  "refund.record_reviewed_transfer": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
   "refund.approve": {
     resource: "refund",
     actors: ["owner"],

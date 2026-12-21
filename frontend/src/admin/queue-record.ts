@@ -17,3 +17,27 @@ export function ownerQueueRecordRef(path: string): string | undefined {
   const ref = ownerQueueRecordRefSchema.safeParse(refs[0]);
   return ref.success ? ref.data : undefined;
 }
+
+/** View an existing server-returned order ref without creating or changing it. */
+export function ownerCommerceRecordPath(area: "quotes" | "purchase" | "payments", orderRef: string): string | undefined {
+  const ref = ownerQueueRecordRefSchema.safeParse(orderRef);
+  return ref.success ? `/admin/${area}?record=${encodeURIComponent(ref.data)}` : undefined;
+}
+
+export function ownerSkuId(value: string | undefined): string | undefined {
+  return value !== undefined && /^sku_[A-Za-z0-9_-]{22}$/.test(value) ? value : undefined;
+}
+
+export function ownerSkuMediaPath(value: string | undefined): string | undefined {
+  const sku = ownerSkuId(value);
+  return sku ? `/admin/media?record=${encodeURIComponent(sku)}` : undefined;
+}
+
+export function ownerQrProductId(value: string | undefined): string | undefined {
+  return value !== undefined && /^prd_[A-Za-z0-9_-]{22}$/.test(value) ? value : undefined;
+}
+
+export function ownerProductCodesPath(value: string | undefined): string | undefined {
+  const product = ownerQrProductId(value);
+  return product ? `/admin/product-codes?record=${encodeURIComponent(product)}` : undefined;
+}

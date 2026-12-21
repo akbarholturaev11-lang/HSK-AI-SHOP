@@ -7,12 +7,36 @@ const copy = {
   tj: { crumb: "Маҳсулот / Захира", title: "Захира ва интиқол ба LakLak", batch: "Рамзи силсила", products: "Маҳсулот", tabs: ["Ҳаракати мол", "Қабули LakLak", "Пуркунии захира"], metrics: ["Моликият", "Дар LakLak", "Бандшуда", "Барои фурӯш"], snapshot: "Охирин сабти LakLak", units: "дона", none: "Барои LakLak ҳанӯз сабти захира нест.", held: "Манбаи тасдиқшуда дастрас нест.", details: ["SKU", "Манбаъ", "Миқдор", "Санаи сабт"], disclaimer: "Як SKU аз охирин сабт. Ин бақияи зинда ё ҷамъи захира нест." },
   ru: { crumb: "Товары / Остатки", title: "Остатки и передача в LakLak", batch: "Код партии", products: "Товары", tabs: ["Движение товара", "Приёмка LakLak", "Пополнение"], metrics: ["В собственности", "В LakLak", "Зарезервировано", "Для продажи"], snapshot: "Последняя запись LakLak", units: "шт.", none: "Записей об остатках LakLak пока нет.", held: "Подтверждённый источник недоступен.", details: ["SKU", "Источник", "Количество", "Дата записи"], disclaimer: "Один SKU из последней записи. Это не текущий остаток и не общий запас." },
 } as const;
-export function LakLakStock({ lang, navigate }: { lang: Lang; navigate?: ((path: string) => void) | undefined }) {
+export function LakLakStock({ lang, navigate, uzbek = false }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
   const t = copy[lang];
   const [tab, setTab] = useState(0);
   const state = useOwnerRead("/api/v1/owner/marketplace/laklak/summary", ownerLakLakSnapshotSchema, 12_000);
   const stock = state.status === "ready" ? state.data.latest_stock : null;
   const quantity = stock?.quantity == null ? "—" : `${stock.quantity} ${t.units}`;
+  if (uzbek) {
+    const observed = stock && Number.isFinite(Date.parse(stock.observed_at)) ? stock : null;
+    return <section data-testid="laklak-stock">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-[29px] font-bold leading-[42px]">LakLak қолдиғи</h1>
+        <a className="inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark" href="/admin/products" onClick={(event) => {
+          if (!navigate || event.button || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+          event.preventDefault(); navigate("/admin/products");
+        }}>Товарлар</a>
+      </header>
+      <section data-testid="laklak-stock-details" className="rounded-2xl bg-paper-raised p-5">
+        <h2 className="text-xl font-bold">Охирги ёзув</h2>
+        {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={2} uzbek />
+          : !observed ? <p className="mt-3 text-sm" role="status">Тасдиқланган қолдиқ ёзуви йўқ.</p>
+            : <dl className="mt-3 divide-y divide-divider text-sm">
+              <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2"><dt>SKU</dt><dd className="break-all font-semibold">{observed.sku}</dd></div>
+              <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2"><dt>Қайд этилган миқдор</dt><dd className="font-semibold">{observed.quantity === null ? "Номаълум" : `${observed.quantity} дона`}</dd></div>
+              <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2"><dt>Қайд вақти</dt>
+                <dd><time dateTime={observed.observed_at}>{new Date(observed.observed_at).toLocaleString("uz-Cyrl-UZ",{timeZone:"Asia/Dushanbe"})}</time></dd></div>
+            </dl>}
+        <p className="mt-3 text-sm text-ink-secondary">Бу битта SKU’нинг охирги ёзуви. Жонли қолдиқ ёки жами захира эмас.</p>
+      </section>
+    </section>;
+  }
   return <section data-testid="laklak-stock">
     <p className="min-h-5 text-sm leading-5 text-ink-secondary"><a href="/admin/products" onClick={(e) => {
       if (!navigate || e.button || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;

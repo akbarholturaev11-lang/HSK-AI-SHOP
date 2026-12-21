@@ -108,7 +108,9 @@ interface OfferRow {
   destination_ref: string | null;
 }
 
-const fresh = (r: OfferRow, now: string) => r.observed_at !== null && r.expires_at !== null && r.observed_at <= now && r.expires_at > now;
+export const hasFreshOfferObservation = (observedAt: string | null, expiresAt: string | null, now: string) =>
+  observedAt !== null && expiresAt !== null && observedAt <= now && expiresAt > now;
+const fresh = (r: OfferRow, now: string) => hasFreshOfferObservation(r.observed_at, r.expires_at, now);
 const verifiedZero = (r: OfferRow, now: string) => fresh(r, now) && (r.availability_state === "out_of_stock" || (r.availability_state === "in_stock" && r.available_qty === 0));
 const verifiedStock = (r: OfferRow, now: string) => fresh(r, now) && r.availability_state === "in_stock" && r.available_qty !== 0;
 

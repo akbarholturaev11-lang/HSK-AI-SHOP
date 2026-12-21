@@ -1,6 +1,8 @@
 // Step 16.1: Managed first-party public links, QR attribution, auditable
 // destination revisions, and authorized print export (S10.01a, S12.03a).
 import type { Principal } from "../auth/policy";
+import { loadEvidence } from "../evidence/store";
+import { quarantinedSql } from "../recovery/gates";
 import {
   normalizeAttribution,
   SAFE_PAUSED_DESTINATION,
@@ -508,7 +510,7 @@ export async function exportLinkPrintAssets(
   db: D1Database,
   principal: Principal,
   linkId: string,
-  options: { readonly shopOrigin: string; readonly modulePx?: number },
+  options: { readonly shopOrigin: string; readonly modulePx?: number; readonly exactProductId?: string },
 ): Promise<ExportPrintAssetsResult> {
   if (principal.kind !== "owner") {
     return { outcome: "forbidden", error: "only owner may export QR print assets" };
@@ -518,7 +520,9 @@ export async function exportLinkPrintAssets(
     .prepare("SELECT * FROM public_links WHERE id = ?")
     .bind(linkId)
     .first<PublicLinkRow>();
-  if (!row) return { outcome: "not_found", error: "link not found" };
+  if (!row || (options.exactProductId !== undefined && (
+    row.product_id !== options.exactProductId || !isProductPrintKind(row.target_kind)
+  ))) return { outcome: "not_found", error: "link not found" };
   if (row.state !== "ACTIVE") {
     return { outcome: "paused", error: "paused links cannot be exported for printing" };
   }
@@ -527,6 +531,12 @@ export async function exportLinkPrintAssets(
       outcome: "packaging_rights_required",
       error: "packaging permission must be verified before exporting print assets (S10.01a)",
     };
+  }
+
+  if (options.exactProductId !== undefined && (
+    principal.via === "bridge" || !(await hasPackagingDocument(db, principal, row))
+  )) {
+    return { outcome: "packaging_rights_required", error: "recorded packaging rights evidence is required" };
   }
 
   let titleTj = "Маҳсулоти HSK AI Shop";
@@ -572,12 +582,41 @@ export async function exportLinkPrintAssets(
   };
 }
 
+function isProductPrintKind(kind: PublicLinkTargetKind): boolean {
+  return kind === "product" || kind === "batch";
+}
+
+// The explicit, owner-verified registry link supplies the document association.
+// A generic text reference, listing image or receipt is not a packaging document.
+async function hasPackagingDocument(db: D1Database, principal: Principal, row: PublicLinkRow): Promise<boolean> {
+  if (!row.rights_evidence_ref) return false;
+  const evidence = await loadEvidence(db, row.rights_evidence_ref);
+  return evidence?.kind === "supplier_document" && evidence.owner_kind === "owner" && evidence.owner_ref === principal.ref;
+}
+
 export async function listPublicLinks(
   db: D1Database,
   principal: Principal,
-): Promise<{ readonly ok: true; readonly links: PublicLinkView[] } | { readonly ok: false; readonly error: string }> {
+  productId?: string,
+): Promise<{ readonly ok: true; readonly links: (PublicLinkView & { readonly productPrintAvailable?: boolean })[] } | { readonly ok: false; readonly error: string }> {
   if (principal.kind !== "owner") {
     return { ok: false, error: "only owner may list managed public links" };
+  }
+  if (productId !== undefined) {
+    const rows = await db.prepare(
+      `SELECT l.*, EXISTS (
+        SELECT 1 FROM evidence_objects e WHERE e.id = l.rights_evidence_ref
+          AND e.kind = 'supplier_document' AND e.owner_kind = 'owner' AND e.owner_ref = ?
+          AND NOT ${quarantinedSql("evidence", "e.id")}
+      ) AS has_packaging_document FROM public_links l
+      WHERE l.product_id = ? AND l.target_kind IN ('product', 'batch')
+      ORDER BY l.updated_at DESC, l.id DESC LIMIT 200`,
+    ).bind(principal.ref, productId).all<PublicLinkRow & { has_packaging_document: number }>();
+    return { ok: true, links: rows.results.map((row) => ({
+      ...toView(row),
+      productPrintAvailable: principal.via !== "bridge" && row.state === "ACTIVE" &&
+        row.packaging_rights_verified === 1 && row.has_packaging_document === 1,
+    })) };
   }
   const rows = await db
     .prepare("SELECT * FROM public_links ORDER BY updated_at DESC, id DESC LIMIT 200")

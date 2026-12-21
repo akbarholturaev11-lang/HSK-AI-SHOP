@@ -23,7 +23,7 @@ export const checkoutFetch: typeof fetch = (...args) => fetch(...args);
 
 export async function readQuotePreview(ref: string, caller: AbortSignal, fetcher: typeof fetch = checkoutFetch): Promise<PreviewResult> {
   return withCustomerReadDeadline(caller, async (signal): Promise<PreviewResult> => {
-    const response = await fetcher(`/api/v1/customer/orders/custom-requests/${encodeURIComponent(ref)}/checkout?breakdown=1`,
+    const response = await fetcher(`/api/v1/customer/orders/custom-requests/${encodeURIComponent(ref)}/checkout?breakdown=1&decisions=1`,
       { cache: "no-store", credentials: "same-origin", signal });
     if (response.status === 401) return { status: "unauthorized" };
     if ([403, 404, 409].includes(response.status)) return { status: "unavailable" };

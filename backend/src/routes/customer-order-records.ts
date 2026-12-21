@@ -139,6 +139,9 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
     SELECT w.status AS pickup_status, w.required_id_mode AS identification,
       w.warehouse_name, w.warehouse_address, w.warehouse_contact,
       w.recipient_name, w.recipient_phone, w.carrier_qr_ref,
+      CASE WHEN NOT EXISTS (SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=w.id)
+        OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=w.id)
+        THEN 1 ELSE 0 END AS pickup_currently_supported,
       w.handover_evidence_ref, w.handed_over_at, w.salam_freight_paid_by_seller, w.contract_kind,
       d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,
       d.consented_fee_tjs_minor, d.fee_consented_at, d.dispatch_evidence_ref, d.cancellation_verified_at, d.mode,
@@ -182,7 +185,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
     (!competingDispatch && ((rawDeliveryState === "pickup_active" && data.mode === "self_pickup") ||
       (rawDeliveryState === "delivery_quote_pending_consent" && data.mode === "carrier_delivery")));
   const readyWarehouse = hasEvidence(data.warehouse_name, 2) && hasEvidence(data.warehouse_address, 3);
-  const canShowPickup = data.pickup_status === "ready_for_pickup" && canUsePickup && readyWarehouse && hasRequiredId;
+  const canShowPickup = data.pickup_status === "ready_for_pickup" && canUsePickup && readyWarehouse && hasRequiredId && data.pickup_currently_supported===1;
   let pickupState = data.pickup_status;
   if (pickupState === "ready_for_pickup" && !canShowPickup) {
     pickupState = !canUsePickup ? "delivery_outcome_unknown" : !hasRequiredId ? "held_missing_carrier_id" : "pending_readiness";

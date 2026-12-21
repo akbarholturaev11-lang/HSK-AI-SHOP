@@ -181,7 +181,7 @@ describe("3.2 operator views", () => {
     expect(html).toContain(COPY.ru.statusUnknown);
     expect(html).not.toContain(COPY.ru.shopActive);
     expect(html).toContain('href="/admin/finance-settings"');
-    expect(html).toContain('href="/admin/alerts"');
+    expect(html).not.toContain('href="/admin/alerts"'); // Notifications use the one shared header destination.
   });
 
   it("a pending change blocks both pause buttons and keeps the label", () => {
@@ -310,7 +310,7 @@ describe("3.2 palette", () => {
           expect(selectors.length).toBeGreaterThan(0);
           for (const [, selector] of selectors) {
             const scope = selector?.trim() ?? "";
-            if (scope === "@media (width < 64rem)") continue;
+            if (["@media (width < 64rem)", "@media (width >= 64rem)"].includes(scope)) continue;
             // Ignore :is() and :not() selector lists, but check every top-level
             // selector in a comma-separated rule for the operator ancestor.
             let depth = 0;

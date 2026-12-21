@@ -63,6 +63,10 @@ export function newOperationKey(): string {
 }
 
 export function createClient(deps: ClientDeps) {
+  let pendingReceiving: { signature: string; key: string; receipt: string } | undefined;
+  let pendingReceivingChange: { signature: string; key: string; receipt?: string } | undefined;
+  let pendingRefundCheck: {signature:string;key:string;receipt:string}|undefined;
+  let pendingBankCheck: { signature: string; key: string; receipt:string } | undefined;
   async function call<T>(
     path: string,
     init: { method: "GET" | "POST"; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal },
@@ -139,6 +143,10 @@ export function createClient(deps: ClientDeps) {
     },
 
     async signOut(): Promise<void> {
+      pendingReceiving = undefined;
+      pendingReceivingChange = undefined;
+      pendingBankCheck = undefined;
+      pendingRefundCheck = undefined;
       await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
     },
 
@@ -170,6 +178,110 @@ export function createClient(deps: ClientDeps) {
       }
     },
 
+    async saveReceivingDraft(body: { bank_name: string; recipient_name: string; account_or_card: string }): Promise<void> {
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const signature = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (value) => value.toString(16).padStart(2, "0")).join("");
+      if (!pendingReceiving || pendingReceiving.signature !== signature) {
+        pendingReceiving = undefined;
+        const key = deps.newKey();
+        const { public_key } = await call("/owner/step-up/options", { method: "POST", body: {
+          action: "receiving.prepare_draft", resource_id: "shop-receiving-draft",
+          body: { purpose: "guarded_create", operation_key: key, body },
+        } }, optionsEnvelope);
+        const challenge = await ceremony(() =>
+          deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt = await call("/owner/step-up/verify", { method: "POST", body: { response: challenge } }, receiptSchema);
+        pendingReceiving = { signature, key, receipt: receipt.receipt_id };
+      }
+      const init = { method: "POST" as const, body,
+        headers: { [OPERATION_KEY_HEADER]: pendingReceiving.key, [STEP_UP_HEADER]: pendingReceiving.receipt } };
+      const saved = z.object({ version: z.literal(1), inactive: z.literal(true) }).strict();
+      try {
+        await call("/owner/receiving-methods/drafts", init, saved);
+        pendingReceiving = undefined;
+      } catch (error) {
+        if (error instanceof ApiError && !["network", "bad_response"].includes(error.code) && error.status < 500) pendingReceiving = undefined;
+        throw error;
+      }
+    },
+
+    async changeReceivingMethod(id: string, body: { state: "inactive"; expected_revision: number } |
+      { state: "active"; expected_revision: number; policy_version: number; bank_authorization_ref: string;
+        authorization_valid_until: string; checked_exact_bank_and_account: true; approved_for_commercial_receipts: true }): Promise<void> {
+      const signature = JSON.stringify([id, body]);
+      if (!pendingReceivingChange || pendingReceivingChange.signature !== signature) {
+        const key = deps.newKey();
+        let approval: string | undefined;
+        if (body.state === "active") {
+          const { public_key } = await call("/owner/step-up/options", { method: "POST", body: {
+            action: "receiving.activate_method", resource_id: id, body,
+          } }, optionsEnvelope);
+          const response = await ceremony(() => deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+          approval = (await call("/owner/step-up/verify", { method: "POST", body: { response } }, receiptSchema)).receipt_id;
+        }
+        pendingReceivingChange = { signature, key, ...(approval ? { receipt: approval } : {}) };
+      }
+      const headers: Record<string, string> = { [OPERATION_KEY_HEADER]: pendingReceivingChange.key };
+      if (pendingReceivingChange.receipt) headers[STEP_UP_HEADER] = pendingReceivingChange.receipt;
+      try {
+        await call(`/owner/receiving-methods/${encodeURIComponent(id)}/state`, { method: "POST", body, headers },
+          z.object({ version: z.number().int().positive(), revision: z.literal(body.expected_revision + 1), active: z.literal(body.state === "active") }).strict());
+        pendingReceivingChange = undefined;
+      } catch (error) {
+        if (error instanceof ApiError && !["network", "bad_response"].includes(error.code) && error.status < 500) pendingReceivingChange = undefined;
+        throw error;
+      }
+    },
+
+    async verifyActualShopBankReceipt(orderRef: string, instruction: string, body: {
+      expected_revision:number; statement_evidence:string; bank_reference:string; amount_minor:number; received_at:string;
+      receiving_version:number;account_suffix:string;actual_bank_entry_verified:true;
+    }) {
+      const signature = JSON.stringify([orderRef,instruction,body]);
+      if (!pendingBankCheck || pendingBankCheck.signature !== signature) {
+        const key = deps.newKey();
+        const {public_key} = await call("/owner/step-up/options",{method:"POST",body:{action:"payment.reconcile_bank",resource_id:instruction,body}},optionsEnvelope);
+        const assertion = await ceremony(() => deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt = await call("/owner/step-up/verify",{method:"POST",body:{response:assertion}},receiptSchema);
+        pendingBankCheck = {signature,key,receipt:receipt.receipt_id};
+      }
+      try {
+        const res = await call(`/owner/custom-commerce/payments/${encodeURIComponent(orderRef)}/bank-review`,{method:"POST",body,
+          headers:{[OPERATION_KEY_HEADER]:pendingBankCheck.key,[STEP_UP_HEADER]:pendingBankCheck.receipt}},z.object({
+            status:z.enum(["exact","partial_shortfall","excess_overpaid","late_preserved"]),total_received_minor:z.number().int().nonnegative(),
+            due_minor:z.number().int().positive(),shortfall_minor:z.number().int().nonnegative(),excess_minor:z.number().int().nonnegative(),
+            paid_amount_verified:z.boolean(),ledger_recorded:z.boolean(),purchase_or_transfer_authorized:z.literal(false),
+          }).strict());
+        pendingBankCheck = undefined;
+        return res;
+      } catch(err) {
+        if (err instanceof ApiError && !["network","bad_response"].includes(err.code) && err.status < 500) pendingBankCheck = undefined;
+        throw err;
+      }
+    },
+
+    async reviewShopRefund(caseRef:string, intent:string|null, body:Readonly<Record<string,unknown>>){
+      const action = intent ? "refund.record_reviewed_transfer" : "refund.approve_reviewed_return";
+      const signed=Object.fromEntries(Object.entries(body).filter(([k])=>k!=="bank_account"&&k!=="bank_name"));
+      const signature=JSON.stringify([caseRef,intent,signed]);
+      if(!pendingRefundCheck||pendingRefundCheck.signature!==signature){
+        const key=deps.newKey();
+        const {public_key}=await call("/owner/step-up/options",{method:"POST",body:{action,resource_id:intent??caseRef,body:signed}},optionsEnvelope);
+        const assertion=await ceremony(()=>deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt=await call("/owner/step-up/verify",{method:"POST",body:{response:assertion}},receiptSchema);
+        pendingRefundCheck={signature,key,receipt:receipt.receipt_id};
+      }
+      const endpoint=`/owner/return-cases/${encodeURIComponent(caseRef)}${intent?"/refunds/"+encodeURIComponent(intent)+"/transfer":"/refund-approval"}`;
+      try{
+        const res=await call(endpoint,{method:"POST",body,headers:{[OPERATION_KEY_HEADER]:pendingRefundCheck.key,[STEP_UP_HEADER]:pendingRefundCheck.receipt}},
+          z.object({id:z.string(),state:z.literal(intent?"verified_refund":"approved_pending"),paid:z.literal(Boolean(intent))}).strict());
+        pendingRefundCheck=undefined;return res;
+      }catch(error){
+        if(error instanceof ApiError&& !["network","bad_response"].includes(error.code)&&error.status<500)pendingRefundCheck=undefined;
+        throw error;
+      }
+    },
+
     async revokeCatalogAgent(id: string): Promise<void> {
       await call(`/owner/agent-access/catalog/${encodeURIComponent(id)}/revoke`,
         { method: "POST" }, z.object({ revoked: z.literal(true) }));
@@ -196,5 +308,7 @@ export function createClient(deps: ClientDeps) {
     },
   };
 }
+
+export const OWNER_SESSION_INVALID_EVENT = "shop:owner-session-invalid";
 
 export type AccessClient = ReturnType<typeof createClient>;

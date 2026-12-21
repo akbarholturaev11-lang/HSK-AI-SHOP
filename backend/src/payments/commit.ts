@@ -17,10 +17,10 @@ import { customerNoticeSource } from "../notifications/sources";
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
-import type { DependentInsert } from "../db";
 import { getCurrentFinanceSettings } from "../finance/capacity";
 import { runCreate, runUpdate, storedResult, type OutboxEvent } from "../operations";
 import type { BankTxRow } from "./reconcile";
+import { matchedReceiptPostings } from "./receipt-postings";
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -416,97 +416,9 @@ async function commitMatchedReceiptInternal(
   }
 
   const commitId = newId("prc");
-  const cashEntryId = newId("led");
-  const liabilityEntryId = newId("led");
-  const excessEntryId = tx.excess_minor > 0 ? newId("led") : null;
-  const journalGroup = `jgrp_${tx.id}`;
-
-  const direction = input.contractKind === "salam" ? "china_catalog" : "custom_agency";
-  const liabilitySourceKind =
-    input.contractKind === "salam" ? "customer_advance" : "agency_principal";
-  const liabilityCategory =
-    input.contractKind === "salam" ? "customer_advance_liability" : "agency_principal_liability";
-
-  // Protected liability amount equals applied amount (or full late receipt amount when late).
-  const liabilityAmountMinor = tx.is_late === 1 ? tx.amount_minor : tx.applied_to_intent_minor;
-
-  const rows: DependentInsert[] = [
-    // 1. Cash increase (actual bank funds received).
-    {
-      table: "ledger_entries",
-      values: {
-        id: cashEntryId,
-        posting_key: `commit_cash_${tx.id}`,
-        journal_group: journalGroup,
-        direction,
-        source_kind: "bank_receipt",
-        source_ref: tx.id,
-        category: "cash",
-        accounting_effect: "increase",
-        signed_amount_minor: tx.amount_minor,
-        currency: tx.currency,
-        entry_kind: "original",
-        is_cash_movement: 1,
-        order_id: inst.order_ref,
-        evidence_ref: input.evidenceRef,
-        actor_ref: principal.ref,
-        effective_at: input.effectiveAt,
-        revision: 1,
-        last_operation_key: input.operationKey,
-      },
-    },
-    // 2. Customer advance or agency principal liability (NEVER recognized revenue!).
-    {
-      table: "ledger_entries",
-      values: {
-        id: liabilityEntryId,
-        posting_key: `commit_liab_${tx.id}`,
-        journal_group: journalGroup,
-        direction,
-        source_kind: liabilitySourceKind,
-        source_ref: tx.id,
-        category: liabilityCategory,
-        accounting_effect: "increase",
-        signed_amount_minor: liabilityAmountMinor,
-        currency: tx.currency,
-        entry_kind: "original",
-        is_cash_movement: 0,
-        order_id: inst.order_ref,
-        evidence_ref: input.evidenceRef,
-        actor_ref: principal.ref,
-        effective_at: input.effectiveAt,
-        revision: 1,
-        last_operation_key: input.operationKey,
-      },
-    },
-  ];
-
-  // 3. Separate excess refund liability in ledger when overpaid (NEVER revenue or wallet).
-  if (excessEntryId && tx.excess_minor > 0) {
-    rows.push({
-      table: "ledger_entries",
-      values: {
-        id: excessEntryId,
-        posting_key: `commit_excess_${tx.id}`,
-        journal_group: journalGroup,
-        direction,
-        source_kind: "bank_receipt",
-        source_ref: tx.id,
-        category: "refund_liability",
-        accounting_effect: "increase",
-        signed_amount_minor: tx.excess_minor,
-        currency: tx.currency,
-        entry_kind: "original",
-        is_cash_movement: 0,
-        order_id: inst.order_ref,
-        evidence_ref: input.evidenceRef,
-        actor_ref: principal.ref,
-        effective_at: input.effectiveAt,
-        revision: 1,
-        last_operation_key: input.operationKey,
-      },
-    });
-  }
+  const {cashEntryId, liabilityEntryId, excessEntryId, rows} = matchedReceiptPostings(
+    tx, inst.order_ref, input.contractKind, input.evidenceRef, principal.ref, input.effectiveAt, input.operationKey,
+  );
 
   // 4. Optional single durable procurement preparation task.
   let taskId: string | null = null;

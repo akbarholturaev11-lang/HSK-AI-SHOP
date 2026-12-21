@@ -21,10 +21,18 @@ const COPY = {
   },
 } as const;
 
-export function AgentAccessRow({ client, lang, pendingGrant }: {
-  client: AccessClient; lang: Lang; pendingGrant: CatalogAgentGrant | null;
+const UZ = {
+  empty: "Фаол агент йўқ", load: "Юкланяпти…",
+  error: "Рухсат тасдиқланмади. Қайта урининг.",
+  fingerprint: "Белги", request: "Каталогга рухсат сўрови", approve: "Рухсат бериш", retry: "Янгилаш",
+  scope: "Товар тайёрлаш ва қоидалар рухсат берганда сайтда таклифни нашр қилиш.",
+  revoke: "Узиш", until: "Муддати", done: "Рухсат берилди",
+} as const;
+
+export function AgentAccessRow({ client, lang, pendingGrant, uzbek = false }: {
+  client: AccessClient; lang: Lang; pendingGrant: CatalogAgentGrant | null; uzbek?: boolean;
 }) {
-  const t = COPY[lang];
+  const t = uzbek ? UZ : COPY[lang];
   const [agents, setAgents] = useState<CatalogAgentCredential[] | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -74,7 +82,7 @@ export function AgentAccessRow({ client, lang, pendingGrant }: {
       {agents?.length === 0 && <span>{t.empty}</span>}
       {agents?.map((row) => <div key={row.id} className="flex flex-wrap items-center gap-2">
         <span>{row.name} · #{row.id.slice(-6)} · {t.until} <time dateTime={row.expires_at}>
-          {new Date(row.expires_at).toLocaleString(lang === "tj" ? "tg" : "ru")}
+          {new Date(row.expires_at).toLocaleString(uzbek ? "uz-Cyrl" : lang === "tj" ? "tg" : "ru")}
         </time></span>
         <Button disabled={busy} onClick={() => void revoke(row.id)}>{t.revoke}</Button>
       </div>)}

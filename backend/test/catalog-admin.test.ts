@@ -308,3 +308,119 @@ describe("4.6 A02.1 product list & A02.2 offer editor", () => {
     expect(agentAttempt.status).toBe(401);
   });
 });
+
+it("creates precisely one owner-only private catalog draft through the actual owner route", async () => {
+  const old = await seedProductWithSku();
+  const path = "/api/v1/owner/products";
+  const body = {
+    slug: "owner-form-hsk-workbook",
+    title_tj: "Дафтари нав", title_ru: "Новая тетрадь",
+    description_tj: "Дафтари машқ", categories: ["books"],
+  };
+  const post = (headers: Record<string, string>) => app.request(path, {
+    method: "POST", headers: { Origin: SHOP, "Content-Type": "application/json", "Idempotency-Key": key(), ...headers },
+    body: JSON.stringify(body),
+  }, env());
+
+  expect((await post({})).status).toBe(401);
+  expect((await post({ Cookie: `__Host-hsk_shop_owner=${agentToken}` })).status).toBe(403);
+  expect((await post({ Authorization: `Bearer ${agentToken}` })).status).toBe(401);
+  expect((await post({ Cookie: `__Host-hsk_shop_owner=${ownerCookie}`, Origin: "https://foreign.test.invalid" })).status).toBe(403);
+  expect((await ownerReq("POST", "/products", body)).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, categories: ["inactive-not-found"] }, key())).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, slug: "x" }, key())).status).toBe(400);
+  expect((await ownerReq("POST", "/products", { ...body, status: "PUBLISHED", price_tjs_minor: 1000 }, key())).status).toBe(400);
+
+  const opKey = key();
+  const [a, b] = await Promise.all([
+    ownerReq("POST", "/products", body, opKey),
+    ownerReq("POST", "/products", body, opKey),
+  ]);
+  expect([a.status, b.status].sort()).toEqual([200, 201]);
+  const saved = await a.json() as { product_id: string };
+  expect(await b.json()).toEqual(saved);
+  expect(saved.product_id).toMatch(/^prd_[A-Za-z0-9_-]{22}$/);
+  expect((await ownerReq("POST", "/products", body, key())).status).toBe(409);
+  expect((await ownerReq("POST", "/products", { ...body, slug: "different-draft" }, opKey)).status).toBe(409);
+  const detail = await ownerReq("GET", `/products/${saved.product_id}`);
+  expect(await detail.json()).toMatchObject({ product: {
+    slug: body.slug, title_tj: body.title_tj, title_ru: body.title_ru, description_tj: body.description_tj,
+    scope: "educational", status: "DRAFT", categories: ["books"], skus: [],
+  } });
+  expect((await app.request("/api/v1/catalog/products/" + body.slug, {}, env())).status).toBe(404);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM products").first("n")).toBe(2);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus WHERE product_id = ?").bind(old.productId).first("n")).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first("n")).toBe(0);
+}, 30_000);
+
+it("resolves a direct owner's exact product variant without modifying stock, offers or an older SKU", async () => {
+  const original = await seedProductWithSku();
+  const path = `/products/${original.productId}/variants`;
+  const input = { pack_qty: 2, attributes: { model: "Ａ５" }, barcode: "123456789012" };
+  const malformed = (body: unknown) => ownerReq("POST", path, body, key());
+  expect((await ownerReq("POST", path, input)).status).toBe(400);
+  expect((await malformed({ ...input, price_tjs_minor: 2000 })).status).toBe(400);
+  expect((await malformed({ ...input, attributes: { model: "" } })).status).toBe(400);
+  expect((await app.request("/api/v1/owner" + path, { method: "POST", headers: {
+    Origin: SHOP, "Content-Type": "application/json", "Idempotency-Key": key(),
+    Cookie: `__Host-hsk_shop_owner=${agentToken}`,
+  }, body: JSON.stringify(input) }, env())).status).toBe(403);
+
+  const op = key();
+  const [a,b] = await Promise.all([ownerReq("POST",path,input,op),ownerReq("POST",path,input,op)]);
+  expect([a.status,b.status].sort()).toEqual([200,201]);
+  const resolved = await a.json() as {sku_id:string};
+  expect(await b.json()).toMatchObject({ sku_id: resolved.sku_id });
+  const match = await ownerReq("POST",path,{ ...input, attributes: { model: "a5" } },key());
+  expect(match.status).toBe(200);
+  expect(await match.json()).toEqual({ sku_id: resolved.sku_id, outcome:"matched" });
+  const conflict = await ownerReq("POST",path,{ ...input, attributes: { model: "a6" } },op);
+  expect(conflict.status).toBe(409);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus").first("n")).toBe(2);
+  expect(await db.prepare("SELECT revision FROM skus WHERE id=?").bind(original.skuId).first("revision")).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM offers").first("n")).toBe(0);
+  await db.prepare("UPDATE skus SET status='RETIRED' WHERE id=?").bind(resolved.sku_id).run();
+  expect((await ownerReq("POST",path,input,key())).status).toBe(409);
+  expect((await ownerReq("POST",path,{ pack_qty: 2, attributes: {model:"a5"} },key())).status).toBe(409);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM skus").first("n")).toBe(2);
+}, 30_000);
+
+it("reads exact Shop-owned SKU movement evidence without treating neighboring or unsupported stock as sellable", async () => {
+  const { productId, skuId } = await seedProductWithSku();
+  const other = await resolveSku(db, owner, { key: key(), productId, packQty: 3, attributes: { edition: "2025" } });
+  if (other.outcome !== "created") throw Error("no neighbor fixture");
+  const source = "ev_fixture_stock_title_proof";
+  const stamp = new Date().toISOString();
+  await db.prepare(`INSERT INTO evidence_objects
+    (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+    VALUES (?,'supplier_document','owner',?,'application/pdf',1,?,?,?)`)
+    .bind(source, owner.ref, "a".repeat(64), `evidence/${source}`, key()).run();
+  for (const [id, sku, proof, ownership, available] of [
+    ["lot_stock_a", skuId, source, "shop_owned", 7],
+    ["lot_stock_b", skuId, "ev_missing_record_a", "shop_owned", 80],
+    ["lot_stock_c", skuId, "ev_missing_record_b", "principal_owned", 99],
+    ["lot_stock_d", other.skuId, "ev_missing_record_c", "shop_owned", 125],
+  ] as const) {
+    await db.prepare(`INSERT INTO stock_lots
+      (id,sku,location,ownership_kind,custody_state,title_verified,qty_initial,qty_available,unit_cost_minor,intake_at,evidence_ref,actor_ref,last_operation_key)
+      VALUES (?,?,'dushanbe_warehouse',?,'sellable',1,?,?,100,?,?,?,?)`)
+      .bind(id, sku, ownership, available, available, stamp, proof, owner.ref, key()).run();
+    await db.prepare(`INSERT INTO stock_movements
+      (id,movement_key,lot_id,sku,kind,qty,unit_cost_minor,total_cost_minor,source_path,reference_id,actor_ref,occurred_at)
+      VALUES (?, ?, ?, ?, 'intake', ?, 100, ?, 'manual_owner','hidden_fixture_reference','hidden_fixture_actor',?)`)
+      .bind(`fixture_move_${id}`, key(), id, sku, available, available * 100, stamp).run();
+  }
+  const path = `/skus/${skuId}/stock-ledger`;
+  const response = await ownerReq("GET", path);
+  expect(response.status).toBe(200);
+  const raw = await response.text();
+  expect(raw).not.toMatch(/hidden_fixture|evidence_ref|unit_cost/);
+  expect(JSON.parse(raw)).toMatchObject({
+    counts: { lots: 2, unsupported_lots: 1, sellable: 7, reserved: 0, inbound: 0, damaged: 0 },
+    movements: expect.arrayContaining([{ kind: "intake", qty: 7, source_path: "manual_owner", occurred_at: stamp, location: "dushanbe_warehouse" }]),
+  });
+  expect(JSON.parse(raw).movements.map((record: { qty: number }) => record.qty).sort((a: number,b:number)=>a-b)).toEqual([7, 80]);
+  expect((await app.request(`/api/v1/owner${path}`, { headers: { Cookie: `__Host-hsk_shop_owner=${agentToken}` } }, env())).status).toBe(403);
+  expect((await ownerReq("GET", "/skus/sku_bbbbbbbbbbbbbbbbbbbbbb/stock-ledger")).status).toBe(404);
+  expect((await ownerReq("POST", path, {}, key())).status).toBe(404);
+});

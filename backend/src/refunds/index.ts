@@ -12,6 +12,8 @@ import type { Principal } from "../auth/policy";
 import type { AgencySettlementEntitlement } from "../cases/agency";
 import type { SalamRescissionEntitlement } from "../cases/salam";
 import { runCreate, runUpdate } from "../operations";
+import { priorCreate } from "../db";
+import { bindRefundDestination, canonicalRefundAccount, refundAccount, refundBank, refundBindingKeyTag } from "./destination-proof";
 
 export type RefundDestinationReviewStatus = "pending_review" | "approved" | "rejected";
 export type RefundIntentStatus =
@@ -77,6 +79,7 @@ export interface RegisterRefundDestinationInput {
   bankName: string;
   recipientName: string;
   accountOrCard: string;
+  protectedAccountKey?: string;
 }
 
 export type RegisterRefundDestinationResult =
@@ -112,16 +115,35 @@ export async function registerRefundDestination(
     return { outcome: "invalid", reason: "invalid_destination_fields" };
   }
 
+  const exactKey=input.protectedAccountKey;
+  const action="refunds.destination_register";
+  let accountTag:string|null=null;
+  let keyTag:string|null=null;
+  let opHash:string|null=null;
+  if(exactKey){
+    if(!isSelfCustomer||principal.credentialId===null||!refundAccount.safeParse(input.accountOrCard).success||!refundBank.safeParse(input.bankName).success){
+      return {outcome:"forbidden"};
+    }
+    keyTag=await refundBindingKeyTag(exactKey);
+    accountTag=await bindRefundDestination(exactKey,input.caseId.trim(),input.customerId,input.bankName,input.accountOrCard);
+    opHash=await digestToken(JSON.stringify([action,input.caseId,input.customerId,input.bankName,input.recipientName,accountTag]));
+    const prior=await priorCreate(db,"refund_destinations",{key:input.key,actor:principal.ref,action,payloadHash:opHash});
+    if(prior?.outcome==="key_reused")return prior;
+    if(prior?.outcome==="replayed"){
+      const destination=await db.prepare("SELECT * FROM refund_destinations WHERE id=?").bind(prior.id).first<RefundDestinationRow>();
+      return destination?{outcome:"replayed",destination}:{outcome:"conflict"};
+    }
+  }
   const latest = await db
     .prepare("SELECT MAX(version) AS max_ver FROM refund_destinations WHERE case_id = ?")
     .bind(input.caseId.trim())
     .first<{ max_ver: number | null }>();
   const nextVersion = (latest?.max_ver ?? 0) + 1;
-  const masked = maskRefundDestination(input.accountOrCard.trim());
+  const masked = maskRefundDestination(exactKey?canonicalRefundAccount(input.accountOrCard):input.accountOrCard.trim());
   const id = `rdst_${(
     await digestToken(`rdst:${input.caseId.trim()}:v${nextVersion}`)
   ).slice(0, 20)}`;
-  const payloadHash = await digestToken(JSON.stringify(["refunds.destination_register", input, nextVersion]));
+  const payloadHash = opHash ?? await digestToken(JSON.stringify([action, input, nextVersion]));
 
   const res = await runCreate(db, {
     table: "refund_destinations",
@@ -131,7 +153,7 @@ export async function registerRefundDestination(
     operation: {
       key: input.key,
       actor: principal.ref,
-      action: "refunds.destination_register",
+      action,
       payloadHash,
     },
     values: {
@@ -147,6 +169,9 @@ export async function registerRefundDestination(
       review_note: null,
       actor_ref: principal.ref,
     },
+    ...(accountTag?{rows:[{table:"exact_customer_refund_destinations",values:{
+      destination_id:id,account_tag:accountTag,key_tag:keyTag,case_id:input.caseId.trim(),customer_id:input.customerId,
+    }}]}:{}),
     audit: { version: nextVersion },
     result: { id, version: nextVersion },
   });

@@ -81,6 +81,10 @@ export interface GuardedWrite {
   set?: Record<string, SqlValue>;
   // Step 3.6. Must also hold at commit, or the write loses as a conflict.
   conditions?: readonly Condition[];
+  // Data-only related-row predicates coupled to this same guarded UPDATE.
+  // Identifiers are validated server constants; every value is bound.
+  requireExisting?: readonly { table: string; where: readonly Condition[] }[];
+  requireAbsent?: readonly { table: string; where: readonly Condition[] }[];
   dependents?: DependentInsert[];
   dependentUpdates?: readonly DependentUpdate[];
   // Step 3.4. JSON result stored with the journal row and returned unchanged
@@ -399,6 +403,14 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
   const extra = conditionSql(w.conditions ?? []);
+  const related = [
+    ...(w.requireExisting ?? []).map((check) => ({ ...check, absent: false })),
+    ...(w.requireAbsent ?? []).map((check) => ({ ...check, absent: true })),
+  ].map(({ table: target, where, absent }) => {
+    const predicate = conditionSql(where);
+    if (predicate.sql === "") throw new Error("related-row guard needs at least one condition");
+    return { sql: ` AND ${absent ? "NOT " : ""}EXISTS (SELECT 1 FROM ${ident(target)} WHERE ${predicate.sql.slice(5)})`, params: predicate.params };
+  });
   if (w.stepUpReceiptId !== undefined && w.credentialId === null) {
     throw new Error("a step-up needs a session credential");
   }
@@ -412,7 +424,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${extra.sql}${guard.sql}${receiptCheck}`,
+        `UPDATE ${table} SET revision = ?, last_operation_key = ?${setSql} WHERE id = ? AND revision = ?${extra.sql}${related.map((r) => r.sql).join("")}${guard.sql}${receiptCheck}`,
       )
       .bind(
         next,
@@ -421,6 +433,7 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
         w.id,
         w.expectedRevision,
         ...extra.params,
+        ...related.flatMap((r) => r.params),
         ...guard.params,
         ...receiptParams,
       ),

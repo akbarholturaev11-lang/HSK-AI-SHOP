@@ -28,6 +28,18 @@ const COPY = {
   },
 } as const;
 
+const UZ = {
+  title: "Асосий", alerts: "Хабарлар", periods: ["Ҳафта", "Бугун", "Ой", "Барча манбалар"],
+  filtersUnavailable: "Савдо манбаси улангач, филтрлар ишлайди.",
+  metrics: ["Сотув", "Соф фойда", "Фаол буюртмалар", "Кўриб чиқиш керак"],
+  sales: "Кунлик сотув", next: "Кейинги амал",
+  actions: ["Тўловни текшириш", "Товар хариди", "Нарх сўрови", "Қолдиғи кам"],
+  cards: ["Сотувдаги товарлар", "Йўлда", "Талаб таҳлили"],
+  details: "Батафсил", unavailable: "Маълумот йўқ", loading: "Юкланяпти…",
+  error: "Маълумот юкланмади.", offline: "Интернетга уланмаган.", retry: "Қайта уриниш",
+  queue: "Навбатни очиш", actionCount: "Навбатда",
+} as const;
+
 const panel = "min-w-0 rounded-2xl bg-paper-raised";
 const metricPaths = ["/admin/finance", "/admin/finance", "/admin/queue", "/admin/alerts"] as const;
 const actionPaths = ["/admin/payments", "/admin/purchase", "/admin/quotes", "/admin/marketplace"] as const;
@@ -71,10 +83,10 @@ function BoxValue({ count, loading, unavailable }: { count: number | null; loadi
   return count === null ? <span className="block text-lg font-semibold text-ink-secondary" title={unavailable}><span aria-hidden>—</span><span className="sr-only">{unavailable}</span></span> : <span className="block text-[25px] font-bold tabular-nums leading-9">{count}</span>;
 }
 
-export function AdminOverviewScreen({ lang, client, navigate, onSessionEnded }: {
-  lang: Lang; client: Pick<AccessClient, "overview">; navigate: (path: string) => void; onSessionEnded: () => void;
+export function AdminOverviewScreen({ lang, uzbek = false, client, navigate, onSessionEnded }: {
+  lang: Lang; uzbek?: boolean; client: Pick<AccessClient, "overview">; navigate: (path: string) => void; onSessionEnded: () => void;
 }) {
-  const t = COPY[lang];
+  const t = uzbek ? UZ : COPY[lang];
   const [state, setState] = useState<OverviewState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -107,15 +119,14 @@ export function AdminOverviewScreen({ lang, client, navigate, onSessionEnded }: 
   const summary = [overviewCount(data, "products", "products_published"), null, null];
   const interactive = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cinnabar-dark";
   return <main data-testid="admin-overview" aria-busy={loading || undefined} className="mx-auto max-w-[1190px] px-4 pb-9 pt-7 text-ink sm:px-8">
-    <p className="min-h-5 text-sm leading-5 text-ink-secondary">HSK AI SHOP{checkedAt && data ? <><span aria-hidden> / </span><time dateTime={data.generated_at}>{checkedAt}</time></> : null}</p>
+    {checkedAt && data && <time className="text-sm text-ink-secondary" dateTime={data.generated_at}>{checkedAt}</time>}
     <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
-      <Link path="/admin/alerts" navigate={navigate} className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-5 font-semibold text-paper-raised sm:w-[272px] ${interactive}`}>{t.alerts}</Link>
     </header>
-    <div className="mt-[32px] flex flex-wrap gap-2.5" aria-label={t.filtersUnavailable}>
+    {!uzbek && <div className="mt-[32px] flex flex-wrap gap-2.5" aria-label={t.filtersUnavailable}>
       {t.periods.map((period, index) => <button type="button" disabled title={t.filtersUnavailable} key={period} className={`min-h-10 min-w-[99px] rounded-[10px] px-3 text-sm font-medium ${index === 3 ? "sm:w-[154px]" : ""} ${index === 0 ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}>{period}</button>)}
       <span className="my-auto text-xs text-ink-secondary">{t.filtersUnavailable}</span>
-    </div>
+    </div>}
     {loading && <div role="status" className="sr-only">{t.loading}</div>}
     {state.kind === "error" && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper-raised px-4 py-2">
       <span>{state.offline ? t.offline : t.error}</span><button className={`min-h-11 rounded-lg px-3 font-semibold text-cinnabar-dark ${interactive}`} type="button" onClick={() => { setState({ kind: "loading" }); setRetry((n) => n + 1); }}>{t.retry}</button>
@@ -126,7 +137,7 @@ export function AdminOverviewScreen({ lang, client, navigate, onSessionEnded }: 
         <div className="mt-3.5"><BoxValue count={metrics[index] ?? null} loading={loading} unavailable={t.unavailable} /></div>
       </Link>)}
     </div>
-    <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(0,650fr)_minmax(0,404fr)]">
+    <div className="mt-6 grid gap-5 xl:grid-cols-2">
       <section className={`${panel} min-h-[330px] px-6 pb-4 pt-5`}>
         <h2 className="text-[19px] font-bold leading-[27px]">{t.sales}</h2>
         {loading ? <div aria-hidden className="my-9 h-[190px] animate-pulse rounded-xl bg-card-surface motion-reduce:animate-none" /> :

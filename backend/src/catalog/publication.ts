@@ -20,14 +20,16 @@ import type {
   VerifiedSourceCost,
 } from "@hsk-ai-shop/shared";
 import { payloadHash } from "../auth/operator";
+import { auditInsert } from "../audit";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
-import { journalEntry } from "../db";
+import { journalEntry, type Condition } from "../db";
 import { createJob } from "../jobs";
 import { listPublicSkuMedia } from "../media";
 import { runUpdate, storedResult } from "../operations";
 import { getCurrentFinanceSettings } from "../finance/capacity";
 import { selectVerifiedSourceCost } from "../pricing/source";
 import type { CatalogDenial, Channel } from "./index";
+import { hasFreshOfferObservation, isDirectLaklakProductUrl } from "./offers";
 
 const OFFER_ID = /^ofr_[A-Za-z0-9_-]{22}$/;
 
@@ -119,16 +121,6 @@ function containsAny(texts: readonly (string | null | undefined)[], patterns: re
   const joined = texts.filter((t): t is string => typeof t === "string" && t.trim().length > 0).join("\n");
   if (joined.length === 0) return false;
   return patterns.some((re) => re.test(joined));
-}
-
-function isHttpsUrl(raw: string | null): boolean {
-  if (raw === null || raw.trim().length === 0 || raw.length > 2048) return false;
-  try {
-    const u = new URL(raw);
-    return u.protocol === "https:" && u.username === "" && u.password === "" && u.hostname !== "";
-  } catch {
-    return false;
-  }
 }
 
 // ------------------------------------------------------------------ evaluation
@@ -268,19 +260,15 @@ export async function evaluateWebsitePublication(
   if (row.offer_channel !== "laklak" && row.offer_channel !== "china") {
     blockers.add("invalid_channel");
   }
-  if (row.offer_channel === "laklak" && !isHttpsUrl(row.offer_destination_ref)) {
+  if (row.offer_channel === "laklak" && !isDirectLaklakProductUrl(row.offer_destination_ref)) {
     blockers.add("missing_channel_destination");
   }
 
   // 4. Availability, freshness and price presence.
-  if (row.offer_availability_state !== "in_stock") {
+  if (row.offer_availability_state !== "in_stock" || row.offer_available_qty === 0) {
     blockers.add("not_available");
   }
-  if (
-    row.offer_observed_at === null ||
-    row.offer_expires_at === null ||
-    row.offer_expires_at <= nowIso
-  ) {
+  if (!hasFreshOfferObservation(row.offer_observed_at, row.offer_expires_at, nowIso)) {
     blockers.add("stale_availability");
   }
   if (row.offer_price_tjs_minor === null || row.offer_price_tjs_minor < 1) {
@@ -461,6 +449,7 @@ export async function publishWebsiteOffer(
   if (evalRes.outcome === "not_found") return { outcome: "not_found" };
 
   if (input.dryRun === true) {
+    if (evalRes.row.offer_revision !== input.expectedRevision) return { outcome: "conflict" };
     return { outcome: "dry_run", evaluation: evalRes.evaluation };
   }
 
@@ -496,32 +485,17 @@ export async function publishWebsiteOffer(
   const marginBps = evalRes.evaluation.contributionMarginBps;
   const nowIso = now.toISOString();
 
-  // 1. Ensure parent product is PUBLISHED (idempotent derived key).
-  let productRevision = evalRes.row.product_revision;
-  if (evalRes.row.product_status !== "PUBLISHED") {
-    const prdKey = `${input.key}_prd`.slice(0, 128);
-    const prdHash = await payloadHash("product.publish", evalRes.row.product_id, {
-      expected_revision: evalRes.row.product_revision,
-    });
-    const prdUpdate = await runUpdate(db, {
-      table: "products",
-      id: evalRes.row.product_id,
-      expectedRevision: evalRes.row.product_revision,
-      operation: { key: prdKey, actor, action: "product.publish", payloadHash: prdHash },
-      credentialId: principal.credentialId,
-      pauseScopes: pauseScopesFor(decision.rule, principal),
-      conditions: [{ column: "scope", op: "=", value: "educational" }],
-      set: { status: "PUBLISHED", updated_at: nowIso },
-      resourceType: "product",
-      audit: {},
-    });
-    if (prdUpdate.outcome !== "applied" && prdUpdate.outcome !== "replayed") {
-      return lost(prdUpdate.outcome);
-    }
-    productRevision = prdUpdate.revision;
-  }
-
-  // 2. Publish website offer once under revision guard + operation key.
+  // Product visibility and offer visibility commit as one fact. The exact
+  // product checked by preflight must still match at the offer CAS; if the
+  // offer loses, no dependent product status, audit or journal is written.
+  const productChanged = evalRes.row.product_status !== "PUBLISHED";
+  const productRevision = evalRes.row.product_revision + (productChanged ? 1 : 0);
+  const productCondition: Condition[] = [
+    { column: "id", op: "=", value: evalRes.row.product_id },
+    { column: "revision", op: "=", value: evalRes.row.product_revision },
+    { column: "scope", op: "=", value: "educational" },
+    { column: "status", op: "=", value: evalRes.row.product_status },
+  ];
   const baseReceipt: PublishedOfferReceipt = {
     offer_id: evalRes.row.offer_id,
     product_id: evalRes.row.product_id,
@@ -543,7 +517,17 @@ export async function publishWebsiteOffer(
     operation: { key: input.key, actor, action: "offer.publish_website", payloadHash: hash },
     credentialId: principal.credentialId,
     pauseScopes: pauseScopesFor(decision.rule, principal),
+    requireExisting: [{ table: "products", where: productCondition }],
+    conditions: [{ column: "sku_id", op: "=", value: evalRes.row.sku_id }],
     set: { status: "PUBLISHED", updated_at: nowIso },
+    ...(productChanged ? {
+      updates: [{
+        table: "products", where: productCondition,
+        set: { status: "PUBLISHED", revision: productRevision, last_operation_key: input.key, updated_at: nowIso },
+      }],
+      rows: [auditInsert({ actor, action: "product.publish", resourceType: "product",
+        resourceId: evalRes.row.product_id, outcome: "applied" })],
+    } : {}),
     resourceType: "offer",
     audit: { channel: evalRes.row.offer_channel, ...(marginBps === null ? {} : { margin_bps: marginBps }) },
     result: baseReceipt,

@@ -24,9 +24,13 @@
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
+import { payloadHash as stepUpPayloadHash } from "../auth/operator";
+import { quarantinedSql } from "../recovery/gates";
 import type { Principal } from "../auth/policy";
-import type { DependentInsert } from "../db";
-import { runCreate, runUpdate, storedResult } from "../operations";
+import { journalEntry, type DependentInsert } from "../db";
+import { runCreate, runUpdate, storedResult, type OutboxEvent } from "../operations";
+import { customerNoticeSource } from "../notifications/sources";
+import { matchedReceiptPostings } from "./receipt-postings";
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -92,6 +96,8 @@ export interface ReconcileBankReceiptInput {
   supplementalApproved?: boolean;
   /** Owner matches the verified bank entry against the immutable C07 destination. */
   customBankProof?: { evidenceRef: string; orderRef: string; receivingMethodId: string; receivingMethodVersion: number };
+  /** Native passkey approval of the exact operator browser request. */
+  ownerApproval?: { receipt: string; body: Readonly<Record<string, unknown>>; expectedRevision: number };
   operationKey: string;
 }
 
@@ -118,10 +124,11 @@ export type ReconcileBankReceiptResult =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" | "step_up_required" };
 
 export interface RejectReceiptInput {
   receiptSubmissionId: string;
+  expectedRevision?: number;
   reasonCode: RejectionReasonCode;
   resubmissionGuidanceTj?: string;
   resubmissionGuidanceRu?: string;
@@ -144,7 +151,7 @@ export type RejectReceiptResult =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "invalid"; reason: string }
-  | { outcome: "paused" | "revoked" | "key_reused" };
+  | { outcome: "paused" | "revoked" | "conflict" | "key_reused" };
 
 export interface FlagAmbiguousInput {
   bankReference: string;
@@ -332,6 +339,9 @@ export async function reconcileActualBankReceipt(
 
   const custom = inst.screen_code === "C07";
   const proof = input.customBankProof;
+  const approval = input.ownerApproval;
+  if (approval && (!custom || principal.via === "bridge")) return {outcome:"forbidden"};
+  const exactApprovalHash = approval ? await stepUpPayloadHash("payment.reconcile_bank",inst.id,approval.body) : null;
   if (custom) {
     if (principal.credentialId === null) return { outcome: "forbidden" };
     if (!proof || proof.orderRef !== inst.order_ref || proof.receivingMethodId !== inst.receiving_method_id ||
@@ -347,6 +357,7 @@ export async function reconcileActualBankReceipt(
     const evidence = await db.prepare(`
       SELECT 1 AS ok FROM evidence_objects
       WHERE id = ? AND owner_kind = 'owner' AND owner_ref = ? AND kind = 'payment_receipt'
+        AND NOT ${quarantinedSql("evidence","evidence_objects.id")}
     `).bind(proof.evidenceRef, principal.ref).first();
     if (!evidence) return { outcome: "invalid", reason: "owner_bank_proof_required" };
   }
@@ -377,9 +388,12 @@ export async function reconcileActualBankReceipt(
             existingTx.receipt_submission_id !== (input.receiptSubmissionId ?? null) ||
             existingTx.supplemental_approved !== Number(Boolean(input.supplementalApproved)) ||
             existingTx.verified_by !== principal.ref) return { outcome: "key_reused" };
-        const journal = await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?")
-          .bind(input.operationKey).first<{ result: string }>();
+        const journal = await db.prepare("SELECT result, payload_hash FROM operation_journal WHERE operation_key = ?")
+          .bind(input.operationKey).first<{ result: string; payload_hash: string }>();
         if (!journal) return { outcome: "conflict" };
+        if (approval && !await db.prepare(`SELECT 1 FROM payment_receipt_commits WHERE bank_tx_id = ? AND funds_protected = 1`)
+          .bind(existingTx.id).first()) return { outcome: "conflict" };
+        if (exactApprovalHash && exactApprovalHash !== journal.payload_hash) return { outcome: "key_reused" };
         const result = JSON.parse(journal.result) as Omit<
           Extract<ReconcileBankReceiptResult, { outcome: "applied" | "replayed" }>,
           "outcome" | "salamFormed" | "procurementAuthorized"
@@ -420,6 +434,7 @@ export async function reconcileActualBankReceipt(
     };
   }
 
+  if (approval && approval.expectedRevision !== inst.revision) return { outcome: "conflict" };
   let submissionId: string | null = null;
   if (input.receiptSubmissionId) {
     const sub = await db
@@ -461,6 +476,7 @@ export async function reconcileActualBankReceipt(
     ? 0
     : Math.max(0, input.amountMinor - appliedToIntentMinor);
   const newConfirmedTotalMinor = priorConfirmedMinor + input.amountMinor;
+  if (!Number.isSafeInteger(newConfirmedTotalMinor)) return { outcome: "invalid", reason: "invalid_confirmed_total" };
 
   let reconciliationStatus: ReconciliationStatus;
   if (isLate) reconciliationStatus = "late_preserved";
@@ -495,7 +511,7 @@ export async function reconcileActualBankReceipt(
     });
   }
 
-  const payloadHash = await digestToken(
+  const payloadHash = exactApprovalHash ?? await digestToken(
     JSON.stringify([
       input.instructionId,
       bankRef,
@@ -558,13 +574,38 @@ export async function reconcileActualBankReceipt(
     };
     if (custom) {
       const { values, ...effect } = cmd;
+      const bookings: DependentInsert[] = [];
+      const bookedEvents: OutboxEvent[] = [];
+      if (approval && proof) {
+        const { cashEntryId, liabilityEntryId, excessEntryId, rows } = matchedReceiptPostings({
+          id:txId, amount_minor:input.amountMinor, applied_to_intent_minor:appliedToIntentMinor,
+          excess_minor:excessMinor, is_late:isLate ? 1 : 0, currency:inst.currency,
+        }, inst.order_ref,"custom_agency",proof.evidenceRef,principal.ref,input.receivedAt,input.operationKey);
+        bookings.push(...rows, {table:"payment_receipt_commits",values:{
+          id:newId("prc"), bank_tx_id:txId, instruction_id:inst.id, contract_kind:"custom_agency",
+          ledger_cash_entry_id:cashEntryId, ledger_liability_entry_id:liabilityEntryId, ledger_excess_entry_id:excessEntryId,
+          funds_protected:1, formation_or_authority_valid:0, item_eligibility_valid:0, procurement_task_id:null,
+          block_reason:isLate ? "late_funds_not_reformed" : shortfallMinor > 0 ? "insufficient_funds_shortfall" : "missing_custom_agency_authority",
+          automated_spend_executed:0, actor_ref:principal.ref, last_operation_key:input.operationKey,
+        }});
+        bookedEvents.push({type:"payment.funds_confirmed",payload:{status:reconciliationStatus,amount_minor:input.amountMinor,
+          excess_minor:excessMinor,is_late:isLate ? 1 : 0}});
+        if (canSettleIntent && reconciliationStatus === "exact") bookedEvents.push(customerNoticeSource("funds_confirmed"));
+      }
       res = await runUpdate(db, {
         ...effect, table: "payment_instructions", id: inst.id, expectedRevision: inst.revision,
+        ...(approval && proof ? { stepUpReceiptId:approval.receipt,
+          requireExisting:[{table:"evidence_objects",where:[{column:"id",op:"=",value:proof.evidenceRef},
+            {column:"kind",op:"=",value:"payment_receipt"},{column:"owner_kind",op:"=",value:"owner"},{column:"owner_ref",op:"=",value:principal.ref}]}],
+          requireAbsent:[{table:"recovery_quarantine",where:[{column:"ref_type",op:"=",value:"evidence"},
+            {column:"ref_id",op:"=",value:proof.evidenceRef},{column:"state",op:"=",value:"OPEN"}]}],
+        } : {}),
         ...(canSettleIntent ? { set: { payment_state: "verified_paid" } } : {}),
         rows: [{
           table: "bank_reconciliation_transactions",
           values: { ...values, id: txId, last_operation_key: input.operationKey },
-        }, ...dependents],
+        }, ...dependents, ...bookings],
+        events:bookedEvents,
         updates: [{
           table: "payable_intentions",
           set: { funds_certainty: "actual_received" },
@@ -582,6 +623,7 @@ export async function reconcileActualBankReceipt(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if(msg.includes("incoming_bank_reference_already_recorded_outgoing"))return {outcome:"conflict"};
     if (msg.includes("UNIQUE") && msg.includes("bank_reference")) {
       const winner = await db
         .prepare("SELECT id, instruction_id FROM bank_reconciliation_transactions WHERE bank_reference = ?")
@@ -660,7 +702,7 @@ export async function reconcileActualBankReceipt(
     };
   }
 
-  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
+  return { outcome: res.outcome === "step_up_required" && !approval ? "forbidden" : res.outcome };
 }
 
 /**
@@ -681,9 +723,11 @@ export async function rejectReceiptSubmission(
   }
 
   const sub = await db
-    .prepare("SELECT id, instruction_id FROM payment_instruction_receipts WHERE id = ?")
+    .prepare(`SELECT r.id, r.instruction_id, r.revision, p.intention_id
+      FROM payment_instruction_receipts r JOIN payment_instructions p ON p.id = r.instruction_id
+      WHERE r.id = ?`)
     .bind(input.receiptSubmissionId)
-    .first<{ id: string; instruction_id: string }>();
+    .first<{ id: string; instruction_id: string; revision: number; intention_id: string }>();
   if (!sub) return { outcome: "not_found" };
 
   const defaults = DEFAULT_RESUBMISSION_GUIDANCE[input.reasonCode];
@@ -693,30 +737,62 @@ export async function rejectReceiptSubmission(
     return { outcome: "invalid", reason: "invalid_resubmission_guidance" };
   }
 
+  const prior = await journalEntry(db, input.operationKey);
+  // Preserve the exact historical receipt from the old append-first writer
+  // when a caller retries across deployment; it is never applied twice.
+  if (prior?.resource_type === "receipt_rejections") {
+    const oldHash = await digestToken(JSON.stringify([sub.id, input.reasonCode, guidanceTj, guidanceRu]));
+    const old = await db.prepare(`SELECT id FROM receipt_rejections
+      WHERE id = ? AND receipt_submission_id = ? AND instruction_id = ? AND reason_code = ?`)
+      .bind(prior.resource_id, sub.id, sub.instruction_id, input.reasonCode).first<{ id: string }>();
+    if (!old || prior.actor !== principal.ref || prior.action !== "payment.reject_receipt" ||
+        prior.payload_hash !== oldHash) return { outcome: "key_reused" };
+    return {
+      outcome: "replayed", rejectionId: old.id, receiptSubmissionId: sub.id, instructionId: sub.instruction_id,
+      reasonCode: input.reasonCode, resubmissionGuidanceTj: guidanceTj, resubmissionGuidanceRu: guidanceRu,
+      cancelled: false, proofOfNoFunds: false, procurementAuthorized: false,
+    };
+  }
+  const revision = input.expectedRevision ?? (prior?.resource_id === sub.id ? prior.expected_revision : sub.revision);
+  if (!Number.isSafeInteger(revision) || revision < 1) return { outcome: "invalid", reason: "invalid_revision" };
   const rejectionId = newId("rrj");
-  const payloadHash = await digestToken(
-    JSON.stringify([sub.id, input.reasonCode, guidanceTj, guidanceRu]),
-  );
-
-  const res = await runCreate(db, {
-    table: "receipt_rejections",
-    id: rejectionId,
+  const payloadHash = await digestToken(JSON.stringify([sub.id, revision, input.reasonCode, guidanceTj, guidanceRu]));
+  const res = await runUpdate(db, {
+    table: "payment_instruction_receipts",
+    id: sub.id,
+    expectedRevision: revision,
     resourceType: "payment",
     credentialId: principal.credentialId,
+    conditions: [{ column: "status", op: "=", value: "pending_owner_verification" }],
+    set: { status: "rejected" },
     operation: {
       key: input.operationKey,
       actor: principal.ref,
       action: "payment.reject_receipt",
       payloadHash,
     },
-    values: {
-      receipt_submission_id: sub.id,
-      instruction_id: sub.instruction_id,
-      reason_code: input.reasonCode,
-      resubmission_guidance_tj: guidanceTj,
-      resubmission_guidance_ru: guidanceRu,
-      rejected_by: principal.ref,
-    },
+    rows: [{
+      table: "receipt_rejections",
+      values: {
+        id: rejectionId,
+        receipt_submission_id: sub.id,
+        instruction_id: sub.instruction_id,
+        reason_code: input.reasonCode,
+        resubmission_guidance_tj: guidanceTj,
+        resubmission_guidance_ru: guidanceRu,
+        rejected_by: principal.ref,
+        revision: 1,
+        last_operation_key: input.operationKey,
+      },
+    }],
+    updates: [{
+      table: "payable_intentions",
+      set: { funds_certainty: "uncertain" },
+      where: [
+        { column: "id", op: "=", value: sub.intention_id },
+        { column: "funds_certainty", op: "<>", value: "actual_received" },
+      ],
+    }],
     audit: { reason: input.reasonCode },
     result: {
       rejectionId,
@@ -729,26 +805,6 @@ export async function rejectReceiptSubmission(
   });
 
   if (res.outcome === "applied") {
-    await db
-      .prepare("UPDATE payment_instruction_receipts SET status = 'rejected' WHERE id = ?")
-      .bind(sub.id)
-      .run();
-
-    const inst = await db
-      .prepare("SELECT intention_id FROM payment_instructions WHERE id = ?")
-      .bind(sub.instruction_id)
-      .first<{ intention_id: string }>();
-    if (inst) {
-      await db
-        .prepare(
-          `UPDATE payable_intentions
-              SET funds_certainty = 'uncertain'
-            WHERE id = ? AND funds_certainty != 'actual_received'`,
-        )
-        .bind(inst.intention_id)
-        .run();
-    }
-
     return {
       outcome: "applied",
       rejectionId,
@@ -786,7 +842,7 @@ export async function rejectReceiptSubmission(
     };
   }
 
-  return { outcome: res.outcome };
+  return { outcome: res.outcome === "step_up_required" ? "forbidden" : res.outcome };
 }
 
 /**

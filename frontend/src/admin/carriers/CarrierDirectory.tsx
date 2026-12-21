@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { carrierDirectoryPageSchema, type CarrierDirectoryPage } from "@hsk-ai-shop/shared";
+import { Button } from "../../ui/Button";
+import { requestAdminLeave } from "../navigation/leave";
+import { CarrierCoverageControls, CarrierStateControls } from "./CarrierReviewControls";
+import { CarrierDraftEditor } from "./CarrierDraftEditor";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
-import { CARRIERS_COPY, type CarriersLang } from "./copy";
+import { CARRIERS_COPY, UZ_CARRIERS_COPY, type CarriersLang } from "./copy";
 
 const COPY = {
   tj: {
@@ -31,17 +35,33 @@ const COPY = {
     basis: { weight_kg: "за кг", volume_m3: "за м³", max_weight_or_volume: "вес или объём", flat_parcel: "за посылку" },
   },
 } as const;
+const UZ = {
+  title: "Карго маълумотномаси", back: "Жўнатмалар",
+  tabs: ["Йўналиш", "Тариф", "Сақлаш", "Архив"], select: "Карго хизмати",
+  status: "Ҳолат", warehouse: "Шаҳар ва омбор", service: "Хизмат тури", billing: "Вазн ва тариф",
+  eta: "Етказиш муддати", handoff: "Юкни топшириш", evidence: "Карго ҳужжати",
+  storage: "Сақлаш шартлари", minimum: "Энг кам тўлов", coverage: "Хизмат ҳудудлари",
+  fields: ["Шаҳар ёки туман", "Олиш нуқтаси", "Манзил", "Ҳолат", "Етказиш"],
+  readOnly: "Фақат кўриш", missing: "Ҳужжат бириктирилмаган.", linked: "Ҳужжат бириктирилган.",
+  estimated: "Бу карго тарифи, буюртманинг якуний нархи эмас.", lastMile: "Етказиб бериш бор",
+  notSet: "Етказиб бериш кўрсатилмаган", none: "Йўналиш киритилмаган.",
+  truncated: "Биринчи 40 та йўналиш кўрсатилган.", archiveEmpty: "Архивда хизмат йўқ.", prev: "Олдинги", next: "Кейинги",
+  basis: { weight_kg: "бир кг учун", volume_m3: "бир м³ учун", max_weight_or_volume: "вазн ёки ҳажм бўйича", flat_parcel: "бир жўнатма учун" },
+} as const;
 const views = ["route", "tariff", "storage", "archive"] as const;
 type View = (typeof views)[number];
 type Entry = CarrierDirectoryPage["items"][number];
 const surface = "min-w-0 rounded-2xl bg-paper-raised px-6 pb-6 pt-5";
 
-export function CarrierDirectory({ lang, navigate }: { lang: CarriersLang; navigate?: ((path: string) => void) | undefined }) {
-  const t = COPY[lang];
-  const c = CARRIERS_COPY[lang];
+export function CarrierDirectory({ lang, navigate, uzbek = false }: { lang: CarriersLang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
+  const t = uzbek ? UZ : COPY[lang];
+  const c = uzbek ? UZ_CARRIERS_COPY : CARRIERS_COPY[lang];
+  const relatedPath = uzbek ? "/admin/batches" : "/admin/queue";
   const [view, setView] = useState<View>("route");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState("");
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
   const archive = view === "archive";
   const state = useOwnerRead(`/api/v1/owner/carrier-directory?offset=${offset}&archive=${archive ? 1 : 0}`, carrierDirectoryPageSchema);
   const page = state.status === "ready" ? state.data : undefined;
@@ -51,7 +71,7 @@ export function CarrierDirectory({ lang, navigate }: { lang: CarriersLang; navig
     active: c.statusActive, draft: c.statusDraft, disabled: c.statusDisabled, archived: c.statusArchived,
   })[value];
   const money = (minor: number, cur: Entry["tariff_currency"]) =>
-    `${new Intl.NumberFormat(lang === "ru" ? "ru-RU" : "tg-TJ", { maximumFractionDigits: 2 }).format(minor / 100)} ${cur}`;
+    `${new Intl.NumberFormat(uzbek ? "uz-Cyrl-UZ" : lang === "ru" ? "ru-RU" : "tg-TJ", { maximumFractionDigits: 2 }).format(minor / 100)} ${cur}`;
   const tariff = item ? `${money(item.tariff_rate_minor, item.tariff_currency)} · ${t.basis[item.billing_basis]}` : "";
   const coverageNames = item?.coverage.filter((coverage) => coverage.active).map((coverage) => lang === "ru" ? coverage.name_ru : coverage.name_tj) ?? [];
   const routeFields = item ? [
@@ -67,42 +87,53 @@ export function CarrierDirectory({ lang, navigate }: { lang: CarriersLang; navig
   const storageFields = item ? [[c.freeStorageLabel, days(item.free_storage_days)], [c.paidStorageLabel, days(item.paid_storage_days)]] : [];
   const detail = view === "tariff" ? tariffFields : view === "storage" ? storageFields : routeFields;
   return <div data-testid="carrier-directory" className="text-ink">
-    <p className="min-h-5 text-sm leading-5 text-ink-secondary">{t.crumbs}</p>
+    {!uzbek && <p className="min-h-5 text-sm leading-5 text-ink-secondary">{COPY[lang].crumbs}</p>}
     <header className="mt-[6px] flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-[29px] font-bold leading-[42px] lg:translate-y-[9px]">{t.title}</h1>
-      <a href="/admin/queue" onClick={(event) => {
+      <a href={relatedPath} onClick={(event) => {
         if (!navigate || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
-        event.preventDefault(); navigate("/admin/queue");
-      }} className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]">{t.back}</a>
+        event.preventDefault(); navigate(relatedPath);
+      }} className={uzbek ? "inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft" : "inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-cinnabar-dark px-4 font-semibold text-paper-raised sm:w-[272px]"}>{t.back}</a>
     </header>
-    <div className="mt-[32px] flex flex-wrap items-center gap-2.5">
+    <div className={uzbek ? "mt-4 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" : "mt-[32px] flex flex-wrap items-center gap-2.5"}>
+      <div role="group" aria-label={t.select} className={uzbek ? "flex min-w-0 gap-2 overflow-x-auto" : "contents"} data-admin-no-swipe>
       {views.map((mode, index) => <button key={mode} type="button" aria-pressed={view === mode} onClick={() => {
+        if (!requestAdminLeave()) return;
+        setDraftOpen(false);
         if (archive !== (mode === "archive")) { setOffset(0); setSelected(""); }
         setView(mode);
       }} className={`min-h-10 min-w-[99px] rounded-[10px] px-3 text-sm font-medium ${view === mode ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink"}`}>{t.tabs[index]}</button>)}
-      {page && page.items.length > 1 && <select value={item?.id ?? ""} onChange={(event) => setSelected(event.target.value)} aria-label={t.select} className="min-h-11 max-w-full rounded-[10px] bg-paper-raised px-3 text-base sm:max-w-72">
+      </div>
+      {page && page.items.length > 1 && <select value={item?.id ?? ""} onChange={(event) => setSelected(event.target.value)} aria-label={t.select} className="min-h-11 min-w-0 max-w-full rounded-[10px] bg-paper-raised px-3 text-base sm:max-w-72">
         {page.items.map((entry) => <option key={entry.id} value={entry.id}>{entry.provider_name} · {entry.service_mode === "air" ? c.modeAir : c.modeOrdinary} · {entry.provider_code}</option>)}
       </select>}
     </div>
-    <div data-testid="carrier-directory-panels" className="mt-[26px] grid gap-5 xl:grid-cols-[minmax(0,674fr)_minmax(0,380fr)]">
-      <section className={`${surface} xl:min-h-[664px]`} aria-busy={state.status === "loading" || undefined}>
+    {uzbek && view === "route" && <div className="mt-3">
+      {draftOpen ? <CarrierDraftEditor close={() => setDraftOpen(false)} saved={(id) => {
+        setDraftOpen(false); setDraftSaved(true); setOffset(0); setSelected(id); state.retry();
+      }} /> : <Button onClick={() => { setDraftSaved(false); setDraftOpen(true); }}>Карго қораламасини қўшиш</Button>}
+      {draftSaved && <p role="status" className="mt-3 text-sm">Карго қораламаси сақланди. Хизмат ёқилмади.</p>}
+    </div>}
+    <div data-testid="carrier-directory-panels" className={uzbek ? "mt-5 grid gap-4 lg:grid-cols-2" : "mt-[26px] grid gap-5 xl:grid-cols-[minmax(0,674fr)_minmax(0,380fr)]"}>
+      <section className={uzbek ? surface : `${surface} xl:min-h-[664px]`} aria-busy={state.status === "loading" || undefined}>
         <h2 className="text-[19px] font-bold leading-[27px]">{item ? `${item.provider_name} · ${status(item.status)}` : t.select}</h2>
-        {state.status !== "ready" ? <div className="mt-4"><OwnerReadMessage lang={lang} state={state} rows={5} /></div> : !item ? <p role="status" className="mt-5 text-sm text-ink-secondary">{archive ? t.archiveEmpty : c.emptyState}</p> :
+        {state.status !== "ready" ? <div className="mt-4"><OwnerReadMessage lang={lang} state={state} rows={5} uzbek={uzbek} /></div> : !item ? <p role="status" className="mt-5 text-sm text-ink-secondary">{archive ? t.archiveEmpty : c.emptyState}</p> :
           <dl className="mt-[21px] divide-y divide-divider">
             {detail.map(([label, value]) => <div key={label} className="grid gap-2 py-3 sm:min-h-[81px] sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)] sm:items-center">
               <dt className="text-sm font-medium">{label}</dt>
               <dd className="flex min-h-12 items-center break-words rounded-[10px] bg-paper px-3.5 py-2 text-sm text-ink-secondary [overflow-wrap:anywhere]">{value}</dd>
             </div>)}
           </dl>}
+        {uzbek && item && view === "route" && <div className="mt-3"><CarrierStateControls key={`${item.id}-${item.version}`} carrier={item} reload={state.retry}/></div>}
         {item && view === "tariff" && <p className="mt-3 text-sm text-ink-secondary">{t.estimated}</p>}
       </section>
-      <section className={`${surface} xl:min-h-[664px]`}>
+      <section className={uzbek ? surface : `${surface} xl:min-h-[664px]`}>
         <h2 className="text-[19px] font-bold leading-[27px]">{t.storage}</h2>
         {state.status === "loading" ? <div aria-hidden className="mt-6 h-24 animate-pulse rounded-xl bg-card-surface motion-reduce:animate-none" /> :
           item ? <dl className="mt-6 space-y-3">
             {storageFields.map(([label, value]) => <div key={label} className="flex min-h-12 flex-wrap items-center justify-between gap-2 rounded-xl bg-paper px-4 text-sm"><dt>{label}</dt><dd className="font-semibold">{value}</dd></div>)}
           </dl> : <p className="mt-5 text-sm text-ink-secondary">{c.unsetDays}</p>}
-        <p className="mt-4 text-sm text-ink-secondary">{c.storageNotice}</p>
+        {(!uzbek || item) && <p className="mt-4 text-sm text-ink-secondary">{c.storageNotice}</p>}
         <p className="mt-2 text-sm text-ink-secondary">{t.readOnly}</p>
       </section>
     </div>
@@ -120,6 +151,7 @@ export function CarrierDirectory({ lang, navigate }: { lang: CarriersLang; navig
           </tr>)}</tbody>
         </table>
       </div> : <p className="mt-3 text-sm text-ink-secondary">{t.none}</p>}
+      {uzbek && view === "route" && <CarrierCoverageControls key={`${item.id}-${item.version}`} carrier={item} reload={state.retry}/>}
       {item.coverage_has_more && <p className="mt-3 text-sm text-ink-secondary">{t.truncated}</p>}
     </section>}
     {(offset > 0 || page?.next_offset != null) && <div className="mt-4 flex justify-between gap-2">

@@ -27,6 +27,7 @@ export interface Env {
   SHOP_TELEGRAM_WEBHOOK_SECRET?: string;
   SHOP_TELEGRAM_BOT_USERNAME?: string;
   SHOP_TELEGRAM_NOTICES_FROM?: string;
+  SHOP_REFUND_DESTINATION_HMAC_KEY?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
 }
@@ -111,7 +112,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const telegram = readTelegram(record, envName as ShopEnvName);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
     // Only these resources are currently reviewed for production. Issuer,
     // bridge and provider credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");

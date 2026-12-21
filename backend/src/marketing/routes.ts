@@ -1,4 +1,6 @@
 // Step 16.2: Owner HTTP routes for A07.3 marketing materials & authorized destinations.
+import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
+import { directMarketingOwner, savePrivateMaterial } from "./owner-drafts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
@@ -67,6 +69,28 @@ const updateMaterialSchema = z
   .strict();
 
 export const ownerMarketing = new Hono<AppEnv>();
+
+ownerMarketing.get("/private-drafts",async(c)=>{
+  const p=c.get("principal");if(!directMarketingOwner(p))return fail(c,"forbidden");
+  const [products,drafts]=await Promise.all([
+    c.env.SHOP_DB.prepare("SELECT id,title_tj AS title FROM products WHERE scope='educational' AND status='PUBLISHED' ORDER BY title_tj,id LIMIT 81").all(),
+    c.env.SHOP_DB.prepare("SELECT id,revision,locale,headline,body_copy FROM marketing_materials WHERE shop_private_draft=1 AND created_by=? AND state='DRAFT' ORDER BY updated_at DESC,id LIMIT 81")
+      .bind(`owner:${p.ref}`).all(),
+  ]);
+  return c.json({products:products.results.slice(0,80),drafts:drafts.results.slice(0,80),more:products.results.length>80||drafts.results.length>80,
+    transport_enabled:false},200,{"Cache-Control":"private, no-store"});
+});
+ownerMarketing.post("/private-drafts",async(c)=>{
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));if(!key.success)return fail(c,"invalid_request");
+  try{
+    const r=await savePrivateMaterial(c.env.SHOP_DB,c.get("principal"),key.data,await c.req.json().catch(()=>null));
+    if(r.outcome!=="saved")return fail(c,r.outcome);
+    return c.json({id:r.id,revision:r.revision,published:false},200,{"Cache-Control":"private,no-store"});
+  }catch(e:unknown){
+    if(e instanceof Error&&e.message.includes("shop_private_material_product_not_eligible"))return fail(c,"state_conflict");
+    throw e;
+  }
+});
 
 ownerMarketing.get("/destinations", async (c) => {
   const list = await listSocialDestinations(c.env.SHOP_DB, c.get("principal"));

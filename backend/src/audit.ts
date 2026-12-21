@@ -57,6 +57,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "offer.publish_website": { channel: "enum", margin_bps: "int" },
   // Step 10.1. Append-only financial ledger.
   "ledger.post": { category: "enum", direction: "enum", currency: "enum", amount_minor: "int" },
+  "finance.owner_time": { scope: "enum" },
   "ledger.correct": { kind: "enum", category: "enum", currency: "enum", amount_minor: "int" },
   // Step 10.2. Finance settings versions and atomic capacity reservations.
   "finance.settings_update": { version: "int", min_margin_bps: "int", target_margin_bps: "int" },
@@ -65,9 +66,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 10.3. Cargo carriers, localities and storage day config (A04.1).
   "locality.create": { region_type: "enum" },
   "locality.toggle": { active: "int" },
+  "marketing.private_draft": { state: "enum" },
+  "recommendations.curate": { active: "int", version: "int" },
   "carrier.create": { service_mode: "enum", status: "enum", version: "int" },
   "carrier.update": { status: "enum", version: "int" },
   "carrier.coverage_set": { active: "int" },
+  "carrier.coverage_verified": { active: "int", carrier_version: "int" },
   // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
   "fx.record": { base_currency: "enum", rate_micros: "int" },
   "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
@@ -78,6 +82,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "reserve.expire": { to_state: "enum" },
   // Step 10.6. Versioned lawful receiving methods & C06/C07 instructions.
   "receiving.create": { active: "int", verified: "int", version: "int" },
+  "receiving.activate_method": { active: "int", version: "int" },
+  "receiving.deactivate_method": { active: "int", version: "int" },
+  "receiving.prepare_draft": { active: "int", verified: "int", version: "int" },
   "receiving.update": { active: "int", verified: "int", version: "int" },
   "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
   "payment.submit_receipt": { status: "enum" },
@@ -107,6 +114,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.parcel_event": { kind: "enum", custody_state: "enum" },
   // Step 11.3. Warehouse release, carrier identification & handover (C09.1, A04.3).
   "logistics.release_prepare": { status: "enum", id_mode: "enum" },
+  "logistics.reviewed_pickup": { status: "enum", id_mode: "enum" },
+
   "logistics.release_mode": { mode: "enum", status: "enum" },
   "logistics.release_reminder": { status: "enum" },
   "logistics.release_handover": { mode: "enum" },
@@ -127,6 +136,9 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 12.4. Refund payout execution & destination versioning (A06.3).
   "refunds.destination_register": { version: "int" },
   "refunds.destination_review": { version: "int", status: "enum" },
+  "cases.owner_review": { status: "enum" },
+  "refund.approve_reviewed_return": { status: "enum", amount_minor: "int" },
+  "refund.record_reviewed_transfer": { status: "enum", amount_minor: "int" },
   "refunds.approve": { amount_minor: "int", source: "enum", destination_version: "int" },
   "refunds.transfer_initiate": { attempt: "int", destination_version: "int" },
   "refunds.transfer_unknown": { attempt: "int" },
@@ -134,6 +146,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "refunds.transfer_confirm": { amount_minor: "int", obligations_ended: "int" },
   // Step 13.1. Shop-owned stock lots & FIFO movements (A02.4).
   "stock.lot_post": { qty: "int", unit_cost_minor: "int", custody: "enum" },
+  "stock.fifo_allocate": { mode: "enum", qty: "int" },
   "stock.lot_freeze": { status: "enum" },
   // Step 13.3. Manual LakLak marketplace facts & commission profiles.
   "laklak.fact_ingest": { kind: "enum", channel: "enum" },
