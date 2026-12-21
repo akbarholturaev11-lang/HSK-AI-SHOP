@@ -353,7 +353,15 @@
       "openspec_strict": "valid",
       "baseline_f0d4e15": "all of the above also passed before any change (backend 621/621 in 108 files)"
     },
-    "github_ci": "pending",
+    "github_ci": {
+      "workflow": "Shop app CI (workflow_dispatch)",
+      "run": "https://github.com/akbarholturaev11-lang/HSK-AI-SHOP/actions/runs/50837317351",
+      "head_sha": "4ec560dad7edab8ae199c30bb8f5b6a7c0cb0c36",
+      "note": "4ec560d = adff320 code plus this ledger; later ledger-only commits did not re-run CI",
+      "app-checks": "success (install, lint, types, tests, build, secret scan, dependency audit, release guards, production bundle dry-run)",
+      "production-planning": "skipped (push-to-main only)",
+      "production-deploy": "skipped (push-to-main only; nothing deployed)"
+    },
     "live_read_only": {
       "date": "2026-12-21T15:38:59.822Z",
       "host": "https://shop.hskai.app",
