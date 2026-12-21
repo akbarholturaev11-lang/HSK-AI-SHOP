@@ -1,11 +1,13 @@
-import { useCallback, useState, type MouseEvent } from "react";
-import { intakeDraftSchema, intakeSearchProductSchema, jobIdSchema, type IntakeDraft } from "@hsk-ai-shop/shared";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { intakeDraftSchema, intakeSearchProductSchema, jobIdSchema, resumeIntakeRequestSchema, type IntakeDraft } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { Button } from "../../ui/Button";
+import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import type { Lang } from "../access/copy";
 import { AdminBackButton } from "../navigation/BackButton";
 import { useNestedAdminReadBack } from "../navigation/nested";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
+import { createIntakeClient } from "./api";
 const root = "/api/v1/owner/intake";
 const listSchema = z.object({ drafts: z.array(intakeDraftSchema) }).strict();
 const detailSchema = z.object({ draft: intakeDraftSchema }).strict();
@@ -35,11 +37,71 @@ function Matches({ lang, query, navigate }: { lang: Lang; query: string; navigat
   </ul> : <p className="mt-3 text-sm text-ink-secondary" role="status">Мос товар топилмади.</p>;
 }
 
-function SavedIntake({ lang, id, navigate }: { lang: Lang; id: string; navigate?: Navigate }) {
+const packNotes = {
+  confirmed: "Сақланган тўплам тасдиқланди.",
+  held: "Тўплам бўйича тўсиқ ҳали бор.",
+  stale: "Қоралама ўзгарган. Сўнгги маълумотни қайта текширинг.",
+  denied: "Тўплам тасдиқланмади. Манба ва сақланган далилни текширинг.",
+  unknown: "Амал натижаси тасдиқланмади. Қоралама сервердан қайта текширилди.",
+} as const;
+
+function SavedIntake({ lang, id, navigate, onChanged }: { lang: Lang; id: string; navigate?: Navigate; onChanged: () => void }) {
   const state = useOwnerRead(`${root}/${encodeURIComponent(id)}`, detailSchema);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<keyof typeof packNotes>();
+  const active = useRef<AbortController | null>(null);
+  const operation = useRef<{ revision: number; key: string } | null>(null);
+  useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   if (state.status !== "ready") return <OwnerReadMessage lang={lang} state={state} rows={3} uzbek />;
   const draft = state.data.draft;
   if (draft.job_id !== id) return <p role="status">Бу қоралама тасдиқланмади.</p>;
+
+  const conflict = draft.state === "BLOCKED" && draft.blocker_code === "ambiguous_pack" &&
+    draft.mismatch_warning === "pack_mismatch" && draft.missing_fields.includes("pack_qty");
+  const resolution = conflict && draft.product_id && draft.pack_qty !== null && draft.evidence_ids.length > 0
+    ? resumeIntakeRequestSchema.safeParse({
+      expected_revision: draft.revision,
+      pack_qty: draft.pack_qty,
+      evidence_ids: draft.evidence_ids,
+    })
+    : null;
+  async function confirmSavedPack() {
+    if (active.current || !resolution?.success) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setNote(undefined);
+    const deadline = setTimeout(() => controller.abort(), 15_000);
+    if (operation.current?.revision !== draft.revision) {
+      operation.current = { revision: draft.revision, key: newOperationKey() };
+    }
+    const client = createIntakeClient((path, options) => fetch(path, { ...options, signal: controller.signal }));
+    try {
+      const saved = await client.resume(id, resolution.data, operation.current.key);
+      if (active.current !== controller) return;
+      if (saved.job_id !== id || saved.revision <= draft.revision || saved.pack_qty !== draft.pack_qty) {
+        setNote("unknown");
+      } else {
+        operation.current = null;
+        setNote(saved.mismatch_warning === "pack_mismatch" || saved.missing_fields.includes("pack_qty") ? "held" : "confirmed");
+      }
+    } catch (error) {
+      if (active.current !== controller) return;
+      if (error instanceof ApiError && error.status === 401) window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+      setNote(error instanceof ApiError && error.status === 409 ? "stale" :
+        error instanceof ApiError && error.status >= 400 && error.status < 500 ? "denied" : "unknown");
+    } finally {
+      clearTimeout(deadline);
+      if (active.current === controller) {
+        active.current = null;
+        // Do not repeat an uncertain write. Wait for the authoritative read
+        // before a new explicit decision, retaining the key on this revision.
+        state.retry();
+        onChanged();
+        setBusy(false);
+      }
+    }
+  }
   return <section data-private-evidence data-testid="owner-intake-draft" className="rounded-2xl bg-paper-raised p-5">
     <h2 className="text-xl font-bold">Сақланган маълумот</h2>
     <dl className="mt-3 divide-y divide-divider text-sm">
@@ -55,8 +117,16 @@ function SavedIntake({ lang, id, navigate }: { lang: Lang; id: string; navigate?
       <ul className="mt-2 flex flex-wrap gap-2">{draft.missing_fields.map((name)=>
         <li key={name} className="rounded-lg bg-card-surface px-2 py-1 text-sm">{missing[name]}</li>)}</ul>
     </div>}
+    {conflict && <div className="mt-4 border-t border-divider pt-4" aria-busy={busy}>
+      <h3 className="font-semibold">Тўплам миқдори мос келмади</h3>
+      {draft.exact_variant_ref && <p className="mt-1 break-words text-sm text-ink-secondary">Сақланган вариант: {draft.exact_variant_ref}</p>}
+      <p className="mt-1 text-sm text-ink-secondary">Фақат сақланган далил шу миқдорга мос бўлса, тасдиқланг. Бошқа миқдор учун янги далил керак.</p>
+      {resolution?.success && <Button className="mt-3 min-h-11" disabled={busy} data-testid="owner-intake-confirm-saved-pack"
+        onClick={() => void confirmSavedPack()}>{busy ? "Текшириляпти…" : `Сақланган тўпламни тасдиқлаш: ${draft.pack_qty} дона`}</Button>}
+    </div>}
+    {note && <p className="mt-3 text-sm text-ink-secondary" role="status" data-testid="owner-intake-resume-notice">{packNotes[note]}</p>}
     {draft.product_id && <ProductLink id={draft.product_id} label="Боғланган товарни очиш" navigate={navigate} />}
-    <p className="mt-3 text-sm text-ink-secondary">Бу ерда сақланган маълумот кўринади; нарх, манба ва нашр ўзгартирилмайди.</p>
+    <p className="mt-3 text-sm text-ink-secondary">Нарх ва манба бу ерда ўзгартирилмайди. Товар нашр қилинмайди.</p>
   </section>;
 }
 
@@ -70,7 +140,7 @@ export function IntakeEvidence({ lang, navigate }: { lang: Lang; navigate?: Navi
   return <div ref={frames.bodyRef} data-testid="admin-intake">
     {selected && <AdminBackButton onBack={frames.back} />}
     <h1 className="mb-4 text-[29px] font-bold leading-[42px]">{selected ? "Қабул қораламаси" : "Товар қабул қилиш"}</h1>
-    {selected ? <SavedIntake id={selected} lang={lang} navigate={navigate} /> : <div className="grid gap-4 lg:grid-cols-2">
+    {selected ? <SavedIntake key={selected} id={selected} lang={lang} navigate={navigate} onChanged={state.retry} /> : <div className="grid gap-4 lg:grid-cols-2">
       <section className="min-w-0 rounded-2xl bg-paper-raised p-5">
         <h2 className="text-xl font-bold">Қораламалар</h2>
         {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} rows={3} uzbek />
