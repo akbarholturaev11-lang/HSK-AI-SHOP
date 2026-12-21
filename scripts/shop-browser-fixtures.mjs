@@ -404,8 +404,15 @@ async function run(browser, size, ru) {
   await launch.waitFor();
   await page.waitForFunction(()=>globalThis.document.activeElement?.getAttribute("data-testid")==="shop-open-remedy-draft");
   await launch.click(); await note.waitFor(); assert.equal(await note.inputValue(),"Synthetic timing draft");
-  await draft.getByRole("radio",{name:/^Дигар$|^Другое$/}).check();
+  const other=draft.getByRole("radio",{name:/^Дигар$|^Другое$/});
+  const delay=draft.getByRole("radio",{name:/Таъхир ё нарасидани мол|Задержка или недоставка/});
+  await other.check();
   assert.equal(await note.inputValue(),"");
+  await note.fill("Synthetic other draft");
+  await delay.check();
+  assert.equal(await note.inputValue(),"Synthetic timing draft");
+  await other.check();
+  assert.equal(await note.inputValue(),"Synthetic other draft");
   assert.equal(postKeys.length,before);
   await overflow();
  });
@@ -415,13 +422,25 @@ async function run(browser, size, ru) {
   try {
    await goto("/orders/"+REF); await launch.click();
    assert.equal(await draft.getByRole("radio",{name:/Таъхир ё нарасидани мол|Задержка или недоставка/}).count(),0);
-   await draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/}).check();
-   await draft.getByRole("checkbox",{name:/Акс гирифта наметавонам|Не могу сделать фото/}).check();
+   const damaged=draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/});
+   const defective=draft.getByRole("radio",{name:/Мол нуқсон дорад|Товар с дефектом/});
+   const noPhoto=draft.getByRole("checkbox",{name:/Акс гирифта наметавонам|Не могу сделать фото/});
+   const note=draft.getByRole("textbox");
+   await damaged.check();
+   await note.fill("Synthetic damage draft");
+   await noPhoto.check();
    await draft.getByText(/бе акс ҳам|и без фото/).waitFor();
    assert.equal(await draft.locator('input[type="file"]').count(),0);
    assert.equal(await draft.getByTestId("shop-remedy-support").getAttribute("href"),ru?"/ru/support":"/support");
    await draft.getByRole("radio",{name:/^Дигар$|^Другое$/}).check();
    assert.equal(await draft.getByRole("checkbox").count(),0);
+   assert.equal(await note.inputValue(),"");
+   await defective.check();
+   assert.equal(await noPhoto.isChecked(),false);
+   await damaged.check();
+   assert.equal(await note.inputValue(),"Synthetic damage draft");
+   assert.equal(await noPhoto.isChecked(),true);
+   await draft.getByText(/бе акс ҳам|и без фото/).waitFor();
    assert.equal(postKeys.length,before);
    await overflow();
   } finally {receivedForRemedy=false;}

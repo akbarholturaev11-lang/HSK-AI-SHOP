@@ -17,9 +17,16 @@ it("keeps a generic support path at both stages and asks about photo only where 
   expect(remedyMayNeedPhoto("defective")).toBe(true);
 });
 
-it("keeps notes on an identical selection and clears obsolete answers when switching reason", () => {
-  const previous = { reason: "damaged", note: "synthetic fixture explanation", photoUnavailable: true } as const;
+it("keeps each applicable reason’s answer without transferring it to another branch", () => {
+  const previous = { ...emptyRemedyDraft, reason: "damaged", note: "synthetic fixture explanation", photoUnavailable: true } as const;
   expect(selectRemedyReason("received", previous, "damaged")).toBe(previous);
-  expect(selectRemedyReason("received", previous, "other")).toEqual({ ...emptyRemedyDraft, reason: "other" });
+  const other = selectRemedyReason("received", previous, "other");
+  expect(other).toMatchObject({ reason: "other", note: "", photoUnavailable: false });
+  const ownOther = { ...other, note: "synthetic alternate answer" };
+  const restored = selectRemedyReason("received", ownOther, "damaged");
+  expect(restored).toMatchObject({ reason: previous.reason, note: previous.note, photoUnavailable: previous.photoUnavailable });
+  expect(previous.answersByReason).toEqual({});
+  expect(selectRemedyReason("received", restored, "other")).toMatchObject({ reason: "other", note: ownOther.note, photoUnavailable: false });
+  expect(selectRemedyReason("received", restored, "defective")).toMatchObject({ reason: "defective", note: "", photoUnavailable: false });
   expect(selectRemedyReason("ready_for_collection", emptyRemedyDraft, "defective")).toBe(emptyRemedyDraft);
 });
