@@ -91,17 +91,22 @@ export function getSelectedSku(
   state: ProductSelectionState,
 ): PublicProductSku | null {
   if (state.selectedSkuId === null) return null;
-  return product.skus.find((s) => s.sku_id === state.selectedSkuId) ?? null;
+  const sku = product.skus.find((s) => s.sku_id === state.selectedSkuId);
+  if (!sku || sku.pack_qty !== state.selectedPackQty) return null;
+  const selected = Object.keys(state.selectedAttributes);
+  return Object.keys(sku.attributes).length === selected.length &&
+    selected.every((key) => sku.attributes[key] === state.selectedAttributes[key]) ? sku : null;
 }
 
 export function getSelectedOffer(
   sku: PublicProductSku | null,
   channel: CatalogChannel | null,
+  exactChannel = false,
 ): PublicProductOffer | null {
   if (sku === null) return null;
   if (channel !== null) {
     const exact = sku.offers.find((o) => o.channel === channel);
-    if (exact) return exact;
+    if (exact || exactChannel) return exact ?? null;
   }
   if (sku.primary !== null) {
     const primary = sku.offers.find((o) => o.channel === sku.primary);

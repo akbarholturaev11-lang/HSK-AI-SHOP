@@ -20,6 +20,7 @@ import {
   type SingleSkuOrderIntent,
 } from "./state";
 import { VariantSheet } from "./VariantSheet";
+import { variantOfferBlocked, variantVerificationCopy, type VariantVerification } from "./variant-revalidation";
 
 const PRODUCT_COPY = {
   tj: {
@@ -68,6 +69,8 @@ export interface ProductDetailViewProps {
   authenticated: boolean;
   product: PublicProductDetailResponse;
   state: ProductSelectionState;
+  variantVerification?: VariantVerification;
+  onRetryVariant?: () => void;
   favoriteIds: ReadonlySet<string>;
   favoritePending?: boolean;
   pendingFavoriteIds?: ReadonlySet<string>;
@@ -94,6 +97,8 @@ export function ProductDetailView({
   authenticated,
   product,
   state,
+  variantVerification = "idle",
+  onRetryVariant,
   favoriteIds,
   favoritePending = false,
   pendingFavoriteIds,
@@ -115,9 +120,11 @@ export function ProductDetailView({
 }: ProductDetailViewProps) {
   const t = getMessages(lang);
   const copy = PRODUCT_COPY[lang];
+  const verificationCopy = variantVerificationCopy(lang);
+  const blocked = variantOfferBlocked(variantVerification);
 
   const sku = getSelectedSku(product, state);
-  const offer = getSelectedOffer(sku, state.selectedChannel);
+  const offer = blocked ? null : getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
   const laklakUrl = verifiedLaklakUrl(offer);
   const primaryMedia = sku?.media[0] ?? null;
 
@@ -138,6 +145,8 @@ export function ProductDetailView({
       : null;
 
   const availabilityLabel =
+    variantVerification === "checking" ? verificationCopy.checking :
+    variantVerification === "failed" ? verificationCopy.failed :
     !offer || !offer.fresh || offer.availability === "unknown"
       ? copy.availabilityUnknown
       : offer.availability === "out_of_stock"
@@ -156,8 +165,8 @@ export function ProductDetailView({
           })
         : copy.chinaFulfillmentFallback;
 
-  const variantSummary = sku
-    ? [...Object.values(sku.attributes), `${sku.pack_qty} ${copy.packUnit}`].join("  ·  ")
+  const variantSummary = state.selectedPackQty !== null
+    ? [...Object.values(state.selectedAttributes), `${state.selectedPackQty} ${copy.packUnit}`].join("  ·  ")
     : "—";
 
   const similarCards = product.similar_items.map((item) => toProductCardItem(item, lang, favoriteIds));
@@ -253,20 +262,20 @@ export function ProductDetailView({
 
           {/* Details & offer controls */}
           <div className="shop-product-commercial flex min-w-0 flex-col gap-4">
-            {sku && sku.offers.length > 1 && (
+            {sku && (sku.offers.length > 1 || (variantVerification === "ready" && !offer && sku.offers.length > 0)) && (
               <div data-testid="product-channel-switcher" role="group" className="flex flex-wrap gap-2">
                 {sku.offers.map((o) => (
                   <FilterChip
                     key={o.offer_id}
                     label={o.channel === "laklak" ? t.search.modeLaklak : t.search.modeChina}
-                    selected={offer?.channel === o.channel}
+                    selected={(blocked ? state.selectedChannel : offer?.channel) === o.channel}
                     onClick={() => onSelectChannel(o.channel)}
                   />
                 ))}
               </div>
             )}
 
-            {sku?.route_reason === "local_stockout" && (
+            {!blocked && sku?.route_reason === "local_stockout" && (
               <p data-testid="product-local-stockout" className="rounded-md bg-gold-soft px-3.5 py-2.5 text-xs text-ink">
                 {copy.localOutOfStockNotice}
               </p>
@@ -280,8 +289,11 @@ export function ProductDetailView({
                   </p>
                 )}
                 <p data-testid="product-availability" className={`rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
-                  {availabilityLabel}
+                  {blocked ? <span role="status" data-testid="product-variant-check">{availabilityLabel}</span> : availabilityLabel}
                 </p>
+                {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="product-variant-retry"
+                  className="min-h-11 font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
+                  onClick={onRetryVariant}>{verificationCopy.retry}</button>}
               </div>
               <h1 className="shop-product-title break-words text-xl font-bold leading-snug text-ink">{title}</h1>
               {fulfillmentLine && <p className="shop-product-fulfillment text-[15px] text-ink-secondary">{fulfillmentLine}</p>}
@@ -378,6 +390,8 @@ export function ProductDetailView({
         lang={lang}
         product={product}
         state={state}
+        variantVerification={variantVerification}
+        {...(onRetryVariant && !offline ? { onRetryVariant } : {})}
         onSelectAttribute={onSelectAttribute}
         onSelectPack={onSelectPack}
         onChangeQuantity={onChangeQuantity}

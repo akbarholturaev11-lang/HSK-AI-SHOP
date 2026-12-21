@@ -38,6 +38,7 @@ import {
   type ProductSelectionState,
 } from "./catalog/product";
 import { createPublicReadCache } from "./catalog/public-read";
+import { useVariantRevalidation, variantOfferBlocked } from "./catalog/product/variant-revalidation";
 import { CatalogSelectionReview } from "./catalog/product/CatalogSelectionReview";
 import { ProductRouteState, type ProductRouteAvailability } from "./catalog/product/ProductRouteState";
 import { readCatalogDraft, rememberCatalogDraft, selectCatalogDraft } from "./catalog/product/catalog-draft";
@@ -366,6 +367,19 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const productSlug = route.kind === "product" ? route.slug : route.kind === "catalog-review" ? catalogDraft?.slug : undefined;
   const productReadScope = productSlug ? `${route.kind}:${productSlug}` : "";
   const currentProduct = productScope === productReadScope && product?.slug === productSlug ? product : null;
+  const variantRead = useVariantRevalidation(route.kind === "product" ? productReadScope : "", currentProduct, productClient);
+  const detailProduct = variantRead.product;
+  function changeProductVariant(next: ProductSelectionState) {
+    if (!detailProduct || !productSelection ||
+        (next.selectedSkuId === productSelection.selectedSkuId && next.selectedPackQty === productSelection.selectedPackQty &&
+         Object.keys(next.selectedAttributes).length === Object.keys(productSelection.selectedAttributes).length &&
+         Object.entries(next.selectedAttributes).every(([key, value]) => productSelection.selectedAttributes[key] === value))) return;
+    // Preserve an explicit channel; a newly eligible channel is a choice, not
+    // an automatic substitute for the one that disappeared.
+    setProductSelection({ ...next, selectedChannel: productSelection.selectedChannel ?? next.selectedChannel });
+    if (next.selectedSkuId === null) variantRead.clear();
+    else variantRead.verify(detailProduct);
+  }
   const loadingProduct = productScope !== productReadScope || (productStatus === "ready" && !currentProduct) ? "loading" : productStatus;
   const category = route.kind === "home" ? route.category : null;
   const homeSurface = route.kind === "home" || route.kind === "order";
@@ -566,7 +580,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       setProduct(res);
       if (!review) {
         setProductSelection((prev) => {
-          if (prev?.productId === res.product_id && res.skus.some((sku) => sku.sku_id === prev.selectedSkuId)) return prev;
+          // Never replace an explicit exact selection if that SKU is no
+          // longer eligible in a newer public response.
+          if (prev?.productId === res.product_id) return prev;
           const restored = catalogDraft?.productId === res.product_id ? catalogDraft : undefined;
           const initial = createInitialProductState(res, restored);
           const sku = res.skus.find((item) => item.sku_id === restored?.skuId);
@@ -869,15 +885,17 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
       {route.kind === "product" && <CustomerNav mobile={false} activeTab="home" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
       {route.kind === "product" &&
-        (currentProduct && productSelection?.productId === currentProduct.product_id ? (
+        (detailProduct && productSelection?.productId === detailProduct.product_id ? (
           <ProductDetailView
             lang={lang}
             authenticated={Boolean(favoriteOwner)}
-            product={currentProduct}
+            product={detailProduct}
             offline={offline}
             state={productSelection}
+            variantVerification={variantRead.status}
+            onRetryVariant={() => { if (!offline) variantRead.verify(detailProduct); }}
             favoriteIds={favorites.ids}
-            favoritePending={displayedFavoritePending.has(currentProduct.product_id)}
+            favoritePending={displayedFavoritePending.has(detailProduct.product_id)}
             pendingFavoriteIds={displayedFavoritePending}
             onBack={backFromProduct}
             onShare={handleShareProduct}
@@ -890,17 +908,14 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             onCloseVariantSheet={() =>
               setProductSelection((prev) => (prev ? { ...prev, sheetOpen: false } : prev))
             }
-            onSelectAttribute={(k, v) =>
-              setProductSelection((prev) => (prev ? selectAttribute(prev, currentProduct, k, v) : prev))
-            }
-            onSelectPack={(qty) =>
-              setProductSelection((prev) => (prev ? selectPackQty(prev, currentProduct, qty) : prev))
-            }
+            onSelectAttribute={(key, value) => changeProductVariant(selectAttribute(productSelection, detailProduct, key, value))}
+            onSelectPack={(qty) => changeProductVariant(selectPackQty(productSelection, detailProduct, qty))}
             onChangeQuantity={(qty) =>
               setProductSelection((prev) => (prev ? setQuantity(prev, qty) : prev))
             }
             onContinueChina={(intent) => {
-              const draft = selectCatalogDraft(currentProduct.slug, intent);
+              if (variantOfferBlocked(variantRead.status) || intent.skuId !== productSelection.selectedSkuId) return;
+              const draft = selectCatalogDraft(detailProduct.slug, intent);
               rememberCatalogDraft(draft);
               setCatalogDraft(draft);
               setProductSelection((prev) => prev ? { ...prev, sheetOpen: false } : prev);

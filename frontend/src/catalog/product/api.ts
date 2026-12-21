@@ -6,13 +6,14 @@ import {
 } from "@hsk-ai-shop/shared";
 import { ApiError } from "../../admin/access/api";
 
+interface ProductReadOptions { fresh?: boolean; signal?: AbortSignal }
 export interface ProductDetailClient {
-  fetchProduct(slug: string, surface?: "shop" | "parent"): Promise<PublicProductDetailResponse>;
+  fetchProduct(slug: string, surface?: "shop" | "parent", options?: ProductReadOptions): Promise<PublicProductDetailResponse>;
 }
 
 export function createProductDetailClient(deps: { fetch: typeof fetch }): ProductDetailClient {
   return {
-    async fetchProduct(slug: string, surface?: "shop" | "parent"): Promise<PublicProductDetailResponse> {
+    async fetchProduct(slug, surface, options) {
       const qs = surface ? `?surface=${encodeURIComponent(surface)}` : "";
       const url = `/api/v1/catalog/products/${encodeURIComponent(slug)}${qs}`;
 
@@ -20,6 +21,8 @@ export function createProductDetailClient(deps: { fetch: typeof fetch }): Produc
       try {
         response = await deps.fetch(url, {
           method: "GET",
+          ...(options?.fresh ? { cache: "no-store" as const } : {}),
+          ...(options?.signal ? { signal: options.signal } : {}),
           headers: { Accept: "application/json" },
         });
       } catch {
