@@ -379,6 +379,54 @@ async function run(browser, size, ru) {
    assert.equal(postKeys.length,writes); await overflow();
   } finally {handoverForRead=null;}
  });
+ const unverifiedDispatch=ru?"Результат отправки пока не подтверждён":"Натиҷаи ирсол ҳанӯз тасдиқ нашудааст";
+ const confirmedDispatch=ru?"Передано в доставку":"Ба расонидан супорида шуд";
+ const noWarehouse={warehouse_name:null,warehouse_address:null,warehouse_contact:null,
+   recipient_name:null,recipient_phone:null,identification:null,seller_freight_paid:false};
+ const openHandover=async()=>{
+  await goto("/orders/"+REF); await byText("Тафсилоти қабул","Информация о получении").click();
+ };
+ await verify("S07.01g / C09 unknown dispatch is pending without pickup or repeat",async()=>{
+  handoverForRead={pickup:{status:"delivery_outcome_unknown",...noWarehouse},
+    delivery:{state:"dispatch_outcome_unknown",quoted_fee:null,consented_fee:null},receipt:null};
+  const assertPending=async()=>{
+   const notice=page.getByRole("status").filter({hasText:unverifiedDispatch});
+   await notice.getByText(unverifiedDispatch,{exact:true}).waitFor({timeout:3000});
+   assert.equal(await notice.evaluate(el=>el.classList.contains("bg-jade-soft")),false);
+   assert.equal(await page.getByText(confirmedDispatch,{exact:true}).count(),0);
+   assert.equal(await page.getByText(/TJS|Посылку можно забрать|Борро гирифта метавонед/).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Повторить|Аз нав кӯшиш кардан|Перейти на самовывоз|Ба худгирӣ|Оплатить|Пардохт кардан/}).count(),0);
+  };
+  try {
+   const before=postKeys.length;
+   await openHandover(); await assertPending();
+   await byText("Ҳолати расонидан","Статус доставки").click(); await assertPending();
+   assert.equal(await byText("Тамос бо дастгирӣ","Связаться с поддержкой","link").getAttribute("href"),ru?"/ru/support":"/support");
+   assert.equal(postKeys.length,before); await overflow();
+  } finally {handoverForRead=null;}
+ });
+ await verify("S07.01g / C09 verified dispatch remains explicitly confirmed",async()=>{
+  handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},
+    delivery:{state:"delivery_dispatched",quoted_fee:2300,consented_fee:2300},receipt:null};
+  try {
+   await openHandover(); await byText("Расонидан ба хона","Доставка домой").click();
+   await page.getByText(confirmedDispatch,{exact:true}).waitFor();
+   await page.getByText("23.00 TJS",{exact:true}).waitFor();
+   assert.equal(await page.getByText(unverifiedDispatch,{exact:true}).count(),0);
+   await overflow();
+  } finally {handoverForRead=null;}
+ });
+ await verify("S07.01g / C09 no carrier request is not uncertain dispatch",async()=>{
+  handoverForRead={pickup:{status:"pending_readiness",...noWarehouse},delivery:null,receipt:null};
+  try {
+   await openHandover();
+   await page.getByRole("status").getByText(ru?"Готовность посылки пока не подтверждена.":"Омодагии бор ҳанӯз тасдиқ нашудааст.",{exact:true}).waitFor();
+   assert.equal(await page.getByText(unverifiedDispatch,{exact:true}).count(),0);
+   assert.equal(await page.getByText(confirmedDispatch,{exact:true}).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Ҳолати расонидан|Статус доставки|Расонидан ба хона|Доставка домой/}).count(),0);
+   await overflow();
+  } finally {handoverForRead=null;}
+ });
  await verify("S04.01g / C10.4",async()=>{
   await goto("/orders/"+REF);
   await byText("Дидани муроҷиатҳои баргардонӣ","Посмотреть обращения о возврате").click();

@@ -71,13 +71,17 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
   }, [attempt, order.ref]);
 
   const current = result?.attempt === attempt ? result.value : undefined;
+  const deliveryState = current?.kind === "ready" ? current.data.delivery?.state : undefined;
+  const withdrawn = deliveryState === "carrier_withdrawn_needs_resolution";
+  const dispatchUnresolved = withdrawn || deliveryState === "dispatch_outcome_unknown";
+  const unresolvedStatus = withdrawn ? t.deliveryState.carrier_withdrawn_needs_resolution : t.deliveryState.dispatch_outcome_unknown;
   const go = (next: Step) => { setShowPhone(false); setStep(next); };
   const back = () => step === "pickup" ? onBack() : go("pickup");
   const supportLink = `${lang === "ru" ? "/ru" : ""}/support`;
   return <main className="shop-buyer-frame shop-tracking-frame mx-auto flex min-h-dvh max-w-[600px] flex-col bg-paper-raised px-4 pb-[max(24px,env(safe-area-inset-bottom))]">
     <header className="shop-buyer-detail-heading sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
       <IconButton label={t.back} onClick={back} className="shop-buyer-back"><svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg><span className="hidden lg:inline" aria-hidden="true">{t.back}</span></IconButton>
-      <h1 ref={heading} tabIndex={-1} className="text-[22px] font-bold leading-8">{step === "pickup" && (current?.kind !== "ready" || !current.data.pickup?.warehouse_name) ? t.open : t[step]}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-[22px] font-bold leading-8">{step === "pickup" && (current?.kind !== "ready" || dispatchUnresolved || !current.data.pickup?.warehouse_name) ? t.open : t[step]}</h1>
     </header>
     {!current ? <section role="status" aria-label={t.loading} className="mt-[22px] space-y-9 motion-safe:animate-pulse">
       <div aria-hidden="true" className="h-[108px] rounded-2xl bg-card-surface" />
@@ -86,12 +90,10 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
       <p role="alert">{current.kind === "offline" ? t.offline : t.unavailable}</p><Button className="mt-3" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</Button>
     </section> : (() => {
       const { pickup, delivery, receipt } = current.data;
-      const withdrawn = delivery?.state === "carrier_withdrawn_needs_resolution";
-      const withdrawal = t.deliveryState.carrier_withdrawn_needs_resolution;
       if (step === "delivery") return <div className="mt-5 flex flex-1 flex-col">
-        <Notice title={withdrawn ? withdrawal : delivery?.quoted_fee != null ? t.quote : t.deliveryMissing}
-          reference={order.ref} confirmed={!withdrawn && delivery?.quoted_fee != null} alert={withdrawn} compact />
-        {delivery && !withdrawn && <section className="mt-10">
+        <Notice title={dispatchUnresolved ? unresolvedStatus : delivery?.quoted_fee != null ? t.quote : t.deliveryMissing}
+          reference={order.ref} confirmed={!dispatchUnresolved && delivery?.quoted_fee != null} alert={withdrawn} compact />
+        {delivery && !dispatchUnresolved && <section className="mt-10">
           <h2 className="text-xl font-bold">{t.deliveryFacts}</h2>
           <p className="mt-4 text-[15px] text-ink-secondary">{t.deliveryState[delivery.state]}</p>
           {delivery.quoted_fee != null && <div className="mt-6"><Fact label={t.deliveryFee} value={`${(delivery.quoted_fee / 100).toFixed(2)} TJS`} /></div>}
@@ -115,12 +117,12 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
         <SupportLink href={supportLink}>{t.help}</SupportLink>
       </div>;
 
-      const readiness = withdrawn ? withdrawal : pickup?.warehouse_name ? t.ready : pickup?.status === "handed_over" ? t.finished
+      const readiness = dispatchUnresolved ? unresolvedStatus : pickup?.warehouse_name ? t.ready : pickup?.status === "handed_over" ? t.finished
         : pickup?.status === "held_missing_carrier_id" ? t.held
           : !pickup || pickup.status === "pending_readiness" ? t.pending : t.noPickup;
       return <div className="shop-desktop-handover mt-[22px] flex flex-1 flex-col">
-        <Notice title={readiness} reference={order.ref} confirmed={!withdrawn && Boolean(pickup?.warehouse_name)} alert={withdrawn} />
-        {!withdrawn && pickup?.warehouse_name && <section className="mt-[38px]">
+        <Notice title={readiness} reference={order.ref} confirmed={!dispatchUnresolved && Boolean(pickup?.warehouse_name)} alert={withdrawn} />
+        {!dispatchUnresolved && pickup?.warehouse_name && <section className="mt-[38px]">
           <h2 className="break-words text-xl font-bold">{pickup.warehouse_name}</h2>
           <p className="mt-2 break-words text-[15px] text-ink-secondary">{pickup.warehouse_address}</p>
           <dl className="mt-7 space-y-5 border-t border-divider pt-7 text-[15px]">
@@ -136,7 +138,7 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
           {pickup.seller_freight_paid && <p className="mt-3 text-[15px] text-ink-secondary">{t.prepaid}</p>}
         </section>}
         <div className="shop-handover-buttons mt-auto grid gap-6 pt-10">
-          {delivery && (delivery.quoted_fee != null || !["pickup_active", "cancelled_verified"].includes(delivery.state)) && <Button className="min-h-12" variant="secondary" onClick={() => go("delivery")}>{delivery.quoted_fee != null ? t.delivery : t.deliveryDetails}</Button>}
+          {delivery && (delivery.quoted_fee != null || !["pickup_active", "cancelled_verified"].includes(delivery.state)) && <Button className="min-h-12" variant="secondary" onClick={() => go("delivery")}>{!dispatchUnresolved && delivery.quoted_fee != null ? t.delivery : t.deliveryDetails}</Button>}
           <Button className="min-h-12" variant="primary" onClick={() => go("receipt")}>{t.receipt}</Button>
         </div>
       </div>;
