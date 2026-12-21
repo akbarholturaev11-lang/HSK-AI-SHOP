@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyReceiptRead, readReceiptCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "../src/payments/receiptRecovery";
+import { classifyReceiptRead, readPrepareCheckpoint, readReceiptCheckpoint, savePrepareCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "../src/payments/receiptRecovery";
 
 describe("C07 interrupted receipt recovery", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -36,5 +36,19 @@ describe("C07 interrupted receipt recovery", () => {
     expect(classifyReceiptRead({...review,receipt_operation_recorded:false,can_submit_receipt:false},true)).toBe("unknown");
     expect(classifyReceiptRead({...review,receipt_operation_recorded:true},true)).toBe("recorded");
     expect(classifyReceiptRead({state:"payable",can_submit_receipt:true},true)).toBe("unknown");
+  });
+
+  it("keeps a separate, opaque preparation ID across reload without overwriting the receipt marker", () => {
+    let state:unknown={ scroll:23 };
+    vi.stubGlobal("window", { history:{get state(){return state;},replaceState(value:unknown){state=value;}} });
+    const id=crypto.randomUUID();
+    saveReceiptCheckpoint("SHOP-FIXTURE-ONE",{mode:"recorded"});
+    savePrepareCheckpoint("SHOP-FIXTURE-ONE",id);
+    expect(readPrepareCheckpoint("SHOP-FIXTURE-ONE")).toBe(id);
+    expect(readPrepareCheckpoint("SHOP-FIXTURE-TWO")).toBe(null);
+    savePrepareCheckpoint("SHOP-FIXTURE-ONE",null);
+    expect(readPrepareCheckpoint("SHOP-FIXTURE-ONE")).toBe(null);
+    expect(readReceiptCheckpoint("SHOP-FIXTURE-ONE")).toEqual({mode:"recorded"});
+    expect(state).toEqual({scroll:23,shopReceiptRecovery:{orderRef:"SHOP-FIXTURE-ONE",attempt:{mode:"recorded"}}});
   });
 });
