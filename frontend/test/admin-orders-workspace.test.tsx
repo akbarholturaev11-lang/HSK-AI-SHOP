@@ -52,6 +52,10 @@ it("links only known typed queue records and preserves exact refs on direct entr
   expect(parseStorefrontRoute(payment ?? "")).toMatchObject({ kind: "admin", path: payment });
   expect(ownerQueueRecordPath({ target_kind: "payment", target_ref: "p_1", kind: "payment_receipt_review", job_id: "agent-job" })).toBeUndefined();
   expect(ownerQueueRecordPath({ target_kind: "refund", target_ref: "../unrelated" })).toBeUndefined();
+  const order = ownerQueueRecordPath({ target_kind: "order", target_ref: "ord_internal", job_id: "job_source", order_ref: "HSK-QUEUE-123" });
+  expect(order).toBe("/admin/quotes?record=HSK-QUEUE-123");
+  expect(parseStorefrontRoute(order ?? "")).toMatchObject({ kind: "admin", path: order });
+  expect(ownerQueueRecordPath({ target_kind: "order", target_ref: "HSK-UNVERIFIED", job_id: "job_unknown" })).toBeUndefined();
   expect(ownerQueueRecordRef("/admin/refunds?record=x&record=y")).toBeUndefined();
   expect(parseStorefrontRoute("/admin/settings?record=a")).toMatchObject({ path: "/admin/settings" });
 });

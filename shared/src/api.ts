@@ -338,6 +338,7 @@ const ownerFinanceQueueFields = {
 };
 export const adminQueueItemSchema = z.union([
   z.object({ ...adminQueueFields, job_id: z.string(), kind: z.string(), target_kind: z.string(), target_ref: z.string(),
+    order_ref: ownerQueueRecordRefSchema.optional(), // Exact Custom order, resolved by the owner read model.
     reason: z.enum(["effect_unknown", "blocked", "owner_holding"]) }).strict(),
   z.object({ ...ownerFinanceQueueFields, kind: z.literal("payment_receipt_review"), target_kind: z.literal("payment"),
     reason: z.enum(["receipt_pending", "blocked"]) }).strict(),

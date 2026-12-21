@@ -3,10 +3,13 @@ import { ownerQueueRecordRefSchema, type AdminQueueItem } from "@hsk-ai-shop/sha
 const paths = { product: "/admin/products", refund: "/admin/refunds" } as const;
 
 export function ownerQueueRecordPath(job: Pick<AdminQueueItem, "target_kind" | "target_ref"> &
-  Partial<Pick<AdminQueueItem, "job_id" | "kind">>): string | undefined {
+  Partial<Pick<AdminQueueItem, "job_id" | "kind" | "order_ref">>): string | undefined {
   const kind = job.target_kind;
   if (kind === "payment" && job.job_id === null && job.kind === "payment_receipt_review") {
     return ownerCommerceRecordPath("payments", job.target_ref);
+  }
+  if (kind === "order" && typeof job.job_id === "string" && job.order_ref) {
+    return ownerCommerceRecordPath("quotes", job.order_ref);
   }
   if (kind !== "product" && kind !== "refund") return undefined;
   const ref = ownerQueueRecordRefSchema.safeParse(job.target_ref);

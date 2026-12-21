@@ -302,7 +302,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
         0,'BLOCKED','needs_owner_evidence',?,?,?,'checkout-queue-exception-key')`).bind(ref,owner,now(),now()).run();
       const projected=await readQueue();
       expect(projected.queue).toMatchObject({total:2,items:[
-        {action_id:"job:job_queue_payment_exception",target_ref:ref,reason:"blocked"},
+        {action_id:"job:job_queue_payment_exception",target_ref:ref,order_ref:ref,reason:"blocked"},
         {action_id:queueId,job_id:null,kind:"payment_receipt_review",order_ref:ref,target_ref:ref,reason:"receipt_pending"},
       ]});
       expect(JSON.stringify(projected.queue)).not.toMatch(/9999999999993141|SYNTHETIC-FIRST-01|receipt_fingerprint/);

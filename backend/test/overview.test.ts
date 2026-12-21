@@ -220,9 +220,11 @@ it("reads exactly the canonical Custom refund requested by the authenticated own
       origin_host,notification_binding_id,notification_binding_revision,created_at,updated_at,last_operation_key)
       VALUES ('ord_queue_fixture','HSK-QUEUE-QA',?,'queue_fixture_intent',?,'custom_inquiry','wakalah_agency',
       'browser','nb_queue_fixture',1,?,?,'queue_fixture_operation')`).bind(cust, "a".repeat(64), at(0), at(0)),
+    db.prepare(`INSERT INTO order_items (id,order_id,customer_id,line_no,item_kind,title_tj_snapshot,title_ru_snapshot,quantity,inquiry_description,created_at)
+      VALUES ('oi_queue_item','ord_queue_fixture',?,1,'custom_inquiry','Санҷиш','Тест',1,'Fixture sourced item',?)`).bind(cust, at(0)),
     db.prepare(`INSERT INTO return_cases (id,order_ref,item_ref,issue_key,authorized_customer_ref,contract_kind,
       formed,purchased,custody_state,route,reason_code,quantity,eligible_amount_minor,evidence_status,actor_ref,last_operation_key)
-      VALUES ('queue_case','HSK-QUEUE-QA','queue_item','queue_issue',?,'custom_agency',1,1,'received',
+      VALUES ('queue_case','HSK-QUEUE-QA','oi_queue_item','queue_issue',?,'custom_agency',1,1,'received',
       'post_receipt_return_review','defect_or_damaged',1,1200,'provided','fixture','queue_case_operation')`).bind(cust),
     db.prepare(`INSERT INTO refund_intents (id,case_id,customer_id,contract_kind,entitlement_source,amount_minor,destination_version,
       status,transfer_evidence_ref,verified_at,actor_ref,last_operation_key)
@@ -270,4 +272,17 @@ it("reads exactly the canonical Custom refund requested by the authenticated own
   expect(await (await get("?record=queue_refund_missing")).json()).toEqual({ items: [] });
   expect(await (await get("")).json()).toMatchObject({ items: [expect.any(Object), expect.any(Object)] });
   expect((await get("?record=one&record=two")).status).toBe(400);
+
+  await job({ id: "job_order_internal", kind: "order.source_custom", targetKind: "order", targetRef: "ord_queue_fixture",
+    state: "BLOCKED", priority: 1, createdHoursAgo: 2 });
+  await job({ id: "job_order_imported", targetKind: "order", targetRef: "HSK-QUEUE-QA",
+    state: "BLOCKED", priority: 1, createdHoursAgo: 2 });
+  await job({ id: "job_order_unknown", targetKind: "order", targetRef: "HSK-OTHER",
+    state: "BLOCKED", priority: 1, createdHoursAgo: 2 });
+  const orderJobs = (await read()).queue.items.filter((row) => row.target_kind === "order");
+  expect(orderJobs).toHaveLength(3);
+  expect(orderJobs.find((row) => row.job_id === "job_order_internal")).toMatchObject({ order_ref: "HSK-QUEUE-QA" });
+  expect(orderJobs.find((row) => row.job_id === "job_order_imported")).toMatchObject({ order_ref: "HSK-QUEUE-QA" });
+  expect(orderJobs.find((row) => row.job_id === "job_order_unknown")).not.toHaveProperty("order_ref");
+
 });

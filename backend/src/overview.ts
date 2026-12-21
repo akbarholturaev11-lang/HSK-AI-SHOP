@@ -11,7 +11,7 @@
 // existing canonical records. It does not write, approve, or execute anything.
 // Urgency then recorded age, with no inferred obligation deadlines.
 import type { AdminOverview, AdminQueueItem, AdminSection, AdminSectionOverview, PauseState } from "@hsk-ai-shop/shared";
-import { CATALOG_JOB_TARGETS, pauseScopeSchema } from "@hsk-ai-shop/shared";
+import { CATALOG_JOB_TARGETS, ownerQueueRecordRefSchema, pauseScopeSchema } from "@hsk-ai-shop/shared";
 import { quarantinedSql } from "./recovery/gates";
 
 export const QUEUE_LIMIT = 50;
@@ -105,9 +105,11 @@ function queueItem(r: QueueRow, nowMs: number): AdminQueueItem {
     order_ref: r.order_ref, case_ref: r.case_ref, reason: r.external_effect_state === "UNKNOWN" ? "effect_unknown" : "refund_pending",
   };
   if (r.source !== "job") throw new Error("missing canonical queue reference");
+  const order = ownerQueueRecordRefSchema.safeParse(r.order_ref);
   return {
     ...fields, action_id: `job:${r.id}`, job_id: r.id, section: sectionOfTarget(r.target_kind, r.priority),
     kind: r.kind, target_kind: r.target_kind,
+    ...(order.success ? { order_ref: order.data } : {}),
     reason: r.external_effect_state === "UNKNOWN" ? "effect_unknown" : r.state === "BLOCKED" ? "blocked" : "owner_holding",
   };
 }
@@ -146,7 +148,16 @@ async function ownerQueue(db: D1Database, nowMs: number): Promise<AdminOverview[
        SELECT * FROM obligations
        UNION ALL
        SELECT 'job', j.id, j.kind, j.target_kind, j.target_ref, j.state, j.priority, j.blocker_code,
-         j.external_effect_state, j.created_at, NULL, NULL
+         j.external_effect_state, j.created_at,
+         -- Use a proven record, never hand a raw job target to the Quotes route.
+         -- An old public ref and an internal ID may not select different orders.
+         CASE WHEN j.target_kind = 'order' THEN (
+           SELECT CASE WHEN count(*) = 1 THEN max(CASE WHEN o.order_kind = 'custom_inquiry'
+             AND o.contract_model = 'wakalah_agency'
+             AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.customer_id = o.customer_id
+               AND i.line_no = 1 AND i.inquiry_description IS NOT NULL) THEN o.order_ref END) END
+           FROM orders o WHERE o.id = j.target_ref OR o.order_ref = j.target_ref
+         ) END, NULL
        FROM agent_jobs j WHERE ${WAITS_ON_OWNER}
          AND NOT EXISTS (SELECT 1 FROM obligations o WHERE o.kind = j.kind AND o.target_kind = j.target_kind
            AND o.id = j.target_ref AND (j.external_effect_state <> 'UNKNOWN' OR o.external_effect_state = 'UNKNOWN'))

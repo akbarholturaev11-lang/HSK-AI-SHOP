@@ -77,7 +77,7 @@ function displayDate(createdAt: string, lang: Lang, uzbek = false): string {
 
 export function matchesOwnerJob(job: AdminQueueItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  const related = job.job_id === null ? [job.order_ref, "case_ref" in job ? job.case_ref : undefined] : [job.job_id];
+  const related = [job.order_ref, job.job_id, "case_ref" in job ? job.case_ref : undefined];
   return !needle || [job.target_ref, job.action_id, ...related].some((value) => value?.toLowerCase().includes(needle));
 }
 
@@ -132,10 +132,11 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
               <thead><tr>{t.columns.map((column, index) => <th key={column} scope="col" className={`h-[42px] bg-card-surface px-2 text-xs font-semibold ${index === 1 ? "hidden sm:table-cell" : ""}`}>{column}</th>)}</tr></thead>
               <tbody>{jobs.map((job) => {
                 const financeRecord = job.job_id === null;
+                const displayRef = job.target_kind === "order" ? job.order_ref ?? job.target_ref : job.target_ref;
                 const actionLabel = financeRecord ? job.target_kind === "payment" ? t.paymentAction : t.refundAction : t.details;
                 const reasonText = job.blocker_code === "receipt_evidence_unavailable" && financeRecord ? t.receiptMissing : t.reasons[job.reason];
                 return <tr key={job.action_id} data-action-id={job.action_id} className="text-sm">
-                  <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{job.target_ref}</strong>
+                  <td className="h-20 border-b border-divider px-2 py-2 break-words"><strong>{displayRef}</strong>
                     {financeRecord && job.order_ref !== job.target_ref && <span className="mt-1 block text-xs text-ink-secondary">{job.order_ref}</span>}
                     <time className="mt-1 block text-xs text-ink-secondary" dateTime={job.created_at}>{displayDate(job.created_at, lang, uzbek)}</time></td>
                   <td className="hidden border-b border-divider px-2 sm:table-cell">{t.sections[job.section]}</td>
