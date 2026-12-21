@@ -110,9 +110,9 @@ export function OrderRecordPanel({ lang, state, onRetry, onOpen }: {
   </div>;
   if (state.value.orders.length === 0) return <p role="status" className="rounded-[16px] bg-card-surface p-4">{t.empty}</p>;
 
-  return <div className="space-y-3" data-testid="customer-order-records">
-    {state.value.orders.map((order) => <article key={order.ref} className="rounded-[16px] bg-card-surface p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+  return <div className="shop-desktop-orders-list space-y-3" data-testid="customer-order-records">
+    {state.value.orders.map((order) => <article key={order.ref} className="shop-desktop-order-row rounded-[16px] bg-card-surface p-4">
+      <div className="shop-order-row-identities flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-ink-secondary">{order.ref} · {order.source === "custom_inquiry" ? t.custom : t.source}</span>
         <span className="rounded-full bg-paper-raised px-3 py-1 text-xs font-medium text-jade-ink">{order.case_open ? t.caseOpen : t.status[order.status]}</span>
       </div>
@@ -179,10 +179,11 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
     <PaymentResultPanel lang={lang} refNumber={record.ref} result={record.payment_result} onBack={() => setPaymentKey(null)} />
   );
   if (record && handoverKey === key) return <OrderHandoverPanel key={key} lang={lang} order={record} onBack={() => setHandoverKey(null)} />;
-  return <main className="mx-auto min-h-dvh max-w-[600px] bg-paper-raised px-4 pb-20">
-    <header className="sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
-      <IconButton label={t.back} onClick={onBack}>
+  return <main className="shop-buyer-frame shop-tracking-frame mx-auto min-h-dvh max-w-[600px] bg-paper-raised px-4 pb-20">
+    <header className="shop-buyer-detail-heading sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1 bg-paper-raised px-2 pt-[env(safe-area-inset-top)]">
+      <IconButton label={t.back} onClick={onBack} className="shop-buyer-back">
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+        <span className="hidden lg:inline" aria-hidden="true">{t.back}</span>
       </IconButton>
       <h1 className="min-w-0 break-words text-[22px] font-bold leading-8">{t.title} {record ? record.ref : ""}</h1>
       {sessionState === "signed-in" && <a className="ml-auto grid min-h-11 min-w-11 shrink-0 place-items-center font-semibold text-cinnabar-dark" href={`${lang === "ru" ? "/ru" : ""}/support`} aria-label={t.support} title={t.support}><svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}><circle cx="12" cy="12" r="9"/><path strokeLinecap="round" d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3h.01"/></svg></a>}
@@ -191,24 +192,24 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
       : sessionState === "error" ? <Button onClick={onRetrySession}>{t.retry}</Button>
       : record === undefined ? <TrackingSkeleton label={t.loading} />
       : record === null ? <section className="mt-2 min-h-[142px] rounded-2xl bg-card-surface p-4"><p role="alert">{read?.offline ? t.offline : t.unavailable}</p><Button className="mt-3" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</Button></section>
-      : <>
+      : <div className="shop-desktop-tracking contents lg:grid">
         <TrackingEvidence key={key} record={record} lang={lang} />
         <TrackingSummary order={record} lang={lang} />
-        {record.case_open && onOpenReturns && <Button variant="secondary" className="mt-3 w-full"
+        {record.case_open && onOpenReturns && <Button variant="secondary" className="shop-tracking-action mt-3 w-full"
           onClick={() => onOpenReturns(record.ref)}>{t.viewCases}</Button>}
-        {record.payment_result && <Button data-testid="shop-open-payment-result" variant="secondary" className="mt-3 min-h-12 w-full"
+        {record.payment_result && <Button data-testid="shop-open-payment-result" variant="secondary" className="shop-tracking-action mt-3 min-h-12 w-full"
           onClick={() => setPaymentKey(key)}>{lang === "ru" ? "Результат оплаты" : "Натиҷаи пардохт"}</Button>}
         <TrackingHistory record={record} lang={lang} />
         {["arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received"].includes(record.logistics)
-          && <Button className="mt-4 min-h-12 w-full" onClick={() => setHandoverKey(key)}>{lang === "ru" ? "Информация о получении" : "Тафсилоти қабул"}</Button>}
-        {remedyScope && <div ref={remedyTrigger} className="mt-3">
+          && <Button className="shop-tracking-action mt-4 min-h-12 w-full" onClick={() => setHandoverKey(key)}>{lang === "ru" ? "Информация о получении" : "Тафсилоти қабул"}</Button>}
+        {remedyScope && <div ref={remedyTrigger} className="shop-tracking-action mt-3">
           <Button data-testid="shop-open-remedy-draft" variant="secondary" className="min-h-12 w-full"
             onClick={() => { remedyScroll.current = window.scrollY; setRemedyPanel(remedyScope); }}>
             {lang === "ru" ? "Подготовить запрос на возврат" : "Омода кардани дархости баргардонӣ"}
           </Button>
         </div>}
-        {recommendations}
-      </>}
+        {recommendations && <div className="contents lg:block lg:col-span-2">{recommendations}</div>}
+      </div>}
   </main>;
 }
 

@@ -28,6 +28,10 @@ const HSK_LEVELS = [1, 2, 3, 4, 5, 6] as const;
 const HOME_COPY = {
   tj: {
     heroHeading: "Китоб ва молҳои HSK дар Тоҷикистон",
+    desktopHeading: "Молҳо барои омӯзиши забони чинӣ",
+    desktopIntro: "Дафтарҳо, кортҳо ва лавозимот барои HSK",
+    desktopLaklak: "Дар фурӯш дар LakLak",
+    viewAll: "Дидани ҳама",
     hskNavLabel: "Сатҳҳои HSK 1–6",
     inboxLabel: "Паёмҳо",
     inboxSignIn: "Барои дидани паёмҳо ворид шавед",
@@ -39,6 +43,10 @@ const HOME_COPY = {
   },
   ru: {
     heroHeading: "Учебники и товары HSK в Таджикистане",
+    desktopHeading: "Товары для изучения китайского",
+    desktopIntro: "Тетради, карточки и принадлежности для HSK",
+    desktopLaklak: "В наличии на LakLak",
+    viewAll: "Смотреть все",
     hskNavLabel: "Уровни HSK 1–6",
     inboxLabel: "Сообщения",
     inboxSignIn: "Войдите, чтобы открыть сообщения",
@@ -263,8 +271,12 @@ export function HomeView({
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-2 sm:px-6 lg:px-8 lg:pb-12 lg:pt-6">
+      <main className="shop-buyer-frame shop-desktop-home mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-2 sm:px-6 lg:px-8 lg:pb-12 lg:pt-6">
         <h1 data-testid="home-heading" className="sr-only">{copy.heroHeading}</h1>
+        <div className="mb-3 hidden lg:block" aria-hidden="true">
+          <p className="text-[40px] font-extrabold leading-tight">{copy.desktopHeading}</p>
+          <p className="mt-1 text-[16px] text-ink-secondary">{copy.desktopIntro}</p>
+        </div>
 
         <form
           data-testid="home-search"
@@ -298,7 +310,11 @@ export function HomeView({
         </div>
 
         {/* 4. Verified available LakLak first */}
-        <section data-testid="home-laklak-section" aria-label={copy.laklakHeading} className="mt-4 flex flex-col gap-2">
+        <section data-testid="home-laklak-section" aria-label={copy.laklakHeading} className="mt-4 flex flex-col gap-2 lg:mt-7 lg:gap-4">
+          <div className="hidden items-center justify-between gap-4 lg:flex">
+            <h2 className="text-[26px] font-bold leading-tight">{copy.desktopLaklak}</h2>
+            <button type="button" className="min-h-11 rounded-sm px-2 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft" onClick={() => onSearchSubmit?.("")}>{copy.viewAll}</button>
+          </div>
           {laklakState === "ready" && !hasVerifiedLaklakStock && laklakItems.length > 0 && (
             <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
               {noStockMessage}
@@ -325,7 +341,7 @@ export function HomeView({
         </section>
 
         {/* 5. Eligible recommendations beneath (independent block) */}
-        <section data-testid="home-recommendations-section" className="mt-8 flex flex-col gap-4">
+        <section data-testid="home-recommendations-section" className="mt-8 flex flex-col gap-4 lg:mt-11">
           <h2 className="text-xl font-bold leading-[27px] text-ink">{copy.recommendationsHeading}</h2>
           <AsyncBlock
             blockId="home-recommendations"

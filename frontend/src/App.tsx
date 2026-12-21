@@ -764,7 +764,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const backFromReturns = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "support", "order", "orders", "order-record", "home", "product"]);
   const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
   const backFromCheckout = () => navigate(buildStorefrontPath("/orders?tab=requests", lang));
-  const customerNavigation = <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
+  const customerDesktopNavigation = <CustomerNav mobile={false} activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
+  const customerNavigation = <CustomerNav desktop={false} activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
     <div data-testid="app-shell" data-api={API_VERSION} className="min-h-dvh bg-paper-raised">
       {favorites.error && <div role="alert" className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-40 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl bg-card-surface p-3 text-sm shadow-md">
@@ -866,6 +867,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         />
       )}
 
+      {route.kind === "product" && <CustomerNav mobile={false} activeTab="home" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
       {route.kind === "product" &&
         (currentProduct && productSelection?.productId === currentProduct.product_id ? (
           <ProductDetailView
@@ -1000,6 +1002,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       ))}
 
       {route.kind === "orders" && <>
+        {customerDesktopNavigation}
         {offline && <OfflineBanner lang={lang} />}
         <ShopOrdersRoute lang={lang} tab={activeOrdersTab} session={orderSession}
           onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "order", "home"])}
@@ -1009,10 +1012,11 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           records={activeOrdersTab === "requests" ? {} : { [activeOrdersTab]:
             <OrderRecordPanel lang={lang} state={myOrderRecords.state} onRetry={myOrderRecords.retry} onOpen={openOrderRecord} /> }}
           recommendations={customerCatalogRecommendations}
-          navigation={<CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />}
+          navigation={customerNavigation}
         />
       </>}
 
+      {route.kind === "order-record" && customerDesktopNavigation}
       {route.kind === "order-record" && (
         <OrderTrackingView key={`${ownerKey ?? "unverified"}:${sessionRevision}:${route.ref}`}
           lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
@@ -1037,6 +1041,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         </RouteLoadBoundary>
       )}
 
+      {accountPath && customerDesktopNavigation}
       {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}
         title={addressDetail ? (lang === "ru" ? "Адрес" : "Суроға") : (lang === "ru" ? "Адреса" : "Суроғаҳо")}
         onBack={backFromAddress} navigation={!addressDetail && customerNavigation}>
@@ -1088,7 +1093,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             </RouteLoadBoundary> : undefined}
           recommendations={customerRecommendations && (!ownerKey || (accountPath !== "/payments" && accountPath !== "/returns")) ? customerCatalogRecommendations : undefined}
         />
-        <CustomerNav activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />
+        {customerNavigation}
       </>}
     </div>
   );

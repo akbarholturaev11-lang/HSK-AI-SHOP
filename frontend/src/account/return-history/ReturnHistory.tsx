@@ -43,6 +43,7 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack, orderR
   const [opened, selectCase] = useState<string | null>(null);
   const [cache, setCache] = useState<Partial<Record<Tab, Failure | Ready>>>({});
   const saved = cache[tab];
+  const tableLabels = lang === "ru" ? [t.request, "Товар и заказ", "Статус", "Подтверждённая сумма"] : [t.request, "Мол ва фармоиш", "Ҳолат", "Маблағи тасдиқшуда"];
   const heading = useRef<HTMLHeadingElement>(null);
   const scroll = useRef<Partial<Record<Tab, number>>>({});
   const focusBack = useRef<string | null>(null);
@@ -101,7 +102,7 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack, orderR
   return <section data-testid="shop-return-history">
     {onBack && <ReturnHeading lang={lang} title={t.title} heading={heading} onBack={onBack} />}
     {orderRef && <p className="mb-3 text-sm text-ink-secondary">{t.order}: {orderRef}</p>}
-    <nav aria-label={t.title} className="mt-1 grid grid-cols-2 gap-2">
+    <nav aria-label={t.title} className="shop-desktop-return-tabs mt-1 grid grid-cols-2 gap-2">
       {(["active", "history"] as const).map((key) => <button type="button" key={key} aria-pressed={tab === key}
         onClick={() => switchTab(key)} className="min-h-11 rounded-full text-[14px] font-semibold">
         <span className={`flex min-h-9 items-center justify-center rounded-full ${tab === key ? "bg-cinnabar-dark text-paper-raised" : "bg-card-surface text-ink"}`}>{t[key]}</span>
@@ -112,7 +113,12 @@ export function ReturnHistory({ lang, onSupport, recommendations, onBack, orderR
         <p role="alert">{saved.offline ? t.offline : t.error}</p>
         <Button className="mt-3" onClick={() => setCache((prev) => { return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== tab)); })}>{t.retry}</Button>
       </div> : saved.data.cases.length > 0 ? <div className="space-y-5">
-        {saved.data.cases.map((item) => <ReturnCard key={item.case_ref} lang={lang} item={item} t={t} tab={tab} open={() => openCase(item.case_ref)} />)}
+        <div role="table" aria-label={t.title} className="shop-desktop-returns-table space-y-5">
+          <div role="row" className="shop-return-columns sr-only lg:not-sr-only">
+            {tableLabels.map((label) => <div role="columnheader" key={label}>{label}</div>)}
+          </div>
+          {saved.data.cases.map((item) => <ReturnCard key={item.case_ref} lang={lang} item={item} t={t} tab={tab} open={() => openCase(item.case_ref)} />)}
+        </div>
         {saved.data.has_more && <p className="text-sm text-ink-secondary">{t.more}</p>}
       </div> : <p className="rounded-2xl bg-card-surface p-4 text-sm text-ink-secondary" role="status">{t.empty}</p>}
     </div>
@@ -145,19 +151,25 @@ function ProductSummary({ item, lang, caption }: { item: CustomerReturn; lang: L
 
 function ReturnCard({ lang, item, t, tab, open }: { lang: Lang; item: CustomerReturn; t: Copy; tab: Tab; open: () => void }) {
   const amount = amountShown(item);
-  return <article className="min-w-0 border-b border-divider pb-4 last:border-0">
-    <div className="flex flex-wrap justify-between gap-2 text-[15px] font-semibold leading-[22px]">
-      <span className="min-w-0 break-all">{item.case_ref} · {item.order_ref}</span>
-      <span className={item.status === "refunded" && amount !== null ? "text-jade-ink" : "text-ink-secondary"}>{caseState(item, t)}</span>
+  return <article role="row" className="shop-return-row min-w-0 border-b border-divider pb-4 last:border-0">
+    <div className="shop-return-row-identities flex flex-wrap justify-between gap-2 text-[15px] font-semibold leading-[22px]">
+      <span role="cell" className="shop-return-row-ref min-w-0 break-all">{item.case_ref}<span className="lg:hidden"> · {item.order_ref}</span></span>
+      <span aria-hidden="true" className={`lg:hidden ${item.status === "refunded" && amount !== null ? "text-jade-ink" : "text-ink-secondary"}`}>{caseState(item, t)}</span>
     </div>
-    <div className="mt-4"><ProductSummary item={item} lang={lang} caption={`${lang === "ru" ? "Количество" : "Миқдор"}: ${item.quantity}`} /></div>
-    {tab === "active" ? <p className="mt-3 min-h-[34px] rounded-lg bg-card-surface px-3 py-2 text-sm text-ink-secondary">{t.reason} · {t.reasons[item.reason]}</p> : null}
-    {amount !== null && <p className="mt-5 flex flex-wrap justify-between gap-2 border-t border-divider pt-3 text-[15px]">
-      <span>{t.amount}</span><strong className="text-jade-ink">+{formatTjs(amount)}</strong>
-    </p>}
-    <Button className="mt-6 min-h-12 w-full rounded-xl" variant={tab === "active" ? "primary" : "secondary"} onClick={open}>
-      {tab === "active" ? t.open : t.details}
-    </Button>
+    <div role="cell" className="shop-return-row-item mt-4">
+      <ProductSummary item={item} lang={lang} caption={`${lang === "ru" ? "Количество" : "Миқдор"}: ${item.quantity}`} />
+      <span className="hidden break-all text-sm text-ink-secondary lg:inline">{t.order} {item.order_ref}</span>
+      {tab === "active" ? <p className="shop-return-row-reason mt-3 min-h-[34px] rounded-lg bg-card-surface px-3 py-2 text-sm text-ink-secondary">{t.reason} · {t.reasons[item.reason]}</p> : null}
+    </div>
+    <span role="cell" className={`shop-return-row-state sr-only lg:not-sr-only ${item.status === "refunded" && amount !== null ? "text-jade-ink" : "text-ink-secondary"}`}>{caseState(item, t)}</span>
+    <div role="cell" className="shop-return-row-amount">
+      {amount !== null ? <p className="mt-5 flex flex-wrap justify-between gap-2 border-t border-divider pt-3 text-[15px]">
+        <span className="lg:sr-only">{t.amount}</span><strong className="text-jade-ink">+{formatTjs(amount)}</strong>
+      </p> : <span className="hidden lg:inline"><span aria-hidden="true">—</span><span className="sr-only">{t.amountUnknown}</span></span>}
+      <Button className="shop-return-open mt-6 min-h-12 w-full rounded-xl" variant={tab === "active" ? "primary" : "secondary"} onClick={open}>
+        {tab === "active" ? t.open : t.details}
+      </Button>
+    </div>
   </article>;
 }
 
@@ -165,7 +177,7 @@ function ReturnDetail({ item, lang, t, onSupport }: { item: CustomerReturn; lang
   const confirmed = item.status === "refunded" && amountShown(item) !== null;
   const amount = amountShown(item);
   const when = displayDate(item.updated_at, lang);
-  return <>
+  return <div className="shop-desktop-return-detail contents lg:grid">
     <div className={`mt-[18px] min-h-[108px] rounded-2xl p-4 ${confirmed ? "bg-jade-soft" : "bg-card-surface"}`}>
       <p className={`text-[17px] font-semibold ${confirmed ? "text-jade-ink" : "text-ink"}`}>{caseState(item, t)}</p>
       {amount !== null ? <p className="mt-1 text-sm">{t.amount}: <strong>{formatTjs(amount)}</strong></p>
@@ -175,7 +187,7 @@ function ReturnDetail({ item, lang, t, onSupport }: { item: CustomerReturn; lang
     <dl className="mt-6 border-y border-divider py-3 text-[15px]">
       <div className="flex flex-wrap justify-between gap-2"><dt className="text-ink-secondary">{t.reason}</dt><dd className="font-semibold">{t.reasons[item.reason]}</dd></div>
     </dl>
-    <section className="mt-12">
+    <section className="shop-return-detail-updates mt-12">
       <h2 className="text-xl font-bold">{t.updates}</h2>
       <div className="mt-5 border-l-2 border-divider pl-4">
         <p className="font-semibold">{caseState(item, t)}</p>
@@ -184,7 +196,7 @@ function ReturnDetail({ item, lang, t, onSupport }: { item: CustomerReturn; lang
     </section>
     {item.status==="active"&&item.reason==="cancel_before_purchase"&&<ProvidePrivateRefundDestination caseRef={item.case_ref} lang={lang}/>}
     <div className="mt-auto pt-10"><Button className="w-full min-h-12 rounded-xl" variant="primary" onClick={onSupport}>{t.support}</Button></div>
-  </>;
+  </div>;
 }
 
 function displayDate(value: string, lang: Lang) {

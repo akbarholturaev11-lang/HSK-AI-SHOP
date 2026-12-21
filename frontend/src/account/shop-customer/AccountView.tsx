@@ -258,13 +258,14 @@ export function ShopAccountView({
   }
 
   return <div className="min-h-dvh bg-paper-raised text-ink" data-shop-account-board={path}>
-    <main className="mx-auto min-h-dvh max-w-[560px] px-4 pb-24 pt-[env(safe-area-inset-top)]">
-      {!(path === "/returns" && returnHistory) && <header className={profile ? "flex h-[70px] items-center justify-between" : "flex h-[70px] items-center gap-[6px]"}>
-        {!profile && <button type="button" aria-label={t.back} className="-ml-2 grid size-11 shrink-0 place-items-center rounded-sm"
-          onClick={path === "/auth" ? byPath : () => { const parent = parentByPath[path] ?? "/profile"; if (back) back(parent as AccountReturnPath); else navigate(parent); }}><Icon name="back" /></button>}
+    <main className="shop-account-frame mx-auto min-h-dvh max-w-[560px] px-4 pb-24 pt-[env(safe-area-inset-top)]">
+      {!(path === "/returns" && returnHistory) && <header className={profile ? "flex h-[70px] items-center justify-between" : "shop-buyer-detail-heading flex h-[70px] items-center gap-[6px]"}>
+        {!profile && <button type="button" aria-label={t.back} className="shop-buyer-back -ml-2 grid size-11 shrink-0 place-items-center rounded-sm"
+          onClick={path === "/auth" ? byPath : () => { const parent = parentByPath[path] ?? "/profile"; if (back) back(parent as AccountReturnPath); else navigate(parent); }}><Icon name="back" /><span aria-hidden="true" className="hidden lg:inline">{t.back}</span></button>}
         <h1 className={profile ? "min-w-0 break-words text-[26px] font-semibold leading-[33px]" : "min-w-0 break-words text-[25px] font-semibold leading-8"}>{stateTitle(path, t)}</h1>
         {profile && <button type="button" aria-label={t.settings} className="-mr-2 grid size-12 place-items-center rounded-sm" onClick={() => future("/settings")}><Icon name="gear" /></button>}
       </header>}
+      {path === "/payments" && <p className="shop-desktop-payments-intro mb-5 hidden text-sm leading-6 text-ink-secondary lg:block">{lang === "ru" ? "История платежей и возвратов по вашим заказам." : "Таърихи пардохтҳо ва бозпасдиҳӣ барои фармоишҳои шумо."}</p>}
       {content}
       {isRecPage && recommendations && <section className="mt-10" aria-label={t.recommendation}><h2 className="mb-3 text-[21px] font-semibold">{t.recommendation}</h2>{recommendations}</section>}
     </main>

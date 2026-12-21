@@ -179,9 +179,10 @@ export function PaymentHistoryDetail({ lang, transaction, onBack, onHelp, onOpen
   const vector = outgoing ? statusVectors.undo : statusVectors.check;
   const date = formatDushanbeTime(transaction.occurred_at, lang);
   return <section data-payment-history-detail={transaction.kind} className="pt-2">
-    <header className="flex items-center gap-2">
-      <button type="button" className="grid size-11 place-items-center rounded-md border border-divider" aria-label={t.back} onClick={onBack}>‹</button>
-      <h2 className="text-lg font-semibold">{outgoing ? t.refundTitle : t.paymentTitle}</h2>
+    <header className="shop-buyer-detail-heading flex items-center gap-2">
+      <button type="button" className="shop-buyer-back grid size-11 place-items-center rounded-md border border-divider" aria-label={t.back} onClick={onBack}><span aria-hidden="true">‹</span><span aria-hidden="true" className="hidden lg:inline">{t.back}</span></button>
+      <h1 className="hidden text-lg font-semibold lg:block">{outgoing ? t.refundTitle : t.paymentTitle}</h1>
+      <h2 className="text-lg font-semibold lg:hidden">{outgoing ? t.refundTitle : t.paymentTitle}</h2>
     </header>
     <div className="mt-6 text-center">
       <span className={outgoing ? "mx-auto grid size-[72px] place-items-center rounded-full bg-jade-soft text-jade-ink" :

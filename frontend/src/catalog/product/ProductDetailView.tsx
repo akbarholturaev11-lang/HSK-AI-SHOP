@@ -201,7 +201,7 @@ export function ProductDetailView({
 
       {/* Top bar: accessible Back and Share */}
       <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex min-h-16 max-w-[1200px] items-center justify-between gap-2 px-1.5 sm:px-6 lg:px-8">
+        <div className="shop-buyer-frame mx-auto flex min-h-16 max-w-[1200px] items-center justify-between gap-2 px-1.5 sm:px-6 lg:px-8">
           <IconButton label={t.nav.back} data-testid="product-back" onClick={onBack}>
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" />
@@ -215,10 +215,10 @@ export function ProductDetailView({
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-4">
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-10 lg:items-start">
+      <main className="shop-buyer-frame shop-product-shell mx-auto max-w-[1200px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-4">
+        <div className="shop-product-layout grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-10 lg:items-start">
           {/* Gallery bound to exact SKU media */}
-          <div className="mx-auto w-full max-w-[480px] lg:max-w-[560px]">
+          <div className="shop-product-gallery mx-auto w-full max-w-[480px] lg:max-w-[560px]">
             <button
               type="button"
               data-testid="product-gallery-trigger"
@@ -226,7 +226,7 @@ export function ProductDetailView({
               onClick={() => {
                 if (primaryMedia) onOpenGallery(0);
               }}
-              className="relative block aspect-square w-full overflow-hidden rounded-[16px] bg-card-surface"
+              className="shop-product-gallery-image relative block aspect-square w-full overflow-hidden rounded-[16px] bg-card-surface"
             >
               {primaryMedia ? (
                 <img
@@ -252,7 +252,7 @@ export function ProductDetailView({
           </div>
 
           {/* Details & offer controls */}
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="shop-product-commercial flex min-w-0 flex-col gap-4">
             {sku && sku.offers.length > 1 && (
               <div data-testid="product-channel-switcher" role="group" className="flex flex-wrap gap-2">
                 {sku.offers.map((o) => (
@@ -272,8 +272,8 @@ export function ProductDetailView({
               </p>
             )}
 
-            <div className="flex flex-col gap-3">
-              <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="shop-product-summary flex flex-col gap-3">
+              <div className="shop-product-price-group flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 {priceDisplay !== null && (
                   <p data-testid="product-price" className="text-2xl font-bold text-ink tabular-nums">
                     {priceDisplay}
@@ -283,8 +283,8 @@ export function ProductDetailView({
                   {availabilityLabel}
                 </p>
               </div>
-              <h1 className="break-words text-xl font-bold leading-snug text-ink">{title}</h1>
-              {fulfillmentLine && <p className="text-[15px] text-ink-secondary">{fulfillmentLine}</p>}
+              <h1 className="shop-product-title break-words text-xl font-bold leading-snug text-ink">{title}</h1>
+              {fulfillmentLine && <p className="shop-product-fulfillment text-[15px] text-ink-secondary">{fulfillmentLine}</p>}
             </div>
 
             {/* Compact variant selector entry opening C04.1 sheet */}
@@ -292,7 +292,7 @@ export function ProductDetailView({
               type="button"
               data-testid="product-variant-entry"
               onClick={onOpenVariantSheet}
-              className="grid min-h-[58px] w-full grid-cols-[5rem_1fr] items-center gap-3 border-y border-divider bg-paper-raised py-3 text-left text-base active:bg-card-surface"
+              className="shop-product-variant grid min-h-[58px] w-full grid-cols-[5rem_1fr] items-center gap-3 border-y border-divider bg-paper-raised py-3 text-left text-base active:bg-card-surface"
             >
               <span className="font-medium text-ink-secondary">{copy.variantLabel}</span>
               <span data-testid="product-variant-summary" className="font-medium text-ink">
@@ -301,14 +301,14 @@ export function ProductDetailView({
             </button>
 
             {description && (
-              <section className="space-y-1">
+              <section className="shop-product-description space-y-1">
                 <h2 className="text-base font-bold">{copy.description}</h2>
                 <p className="whitespace-pre-line break-words text-base leading-relaxed text-ink-secondary">{description}</p>
               </section>
             )}
 
             {/* Desktop inline primary action bar */}
-            <div className="hidden items-center gap-3 pt-2 lg:flex">
+            <div className="shop-product-actions hidden items-center gap-3 pt-2 lg:flex">
               <IconButton
                 label={heartLabel}
                 active={isSaved}

@@ -1,5 +1,5 @@
 // Step 6.3: C02.2 Filter and sort sheet (responsive-and-states.md §2).
-// Bottom sheet on phone/tablet, centered dialog (max 480px) on desktop.
+// Native bottom sheet on phone/tablet and aligned right-side panel on desktop.
 // Sheet X closes ONLY the sheet (S04.02b); never navigates out of search.
 import { useEffect, useRef } from "react";
 import type { PublicCategory, PublicSearchSort } from "@hsk-ai-shop/shared";
@@ -96,8 +96,8 @@ export function FilterSheet({
     <dialog ref={dialog} aria-labelledby="filter-sheet-title" data-testid="filter-sheet"
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[min(85dvh,620px)] w-full max-w-none overflow-y-auto rounded-t-[16px] bg-paper-raised text-ink backdrop:bg-ink/40 lg:inset-0 lg:m-auto lg:max-w-[480px] lg:rounded-[16px]">
-      <div data-testid="filter-sheet-backdrop" className="px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3.5 lg:pb-5">
+      className="shop-desktop-filter fixed inset-x-0 bottom-0 top-auto m-0 max-h-[min(85dvh,620px)] w-full max-w-none overflow-y-auto rounded-t-[16px] bg-paper-raised text-ink backdrop:bg-ink/40 lg:rounded-[16px]">
+      <div data-testid="filter-sheet-backdrop" className="px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3.5 lg:flex lg:min-h-[min(720px,calc(100dvh-92px))] lg:flex-col lg:px-7 lg:pb-7 lg:pt-5">
         <div aria-hidden="true" className="mx-auto mb-3 h-1 w-9 rounded-full bg-divider lg:hidden" />
         <div className="flex items-center justify-between gap-2">
           <h2 id="filter-sheet-title" className="text-xl font-bold">
@@ -108,7 +108,7 @@ export function FilterSheet({
           </IconButton>
         </div>
 
-        <div className="mt-4 flex flex-col gap-5">
+        <div className="mt-4 flex flex-col gap-5 lg:flex-1 lg:gap-7">
           {/* Category */}
           <fieldset className="flex flex-col gap-2">
             <legend className="text-xs font-semibold text-ink-secondary">{copy.category}</legend>

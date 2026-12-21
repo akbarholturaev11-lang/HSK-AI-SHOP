@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./catalog/desktop.css";
 
 /* Step 3.2 + 6.1. Only the approved palette: the 13 parent token colors of
    open-decisions-register.md row G0-07 plus --hsk-paper. Tailwind's default

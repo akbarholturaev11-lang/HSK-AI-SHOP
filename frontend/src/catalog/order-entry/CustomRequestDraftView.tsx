@@ -118,17 +118,18 @@ export function CustomRequestDraftView({
       {offline && <OfflineBanner lang={lang} />}
 
       <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex min-h-[72px] max-w-[560px] items-center gap-1.5 px-1.5">
-          <IconButton label={t.nav.back} data-testid="custom-draft-back" onClick={onBack}>
+        <div className="shop-buyer-detail-heading shop-task-frame mx-auto flex min-h-[72px] max-w-[560px] items-center gap-1.5 px-1.5">
+          <IconButton label={t.nav.back} data-testid="custom-draft-back" onClick={onBack} className="shop-buyer-back">
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" />
             </svg>
+            <span className="hidden lg:inline" aria-hidden="true">{t.nav.back}</span>
           </IconButton>
           <h1 className="text-[22px] font-bold leading-tight text-ink">{copy.heading}</h1>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[560px] flex-col gap-4 px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
+      <main className="shop-task-frame mx-auto flex max-w-[560px] flex-col gap-4 px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
         {origin === "no_match" && draft.query.trim() !== "" && (
           <p data-testid="custom-draft-origin-badge" className="rounded-md bg-gold-soft px-3.5 py-2 text-xs font-medium text-ink">
             {copy.fromNoMatchBadge}
