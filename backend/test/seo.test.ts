@@ -220,15 +220,43 @@ describe("Shop Edge SEO & GEO", () => {
     expect(html).not.toContain("aggregateRating");
   });
 
-  it("marks stale LakLak product as OutOfStock in JSON-LD (truthful S01.03 compliance)", async () => {
-    const resolved = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/ru/p/calligraphy-pen");
-    expect(resolved.status).toBe(200);
-    const html = renderSeoDocument(resolved.head, resolved.noscriptHtml);
-    expect(html).toContain('<html lang="ru">');
-    expect(html).toContain("Ручка для каллиграфии");
-    expect(html).toContain('"availability":"https://schema.org/OutOfStock"');
-    expect(html).not.toContain("https://schema.org/InStock");
-    expect(html).not.toContain('property="product:price:amount"');
+  it("S02.02: the mounted product page suppresses stale offer claims but still shows a verified zero", async () => {
+    const env = testEnvBindings({ SHOP_DB: db, RELEASE_FLAGS: '{"catalog.laklak":true}' });
+    const read = async (path: string) => {
+      const res = await app.request(path, undefined, env);
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('"@type":"Product"');
+      return html;
+    };
+    const snapshot = () => db.prepare(`SELECT observed_at, expires_at, availability_state, available_qty FROM offers
+      WHERE id='ofr_stale_laklak'`).first<{observed_at:string;expires_at:string;availability_state:string;available_qty:number|null}>();
+    const before = await snapshot();
+    expect(before).toMatchObject({availability_state:"in_stock",available_qty:3});
+    const path = "/ru/p/calligraphy-pen";
+    const stale = await read(path);
+    expect(stale).toContain('<html lang="ru">');
+    expect(stale).toContain("Ручка для каллиграфии");
+    expect(stale).not.toMatch(/schema\.org\/(InStock|OutOfStock)|"offers":|"shippingDetails":|product:price:amount/);
+    expect(await snapshot()).toEqual(before);
+    expect(await read("/p/hsk-3-textbook")).toContain('"availability":"https://schema.org/InStock"');
+
+    const update = (availability:string, quantity:number|null, observed:string, expires:string) => db.prepare(`UPDATE offers
+      SET availability_state=?,available_qty=?,observed_at=?,expires_at=? WHERE id='ofr_stale_laklak'`)
+      .bind(availability,quantity,observed,expires).run();
+    if (!before) throw new Error("missing isolated stale fixture");
+    const observed = new Date(Date.now()-60_000).toISOString();
+    const expires = new Date(Date.now()+60_000).toISOString();
+    try {
+      await update("out_of_stock",0,observed,expires);
+      const zero = await read(path);
+      expect(zero).toContain('"availability":"https://schema.org/OutOfStock"');
+      expect(zero).not.toMatch(/schema\.org\/InStock|"shippingDetails":|product:price:amount/);
+      await update("unknown",null,observed,expires);
+      expect(await read(path)).not.toMatch(/schema\.org\/(InStock|OutOfStock)|"offers":/);
+    } finally {
+      await update(before.availability_state,before.available_qty,before.observed_at,before.expires_at);
+    }
   });
 
   it("returns 404 with noindex for draft or non-existent products", async () => {

@@ -1,5 +1,5 @@
 // Truthful, Sharia-compliant Schema.org JSON-LD @graph builders (PLAN S01.03, S04.05, S06.03a).
-// Never emits fabricated AggregateRating, fake crossed-out discounts, or unverified InStock claims.
+// Never emits fabricated AggregateRating, fake crossed-out discounts, or unverified stock claims.
 import type { PublicCatalogCard, PublicProductDetailResponse, PublicProductOffer } from "@hsk-ai-shop/shared";
 import {
   formatMinorTjsForSchema,
@@ -17,17 +17,17 @@ export interface BreadcrumbItem {
   readonly path: string;
 }
 
-export function mapOfferAvailability(offer: Pick<PublicProductOffer, "channel" | "availability" | "fresh" | "action">): string {
-  if (offer.action === null) return `${SCHEMA_CONTEXT}/OutOfStock`;
+export function mapOfferAvailability(offer: Pick<PublicProductOffer, "channel" | "availability" | "fresh" | "action">): string | undefined {
+  // S02.02: a stale observation or missing action does not establish zero stock.
+  if (!offer.fresh) return undefined;
   if (offer.channel === "laklak") {
-    return offer.fresh && offer.availability === "in_stock"
-      ? `${SCHEMA_CONTEXT}/InStock`
-      : `${SCHEMA_CONTEXT}/OutOfStock`;
+    if (offer.availability === "out_of_stock") return `${SCHEMA_CONTEXT}/OutOfStock`;
+    if (offer.availability === "in_stock" && offer.action?.kind === "link_out") return `${SCHEMA_CONTEXT}/InStock`;
   }
-  if (offer.channel === "china") {
+  if (offer.channel === "china" && offer.availability === "in_stock" && offer.action?.kind === "preorder") {
     return `${SCHEMA_CONTEXT}/PreOrder`;
   }
-  return `${SCHEMA_CONTEXT}/OutOfStock`;
+  return undefined;
 }
 
 export function buildOrganizationNode(origin: string): Record<string, unknown> {
@@ -167,7 +167,9 @@ function buildOfferSchema(
   productUrl: string,
   skuId: string,
   offer: PublicProductOffer,
-): Record<string, unknown> {
+): Record<string, unknown> | null {
+  const availability = mapOfferAvailability(offer);
+  if (availability === undefined) return null;
   const cleanOrigin = origin.replace(/\/+$/, "");
   const sellerName = offer.sold_by === "laklak" ? "LakLak" : SHOP_BRAND.name;
   const base: Record<string, unknown> = {
@@ -175,7 +177,7 @@ function buildOfferSchema(
     url: productUrl,
     sku: skuId,
     priceCurrency: SHOP_BRAND.currency,
-    availability: mapOfferAvailability(offer),
+    availability,
     itemCondition: `${SCHEMA_CONTEXT}/NewCondition`,
     seller:
       offer.sold_by === "laklak"
@@ -191,7 +193,7 @@ function buildOfferSchema(
     base["price"] = formatMinorTjsForSchema(offer.price_tjs_minor);
   }
 
-  if (offer.eta_min_days !== null && offer.eta_max_days !== null) {
+  if (offer.action !== null && offer.eta_min_days !== null && offer.eta_max_days !== null) {
     base["shippingDetails"] = {
       "@type": "OfferShippingDetails",
       shippingDestination: {
@@ -241,7 +243,8 @@ export function buildProductGraph(
       }
     }
     for (const offer of sku.offers) {
-      offers.push(buildOfferSchema(cleanOrigin, pageUrl, sku.sku_id, offer));
+      const structuredOffer = buildOfferSchema(cleanOrigin, pageUrl, sku.sku_id, offer);
+      if (structuredOffer !== null) offers.push(structuredOffer);
     }
   }
 
