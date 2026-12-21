@@ -52,3 +52,27 @@ it("surfaces timeout for reconciliation without an implicit retry", async () => 
   await expect(sendCustomerRequest(draft, "explicit-fixture-intent", 5)).rejects.toThrow("submission_timeout");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+
+it("leaves an interrupted send or unreadable success unconfirmed without posting again", async () => {
+  const fetcher = vi.fn()
+    .mockRejectedValueOnce(new TypeError("Connection closed before the result arrived"))
+    .mockResolvedValueOnce(new Response('{"public_ref":', { status: 201 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("preserves real domain denials instead of reporting them as an unconfirmed receipt", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error_code: "reachability_required" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ error: { code: "operation_key_reused" } }, { status: 409 }))
+    .mockResolvedValueOnce(new Response("Forbidden", { status: 403 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("reachability_required");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("operation_key_reused");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("request_unavailable");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
