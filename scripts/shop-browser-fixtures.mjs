@@ -11,6 +11,7 @@ assert.ok(requestedUrl.protocol === "http:" && ["127.0.0.1", "localhost"].includ
   && requestedUrl.pathname === "/" && !requestedUrl.search && !requestedUrl.hash
   && !requestedUrl.username && !requestedUrl.password, "fixture must run on an isolated local HTTP server");
 const OUT = process.env.SHOP_FIXTURE_OUTPUT;
+const CASE = process.env.SHOP_FIXTURE_CASE;
 if (OUT) mkdirSync(OUT, { recursive: true });
 const BASE=requestedUrl.origin, DATE="2026-12-20T00:00:00.000Z", UNTIL="2027-01-21T00:00:00.000Z";
 const REF="HSK-FIXTURE-1234", OLD="HSK-FIXTURE-EXPIRED", OTH="HSK-FIXTURE-5555", AMOUNT=2900;
@@ -34,6 +35,7 @@ async function run(browser, size, ru) {
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], errs=[];
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
+ let handoverForRead=null;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
@@ -70,6 +72,7 @@ async function run(browser, size, ru) {
     parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,
     ...(paymentStateForRead ? {payment:paymentStateForRead} : {}),
     payment_result:paid&&!paymentStateForRead?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
+  if(handoverForRead && x.endsWith("/orders/records/"+REF+"/handover")) return send(handoverForRead);
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
@@ -92,6 +95,7 @@ async function run(browser, size, ru) {
   }
  };
  const verify = async (id, cb) => {
+  if (CASE && !id.startsWith(CASE)) return;
   try { await cb(); all.push([browser.browserType().name(),size,ru?"ru":"tj",id,"PASS"]); }
   catch(e) { all.push([browser.browserType().name(),size,ru?"ru":"tj",id,"FAIL",e.message.slice(0,500)]);}
  };
@@ -292,6 +296,25 @@ async function run(browser, size, ru) {
   await page.getByText(new RegExp(OTH)).waitFor();
   assert.equal(await page.getByText(new RegExp(REF)).count(),0);
  });
+ await verify("S07.01e / C09 carrier withdrawal is explicit without pickup or payment",async()=>{
+  handoverForRead={pickup:{status:"delivery_outcome_unknown",warehouse_name:null,warehouse_address:null,warehouse_contact:null,
+    recipient_name:null,recipient_phone:null,identification:null,seller_freight_paid:false},
+    delivery:{state:"carrier_withdrawn_needs_resolution",quoted_fee:null,consented_fee:null},receipt:null};
+  const withdraw=ru?"Перевозчик отменил доставку. Способ получения пока не изменён.":"Карго расониданро бекор кард. Тарзи гирифтани бор ҳоло тағйир наёфтааст.";
+  const assertWithdrawal=async()=>{
+   await page.getByRole("alert").getByText(withdraw,{exact:true}).waitFor({timeout:3000});
+   assert.equal(await page.getByText(/TJS|Посылку можно забрать|Борро гирифта метавонед/).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан|Перейти на самовывоз|Ба худгирӣ/}).count(),0);
+  };
+  try {
+   const writes=postKeys.length;
+   await goto("/orders/"+REF); await byText("Тафсилоти қабул","Информация о получении").click();
+   await assertWithdrawal();
+   await byText("Ҳолати расонидан","Статус доставки").click(); await assertWithdrawal();
+   assert.equal(await byText("Тамос бо дастгирӣ","Связаться с поддержкой","link").getAttribute("href"),ru?"/ru/support":"/support");
+   assert.equal(postKeys.length,writes); await overflow();
+  } finally {handoverForRead=null;}
+ });
  await verify("S04.01g / C10.4",async()=>{
   await goto("/orders/"+REF);
   await byText("Дидани муроҷиатҳои баргардонӣ","Посмотреть обращения о возврате").click();
@@ -388,6 +411,7 @@ async function run(browser, size, ru) {
  try { await run(c,390,false); await run(c,1280,true); } finally { await c.close(); }
  const w=await webkit.launch({ ...webkitOptions, headless:true });
  try { await run(w,390,true); } finally { await w.close(); }
+ assert.ok(all.length, "no fixture matched SHOP_FIXTURE_CASE");
  if (OUT) writeFileSync(join(OUT,"results.json"),JSON.stringify(all,null,2)+"\n");
  for(const x of all)console.log(x.join(" | "));
  process.exitCode=all.some(x=>x[4]==="FAIL")?1:0;

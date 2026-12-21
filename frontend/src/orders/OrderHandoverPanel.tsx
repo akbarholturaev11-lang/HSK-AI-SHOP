@@ -13,7 +13,7 @@ const copy = {
     prepaid: "Каргои байналмилалиро фурӯшанда пардохтааст.", quote: "Карго нархро тасдиқ кард",
     direct: "Пардохти расониданро ҳангоми гирифтани мол бевосита ба ронандаи карго диҳед.",
     deliveryMissing: "Расонидан ба хона ҳанӯз тасдиқ нашудааст.",
-    deliveryState: { pickup_active: "Гирифтан аз анбор", delivery_quote_pending_consent: "Интизори розигӣ ба шартҳои расонидан", delivery_consented: "Шартҳои расонидан қабул шуданд", delivery_dispatched: "Ба расонидан супорида шуд", dispatch_outcome_unknown: "Натиҷаи ирсол ҳанӯз тасдиқ нашудааст", carrier_withdrawn_needs_resolution: "Расонидан боздошта шуд; ҳолат дар баррасӣ аст", completed: "Қабул тасдиқ шуд", cancelled_verified: "Расонидан бекор шуд" },
+    deliveryState: { pickup_active: "Гирифтан аз анбор", delivery_quote_pending_consent: "Интизори розигӣ ба шартҳои расонидан", delivery_consented: "Шартҳои расонидан қабул шуданд", delivery_dispatched: "Ба расонидан супорида шуд", dispatch_outcome_unknown: "Натиҷаи ирсол ҳанӯз тасдиқ нашудааст", carrier_withdrawn_needs_resolution: "Карго расониданро бекор кард. Тарзи гирифтани бор ҳоло тағйир наёфтааст.", completed: "Қабул тасдиқ шуд", cancelled_verified: "Расонидан бекор шуд" },
     receiptMissing: "Қабули мол ҳанӯз сабт нашудааст.", receiptSaved: "Қабули сабтшуда",
     deliveryFacts: "Пешниҳоди карго", deliveryFee: "Ҳаққи расонидан", deliveryDetails: "Ҳолати расонидан",
     remaining: "Ҳанӯз қабул нашудааст", help: "Тамос бо дастгирӣ",
@@ -29,7 +29,7 @@ const copy = {
     prepaid: "Международную перевозку оплатил продавец.", quote: "Перевозчик подтвердил стоимость",
     direct: "Оплатите доставку напрямую водителю перевозчика при получении товара.",
     deliveryMissing: "Доставка домой пока не подтверждена.",
-    deliveryState: { pickup_active: "Самовывоз со склада", delivery_quote_pending_consent: "Ожидается согласие с условиями доставки", delivery_consented: "Условия доставки приняты", delivery_dispatched: "Передано в доставку", dispatch_outcome_unknown: "Результат отправки пока не подтверждён", carrier_withdrawn_needs_resolution: "Доставка приостановлена; ситуация уточняется", completed: "Получение подтверждено", cancelled_verified: "Доставка отменена" },
+    deliveryState: { pickup_active: "Самовывоз со склада", delivery_quote_pending_consent: "Ожидается согласие с условиями доставки", delivery_consented: "Условия доставки приняты", delivery_dispatched: "Передано в доставку", dispatch_outcome_unknown: "Результат отправки пока не подтверждён", carrier_withdrawn_needs_resolution: "Перевозчик отменил доставку. Способ получения пока не изменён.", completed: "Получение подтверждено", cancelled_verified: "Доставка отменена" },
     receiptMissing: "Получение товара пока не зарегистрировано.", receiptSaved: "Зарегистрированное получение",
     deliveryFacts: "Предложение перевозчика", deliveryFee: "Стоимость доставки", deliveryDetails: "Статус доставки",
     remaining: "Ещё не получено", help: "Связаться с поддержкой",
@@ -86,9 +86,12 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
       <p role="alert">{current.kind === "offline" ? t.offline : t.unavailable}</p><Button className="mt-3" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</Button>
     </section> : (() => {
       const { pickup, delivery, receipt } = current.data;
+      const withdrawn = delivery?.state === "carrier_withdrawn_needs_resolution";
+      const withdrawal = t.deliveryState.carrier_withdrawn_needs_resolution;
       if (step === "delivery") return <div className="mt-5 flex flex-1 flex-col">
-        <Notice title={delivery?.quoted_fee != null ? t.quote : t.deliveryMissing} reference={order.ref} confirmed={delivery?.quoted_fee != null} compact />
-        {delivery && <section className="mt-10">
+        <Notice title={withdrawn ? withdrawal : delivery?.quoted_fee != null ? t.quote : t.deliveryMissing}
+          reference={order.ref} confirmed={!withdrawn && delivery?.quoted_fee != null} alert={withdrawn} compact />
+        {delivery && !withdrawn && <section className="mt-10">
           <h2 className="text-xl font-bold">{t.deliveryFacts}</h2>
           <p className="mt-4 text-[15px] text-ink-secondary">{t.deliveryState[delivery.state]}</p>
           {delivery.quoted_fee != null && <div className="mt-6"><Fact label={t.deliveryFee} value={`${(delivery.quoted_fee / 100).toFixed(2)} TJS`} /></div>}
@@ -112,12 +115,12 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
         <SupportLink href={supportLink}>{t.help}</SupportLink>
       </div>;
 
-      const readiness = pickup?.warehouse_name ? t.ready : pickup?.status === "handed_over" ? t.finished
+      const readiness = withdrawn ? withdrawal : pickup?.warehouse_name ? t.ready : pickup?.status === "handed_over" ? t.finished
         : pickup?.status === "held_missing_carrier_id" ? t.held
           : !pickup || pickup.status === "pending_readiness" ? t.pending : t.noPickup;
       return <div className="shop-desktop-handover mt-[22px] flex flex-1 flex-col">
-        <Notice title={readiness} reference={order.ref} confirmed={Boolean(pickup?.warehouse_name)} />
-        {pickup?.warehouse_name && <section className="mt-[38px]">
+        <Notice title={readiness} reference={order.ref} confirmed={!withdrawn && Boolean(pickup?.warehouse_name)} alert={withdrawn} />
+        {!withdrawn && pickup?.warehouse_name && <section className="mt-[38px]">
           <h2 className="break-words text-xl font-bold">{pickup.warehouse_name}</h2>
           <p className="mt-2 break-words text-[15px] text-ink-secondary">{pickup.warehouse_address}</p>
           <dl className="mt-7 space-y-5 border-t border-divider pt-7 text-[15px]">
@@ -141,8 +144,8 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
   </main>;
 }
 
-function Notice({ title, reference, confirmed = true, compact = false }: { title: string; reference: string; confirmed?: boolean; compact?: boolean }) {
-  return <div role="status" className={`${compact ? "min-h-[88px]" : "min-h-[108px]"} rounded-2xl p-4 ${confirmed ? "bg-jade-soft" : "bg-card-surface"}`}>
+function Notice({ title, reference, confirmed = true, compact = false, alert = false }: { title: string; reference: string; confirmed?: boolean; compact?: boolean; alert?: boolean }) {
+  return <div role={alert ? "alert" : "status"} className={`${compact ? "min-h-[88px]" : "min-h-[108px]"} rounded-2xl p-4 ${confirmed ? "bg-jade-soft" : "bg-card-surface"}`}>
     <p className={`text-[17px] font-semibold ${confirmed ? "text-jade-ink" : ""}`}>{title}</p>
     <p className="mt-2 break-words text-sm">{reference}</p>
   </div>;

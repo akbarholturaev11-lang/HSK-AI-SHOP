@@ -329,6 +329,20 @@ describe("Step 11.4 C09.2 Single handover intent, direct last-mile fee consent &
     if (withdrawn.outcome !== "applied") throw new Error("withdraw failed");
     expect(withdrawn.state).toBe("carrier_withdrawn_needs_resolution");
 
+    const unresolved = await switchIntentToPickup(db, agent, {
+      key: key("sw_unreconciled_withdrawal"),
+      intentId: opened.intentId,
+      expectedRevision: 3,
+      verifiedCarrierCancellation: false,
+      occurredAt: T_DISPATCH,
+    });
+    expect(unresolved).toEqual({ outcome: "blocked", reason: "must_verify_no_competing_delivery_before_pickup" });
+    expect(await db.prepare(`SELECT mode,state,consented_fee_tjs_minor,cancellation_verified_at,revision
+      FROM handover_intents WHERE id=?`).bind(opened.intentId).first()).toEqual({
+      mode: "carrier_delivery", state: "carrier_withdrawn_needs_resolution", consented_fee_tjs_minor: 2500,
+      cancellation_verified_at: null, revision: 3,
+    });
+
     // After verified cancellation/withdrawal, customer can cleanly switch to warehouse pickup
     const safeSwitch = await switchIntentToPickup(db, agent, {
       key: key("sw_safe3"),

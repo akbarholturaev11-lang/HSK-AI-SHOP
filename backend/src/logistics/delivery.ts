@@ -364,7 +364,8 @@ export async function dispatchCarrierDelivery(
 
 /**
  * Records carrier withdrawal of an accepted local delivery (S07.01e).
- * Notifies customer and enters explicit resolution state — never silently downgrades or completes.
+ * Records the operator-supplied notice time; this does not send a notice.
+ * Enters explicit resolution state without downgrading or completing delivery.
  */
 export async function recordCarrierDeliveryWithdrawal(
   db: D1Database,
@@ -426,8 +427,8 @@ export async function recordCarrierDeliveryWithdrawal(
 
 /**
  * Switches an existing delivery intent to warehouse self-pickup (S07.01g cross-stage boundary).
- * If dispatch may have been sent (`dispatch_outcome_unknown` or `delivery_dispatched`),
- * requires verified carrier cancellation (`verifiedCarrierCancellation: true`) first.
+ * If dispatch may have been sent or the carrier withdraws accepted service,
+ * require verified carrier cancellation before switching modes.
  */
 export async function switchIntentToPickup(
   db: D1Database,
@@ -451,7 +452,8 @@ export async function switchIntentToPickup(
   if (intent.state === "completed") return { outcome: "blocked", reason: "already_completed" };
 
   if (
-    (intent.state === "dispatch_outcome_unknown" || intent.state === "delivery_dispatched") &&
+    (intent.state === "dispatch_outcome_unknown" || intent.state === "delivery_dispatched" ||
+      intent.state === "carrier_withdrawn_needs_resolution") &&
     !input.verifiedCarrierCancellation
   ) {
     return { outcome: "blocked", reason: "must_verify_no_competing_delivery_before_pickup" };

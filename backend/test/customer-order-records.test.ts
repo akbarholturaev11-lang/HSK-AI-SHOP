@@ -82,6 +82,10 @@ describe("My Orders active, history and tracking boundary", () => {
         receipt: { state: "partially_received", total: 2, received: 1, disputed: 1 } });
       await db.prepare("UPDATE handover_intents SET state = 'dispatch_outcome_unknown' WHERE id = 'synthetic-intent'").run();
       expect(await read()).toMatchObject({ pickup: { warehouse_name: null }, delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET state = 'carrier_withdrawn_needs_resolution' WHERE id = 'synthetic-intent'").run();
+      expect(await read()).toMatchObject({ pickup: { status: "delivery_outcome_unknown", warehouse_name: null, recipient_phone: null },
+        delivery: { state: "carrier_withdrawn_needs_resolution", quoted_fee: null, consented_fee: null },
+        receipt: { state: "partially_received", total: 2, received: 1, disputed: 1 } });
       await db.prepare("UPDATE handover_intents SET mode='self_pickup',state='pickup_active',dispatch_evidence_ref='private-prior-dispatch' WHERE id='synthetic-intent'").run();
       expect(await read()).toMatchObject({ pickup: { warehouse_name: null }, delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
       await db.prepare("UPDATE handover_intents SET cancellation_verified_at=? WHERE id='synthetic-intent'").bind(NOW).run();
