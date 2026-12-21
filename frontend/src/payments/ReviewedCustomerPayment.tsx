@@ -5,7 +5,7 @@ import { withCustomerReadDeadline } from "../account/customerRead";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { C07ManualPayment } from "./C07ManualPayment";
-import { classifyReceiptRead, readReceiptCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "./receiptRecovery";
+import { classifyReceiptRead, readPrepareCheckpoint, readReceiptCheckpoint, savePrepareCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "./receiptRecovery";
 
 const shape = z.discriminatedUnion("state",[
   z.object({state:z.literal("ready")}).strict(),z.object({state:z.literal("unavailable"),can_submit_receipt:z.boolean().optional()}).strict(),
@@ -40,7 +40,10 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const [retryAllowed,setRetryAllowed]=useState(false);
   const allowRetry=useRef(false);
   const inFlight=useRef(false);
-  const prepareKey=useRef<string|null>(null);
+  const [prepareOperation,setPrepareOperation]=useState(()=>readPrepareCheckpoint(orderRef));
+  const prepareKey=useRef(prepareOperation);
+  const canRepeatPrepare=useRef(false);
+  const prepareAbort=useRef<AbortController|null>(null);
   const freshnessEpoch=useRef(0);
   const pendingFile=useRef<{file:File;evidence:string|null}|null>(null);
   const uploadAbort=useRef<AbortController|null>(null);
@@ -50,9 +53,11 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     function recheck(){
       freshnessEpoch.current++;
       allowRetry.current=false;
+      canRepeatPrepare.current=false;
       setRetryAllowed(false);
       setCopied(false);
-      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
+      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:
+        old?.state==="ready"&&prepareKey.current?{state:"unavailable"}:old);
       if(document.visibilityState!=="hidden")refresh((n)=>n+1);
     }
     document.addEventListener("visibilitychange",recheck);
@@ -62,6 +67,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       document.removeEventListener("visibilitychange",recheck);
       window.removeEventListener("pageshow",recheck);
       window.removeEventListener("focus",recheck);
+      prepareAbort.current?.abort();
       uploadAbort.current?.abort();
     };
   },[]);
@@ -73,7 +79,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       const saved=receiptCheckpoint.current;
       const key=saved?.mode==="pending"&&saved.additional?saved.attachKey:undefined;
       const data=await freshView(path,orderRef,fetcher,signal,key);
-      if(controller.signal.aborted||expected!==freshnessEpoch.current||document.visibilityState==="hidden"||uploadAbort.current)return;
+      if(controller.signal.aborted||expected!==freshnessEpoch.current||document.visibilityState==="hidden"||uploadAbort.current||prepareAbort.current)return;
       if(receiptCheckpoint.current){
         const outcome=classifyReceiptRead(data,key!==undefined);
         if(outcome==="recorded"){
@@ -93,10 +99,20 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
         }
         return;
       }
+      if(prepareKey.current){
+        canRepeatPrepare.current=data.state==="ready";
+        if(data.state!=="unavailable")setAlert(false);
+        if(knownPrepared(data)){
+          prepareKey.current=null;
+          setPrepareOperation(null);
+          savePrepareCheckpoint(orderRef,null);
+        }
+      }
       setView(data);
     }).catch(()=>{
       if(controller.signal.aborted||expected!==freshnessEpoch.current)return;
       allowRetry.current=false;
+      canRepeatPrepare.current=false;
       setRetryAllowed(false);
       setView(receiptCheckpoint.current?null:{state:"unavailable"});
     });
@@ -140,18 +156,47 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     }
   }
   async function prepare(){
-    if(inFlight.current||receiptCheckpoint.current)return;
-    inFlight.current=true;setPending(true);setAlert(false);prepareKey.current??=crypto.randomUUID();
-    const expected=freshnessEpoch.current;
+    const prior=prepareKey.current;
+    const isHidden=()=>document.visibilityState==="hidden";
+    if(inFlight.current||receiptCheckpoint.current||(prior&&!canRepeatPrepare.current)||isHidden())return;
+    inFlight.current=true;setPending(true);setAlert(false);
+    const operation=prior??crypto.randomUUID();
+    prepareKey.current=operation;
+    setPrepareOperation(operation);
+    savePrepareCheckpoint(orderRef,operation);
+    canRepeatPrepare.current=false;
+    setView({state:"unavailable"});
+    const expected=++freshnessEpoch.current;
+    const controller=new AbortController();
+    prepareAbort.current=controller;
+    const timeout=window.setTimeout(()=>controller.abort("prepare_timeout"),20_000);
     try{
-      const result=await fetcher(path,{method:"POST",cache:"no-store",credentials:"same-origin",body:"{}",
-        headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:prepareKey.current}});
+      if(prior){
+        const status=await withCustomerReadDeadline(controller.signal,(signal)=>freshView(path,orderRef,fetcher,signal));
+        if(status.state!=="ready"||expected!==freshnessEpoch.current||isHidden())throw new Error("prepare_recheck_required");
+      }
+      const result=await fetcher(path,{method:"POST",cache:"no-store",credentials:"same-origin",body:"{}",signal:controller.signal,
+        headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:operation}});
       if(!result.ok)throw new Error("uncertain");
-      const data=shape.parse(await result.json());
-      if(expected===freshnessEpoch.current&&document.visibilityState!=="hidden")setView(fresh(data,orderRef));
-      else if(document.visibilityState!=="hidden")refresh((n)=>n+1);
-    }catch{setAlert(true);}
-    finally{inFlight.current=false;setPending(false);}
+      const data=fresh(shape.parse(await result.json()),orderRef);
+      if(expected===freshnessEpoch.current&&!isHidden()&&knownPrepared(data)){
+        prepareKey.current=null;
+        setPrepareOperation(null);
+        savePrepareCheckpoint(orderRef,null);
+        setView(data);
+      }
+      else if(!isHidden())refresh((n)=>n+1);
+    }catch{
+      if(!controller.signal.aborted||controller.signal.reason==="prepare_timeout"){
+        setAlert(true);
+        if(!isHidden())refresh((n)=>n+1);
+      }
+    }finally{
+      window.clearTimeout(timeout);
+      prepareAbort.current=null;
+      inFlight.current=false;
+      setPending(false);
+    }
   }
   async function upload(file:File,another=false){
     const current=receiptCheckpoint.current;
@@ -160,6 +205,12 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     inFlight.current=true;setPending(true);setAlert(false);
     allowRetry.current=false;
     setRetryAllowed(false);
+    if(prepareKey.current){
+      prepareKey.current=null;
+      canRepeatPrepare.current=false;
+      setPrepareOperation(null);
+      savePrepareCheckpoint(orderRef,null);
+    }
     // The buyer says funds may already have been sent. Cancel any pre-upload
     // view/copy immediately and don't restore payment details on response loss.
     freshnessEpoch.current++;
@@ -215,9 +266,9 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const canUploadAnother=checkpoint?.mode!=="pending"&&view?.state==="review"&&view.can_submit_receipt;
   const payable=!checkpoint&&view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
   const receiptUnconfirmed=checkpoint?.mode==="pending"||Boolean(checkpoint&&!view);
-  if(!view&&!checkpoint)return <p role="status">{t.wait}</p>;
+  if(!view&&!checkpoint&&!prepareOperation)return <p role="status">{t.wait}</p>;
   return <div className="space-y-3" data-testid="reviewed-customer-payment">
-    {view?.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending}>{t.prepare}</button>
+    {view?.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending} data-testid="prepare-payment">{t.prepare}</button>
       : view?.state==="unavailable"&&!hasReceiptControl ? <p>{t.none}</p> : <C07ManualPayment locale={lang} orderRef={orderRef} orderId={orderRef}
         instruction={payable?{receivingMethodId:"verified",receivingRevision:payable.receiving_version,methodLabel:payable.bankName,recipientName:payable.recipientName,
           accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",
@@ -237,19 +288,25 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     {canUploadAnother&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="upload-another-receipt" disabled={pending} onClick={()=>{
       pickerIntent.current="another";fileInput.current?.click();
     }}>{anotherCopy[lang].upload}</button>}
-    {alert&&<p role="alert">{t.failed}</p>}
+    {(alert||(!view&&prepareOperation&&!checkpoint))&&<p role="alert" data-testid="prepare-payment-unknown">{t.failed}</p>}
     {retryAllowed&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="retry-receipt" disabled={pending} onClick={()=>{
       if(pendingFile.current)void upload(pendingFile.current.file);else if(allowRetry.current){pickerIntent.current="retry";fileInput.current?.click();}
     }}>{t.receiptRetry}</button>}
     <button type="button" className="min-h-11 text-cinnabar-dark" data-testid="check-receipt-status" disabled={pending} onClick={()=>{
       freshnessEpoch.current++;
       allowRetry.current=false;
+      canRepeatPrepare.current=false;
       setRetryAllowed(false);
       setCopied(false);
-      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:old);
+      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:
+        old?.state==="ready"&&prepareKey.current?{state:"unavailable"}:old);
       refresh((n)=>n+1);
     }}>{t.check}</button>
   </div>;
+}
+
+function knownPrepared(data:PaymentView):boolean {
+  return data.state!=="ready"&&(data.state!=="unavailable"||data.can_submit_receipt===true);
 }
 
 function fresh(data:z.infer<typeof shape>,ref:string):z.infer<typeof shape>{

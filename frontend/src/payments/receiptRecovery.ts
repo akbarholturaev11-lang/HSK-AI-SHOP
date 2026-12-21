@@ -6,6 +6,8 @@ const attemptShape = z.discriminatedUnion("mode", [
 ]);
 const checkpointShape = z.object({ orderRef: z.string(), attempt: attemptShape }).strict();
 const key = "shopReceiptRecovery";
+const prepareKey = "shopPaymentPrepare";
+const prepareShape = z.object({ orderRef: z.string(), operationKey: z.uuid() }).strict();
 
 export type ReceiptCheckpoint = z.infer<typeof attemptShape>;
 
@@ -37,4 +39,20 @@ export function saveReceiptCheckpoint(orderRef: string, attempt: ReceiptCheckpoi
     // keep the file, its name/digest, evidence reference or payment details.
     window.history.replaceState({ ...window.history.state, [key]: { orderRef, attempt } }, "");
   } catch { /* In-memory recovery still works if history is unavailable. */ }
+}
+
+export function readPrepareCheckpoint(orderRef:string):string|null {
+  try {
+    const saved=prepareShape.safeParse(window.history.state?.[prepareKey]);
+    return saved.success&&saved.data.orderRef===orderRef?saved.data.operationKey:null;
+  } catch { return null; }
+}
+
+export function savePrepareCheckpoint(orderRef:string,operationKey:string|null):void {
+  try {
+    const state:Record<string,unknown>={...window.history.state};
+    if(operationKey)state[prepareKey]={orderRef,operationKey};
+    else delete state[prepareKey];
+    window.history.replaceState(state, "");
+  } catch { /* No destination, amount or payment snapshot is ever persisted. */ }
 }
