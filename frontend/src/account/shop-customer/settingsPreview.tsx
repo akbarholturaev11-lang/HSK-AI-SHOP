@@ -142,7 +142,7 @@ export function AccountChannelDetails({ lang, state, retry, ownerKey }: { lang: 
         {kind === channel && <p className="mt-1 text-xs text-jade-ink">{settingsChannelLabel(lang, state)}</p>}
       </div>)}
     </div>
-    {ownerKey && state.kind === "ready" && state.data.telegram_pairing_available ?
+    {ownerKey && state.kind === "ready" && (kind === "telegram" || state.data.telegram_pairing_available) ?
       <ShopTelegramBinding key={ownerKey} lang={lang} active={kind === "telegram"} onChanged={retry} /> :
       <ShopSettingsSnapshot lang={lang} state={state} retry={retry} />}
     <p className="mt-3 text-xs leading-5 text-ink-secondary">{t.boundary}</p>

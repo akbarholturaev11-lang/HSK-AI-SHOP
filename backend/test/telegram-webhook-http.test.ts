@@ -59,10 +59,10 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
       "Content-Type": "application/json", ...(secret ? { [TELEGRAM_SECRET_HEADER]: secret } : {}),
     } }, bindings);
   }
-  function browser(path: string, token: string, body?: object, origin = ORIGIN) {
+  function browser(path: string, token: string, body?: object, origin = ORIGIN, bindings = env) {
     return app.request(ORIGIN + path, { headers: {
       Cookie: `${CUSTOMER_SESSION_COOKIE}=${token}`, Origin: origin, "Content-Type": "application/json",
-    }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }, env);
+    }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) }, bindings);
   }
   async function customer(handle: string, id?: number) {
     const owner = await resolveOrCreateLocalOwner(db, {
@@ -132,6 +132,64 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect((await browser(`${api}/binding/revoke`, original.token, { binding_revision: 1 })).status).toBe(200);
     expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
     expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(original.id).first("n")).toBe(1);
+  });
+
+  it("locally revokes only the customer's stored Shop destination during bot configuration loss", async () => {
+    const owner = await customer("offline-binding", 4511);
+    const other = await customer("other-binding");
+    const pair = await browser(`${api}/pair/start`, owner.token, {});
+    expect(pair.status).toBe(201);
+    const { start_payload, challenge_id } = await pair.json() as { start_payload: string; challenge_id: string };
+    await webhook(startBody(1, 4511, `/start ${start_payload}`));
+    await webhook(callback(2, 4511, calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? ""));
+    const initial = await checkNotificationReadiness(db, owner.id);
+    expect(initial.ready && initial.activeBinding?.channel).toBe("telegram");
+    const inquiry = await submitCustomInquiry(db, {
+      customerId: owner.id, intentKey: "existing_shop_inquiry_no_bot", originHost: "browser",
+      description: "Fixture existing owned inquiry",
+    });
+    expect(inquiry.ok).toBe(true);
+    if (!inquiry.ok) throw new Error("fixture requires an existing inquiry");
+
+    calls.length = 0;
+    const noBot = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN });
+    const offline = (path: string, token: string, body?: object, origin = ORIGIN) =>
+      browser(path, token, body, origin, noBot);
+    const confirmBody = { return_code: "BPC-ABCD-EFGH" };
+    expect((await offline(`${api}/pair/start`, owner.token, {})).status).toBe(403);
+    expect((await offline(`${api}/pair/status?challenge_id=${challenge_id}`, owner.token)).status).toBe(403);
+    expect((await offline(`${api}/pair/confirm`, owner.token, confirmBody)).status).toBe(403);
+
+    const owned = await offline(`${api}/binding`, owner.token);
+    expect(owned.status).toBe(200);
+    expect(owned.headers.get("Cache-Control")).toBe("no-store");
+    expect(await owned.json()).toEqual({ binding_revision: 1 });
+    const nothing = await offline(`${api}/binding`, other.token);
+    expect(await nothing.json()).toEqual({ binding_revision: null });
+    expect((await offline(`${api}/binding`, "")).status).toBe(401);
+    const original = { binding_revision: 1 };
+    expect((await offline(`${api}/binding/revoke`, other.token, original)).status).toBe(409);
+    expect((await offline(`${api}/binding/revoke`, owner.token, original, "https://other.example")).status).toBe(403);
+    expect((await offline(`${api}/binding/revoke`, owner.token, { binding_revision: 2 })).status).toBe(409);
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(true);
+    const revoked = await offline(`${api}/binding/revoke`, owner.token, original);
+    expect(revoked.status).toBe(200);
+    expect(await revoked.json()).toEqual({ status: "revoked" });
+    expect((await offline(`${api}/binding/revoke`, owner.token, original)).status).toBe(409);
+    expect(await (await offline(`${api}/binding`, owner.token)).json()).toEqual({ binding_revision: null });
+
+    const after = await checkNotificationReadiness(db, owner.id);
+    expect(after).toMatchObject({ ready: false, bindingRevision: 2 });
+    expect(await db.prepare("SELECT status, revocation_reason FROM customer_notification_bindings WHERE customer_id = ?")
+      .bind(owner.id).first()).toEqual({ status: "revoked", revocation_reason: "customer_requested" });
+    expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'")
+      .bind(owner.id).first("n")).toBe(1);
+    const history = await offline("/api/v1/customer/orders/custom-requests", owner.token);
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ requests: [{ public_ref: inquiry.order.orderRef }] });
+    expect(await db.prepare("SELECT count(*) n FROM orders").first("n")).toBe(1);
+    expect(await db.prepare("SELECT count(*) n FROM shop_bot_pair_challenges").first("n")).toBe(1);
+    expect(calls).toHaveLength(0);
   });
 
   it("Google-only one-time code goes to Telegram only; same account in another browser cannot confirm", async () => {
