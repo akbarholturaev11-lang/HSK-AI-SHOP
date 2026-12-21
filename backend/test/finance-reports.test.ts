@@ -7,6 +7,7 @@ import {
   buildRedactedFinanceExport,
   sanitizeSpreadsheetCell,
   type BuildA061ReportInput,
+  type OwnerTimeInput,
   type VerifiedFinanceFact,
 } from "../src/finance/reports";
 
@@ -29,21 +30,21 @@ const sale: VerifiedFinanceFact = {id:"sale", direction:"laklak", period:"week",
   recognizedCostMinor:6000, attributableVariableCostMinor:6000, cashDeltaMinor:8800,
   liabilityDeltaMinor:0, receivableDeltaMinor:0, inventoryDeltaMinor:0};
 const overhead: VerifiedFinanceFact = {...sale,id:"overhead",recognizedRevenueMinor:0,recognizedCostMinor:2000,attributableVariableCostMinor:0};
-const scoped: BuildA061ReportInput = {period:"week",channel:"laklak",facts:[sale,overhead],
-  ownerTime:{actualHours:2,hourlyRateMinor:1000,matchedContributionScope:{period:"week",channel:"laklak"}}};
+const matchedOwnerTime: OwnerTimeInput = {actualHours:2,hourlyRateMinor:1000,matchedContributionScope:{period:"week",channel:"laklak"}};
+const scoped: BuildA061ReportInput = {period:"week",channel:"laklak",facts:[sale,overhead],ownerTime:matchedOwnerTime};
 
 describe("Step 14.2 — A06.1 Finance dashboard, owner time & redacted exports", () => {
   it("uses verified variable costs, not net profit, fixed overhead or the hourly rate",()=>{
     const r=buildA061FinanceReport(scoped);
     expect(r).toMatchObject({netProfitMinor:2000,economicProfitMinor:0,contributionPerOwnerHourMinor:2000});
-    const time={...scoped.ownerTime!,hourlyRateMinor:null,alreadyIncludedInCosts:true};
+    const time={...matchedOwnerTime,hourlyRateMinor:null,alreadyIncludedInCosts:true};
     expect(buildA061FinanceReport({...scoped,ownerTime:time})).toMatchObject({economicProfitMinor:null,contributionPerOwnerHourMinor:2000});
     expect(buildA061FinanceReport({...scoped,facts:[sale,{...overhead,recognizedCostMinor:null}]}))
       .toMatchObject({partial:true,netProfitMinor:null,contributionPerOwnerHourMinor:2000});
   });
 
   it("returns unknown without proved variable costs, matching actual time and a positive denominator",()=>{
-    const time=scoped.ownerTime!;
+    const time=matchedOwnerTime;
     const report=(input:Partial<BuildA061ReportInput>)=>buildA061FinanceReport({...scoped,...input}).contributionPerOwnerHourMinor;
     const legacy={...sale};
     delete legacy.attributableVariableCostMinor;
