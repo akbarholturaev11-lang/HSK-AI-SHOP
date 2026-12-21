@@ -1008,6 +1008,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "order", "home"])}
           onSelectTab={(tab) => navigate(buildStorefrontPath(tab === "active" ? "/orders" : `/orders?tab=${tab}`, lang), true)}
           onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))}
+          onOpenSupport={() => navigateAccount("/support")}
           onSignIn={() => navigateAccount("/auth", "/orders")} onRetrySession={refreshCustomerSession}
           records={activeOrdersTab === "requests" ? {} : { [activeOrdersTab]:
             <OrderRecordPanel lang={lang} state={myOrderRecords.state} onRetry={myOrderRecords.retry} onOpen={openOrderRecord} /> }}
