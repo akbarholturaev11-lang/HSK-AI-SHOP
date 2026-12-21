@@ -1,10 +1,11 @@
-// C13 read model. Mount only behind the existing customer credential group;
-// do not expose profile-service mutations without guarded revisions/idempotency.
+// C13. Only the owning account may read or revise an existing address. The
+// legacy unguarded profile writer is never exposed through this router.
 import { Hono } from "hono";
-import { customerLocalityDirectorySchema } from "@hsk-ai-shop/shared";
+import { customerAddressEditRequestSchema, customerAddressIdSchema, customerLocalityDirectorySchema, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
-import { fail, type AppEnv } from "../http";
+import { fail, jsonBody, type AppEnv } from "../http";
 import { getProfilePreferences, listLocalities, listSavedAddresses } from "../profile";
+import { editOwnedAddress, readOwnedAddressEdit } from "../profile/address-edit";
 
 export const customerAddressBook = new Hono<AppEnv>();
 
@@ -59,4 +60,30 @@ customerAddressBook.get("/localities", async (c) => {
     })),
     has_more: rows.length > 500,
   }), 200, { "Cache-Control": "private, no-store" });
+});
+
+const privateRead={"Cache-Control":"private, no-store"};
+customerAddressBook.get("/:id",async(c)=>{
+  const p=c.get("principal");
+  const id=customerAddressIdSchema.safeParse(c.req.param("id"));
+  if(!id.success)return fail(c,"not_found");
+  const result=await readOwnedAddressEdit(c.env.SHOP_DB,p,id.data);
+  return result?c.json(result,200,privateRead):fail(c,"not_found");
+});
+
+customerAddressBook.patch("/:id",async(c)=>{
+  const p=c.get("principal");
+  const id=customerAddressIdSchema.safeParse(c.req.param("id"));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const patch=customerAddressEditRequestSchema.safeParse(await jsonBody(c,4096));
+  if(!id.success)return fail(c,"not_found");
+  if(!key.success||!patch.success)return fail(c,"invalid_request");
+  const result=await editOwnedAddress(c.env.SHOP_DB,p,id.data,key.data,patch.data);
+  if(result.outcome==="applied"||result.outcome==="replayed")return c.json({revision:result.revision,changed:result.changed},200,privateRead);
+  if(result.outcome==="not_found")return fail(c,"not_found");
+  if(result.outcome==="revoked")return fail(c,"unauthorized");
+  if(result.outcome==="key_reused")return fail(c,"operation_key_reused");
+  if(result.outcome==="invalid_locality")return fail(c,"invalid_request");
+  if(result.outcome==="conflict")return fail(c,"revision_conflict");
+  return fail(c,result.outcome);
 });

@@ -1903,6 +1903,61 @@ paths:
           description: Customer session required
         "404":
           description: Directory unavailable for this account
+  /api/v1/customer/addresses/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string, pattern: "^[A-Za-z0-9_-]{1,64}$"}
+    get:
+      summary: Read the owning active customer's existing address editor
+      description: Private no-store response with the current revision and a masked phone only.
+      responses:
+        "200": {description: The exact owned profile address, not an accepted-order snapshot}
+        "401": {description: Customer session required}
+        "404": {description: The address is not available to this account}
+    patch:
+      summary: Edit this customer's existing saved address with its current revision
+      description: Absent fields are retained, including the phone. This never changes an accepted-order snapshot. Locality changes use the same active directory. Returns the same revision on a replay; no raw phone is returned.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 2
+              required: [expected_revision]
+              properties:
+                expected_revision: {type: integer, minimum: 1}
+                label: {type: string, minLength: 1, maxLength: 64}
+                recipient_name: {type: string, minLength: 1, maxLength: 120}
+                contact_phone: {type: string, minLength: 7, maxLength: 32}
+                locality_id: {type: string, minLength: 5, maxLength: 64}
+                street: {type: [string, 'null'], maxLength: 240}
+                delivery_note: {type: [string, 'null'], maxLength: 240}
+      responses:
+        "200":
+          description: Exact committed/replayed revision; changed is false when the request adds no change
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revision, changed]
+                properties:
+                  revision: {type: integer, minimum: 1}
+                  changed: {type: boolean}
+        "400": {description: Invalid edit or inactive locality}
+        "401": {description: Customer session required}
+        "403": {description: Write request is not authorized}
+        "404": {description: The address is not available to this account}
+        "409": {description: Another update won or the same key had different contents}
   /api/v1/customer/favorites:
     get:
       summary: Read this customer's saved products

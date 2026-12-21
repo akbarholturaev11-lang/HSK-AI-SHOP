@@ -88,6 +88,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "receiving.update": { active: "int", verified: "int", version: "int" },
   "payment.issue_instruction": { screen: "enum", amount_minor: "int", rm_version: "int" },
   "payment.submit_receipt": { status: "enum" },
+  "customer.address_edit": { fields_changed: "int", revision: "int" },
   // Step 10.7. Owner-only A06.2 actual bank evidence reconciliation.
   "payment.reconcile_bank": {
     status: "enum",

@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { getMessages, type Lang } from "../../locales";
 import { Button, IconButton } from "../../ui";
+import { OwnedAddressEditor } from "./OwnedAddressEditor";
 
 const localitySchema = z.object({ id: z.string(), label_tj: z.string(), label_ru: z.string() });
 const entrySchema = z.object({
@@ -16,7 +17,6 @@ const directorySchema = z.object({
   default_locality_unavailable: z.boolean(),
 });
 type Directory = z.infer<typeof directorySchema>;
-type Entry = z.infer<typeof entrySchema>;
 type AddressSession = { status: "loading" | "guest" | "error" } | { status: "signed-in"; ownerKey: string };
 
 export interface ShopAddressBookRouteProps {
@@ -72,32 +72,12 @@ function Skeleton({ label }: { label: string }) {
 
 const localityName = (item: z.infer<typeof localitySchema>, lang: Lang) => lang === "ru" ? item.label_ru : item.label_tj;
 
-function Preview({ address, t, lang }: { address: Entry; t: Copy; lang: Lang }) {
-  const fields = [
-    [t.label, address.label], [t.recipient, address.recipient_name], [t.phone, address.masked_phone],
-    [t.locality, localityName(address.locality, lang)], [t.street, address.street ?? "—"],
-  ];
-  return <>
-    <dl className="grid gap-6" data-testid="address-preview">
-      {fields.map(([label, value]) => <div key={label} className="grid gap-1.5">
-        <dt className="text-sm font-semibold">{label}</dt>
-        <dd className="flex min-h-12 items-center break-words rounded-md bg-card-surface px-3.5 py-2 text-[15px] [overflow-wrap:anywhere]">{value}</dd>
-      </div>)}
-    </dl>
-    {!address.locality.available && <p className="mt-4 text-gold-ink" role="status">{t.archived}</p>}
-    <p className="mt-6 text-sm text-ink-secondary">{t.pickup}</p>
-    <div className="mt-6 [&>div]:w-full">
-      <Button id="address-save" className="w-full" variant="primary" disabled disabledReason={t.unavailable}>{t.save}</Button>
-    </div>
-  </>;
-}
-
 type FetchState =
   | { kind: "loading" | "error" | "unauthorized" | "unavailable" }
   | { kind: "ready"; data: Directory };
 
-function AddressRecords({ lang, editId, t, onOpenAddress, onSignIn }: {
-  lang: Lang; editId: string | null; t: Copy; onOpenAddress: (id: string) => void; onSignIn?: () => void;
+function AddressRecords({ lang, t, onOpenAddress, onSignIn }: {
+  lang: Lang; t: Copy; onOpenAddress: (id: string) => void; onSignIn?: () => void;
 }) {
   const [state, setState] = useState<FetchState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
@@ -132,11 +112,6 @@ function AddressRecords({ lang, editId, t, onOpenAddress, onSignIn }: {
   if (state.kind !== "ready") return <div className="space-y-3 rounded-[16px] bg-card-surface p-4">
     <p role="alert">{t.error}</p><Button onClick={() => { setState({ kind: "loading" }); setRetry((value) => value + 1); }}>{t.retry}</Button>
   </div>;
-
-  if (editId) {
-    const current = state.data.addresses.find((entry) => entry.id === editId);
-    return current ? <Preview address={current} t={t} lang={lang} /> : <p role="status" className="rounded-[16px] bg-card-surface p-4">{t.missing}</p>;
-  }
 
   const { addresses, default_locality, default_locality_unavailable, has_more } = state.data;
   return <>
@@ -178,7 +153,9 @@ export function ShopAddressBookRoute({ lang, session, editId = null, onBack, onO
       </div>
     </header>
     <main className={`shop-buyer-frame mx-auto max-w-[1000px] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 ${editId ? "pt-4" : "pt-5"}`}>
-      {session.status === "signed-in" ? <AddressRecords key={session.ownerKey} lang={lang} editId={editId} t={t} onOpenAddress={onOpenAddress} {...(onSignIn ? { onSignIn } : {})} />
+      {session.status === "signed-in" ? editId
+        ? <OwnedAddressEditor key={`${session.ownerKey}:${editId}`} id={editId} lang={lang} />
+        : <AddressRecords key={session.ownerKey} lang={lang} t={t} onOpenAddress={onOpenAddress} {...(onSignIn ? { onSignIn } : {})} />
         : session.status === "loading" ? <Skeleton label={t.sessionLoading} />
         : session.status === "guest" ? <div className="space-y-3 rounded-[16px] bg-card-surface p-4"><p>{t.guest}</p>{onSignIn && <Button variant="primary" onClick={onSignIn}>{t.signin}</Button>}</div>
         : <div className="space-y-3 rounded-[16px] bg-card-surface p-4"><p role="alert">{t.sessionError}</p>{onRetrySession && <Button onClick={onRetrySession}>{t.retry}</Button>}</div>}

@@ -818,6 +818,31 @@ export const customerLocalityDirectorySchema = z.object({
 }).strict();
 export type CustomerLocalityDirectory = z.infer<typeof customerLocalityDirectorySchema>;
 
+export const customerAddressIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const addressLocalityIdSchema = z.string().regex(/^[A-Za-z0-9_-]{5,64}$/);
+const addressEditRevision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const addressPhoneEdit = z.string().trim().min(7).max(32).regex(/^\+?[0-9][0-9 ()-]*[0-9]$/)
+  .transform((value)=>value.replace(/[ ()-]/g,""))
+  .pipe(z.string().regex(/^\+?\d{7,15}$/));
+export const customerAddressEditRequestSchema = z.object({
+  expected_revision: addressEditRevision.max(Number.MAX_SAFE_INTEGER-1),
+  label: z.string().trim().min(1).max(64).optional(),
+  recipient_name: z.string().trim().min(1).max(120).optional(),
+  contact_phone: addressPhoneEdit.optional(),
+  locality_id: addressLocalityIdSchema.optional(),
+  street: z.string().trim().min(1).max(240).nullable().optional(),
+  delivery_note: z.string().trim().min(1).max(240).nullable().optional(),
+}).strict().refine((input)=>Object.entries(input).some(([field,value])=>field!=="expected_revision"&&value!==undefined));
+export type CustomerAddressEditRequest = z.infer<typeof customerAddressEditRequestSchema>;
+export const customerAddressEditRecordSchema = z.object({
+  id: customerAddressIdSchema, revision: addressEditRevision, label: z.string(), recipient_name: z.string(),
+  masked_phone: z.string().regex(/^\+?\d{2,5} \*{4} \d{2}$|^\*{3}$/),
+  locality: z.object({ id:addressLocalityIdSchema, label_tj:z.string(), label_ru:z.string(), available:z.boolean() }).strict(),
+  street: z.string().nullable(), delivery_note: z.string().nullable(),
+}).strict();
+export type CustomerAddressEditRecord = z.infer<typeof customerAddressEditRecordSchema>;
+export const customerAddressEditResultSchema = z.object({ revision:addressEditRevision, changed:z.boolean() }).strict();
+
 // Read-only C05.3/C06 handoff for the owning customer. No bank or supplier evidence leaves this endpoint.
 const customCheckoutIdentitySchema = z.object({
   public_ref: z.string(),
