@@ -300,10 +300,11 @@ async function run(browser, size, ru) {
   handoverForRead={pickup:{status:"delivery_outcome_unknown",warehouse_name:null,warehouse_address:null,warehouse_contact:null,
     recipient_name:null,recipient_phone:null,identification:null,seller_freight_paid:false},
     delivery:{state:"carrier_withdrawn_needs_resolution",quoted_fee:null,consented_fee:null},receipt:null};
-  const withdraw=ru?"Перевозчик отменил доставку. Способ получения пока не изменён.":"Карго расониданро бекор кард. Тарзи гирифтани бор ҳоло тағйир наёфтааст.";
+  const withdraw=ru?"Перевозчик отказался от доставки. Способ получения пока не изменён.":"Карго аз расонидан даст кашид. Тарзи гирифтани бор ҳоло тағйир наёфтааст.";
   const assertWithdrawal=async()=>{
    await page.getByRole("alert").getByText(withdraw,{exact:true}).waitFor({timeout:3000});
    assert.equal(await page.getByText(/TJS|Посылку можно забрать|Борро гирифта метавонед/).count(),0);
+   assert.equal(await page.getByText(/Доставка отменена|Расонидан бекор шуд/, {exact:false}).count(),0);
    assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан|Перейти на самовывоз|Ба худгирӣ/}).count(),0);
   };
   try {
