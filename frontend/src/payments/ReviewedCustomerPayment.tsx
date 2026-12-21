@@ -266,6 +266,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const canUploadAnother=checkpoint?.mode!=="pending"&&view?.state==="review"&&view.can_submit_receipt;
   const payable=!checkpoint&&view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
   const receiptUnconfirmed=checkpoint?.mode==="pending"||Boolean(checkpoint&&!view);
+  const prepareUnconfirmed=Boolean(prepareOperation&&!checkpoint&&!pending&&(!view||view.state==="unavailable"&&view.can_submit_receipt!==true));
   if(!view&&!checkpoint&&!prepareOperation)return <p role="status">{t.wait}</p>;
   return <div className="space-y-3" data-testid="reviewed-customer-payment">
     {view?.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending} data-testid="prepare-payment">{t.prepare}</button>
@@ -288,7 +289,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     {canUploadAnother&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="upload-another-receipt" disabled={pending} onClick={()=>{
       pickerIntent.current="another";fileInput.current?.click();
     }}>{anotherCopy[lang].upload}</button>}
-    {(alert||(!view&&prepareOperation&&!checkpoint))&&<p role="alert" data-testid="prepare-payment-unknown">{t.failed}</p>}
+    {(alert||prepareUnconfirmed)&&<p role="alert" data-testid="prepare-payment-unknown">{t.failed}</p>}
     {retryAllowed&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="retry-receipt" disabled={pending} onClick={()=>{
       if(pendingFile.current)void upload(pendingFile.current.file);else if(allowRetry.current){pickerIntent.current="retry";fileInput.current?.click();}
     }}>{t.receiptRetry}</button>}

@@ -52,7 +52,7 @@ export function savePrepareCheckpoint(orderRef:string,operationKey:string|null):
   try {
     const state:Record<string,unknown>={...window.history.state};
     if(operationKey)state[prepareKey]={orderRef,operationKey};
-    else delete state[prepareKey];
+    else delete state.shopPaymentPrepare;
     window.history.replaceState(state, "");
   } catch { /* No destination, amount or payment snapshot is ever persisted. */ }
 }
