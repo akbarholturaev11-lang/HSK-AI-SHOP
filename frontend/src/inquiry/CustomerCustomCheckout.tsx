@@ -280,7 +280,8 @@ function Review({ quote, lang, t, open, draft }: {
   const locale = lang === "ru" ? "ru" : "tg";
   const amount = formatQuoteAmount(quote.exact_total_minor, new Intl.NumberFormat(locale));
   const date = formatDushanbeTime(quote.deadline, lang);
-  return <div data-quote-preview="review" className="pb-6 pt-5">
+  return <div data-quote-preview="review" className="shop-checkout-split pb-6 pt-5">
+    <div className="contents lg:block">
     <section className="flex min-h-20 items-start gap-4">
       <span className="grid size-20 shrink-0 place-items-center rounded-md bg-card-surface text-ink-secondary" data-quote-item-image-placeholder><QuoteSymbol name="box" className="size-8" /></span>
       <div className="min-w-0 pt-2.5">
@@ -301,6 +302,8 @@ function Review({ quote, lang, t, open, draft }: {
       <div><dt>{t.quoteDeadline}</dt><dd><time dateTime={quote.deadline}>{`${date} (Душанбе)`}</time></dd></div>
       <div className="text-ink-secondary"><dt className="sr-only">{t.ref}</dt><dd>№{quote.public_ref} · {t.revision} {quote.quote_revision}</dd></div>
     </dl>
+    </div>
+    <div className="contents lg:block lg:rounded-2xl lg:border lg:border-divider lg:p-6">
     <CheckoutQuoteCosts quote={quote} lang={lang} />
     <label className="mt-6 flex items-start gap-3 text-sm text-ink-secondary">
       <input className="size-[22px] shrink-0" type="checkbox" disabled aria-describedby="quote-payment-gate" />{t.terms}
@@ -308,6 +311,7 @@ function Review({ quote, lang, t, open, draft }: {
     <button type="button" disabled aria-describedby="quote-payment-gate" className="mt-4 min-h-12 w-full rounded-md bg-cinnabar-soft font-semibold text-ink-secondary">
       {t.payment} · {amount}</button>
     <p id="quote-payment-gate" role="status" className="mt-2 text-sm text-ink-secondary">{t.paymentBlocked}</p>
+    </div>
   </div>;
 }
 

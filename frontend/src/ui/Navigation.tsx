@@ -68,25 +68,27 @@ export interface CustomerNavProps {
   onSelectTab: (tab: NavTab) => void;
   onChangeLang: (lang: Lang) => void;
   trailing?: ReactNode;
+  desktop?: boolean;
+  mobile?: boolean;
 }
 
-export function CustomerNav({ activeTab, lang, onSelectTab, onChangeLang, trailing }: CustomerNavProps) {
+export function CustomerNav({ activeTab, lang, onSelectTab, onChangeLang, trailing, desktop = true, mobile = true }: CustomerNavProps) {
   const t = getMessages(lang);
 
   return (
     <>
       {/* Desktop top navigation (>=1024px): logo + 3 canonical destinations + locale switch */}
-      <header
+      {desktop && <header
         data-testid="desktop-nav"
         className="hidden border-b border-divider bg-paper-raised pt-[env(safe-area-inset-top)] lg:block"
       >
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-8 py-3">
+        <div className="shop-buyer-frame mx-auto flex min-h-20 max-w-[1200px] items-center justify-between gap-4 px-8">
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-2.5">
               <Logo size={32} />
               <span className="text-base font-semibold text-ink">HSK AI SHOP</span>
             </div>
-            <nav aria-label={t.nav.ariaLabel} className="flex items-center gap-2">
+            <nav aria-label={t.nav.ariaLabel} className="shop-desktop-nav-links flex items-center gap-2">
               {CANONICAL_TABS.map((tab) => {
                 const active = tab === activeTab;
                 return (
@@ -112,10 +114,10 @@ export function CustomerNav({ activeTab, lang, onSelectTab, onChangeLang, traili
             <LocaleSwitch lang={lang} onChange={onChangeLang} />
           </div>
         </div>
-      </header>
+      </header>}
 
       {/* Phone & tablet bottom navigation (<1024px): exactly 3 destinations above safe area */}
-      <nav
+      {mobile && <nav
         data-testid="mobile-nav"
         aria-label={t.nav.ariaLabel}
         className="fixed inset-x-0 bottom-0 z-30 border-t border-divider bg-paper-raised pb-[env(safe-area-inset-bottom)] lg:hidden"
@@ -140,7 +142,7 @@ export function CustomerNav({ activeTab, lang, onSelectTab, onChangeLang, traili
             );
           })}
         </div>
-      </nav>
+      </nav>}
     </>
   );
 }

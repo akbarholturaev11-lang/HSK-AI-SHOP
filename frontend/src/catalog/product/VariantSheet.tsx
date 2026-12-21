@@ -105,13 +105,13 @@ export function VariantSheet({
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent backdrop:bg-ink/37"
     >
-      <div className="flex h-full items-end justify-center lg:items-center lg:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="flex h-full items-end justify-center lg:items-center" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
         data-testid="variant-sheet"
-        className="relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
+        className="shop-desktop-variant relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
       >
         <div aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-divider lg:hidden" />
-        <div className="mt-2 flex min-h-12 items-center justify-between gap-2">
+        <div className="shop-variant-heading mt-2 flex min-h-12 items-center justify-between gap-2">
           <h2 id="variant-sheet-title" className="text-xl font-bold">
             {copy.title}
           </h2>
@@ -121,8 +121,8 @@ export function VariantSheet({
         </div>
 
         {/* Selected SKU summary bound to exact image and unit price */}
-        <div className="mt-4 flex items-center gap-4">
-          <div className="size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
+        <div className="shop-variant-summary mt-4 flex items-center gap-4">
+          <div className="shop-variant-media size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
             {primaryMedia ? (
               <img
                 src={primaryMedia.url}
@@ -136,7 +136,7 @@ export function VariantSheet({
               </div>
             )}
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="shop-variant-price min-w-0 flex-1">
             <p className="break-words text-base font-semibold">
               {lang === "ru" ? product.title_ru : product.title_tj}
             </p>
@@ -147,7 +147,7 @@ export function VariantSheet({
         </div>
 
         {/* Attribute selectors (invalid combinations disabled, no silent substitution) */}
-        <div className="mt-7 flex flex-col gap-5">
+        <div className="shop-variant-controls mt-7 flex flex-col gap-5">
           {attrOptions.map(({ key, values }) => (
             <fieldset key={key} className="flex flex-col gap-2">
               <legend className="text-base font-semibold capitalize text-ink">{key}</legend>
@@ -210,7 +210,7 @@ export function VariantSheet({
         </div>
 
         {/* Estimated subtotal + single dominant primary Continue CTA */}
-        <div className="mt-auto pt-5">
+        <div className="shop-variant-bottom mt-auto pt-5">
           <div className="border-t border-divider pt-4">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-base font-medium text-ink-secondary">{copy.subtotalLabel}</span>

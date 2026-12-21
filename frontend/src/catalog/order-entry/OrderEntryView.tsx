@@ -153,13 +153,13 @@ export function OrderEntryView({
 
       <CustomerNav activeTab="order" lang={lang} onSelectTab={onSelectTab} onChangeLang={onChangeLang} />
 
-      <main className="mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(22px+env(safe-area-inset-top))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-8">
+      <main className="shop-buyer-frame mx-auto flex max-w-[1200px] flex-col px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-[calc(22px+env(safe-area-inset-top))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-8">
         <h1 className="text-[24px] font-bold leading-[33px]">{copy.heading}</h1>
 
         <section
           data-testid="order-custom-cta-card"
           aria-labelledby="order-custom-cta-title"
-          className="mt-[29px] flex max-w-[560px] flex-col rounded-2xl bg-card-surface p-5"
+          className="shop-desktop-order-hero mt-[29px] flex max-w-[560px] flex-col rounded-2xl bg-card-surface p-5"
         >
           <svg aria-hidden="true" viewBox="0 0 32 32" className="size-8 text-cinnabar-dark" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="m5 10 11-6 11 6v12l-11 6-11-6V10Zm0 0 11 6 11-6M16 16v12M10.5 7l11 6v5" />

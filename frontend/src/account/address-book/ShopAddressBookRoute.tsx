@@ -169,14 +169,15 @@ export function ShopAddressBookRoute({ lang, session, editId = null, onBack, onO
   const t = text[lang];
   return <div data-testid="address-book" className="min-h-dvh bg-paper-raised text-ink">
     <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
-      <div className="mx-auto flex min-h-[72px] max-w-[1000px] items-center gap-1.5 px-1.5 sm:px-5">
-        <IconButton label={getMessages(lang).nav.back} onClick={onBack} data-testid="address-book-back">
+      <div className="shop-buyer-frame shop-buyer-detail-heading mx-auto flex min-h-[72px] max-w-[1000px] items-center gap-1.5 px-1.5 sm:px-5">
+        <IconButton label={getMessages(lang).nav.back} onClick={onBack} data-testid="address-book-back" className="shop-buyer-back">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+          <span className="hidden lg:inline" aria-hidden="true">{getMessages(lang).nav.back}</span>
         </IconButton>
         <h1 className="text-[22px] font-bold leading-tight">{editId ? t.details : t.title}</h1>
       </div>
     </header>
-    <main className={`mx-auto max-w-[1000px] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 ${editId ? "pt-4" : "pt-5"}`}>
+    <main className={`shop-buyer-frame mx-auto max-w-[1000px] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 ${editId ? "pt-4" : "pt-5"}`}>
       {session.status === "signed-in" ? <AddressRecords key={session.ownerKey} lang={lang} editId={editId} t={t} onOpenAddress={onOpenAddress} {...(onSignIn ? { onSignIn } : {})} />
         : session.status === "loading" ? <Skeleton label={t.sessionLoading} />
         : session.status === "guest" ? <div className="space-y-3 rounded-[16px] bg-card-surface p-4"><p>{t.guest}</p>{onSignIn && <Button variant="primary" onClick={onSignIn}>{t.signin}</Button>}</div>

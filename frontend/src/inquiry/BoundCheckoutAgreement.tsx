@@ -114,7 +114,8 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       <p className="whitespace-pre-wrap break-words text-sm leading-6">{lang === "ru" ? value.terms_ru : value.terms_tj}</p></article>
   </CheckoutFrame>;
   return <CheckoutFrame lang={lang} title={t.heading} back={back}>
-    <div className="space-y-4 py-6" data-testid="bound-quote-agreement">
+    <div className="shop-bound-agreement py-6" data-testid="bound-quote-agreement">
+      <div className="contents lg:block">
       <h2 className="text-xl font-semibold break-words">{quote.item_label} · {quote.quantity}</h2>
       <dl className="grid gap-2 text-sm"><div><dt className="font-semibold">{t.supplier}</dt><dd>{value.seller_legal_name}</dd></div>
         <div><dt className="font-semibold">{t.route}</dt><dd>{lang === "ru" ? value.locality_ru : value.locality_tj} · {value.pickup_point_name}</dd><dd>{value.pickup_point_address}</dd></div>
@@ -125,6 +126,8 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         <option value="">{t.select}</option>{value.recipients.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.masked_phone}</option>)}</select></label>
       {!value.recipients.length && <p className="text-sm text-ink-secondary">{t.addNote}</p>}
       {openAddresses && <button type="button" disabled={frozen} className="min-h-11 text-sm text-cinnabar-dark" onClick={openAddresses}>{t.add}</button>}
+      </div>
+      <div className="contents lg:block lg:rounded-2xl lg:border lg:border-divider lg:p-6">
       <dl className="grid gap-3 text-sm" data-testid="bound-quote-cost-basis">
         <div><dt className="font-semibold">{t.sourceCost}</dt><dd>{amount(value.supplier_unit_minor,value.supplier_currency)} × {quote.quantity} = {amount(value.supplier_original_minor,value.supplier_currency)}
           {value.supplier_currency !== "TJS" && ` · ${amount(value.supplier_tjs_minor,"TJS")}`}</dd>
@@ -144,6 +147,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         {error === "unknown" ? t.retry : t.accept}</button>
       {error === "conflict" && <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refresh}>{t.retry}</button>}
       <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+      </div>
     </div>
   </CheckoutFrame>;
 }

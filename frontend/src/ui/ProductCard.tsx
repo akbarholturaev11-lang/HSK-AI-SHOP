@@ -259,7 +259,7 @@ export function ProductGrid({
   return (
     <div
       data-testid="product-grid"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+      className="shop-desktop-card-grid grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
     >
       {unique.map((item) => (
         <ProductCard

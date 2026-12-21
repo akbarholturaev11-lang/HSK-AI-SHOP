@@ -5,9 +5,10 @@ import { IconButton } from "../../ui";
 export function ReturnHeading({ lang, title, onBack, heading }: {
   lang: Lang; title: string; onBack: () => void; heading?: Ref<HTMLHeadingElement>;
 }) {
-  return <header className="sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1.5 bg-paper-raised px-1.5">
-    <IconButton label={getMessages(lang).nav.back} onClick={onBack}>
+  return <header className="shop-buyer-detail-heading shop-tracking-header sticky top-0 z-20 -mx-4 flex min-h-[72px] items-center gap-1.5 bg-paper-raised px-1.5">
+    <IconButton label={getMessages(lang).nav.back} onClick={onBack} className="shop-buyer-back">
       <svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+      <span className="hidden lg:inline" aria-hidden="true">{getMessages(lang).nav.back}</span>
     </IconButton>
     <h1 ref={heading} tabIndex={-1} className="min-w-0 break-words text-[22px] font-bold leading-8">{title}</h1>
   </header>;

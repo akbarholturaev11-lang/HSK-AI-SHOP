@@ -232,14 +232,15 @@ export function ShopFavoritesRoute({ lang, session, onBack, onOpenProduct, onSig
   const [source, setSource] = useState<Source>("all");
   return <div className="min-h-dvh bg-paper-raised text-ink" data-testid="shop-favorites">
     <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
-      <div className="mx-auto flex min-h-[72px] max-w-[1200px] items-center gap-1.5 px-1.5 sm:px-5">
-        <IconButton label={getMessages(lang).nav.back} onClick={onBack}>
+      <div className="shop-buyer-frame shop-buyer-detail-heading mx-auto flex min-h-[72px] max-w-[1200px] items-center gap-1.5 px-1.5 sm:px-5">
+        <IconButton label={getMessages(lang).nav.back} onClick={onBack} className="shop-buyer-back">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
-        </IconButton>
+          <span className="hidden lg:inline" aria-hidden="true">{getMessages(lang).nav.back}</span>
+      </IconButton>
         <h1 className="text-[22px] font-bold leading-tight">{t.title}</h1>
       </div>
     </header>
-    <main className="mx-auto max-w-[1200px] px-4 pt-1.5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8">
+    <main className="shop-buyer-frame mx-auto max-w-[1200px] px-4 pt-1.5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8">
       <div role="group" aria-label={t.title} className="flex flex-wrap gap-2" data-testid="favorite-sources">
         {sources.map((item) => <button type="button" aria-pressed={source === item} onClick={() => setSource(item)} key={item}
           className={`min-h-11 min-w-0 rounded-full text-sm font-semibold ${item === "all" ? "w-[90px]" : item === "laklak" ? "w-[108px]" : "w-[96px]"}`}>

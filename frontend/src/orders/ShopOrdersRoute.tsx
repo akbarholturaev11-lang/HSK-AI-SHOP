@@ -181,14 +181,15 @@ export function ShopOrdersRoute({ lang, tab, session, onBack, onSelectTab, onOpe
   return (
     <div data-testid="shop-orders" className="min-h-dvh bg-paper-raised text-ink">
       <header className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex min-h-[72px] max-w-[1000px] items-center gap-1.5 px-1.5 sm:px-5">
-          <IconButton label={getMessages(lang).nav.back} onClick={onBack} data-testid="shop-orders-back">
+        <div className="shop-buyer-frame shop-buyer-detail-heading mx-auto flex min-h-[72px] max-w-[1000px] items-center gap-1.5 px-1.5 sm:px-5">
+          <IconButton label={getMessages(lang).nav.back} onClick={onBack} data-testid="shop-orders-back" className="shop-buyer-back">
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" /></svg>
+            <span className="hidden lg:inline" aria-hidden="true">{getMessages(lang).nav.back}</span>
           </IconButton>
           <h1 className="text-[22px] font-bold leading-tight">{t.title}</h1>
         </div>
       </header>
-      <main className="mx-auto max-w-[1000px] px-4 pt-1.5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8">
+      <main className="shop-buyer-frame mx-auto max-w-[1000px] px-4 pt-1.5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8">
         <nav aria-label={t.title} className={`grid gap-2 ${tab === "requests" ? "grid-cols-[0.94fr_1.46fr_1.04fr]" : "grid-cols-3"}`} data-testid="shop-orders-tabs">
           {tabs.map((item) => <button type="button" key={item} aria-current={tab === item ? "page" : undefined}
             onClick={() => { if (item !== tab) onSelectTab(item); }}

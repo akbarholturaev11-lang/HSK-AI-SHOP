@@ -121,6 +121,7 @@ export function C07ManualPayment({
   return (
     <section
       data-c07-manual-payment={orderId}
+      className="shop-desktop-payment"
       aria-label={t.heading}
       style={{
         background: "var(--color-paper)",
@@ -215,7 +216,7 @@ export function C07ManualPayment({
       ) : null}
 
       {/* C07.2: Private receipt upload — available whenever an existing order has verified instructions */}
-      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+      <div className="shop-payment-actions" style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
         {(hasVerifiedInstruction || allowExistingReceipt) ? (
           <button
             type="button"

@@ -34,7 +34,7 @@ export function ProductGridSkeleton({ count = 4, lang }: { count?: number; lang:
       aria-busy="true"
       aria-label={t.states.loading}
       data-testid="product-grid-skeleton"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+      className="shop-desktop-card-skeleton grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
     >
       {Array.from({ length: count }, (_, idx) => (
         <ProductCardSkeleton key={idx} />

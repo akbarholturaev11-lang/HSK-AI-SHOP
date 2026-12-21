@@ -28,6 +28,8 @@ import { hasActiveSearchFilters, resolveSearchBlockState, type SearchFetchStatus
 
 const SEARCH_COPY = {
   tj: {
+    heading: "Ҷустуҷӯи мол",
+    resultCount: "Натиҷаҳо",
     similarHeading: "Молҳои монанд",
     otherProductHeading: "Моли дигар лозим аст?",
     otherProductBody: "Номи молро фиристед. Мо нархашро дар Чин месанҷем.",
@@ -36,6 +38,8 @@ const SEARCH_COPY = {
     activeFilterMark: "Филтр · фаъол",
   },
   ru: {
+    heading: "Поиск товаров",
+    resultCount: "Найдено",
     similarHeading: "Похожие товары",
     otherProductHeading: "Нужен другой товар?",
     otherProductBody: "Пришлите название товара. Мы проверим его цену в Китае.",
@@ -143,13 +147,15 @@ export function SearchView({
         data-testid="search-header"
         className="sticky top-0 z-20 bg-paper-raised pt-[env(safe-area-inset-top)]"
       >
-        <div className="mx-auto flex max-w-[1200px] items-center gap-1.5 pl-1.5 pr-4 pt-4 sm:px-6 lg:px-8">
-          <IconButton label={t.nav.back} data-testid="search-back" onClick={onBack}>
+        <div className="shop-buyer-frame shop-desktop-search-header mx-auto flex max-w-[1200px] items-center gap-1.5 pl-1.5 pr-4 pt-4 sm:px-6 lg:px-8">
+          <IconButton label={t.nav.back} data-testid="search-back" onClick={onBack} className="lg:justify-start lg:gap-2 lg:px-0">
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19 8 12l7-7" />
             </svg>
+            <span className="hidden text-sm font-semibold lg:inline">{t.nav.back}</span>
           </IconButton>
-          <div className="min-w-0 flex-1">
+          <h1 className="hidden text-[38px] font-extrabold leading-tight lg:block">{copy.heading}</h1>
+          <div className="min-w-0 flex-1 lg:w-full lg:[&_input]:h-[50px]">
             <SearchField
               value={context.query}
               lang={lang}
@@ -161,9 +167,9 @@ export function SearchView({
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-3 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8 lg:pb-4">
-        <div className="flex flex-col gap-2">
-          <div role="group" aria-label={t.search.placeholder} className="grid min-h-12 grid-cols-2 gap-1 rounded-md bg-card-surface px-1 py-0.5">
+      <main className="shop-buyer-frame shop-desktop-search mx-auto flex max-w-[1200px] flex-col gap-3 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8 lg:pb-4">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+          <div role="group" aria-label={t.search.placeholder} className="grid min-h-12 grid-cols-2 gap-1 rounded-md bg-card-surface px-1 py-0.5 lg:min-w-[296px] lg:max-w-[380px]">
             {([{ mode: "laklak", label: t.search.modeLaklak }, { mode: "china", label: t.search.modeChina }] as const).map(({ mode, label }) => (
               <button key={mode} type="button" aria-pressed={context.mode === mode} onClick={() => onSwitchMode(mode)}
                 className={`min-h-11 rounded-[9px] px-1 text-base font-semibold ${context.mode === mode ? "bg-paper-raised text-cinnabar-dark" : "text-ink-secondary"}`}>
@@ -172,7 +178,7 @@ export function SearchView({
             ))}
           </div>
           <button type="button" data-testid="search-filter-button" onClick={onOpenFilterSheet} aria-haspopup="dialog"
-            className="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 text-left">
+            className="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 text-left lg:w-auto lg:justify-end lg:gap-x-5 lg:rounded-md lg:border lg:border-divider lg:px-4">
             <span className="inline-flex items-center gap-2 text-base font-medium">
               <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16l-6 7v5l-4 2v-7z" /></svg>
               {filtersActive ? copy.activeFilterMark : t.search.filter}
@@ -183,6 +189,8 @@ export function SearchView({
             </span>
           </button>
         </div>
+
+        {blockState === "ready" && response && !showRecentHistory && <p className="hidden text-sm text-ink-secondary lg:block" data-testid="desktop-search-result-count">{copy.resultCount}: {response.total_count}</p>}
 
         {/* C02.1 ∅ Recent searches when query is empty */}
         {showRecentHistory ? (
@@ -243,7 +251,7 @@ export function SearchView({
             <button
               type="button"
               data-testid="search-other-product-cta"
-              className="min-h-12 w-full rounded-md bg-cinnabar-soft px-4 py-2 text-sm font-semibold text-cinnabar-dark active:opacity-90"
+              className="min-h-12 w-full rounded-md bg-cinnabar-soft px-4 py-2 text-sm font-semibold text-cinnabar-dark active:opacity-90 lg:w-fit"
               onClick={() => onContinueToCustom()}
             >
               {copy.otherProductAction}
