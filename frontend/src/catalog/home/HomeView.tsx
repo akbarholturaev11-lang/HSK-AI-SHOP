@@ -9,6 +9,9 @@
 // No large blocking ad banners; guest browsing stays completely public.
 import type { PublicCatalogCard, PublicCategory } from "@hsk-ai-shop/shared";
 import { getMessages, type Lang } from "../../locales";
+import { resolveOfferStatus } from "../../ui/ProductCard";
+import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
+import { laklakObservationWindow } from "../product/state";
 import {
   AsyncBlock,
   CustomerNav,
@@ -74,7 +77,8 @@ export function toProductCardItem(
   favoriteIds: ReadonlySet<string>,
 ): ProductCardItem {
   let offerState: ProductCardItem["offerState"];
-  if (!card.fresh || card.availability === "unknown") {
+  const offerWindow = laklakObservationWindow(card);
+  if (!card.fresh || card.availability === "unknown" || (card.channel === "laklak" && offerWindow === null)) {
     offerState = "stale";
   } else if (card.availability === "out_of_stock") {
     offerState = "out_of_stock";
@@ -99,6 +103,7 @@ export function toProductCardItem(
     priceFrom: card.price_preliminary,
     offerChannel: card.channel,
     offerState,
+    ...(offerWindow ? { offerWindow } : {}),
     observedAt: formatObservedTime(card.observed_at),
     favorite: favoriteIds.has(card.product_id),
   };
@@ -171,6 +176,9 @@ export function HomeView({
 
   const laklakCards = laklakItems.map((card) => toProductCardItem(card, lang, favoriteIds));
   const recommendationCards = uniqueRecommendations.map((card) => toProductCardItem(card, lang, favoriteIds));
+  const { now } = useOfferDeadlineClock([...laklakCards, ...recommendationCards].map((card) => card.offerWindow?.expiresAt));
+  const hasCurrentLocalStock = hasVerifiedLaklakStock && laklakCards.some((card) =>
+    card.offerChannel === "laklak" && resolveOfferStatus(card, lang, now).actionable);
 
   // Private inbox badge is shown ONLY when authenticated; guests see no private state.
   const showUnreadDot = authenticated && unreadInboxCount > 0;
@@ -315,7 +323,7 @@ export function HomeView({
             <h2 className="text-[26px] font-bold leading-tight">{copy.desktopLaklak}</h2>
             <button type="button" className="min-h-11 rounded-sm px-2 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft" onClick={() => onSearchSubmit?.("")}>{copy.viewAll}</button>
           </div>
-          {laklakState === "ready" && !hasVerifiedLaklakStock && laklakItems.length > 0 && (
+          {laklakState === "ready" && !hasCurrentLocalStock && laklakItems.length > 0 && (
             <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
               {noStockMessage}
             </p>
@@ -330,6 +338,7 @@ export function HomeView({
           >
             <ProductGrid
               items={laklakCards}
+              now={now}
               lang={lang}
               authenticated={authenticated}
               {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
@@ -352,6 +361,7 @@ export function HomeView({
           >
             <ProductGrid
               items={recommendationCards}
+              now={now}
               lang={lang}
               authenticated={authenticated}
               {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}

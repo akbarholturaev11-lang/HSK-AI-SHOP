@@ -7,17 +7,19 @@
 // - Persistent action bar: independent favorite heart + ONE dominant CTA
 //   (LakLak -> verified external link only; China -> opens C04.1 sheet; NO cart)
 // - Similar recommendations using shared ProductGrid beneath
-import { useEffect, useState, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import type { CatalogChannel, PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { formatDushanbeTime } from "../../locales/dushanbe-time";
 import { Button, FilterChip, IconButton, OfflineBanner, ProductGrid } from "../../ui";
+import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
 import {
   getSelectedOffer,
   getSelectedSku,
   isFreshLaklakOffer,
+  laklakObservationWindow,
   verifiedLaklakUrl,
   type ProductSelectionState,
   type SingleSkuOrderIntent,
@@ -131,29 +133,7 @@ export function ProductDetailView({
   const sku = getSelectedSku(product, state);
   const offer = blocked ? null : getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
   const localOffer = sku?.offers.find((candidate) => candidate.channel === "laklak") ?? null;
-  const deadline = localOffer?.stale_after ? Date.parse(localOffer.stale_after) : null;
-  const [readTime, setReadTime] = useState(Date.now);
-  useEffect(() => {
-    if (deadline === null || !Number.isFinite(deadline)) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const sync = () => {
-      clearTimeout(timer);
-      const timestamp = Date.now();
-      setReadTime((previous) => Math.max(previous, timestamp));
-      if (timestamp < deadline) timer = setTimeout(sync, Math.min(2_147_483_647, deadline - timestamp));
-    };
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("focus", sync);
-    window.addEventListener("pageshow", sync);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("focus", sync);
-      window.removeEventListener("pageshow", sync);
-    };
-  }, [deadline]);
-  const now = Math.max(readTime, Date.now());
+  const { now, update } = useOfferDeadlineClock([laklakObservationWindow(localOffer)?.expiresAt]);
   const localFresh = isFreshLaklakOffer(localOffer, now);
   const localUnknown = offer?.channel === "laklak" && !isFreshLaklakOffer(offer, now);
   const observedAt = localUnknown && offer.observed_at && Date.parse(offer.observed_at) <= now ? offer.observed_at : null;
@@ -205,10 +185,10 @@ export function ProductDetailView({
 
   const checkLaklakDeadline = (event: MouseEvent<HTMLAnchorElement>) => {
     // Background timers can be delayed. Recheck before any link activation.
-    const clickedAt = Math.max(readTime, Date.now());
+    const clickedAt = Math.max(now, Date.now());
     if (verifiedLaklakUrl(offer, clickedAt) === null) {
       event.preventDefault();
-      setReadTime(clickedAt);
+      update(clickedAt);
     }
   };
 

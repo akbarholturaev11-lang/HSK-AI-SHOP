@@ -39,6 +39,7 @@ const products={
  }))
 };
 const expiryOnly=process.env.SHOP_PRODUCT_EXPIRY_ONLY==="1", expiryResults=[];
+const cardExpiryOnly=process.env.SHOP_CARD_EXPIRY_ONLY==="1", cardExpiryResults=[];
 const labels=[], imageUrls=["#dab8aa","#d8c69a","#bbc7b7","#bed4d8"];
 const svg=(url)=>{
  const c=imageUrls[Number(basename(url).slice(4,5))%imageUrls.length]??imageUrls[0];
@@ -69,9 +70,13 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
      freight_mode:"carrier_direct",freight_original_minor:150,freight_currency:"CNY",freight_tjs_minor:210,freight_fx_micros:1400000,
      recipients:[{id:"fixture-recipient",revision:1,name:customer,masked_phone:"+992 •• 42",is_default:true}]};
    let requested=[]; let state="bound", productResponse=products, detailReads=0;
+   let cardObserved=today, cardExpires=expires, homeReads=0, searchReads=0, favoriteReads=0;
+   const extraHomeDeadline=new Date(Date.parse(expires)+2000).toISOString();
+   const currentCards=(home=false)=>cardExpiryOnly?cards.map((card,index)=>({...card,observed_at:cardObserved,
+    stale_after:home&&index===1?extraHomeDeadline:cardExpires})):cards;
    const blockedExternal=[];
    await page.clock.install({time:new Date(today)});
-   if(expiryOnly){
+   if(expiryOnly||cardExpiryOnly){
     // Context interception also applies to any attempted blank-tab link.
     await page.context().route("**/*",route=>{
      const u=new URL(route.request().url());
@@ -110,27 +115,101 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
     if(u.pathname.endsWith("/addresses"))return send({default_locality:null,default_locality_unavailable:false,has_more:false,addresses:[{
       id:"fixture-address",label:"Fixture Apartment",recipient_name:customer,masked_phone:"+992 **** 42",is_default:true,street:null,
       locality:{id:"loc_fixture",label_tj:"Душанбе",label_ru:"Душанбе",available:true}}]});
-    if(u.pathname.endsWith("/favorites"))return send({total:1,next:null,items:[{id:"fav_fixture",product:{slug,title_tj:item,title_ru:item},
-      offers:[{channel:"laklak",price_minor:2900,valid_for_ms:900000,image:{url:img("0"),alt_tj:item,alt_ru:item}}]}]});
+    if(u.pathname.endsWith("/favorites")){
+     favoriteReads++;
+     return send({total:1,next:null,items:[{id:"fav_fixture",product:{slug,title_tj:item,title_ru:item},
+      offers:[{channel:"laklak",price_minor:2900,valid_for_ms:cardExpiryOnly?5000:900000,image:{url:img("0"),alt_tj:item,alt_ru:item}}]}]});
+    }
     if(u.pathname.endsWith("/inbox"))return send({items:[{id:inboxId,category:"orders",title_tj:item,title_ru:item,body_tj:"Санҷиш",body_ru:"Проверка",
       created_at:today,unread:true,destination:"/orders"}],unread_count:1,has_more:false,scope:"orders_only"});
     if(u.pathname.endsWith("/"+inboxId+"/destination"))return send({destination:"/orders"});
     if(u.pathname.endsWith("/orders/records"))return send({orders:[],has_more:false});
     if(u.pathname.endsWith("/payment-history"))return send({items:[],scope:"verified_shop_only",next:null});
     if(u.pathname.endsWith("/catalog/home")){
-     const cat=u.searchParams.get("category");const selected=cat?cards.filter(x=>x.categories.includes(cat)):cards;
+     homeReads++;
+     const src=currentCards(true), cat=u.searchParams.get("category");const selected=cat?src.filter(x=>x.categories.includes(cat)):src;
      return route.fulfill({json:{generated_at:today,market,active_category:cat,categories,has_verified_laklak_stock:selected.length>0,laklak_items:selected,recommendations:[]}});
     }
     if(u.pathname.endsWith("/catalog/search")){
      const query=u.searchParams.get("q")??"", mode=u.searchParams.get("mode")??"laklak";
      const f={category:u.searchParams.get("category"),min_price_tjs:u.searchParams.has("min_price_tjs")?Number(u.searchParams.get("min_price_tjs")):null,max_price_tjs:null,in_stock_only:false,sort:u.searchParams.get("sort")??"relevance"};
-     const selected=query==="testzero"?[]:cards.map((v,i)=>mode==="laklak"?v:{...v,...makeOffer("china",i)});
+     searchReads++;
+     const selected=query==="testzero"?[]:currentCards().map((v,i)=>mode==="laklak"?v:{...v,...makeOffer("china",i)});
      return route.fulfill({json:{generated_at:today,mode,query,applied_filters:f,has_active_filters:Object.values(f).some(x=>x!==null&&x!==false&&x!=="relevance"),total_count:selected.length,outcome:selected.length?"results":"no_match",items:selected,similar_items:selected.length?[]:cards.slice(1)}});
     }
     if(u.pathname.endsWith("/catalog/products/"+slug)){detailReads++;return route.fulfill({json:productResponse});}
     if(u.pathname.includes("/catalog/media/"))return route.fulfill({body:svg(u.pathname),contentType:"image/svg+xml"});
     return route.fulfill({status:404,json:{error:{code:"not_found"}}});
    });
+   if(cardExpiryOnly){
+    const card=get(`product-card-${cards[0].product_id}`);
+    const open=get(`product-open-${cards[0].product_id}`);
+    const unavailable=lang==="ru"?"Нужна проверка":"Санҷиш лозим";
+    const phase=async(surface,fn)=>{
+     try{await fn();cardExpiryResults.push({engine,width,lang,surface,result:"PASS"});}
+     catch(error){cardExpiryResults.push({engine,width,lang,surface,result:"FAIL",reason:error instanceof Error?error.message:String(error)});}
+    };
+    const before=async()=>{
+     await card.waitFor(); assert.equal(await card.getAttribute("data-actionable"),"true");
+     await card.getByText("39 TJS",{exact:true}).waitFor();
+    };
+    const expiresOnScreen=async()=>{
+     const boundary=Date.parse(cardExpires);
+     await page.clock.pauseAt(new Date(boundary-1000));
+     await page.clock.runFor(999);
+     assert.equal(await card.getAttribute("data-actionable"),"true");
+     await page.clock.runFor(1);
+     await page.waitForFunction(id=>globalThis.document.querySelector(`[data-testid="product-card-${id}"]`)?.getAttribute("data-actionable")==="false",cards[0].product_id,{timeout:2000});
+     assert.equal(await card.getByText("39 TJS",{exact:true}).count(),0);
+     assert.equal(await card.getByText(unavailable,{exact:true}).isVisible(),true);
+     assert.equal(await open.getAttribute("href"),(lang==="ru"?"/ru":"")+"/p/"+slug,"browsing stale product details remains allowed");
+    };
+    await phase("home",async()=>{
+     await page.goto(p("/"));
+     await before();
+     const observedReads=homeReads;
+     const second=get(`product-card-${cards[1].product_id}`);
+     await expiresOnScreen();
+     assert.equal(await second.getAttribute("data-actionable"),"true","another still-verified card must stay usable");
+     assert.equal(await get("home-no-verified-local-stock").isVisible(),false);
+     // A delayed grid timer must also catch up on foreground return.
+     await page.clock.setSystemTime(new Date(extraHomeDeadline));
+     await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("focus")));
+     await get("home-no-verified-local-stock").waitFor({timeout:2000});
+     assert.equal(await second.getAttribute("data-actionable"),"false");
+     assert.equal(await second.getByText("49 TJS",{exact:true}).count(),0);
+     assert.equal(homeReads,observedReads,"aging public evidence does not request a duplicate home feed");
+    });
+    await phase("search",async()=>{
+     cardObserved=expires;
+     cardExpires=new Date(Date.parse(expires)+60_000).toISOString();
+     await page.clock.resume();
+     const term=lang==="ru"?"Прописи":"Дафтар";
+     const input=get("home-search").getByRole("searchbox");
+     await input.fill(term); await input.press("Enter");
+     const search=get("search-screen");
+     await search.waitFor();
+     await before();
+     const observedReads=searchReads;
+     await expiresOnScreen();
+     assert.equal(await search.getByRole("searchbox").inputValue(),term);
+     assert.equal(searchReads,observedReads,"aging public evidence does not request duplicate search");
+    });
+    await phase("favorites-independent-control",async()=>{
+     await page.clock.resume();
+     await page.goto(p("/favorites"));
+     const grid=get("favorites-grid");
+     await grid.getByText("29 TJS",{exact:true}).waitFor();
+     const observedReads=favoriteReads;
+     await page.clock.fastForward(6000);
+     await grid.getByText(unavailable,{exact:true}).waitFor({timeout:2000});
+     assert.equal(await grid.getByText("29 TJS",{exact:true}).count(),0);
+     assert.equal(await grid.getByText(item,{exact:true}).isVisible(),true,"the saved item remains in All");
+     assert.equal(favoriteReads,observedReads);
+    });
+    assert.deepEqual(requested,[]); assert.deepEqual(blockedExternal,[]); assert.deepEqual(errs,[]);
+    await page.close(); continue;
+   }
    if(expiryOnly){
     try {
      // The selected local offer expires in this tab; independently offered
@@ -315,6 +394,10 @@ if(expiryOnly){
  for(const row of expiryResults)console.log(JSON.stringify(row));
  assert.ok(expiryResults.length>0,"no C03.1 expiry fixture ran");
  if(expiryResults.some(row=>row.result==="FAIL"))process.exitCode=1;
+} else if(cardExpiryOnly) {
+ for(const row of cardExpiryResults)console.log(JSON.stringify(row));
+ assert.ok(cardExpiryResults.length>0,"no catalog-card expiry fixture ran");
+ if(cardExpiryResults.some(row=>row.result==="FAIL"))process.exitCode=1;
 } else {
  writeFileSync(join(out,"geometry.json"),JSON.stringify(labels,null,2));
  console.log(JSON.stringify(labels));

@@ -4,6 +4,7 @@
 // independent favorite heart (never triggers card navigation; requires real
 // ownership), no visible hashtag clutter or duplicate cards.
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../locales";
+import { useOfferDeadlineClock } from "./useOfferDeadlineClock";
 
 export type OfferChannel = "laklak" | "china";
 export type OfferAvailability = "in_stock" | "preorder" | "out_of_stock" | "stale" | "unverified";
@@ -19,6 +20,7 @@ export interface ProductCardItem {
   priceFrom?: boolean;
   offerChannel: OfferChannel;
   offerState: OfferAvailability;
+  offerWindow?: { observedAt: number; expiresAt: number };
   observedAt?: string | null;
   favorite: boolean;
 }
@@ -32,14 +34,15 @@ export interface ResolvedOfferStatus {
 
 // Truthful offer status resolution: unverified/stale offers or missing prices
 // never claim availability (S03.03a, responsive-and-states.md §5).
-export function resolveOfferStatus(item: ProductCardItem, lang: Lang): ResolvedOfferStatus {
+export function resolveOfferStatus(item: ProductCardItem, lang: Lang, now = Date.now()): ResolvedOfferStatus {
   const t = getMessages(lang);
   const lastCheck =
     item.observedAt && item.observedAt.trim() !== ""
       ? formatTemplate(t.offer.lastCheck, { time: item.observedAt.trim() })
       : null;
 
-  if (item.priceTjsMinor === null || item.offerState === "unverified" || item.offerState === "stale") {
+  const outsideWindow = item.offerWindow !== undefined && (now < item.offerWindow.observedAt || now >= item.offerWindow.expiresAt);
+  if (outsideWindow || item.priceTjsMinor === null || item.offerState === "unverified" || item.offerState === "stale") {
     return {
       label: t.offer.unverified,
       secondaryLabel: lastCheck,
@@ -85,6 +88,7 @@ export function productTitle(item: Pick<ProductCardItem, "titleTj" | "titleRu">,
 
 export interface ProductCardProps {
   item: ProductCardItem;
+  now?: number;
   lang: Lang;
   authenticated: boolean;
   favoritePending?: boolean;
@@ -102,6 +106,7 @@ const STATUS_TONE: Record<ResolvedOfferStatus["tone"], string> = {
 
 export function ProductCard({
   item,
+  now,
   lang,
   authenticated,
   favoritePending = false,
@@ -112,7 +117,7 @@ export function ProductCard({
 }: ProductCardProps) {
   const t = getMessages(lang);
   const title = productTitle(item, lang);
-  const status = resolveOfferStatus(item, lang);
+  const status = resolveOfferStatus(item, lang, now);
   const formattedPrice =
     item.priceTjsMinor !== null && status.actionable
       ? item.priceFrom
@@ -224,6 +229,7 @@ export function ProductCard({
 
 export interface ProductGridProps {
   items: readonly ProductCardItem[];
+  now?: number;
   lang: Lang;
   authenticated: boolean;
   pendingFavoriteIds?: ReadonlySet<string>;
@@ -247,6 +253,7 @@ export function deduplicateProducts(items: readonly ProductCardItem[]): ProductC
 
 export function ProductGrid({
   items,
+  now: inheritedNow,
   lang,
   authenticated,
   pendingFavoriteIds,
@@ -256,6 +263,7 @@ export function ProductGrid({
   onRequireAuth,
 }: ProductGridProps) {
   const unique = deduplicateProducts(items);
+  const { now } = useOfferDeadlineClock(unique.map((item) => item.offerWindow?.expiresAt), inheritedNow);
   return (
     <div
       data-testid="product-grid"
@@ -265,6 +273,7 @@ export function ProductGrid({
         <ProductCard
           key={item.id}
           item={item}
+          now={now}
           lang={lang}
           authenticated={authenticated}
           showFavorite={showFavorite}

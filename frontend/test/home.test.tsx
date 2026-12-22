@@ -1,9 +1,10 @@
 // Step 6.2: C01.1 Home screen content order, public guest discovery, TJS
 // formatting, channel-aware cards, stale CTA suppression, and independent retry.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import type { PublicCatalogCard, PublicCategory, PublicHomeResponse } from "@hsk-ai-shop/shared";
 import { createHomeClient, getHomeCopy, HomeView, toProductCardItem } from "../src/catalog/home";
+import { resolveOfferStatus } from "../src/ui/ProductCard";
 
 const CATEGORIES: PublicCategory[] = [
   { slug: "writing", label_tj: "Хат", label_ru: "Письмо", sort_order: 10 },
@@ -77,6 +78,25 @@ const CHINA_PREORDER: PublicCatalogCard = {
 };
 
 describe("6.2 C01.1 Home view and API client", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T15:00:00.000Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+  it("ages cached catalog cards instead of displaying expired stock and price", () => {
+    const expires = Date.parse(LAKLAK_FRESH.stale_after ?? "");
+    vi.setSystemTime(expires - 1);
+    const card = toProductCardItem(LAKLAK_FRESH, "tj", new Set());
+    expect(resolveOfferStatus(card, "tj").actionable).toBe(true);
+    const malformed = toProductCardItem({ ...LAKLAK_FRESH, stale_after: "invalid" }, "tj", new Set());
+    expect(resolveOfferStatus(malformed, "tj").actionable).toBe(false);
+    vi.setSystemTime(expires);
+    expect(resolveOfferStatus(card, "tj").actionable).toBe(false);
+    expect(resolveOfferStatus(card, "tj").secondaryLabel).toContain("14:20");
+    const previousZero = toProductCardItem({ ...LAKLAK_FRESH, availability: "out_of_stock", action: null }, "tj", new Set());
+    expect(resolveOfferStatus(previousZero, "tj").label).toBe(resolveOfferStatus(card, "tj").label);
+  });
+
   it("renders C01.1 in the exact approved content order with TJS prices, public guest browsing, and deduplicated sections", () => {
     const html = renderToString(
       <HomeView

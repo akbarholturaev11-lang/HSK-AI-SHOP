@@ -233,11 +233,18 @@ export function closeGallery(state: ProductSelectionState): ProductSelectionStat
   return { ...state, galleryOpen: false };
 }
 
-export function isFreshLaklakOffer(offer: PublicProductOffer | null, now = Date.now()): boolean {
-  if (!offer || offer.channel !== "laklak" || !offer.fresh || !offer.observed_at || !offer.stale_after) return false;
-  const observed = Date.parse(offer.observed_at);
-  const expires = Date.parse(offer.stale_after);
-  return Number.isFinite(observed) && Number.isFinite(expires) && observed <= now && now < expires;
+type LaklakObservation = Pick<PublicProductOffer, "channel" | "fresh" | "observed_at" | "stale_after">;
+
+export function laklakObservationWindow(offer: LaklakObservation | null): { observedAt: number; expiresAt: number } | null {
+  if (!offer || offer.channel !== "laklak" || !offer.fresh || !offer.observed_at || !offer.stale_after) return null;
+  const observedAt = Date.parse(offer.observed_at);
+  const expiresAt = Date.parse(offer.stale_after);
+  return Number.isFinite(observedAt) && Number.isFinite(expiresAt) && observedAt < expiresAt ? { observedAt, expiresAt } : null;
+}
+
+export function isFreshLaklakOffer(offer: LaklakObservation | null, now = Date.now()): boolean {
+  const window = laklakObservationWindow(offer);
+  return window !== null && window.observedAt <= now && now < window.expiresAt;
 }
 
 export function verifiedLaklakUrl(offer: PublicProductOffer | null, now = Date.now()): string | null {
