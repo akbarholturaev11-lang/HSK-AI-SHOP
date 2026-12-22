@@ -61,6 +61,7 @@ async function run(browser, size, ru) {
    if(req.method()==="POST"){
     b.events.push("post");
     b.posts.push({key:req.headers()["idempotency-key"], payload:req.postDataJSON()});
+    if(b.posts.length===1 && b.pendingPost) await b.pendingPost;
     if(b.outcome==="normal"){
      b.accepted=true;
      return send({state:"accepted",order_revision:5});
@@ -76,6 +77,7 @@ async function run(browser, size, ru) {
    }
    assert.equal(req.method(),"GET");
    b.events.push("read");
+   if(b.pendingReconcile && b.events.filter(event=>event==="read").length===2) await b.pendingReconcile;
    if(b.outcome==="carrier-hold") return send({state:"unavailable"});
    if(b.outcome==="provider-error") return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    if(b.outcome==="not-committed"&&b.events.filter(v=>v==="read").length===2){
@@ -296,12 +298,16 @@ async function run(browser, size, ru) {
    assert.equal(await page.locator('[data-c052-description]').textContent(),text);
   } finally {guest=false; channelReady=initialChannel;}
  });
- const reviewBoundQuote=async outcome=>{
-  boundQuote={outcome,version:2,accepted:false,events:[],posts:[]};
+ const prepareBoundQuote=async (outcome, options={})=>{
+  boundQuote={outcome,version:2,accepted:false,events:[],posts:[],...options};
   await goto("/orders/"+REF+"/checkout");
   const panel=get("bound-quote-agreement");
   await panel.getByRole("combobox").selectOption(address.id);
   await panel.getByRole("checkbox").check();
+  return panel;
+ };
+ const reviewBoundQuote=async (outcome, options={})=>{
+  const panel=await prepareBoundQuote(outcome,options);
   await byText("Қабул кардан ва идома додан","Принять и продолжить").click();
   if(outcome!=="normal")await panel.getByRole("alert").waitFor();
   return panel;
@@ -359,6 +365,62 @@ async function run(browser, size, ru) {
    assert.deepEqual(boundQuote.events,["read","post"]);
    assert.equal(boundQuote.posts.length,1);
   }finally{boundQuote=null;}
+ });
+ const agreementRequest=(method)=>page.waitForRequest(r=>r.method()===method&&
+  new URL(r.url()).pathname.endsWith(`/custom-requests/${REF}/agreement`));
+ const assertBusyButton=async control=>{
+  const busy=control.and(page.locator('[aria-busy="true"]'));
+  await busy.waitFor({timeout:3000});
+  assert.equal(await busy.isDisabled(),true);
+  const spinner=busy.locator('[aria-hidden="true"]');
+  await spinner.waitFor();
+  assert.equal(await spinner.evaluate(el=>globalThis.getComputedStyle(el).animationName),"none");
+ };
+ await verify("C06 S03.03b / double consent tap keeps a single clearly pending action",async()=>{
+  const pending=Promise.withResolvers();
+  try {
+   await prepareBoundQuote("normal",{pendingPost:pending.promise});
+   const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+   const initial=await accept.boundingBox();
+   assert.ok(initial);
+   const post=agreementRequest("POST");
+   // Dispatch both taps before the first request can resolve.
+   await accept.evaluate(button=>{button.click();button.click();});
+   await post;
+   assert.equal(await get("bound-quote-accepted").count(),0);
+   await assertBusyButton(accept);
+   const waiting=await accept.boundingBox();
+   assert.ok(waiting);
+   assert.ok(Math.abs(waiting.height-initial.height)<=1,"the spinner must not shift the control height");
+   assert.equal(boundQuote.posts.length,1);
+   assert.equal(await byText("Хондани шартҳо","Читать условия").isEnabled(),true);
+   pending.resolve();
+   await get("bound-quote-accepted").waitFor();
+   assert.equal(boundQuote.posts.length,1);
+  } finally {pending.resolve();boundQuote=null;}
+ });
+ await verify("C06 S03.03b / slow status retry retains its label and never resubmits",async()=>{
+  const pending=Promise.withResolvers();
+  try {
+   await reviewBoundQuote("interaction",{pendingReconcile:pending.promise});
+   const retry=byText("Аз нав санҷидан","Проверить снова");
+   const reading=agreementRequest("GET");
+   await retry.click();
+   await reading;
+   const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+   await retry.or(accept).and(page.locator("button:disabled")).waitFor({timeout:3000});
+   assert.equal(await retry.count(),1,"running a read-only retry must keep the Retry label");
+   assert.equal(await accept.count(),0);
+   await assertBusyButton(retry);
+   assert.equal(await get("bound-quote-accepted").count(),0);
+   assert.equal(await byText("Тамос бо мо","Связаться с нами").isEnabled(),true);
+   assert.equal(boundQuote.posts.length,1);
+   pending.resolve();
+   await byText("Дубора фиристодан","Отправить повторно").waitFor();
+   assert.deepEqual(boundQuote.events,["read","post","read"]);
+   assert.equal(boundQuote.posts.length,1);
+   assert.equal(await get("bound-quote-accepted").count(),0);
+  } finally {pending.resolve();boundQuote=null;}
  });
  await verify("C06 ID-02 / expired session offers sign-in to the exact intended quote",async()=>{
   const path="/orders/"+REF+"/checkout", expected=(ru?"/ru":"")+path;

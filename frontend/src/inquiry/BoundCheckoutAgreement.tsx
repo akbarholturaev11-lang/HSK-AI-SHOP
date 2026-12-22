@@ -6,6 +6,7 @@ import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { CheckoutFrame } from "./CheckoutFrame";
 import { ReviewedCustomerPayment } from "../payments/ReviewedCustomerPayment";
+import { Button } from "../ui/Button";
 import { CheckoutPickupChoice, CheckoutPickupPreview, readPickupDraft, savePickupDraft } from "./CheckoutPickupDraft";
 
 const agreementCopy = {
@@ -118,7 +119,9 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
     if ((error === "unknown" || error === "retryable") && request.current?.body !== body) return;
     if (request.current?.body !== body) request.current = {key:crypto.randomUUID(),body};
     const intent = request.current;
-    inFlight.current = true; setPending(true); setError(null);
+    // Keep the current action label while its request is in flight. A
+    // read-only status check must never look like a new consent submission.
+    inFlight.current = true; setPending(true);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 16000);
     try {
@@ -184,11 +187,11 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><label className="flex items-center gap-2"><input className="size-[22px]" type="checkbox" checked={consent}
         disabled={!recipient || frozen} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
         <button type="button" onClick={() => setShowTerms(true)} className="min-h-11 text-cinnabar-dark underline">{t.read}</button></div>
-      {error === "retryable" ? <p role="status">{t.retryReady}</p>
-        : error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>}
-      <button type="button" disabled={pending || !recipient || !consent || error === "conflict"}
-        onClick={() => void accept()} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised disabled:bg-card-surface disabled:text-ink-secondary">
-        {error === "unknown" ? t.retry : error === "retryable" ? t.resend : t.accept}</button>
+      {!pending && (error === "retryable" ? <p role="status">{t.retryReady}</p>
+        : error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>)}
+      <Button variant="primary" pending={pending} disabled={!recipient || !consent || error === "conflict"}
+        onClick={() => void accept()} className="w-full text-base font-semibold disabled:bg-card-surface disabled:text-ink-secondary">
+        {error === "unknown" ? t.retry : error === "retryable" ? t.resend : t.accept}</Button>
       {error === "conflict" && <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refresh}>{t.retry}</button>}
       <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
       </>}
