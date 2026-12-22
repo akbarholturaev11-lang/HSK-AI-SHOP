@@ -386,6 +386,63 @@ async function run(browser, size, ru) {
  const openHandover=async()=>{
   await goto("/orders/"+REF); await byText("Тафсилоти қабул","Информация о получении").click();
  };
+ await verify("S07.01f / C09 current carrier fee is a proposal until consent",async()=>{
+  handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},
+    delivery:{state:"delivery_quote_pending_consent",quoted_fee:2300,consented_fee:null},receipt:null};
+  const awaiting=ru?"Ожидается согласие с условиями доставки":"Интизори розигӣ ба шартҳои расонидан";
+  try {
+   const before=postKeys.length;
+   await openHandover(); await byText("Расонидан ба хона","Доставка домой").click();
+   const notice=page.getByRole("status").filter({hasText:awaiting});
+   await notice.getByText(awaiting,{exact:true}).waitFor({timeout:3000});
+   assert.equal(await notice.evaluate(el=>el.classList.contains("bg-jade-soft")),false);
+   assert.equal(await page.getByText(awaiting,{exact:true}).count(),1);
+   await page.getByText("23.00 TJS",{exact:true}).waitFor();
+   assert.equal(await page.getByText(/Оплатите доставку напрямую|Пардохти расониданро ҳангоми/).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан|Подтвердить доставку|Тасдиқи расонидан/}).count(),0);
+   assert.equal(postKeys.length,before); await overflow();
+  } finally {handoverForRead=null;}
+ });
+ await verify("S07.01f / C09 unknown carrier fee is not ready for consent",async()=>{
+  handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},
+    delivery:{state:"delivery_quote_pending_consent",quoted_fee:null,consented_fee:null},receipt:null};
+  try {
+   const before=postKeys.length;
+   await openHandover(); await byText("Ҳолати расонидан","Статус доставки").click();
+   const unknown=ru?"Стоимость доставки пока не подтверждена.":"Ҳаққи расонидан ҳанӯз тасдиқ нашудааст.";
+   const notice=page.getByRole("status").filter({hasText:unknown});
+   await notice.getByText(unknown,{exact:true}).waitFor({timeout:3000});
+   assert.equal(await notice.evaluate(el=>el.classList.contains("bg-jade-soft")),false);
+   assert.equal(await page.getByText(/Ожидается согласие|Интизори розигӣ|TJS/).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан|Подтвердить доставку|Тасдиқи расонидан/}).count(),0);
+   assert.equal(postKeys.length,before); await overflow();
+  } finally {handoverForRead=null;}
+ });
+ await verify("S07.01f / C09 accepted current fee is direct to carrier only",async()=>{
+  handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},
+    delivery:{state:"delivery_consented",quoted_fee:2300,consented_fee:2300},receipt:null};
+  try {
+   const before=postKeys.length;
+   await openHandover(); await byText("Расонидан ба хона","Доставка домой").click();
+   await page.getByText(ru?"Условия доставки приняты":"Шартҳои расонидан қабул шуданд",{exact:true}).waitFor();
+   await page.getByText("23.00 TJS",{exact:true}).waitFor();
+   await page.getByText(/Оплатите доставку напрямую|Пардохти расониданро ҳангоми/).waitFor();
+   assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан/}).count(),0);
+   assert.equal(postKeys.length,before); await overflow();
+  } finally {handoverForRead=null;}
+ });
+ await verify("S07.01f / C09 accepted zero fee is not a payment instruction",async()=>{
+  handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},
+    delivery:{state:"delivery_consented",quoted_fee:0,consented_fee:0},receipt:null};
+  try {
+   await openHandover(); await byText("Расонидан ба хона","Доставка домой").click();
+   await page.getByText(ru?"Условия доставки приняты":"Шартҳои расонидан қабул шуданд",{exact:true}).waitFor();
+   await page.getByText("0.00 TJS",{exact:true}).waitFor();
+   assert.equal(await page.getByText(/Оплатите доставку напрямую|Пардохти расониданро ҳангоми/).count(),0);
+   assert.equal(await page.getByRole("button",{name:/Оплатить|Пардохт кардан/}).count(),0);
+   await overflow();
+  } finally {handoverForRead=null;}
+ });
  await verify("S07.01g / C09 unknown dispatch is pending without pickup or repeat",async()=>{
   handoverForRead={pickup:{status:"delivery_outcome_unknown",...noWarehouse},
     delivery:{state:"dispatch_outcome_unknown",quoted_fee:null,consented_fee:null},receipt:null};

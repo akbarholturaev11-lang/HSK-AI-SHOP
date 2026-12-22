@@ -12,7 +12,7 @@ const copy = {
     qr: "Дар анбор QR-и аслии карго лозим аст. Дар ин ҷо QR дастрас нест.",
     prepaid: "Каргои байналмилалиро фурӯшанда пардохтааст.", quote: "Карго нархро тасдиқ кард",
     direct: "Пардохти расониданро ҳангоми гирифтани мол бевосита ба ронандаи карго диҳед.",
-    deliveryMissing: "Расонидан ба хона ҳанӯз тасдиқ нашудааст.",
+    deliveryMissing: "Расонидан ба хона ҳанӯз тасдиқ нашудааст.", feeUnknown: "Ҳаққи расонидан ҳанӯз тасдиқ нашудааст.",
     deliveryState: { pickup_active: "Гирифтан аз анбор", delivery_quote_pending_consent: "Интизори розигӣ ба шартҳои расонидан", delivery_consented: "Шартҳои расонидан қабул шуданд", delivery_dispatched: "Ба расонидан супорида шуд", dispatch_outcome_unknown: "Натиҷаи ирсол ҳанӯз тасдиқ нашудааст", carrier_withdrawn_needs_resolution: "Карго аз расонидан даст кашид. Тарзи гирифтани бор ҳоло тағйир наёфтааст.", completed: "Қабул тасдиқ шуд", cancelled_verified: "Расонидан бекор шуд" },
     receiptMissing: "Қабули мол ҳанӯз сабт нашудааст.", receiptSaved: "Қабули сабтшуда",
     deliveryFacts: "Пешниҳоди карго", deliveryFee: "Ҳаққи расонидан", deliveryDetails: "Ҳолати расонидан",
@@ -28,7 +28,7 @@ const copy = {
     qr: "На складе нужен оригинальный QR-код перевозчика. Здесь он недоступен.",
     prepaid: "Международную перевозку оплатил продавец.", quote: "Перевозчик подтвердил стоимость",
     direct: "Оплатите доставку напрямую водителю перевозчика при получении товара.",
-    deliveryMissing: "Доставка домой пока не подтверждена.",
+    deliveryMissing: "Доставка домой пока не подтверждена.", feeUnknown: "Стоимость доставки пока не подтверждена.",
     deliveryState: { pickup_active: "Самовывоз со склада", delivery_quote_pending_consent: "Ожидается согласие с условиями доставки", delivery_consented: "Условия доставки приняты", delivery_dispatched: "Передано в доставку", dispatch_outcome_unknown: "Результат отправки пока не подтверждён", carrier_withdrawn_needs_resolution: "Перевозчик отказался от доставки. Способ получения пока не изменён.", completed: "Получение подтверждено", cancelled_verified: "Доставка отменена" },
     receiptMissing: "Получение товара пока не зарегистрировано.", receiptSaved: "Зарегистрированное получение",
     deliveryFacts: "Предложение перевозчика", deliveryFee: "Стоимость доставки", deliveryDetails: "Статус доставки",
@@ -90,18 +90,28 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
       <p role="alert">{current.kind === "offline" ? t.offline : t.unavailable}</p><Button className="mt-3" onClick={() => setAttempt((n) => n + 1)}>{t.retry}</Button>
     </section> : (() => {
       const { pickup, delivery, receipt } = current.data;
-      if (step === "delivery") return <div className="mt-5 flex flex-1 flex-col">
-        <Notice title={dispatchUnresolved ? unresolvedStatus : delivery?.quoted_fee != null ? t.quote : t.deliveryMissing}
-          reference={order.ref} confirmed={!dispatchUnresolved && delivery?.quoted_fee != null} alert={withdrawn} compact />
+      if (step === "delivery") {
+        const needsConsent = delivery?.state === "delivery_quote_pending_consent";
+        const quotedFee = delivery?.quoted_fee;
+        const showCarrierPayment = delivery?.consented_fee != null && delivery.consented_fee > 0 &&
+          delivery.consented_fee === quotedFee &&
+          (delivery.state === "delivery_consented" || delivery.state === "delivery_dispatched");
+        const status = dispatchUnresolved ? unresolvedStatus : needsConsent
+          ? quotedFee == null ? t.feeUnknown : t.deliveryState.delivery_quote_pending_consent
+          : quotedFee != null ? t.quote : t.deliveryMissing;
+        return <div className="mt-5 flex flex-1 flex-col">
+        <Notice title={status} reference={order.ref}
+          confirmed={!dispatchUnresolved && !needsConsent && quotedFee != null} alert={withdrawn} compact />
         {delivery && !dispatchUnresolved && <section className="mt-10">
           <h2 className="text-xl font-bold">{t.deliveryFacts}</h2>
-          <p className="mt-4 text-[15px] text-ink-secondary">{t.deliveryState[delivery.state]}</p>
-          {delivery.quoted_fee != null && <div className="mt-6"><Fact label={t.deliveryFee} value={`${(delivery.quoted_fee / 100).toFixed(2)} TJS`} /></div>}
-          {delivery.consented_fee != null && delivery.state !== "completed" && <p className="mt-6 text-[15px] text-ink-secondary">{t.direct}</p>}
+          {!needsConsent && <p className="mt-4 text-[15px] text-ink-secondary">{t.deliveryState[delivery.state]}</p>}
+          {quotedFee != null && <div className="mt-6"><Fact label={t.deliveryFee} value={`${(quotedFee / 100).toFixed(2)} TJS`} /></div>}
+          {showCarrierPayment && <p className="mt-6 text-[15px] text-ink-secondary">{t.direct}</p>}
           <p className="mt-4 text-sm text-ink-secondary">{t.onlyRead}</p>
         </section>}
         <SupportLink href={supportLink}>{t.help}</SupportLink>
       </div>;
+      }
       if (step === "receipt") return <div className="mt-[26px] flex flex-1 flex-col">
         <section className="flex min-h-20 items-center gap-4"><span aria-hidden="true" className="grid size-20 shrink-0 place-items-center rounded-xl bg-card-surface"><svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7 5l9 4"/></svg></span>
           <div className="min-w-0"><p className="break-words font-semibold">{lang === "ru" ? order.title_ru : order.title_tj}</p><p className="mt-1 break-all text-sm text-ink-secondary">{order.ref}</p></div>

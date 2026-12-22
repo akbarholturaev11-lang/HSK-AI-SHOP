@@ -139,7 +139,11 @@ describe("My Orders active, history and tracking boundary", () => {
       expect(await read()).toMatchObject({ delivery: { state: "delivery_quote_pending_consent", quoted_fee: 2300, consented_fee: null } });
       await db.prepare("UPDATE handover_intents SET fee_consented_at=?,consented_fee_tjs_minor=2000 WHERE id='c09-fixture-intent'").bind(NOW).run();
       expect(await read()).toMatchObject({ delivery: { state: "delivery_quote_pending_consent", quoted_fee: 2300, consented_fee: null } });
-      await db.prepare("UPDATE handover_intents SET consented_fee_tjs_minor=2300 WHERE id='c09-fixture-intent'").run();
+      await db.prepare("UPDATE handover_intents SET quoted_fee_tjs_minor=NULL WHERE id='c09-fixture-intent'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_quote_pending_consent", quoted_fee: null, consented_fee: null } });
+      await db.prepare("UPDATE handover_intents SET quoted_fee_tjs_minor=0,consented_fee_tjs_minor=0 WHERE id='c09-fixture-intent'").run();
+      expect(await read()).toMatchObject({ delivery: { state: "delivery_consented", quoted_fee: 0, consented_fee: 0 } });
+      await db.prepare("UPDATE handover_intents SET quoted_fee_tjs_minor=2300,consented_fee_tjs_minor=2300 WHERE id='c09-fixture-intent'").run();
       expect(await read()).toMatchObject({ delivery: { state: "delivery_consented", quoted_fee: 2300, consented_fee: 2300 } });
       await db.prepare("UPDATE handover_intents SET state='delivery_dispatched' WHERE id='c09-fixture-intent'").run();
       expect(await read()).toMatchObject({ delivery: { state: "dispatch_outcome_unknown", quoted_fee: null, consented_fee: null } });
