@@ -527,8 +527,8 @@
     "reviewed_new_pass_claims": 61,
     "claims_moved_to_partial": 20,
     "effective_result_counts": {
-      "local_pass": 162,
-      "partial": 78,
+      "local_pass": 161,
+      "partial": 79,
       "blocked": 72,
       "untested": 0
     },
