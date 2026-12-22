@@ -333,6 +333,65 @@ describe("7.6 guarded local owner mapping and concurrency", () => {
     );
   });
 
+  it("design-and-identity:113 — concurrent verified association stays singular without session or export", async () => {
+    const local = "cust_assoc_race_local";
+    const other = "cust_assoc_race_other";
+    const telegramSub = "tg_assoc_race_fixture";
+    const matchingIssuer = "sub_assoc_race_matching";
+    const otherIssuer = "sub_assoc_race_other";
+    for (const id of [local, other]) {
+      await db.prepare(`INSERT INTO customers
+        (id,status,terms_version,privacy_version,acknowledged_at,min_revocation_epoch,created_at,updated_at)
+        VALUES (?,'active','2026-12-17','2026-12-17',?,2,?,?)`)
+        .bind(id,NOW.toISOString(),NOW.toISOString(),NOW.toISOString()).run();
+    }
+    await db.batch([
+      db.prepare(`INSERT INTO customer_identities (id,customer_id,kind,subject,status,min_revocation_epoch)
+        VALUES ('cid_assoc_fixture_tg',?,'verified_telegram',?,'active',2)`).bind(local,telegramSub),
+      db.prepare(`INSERT INTO customer_identities (id,customer_id,kind,subject,status,min_revocation_epoch)
+        VALUES ('cid_assoc_fixture_other',?,'hsk_ai_issuer',?,'active',2)`).bind(other,otherIssuer),
+    ]);
+    // Inputs represent already-verified synthetic server assertions. No
+    // issuer, transport, auth callback, registration or session is run.
+    const match = {
+      issuerSub:matchingIssuer, verifiedTelegramSub:telegramSub, revocationEpoch:2, accountStatus:"active" as const,
+      activeShopCustomerId:null, explicitSwitchConfirmed:false, acknowledgementsAccepted:true,
+      termsVersion:"2026-12-17", privacyVersion:"2026-12-17",
+    };
+    const [a,b] = await Promise.all([mf.getD1Database("SHOP_DB"),mf.getD1Database("SHOP_DB")]);
+    const before=await db.prepare("SELECT (SELECT count(*) FROM auth_credentials) credentials,(SELECT count(*) FROM customer_auth_transactions) transactions").first();
+    const expected={outcome:"allow_reuse",customerId:local,errorCode:null};
+    const [first,second,collision] = await Promise.all([
+      resolveOrCreateLocalOwner(a as unknown as D1Database,match,NOW),
+      resolveOrCreateLocalOwner(b as unknown as D1Database,match,NOW),
+      resolveOrCreateLocalOwner(db,{...match,issuerSub:otherIssuer},NOW),
+    ]);
+    expect(first).toEqual(expected);
+    expect(second).toEqual(expected);
+    expect(collision).toEqual({outcome:"deny",customerId:null,errorCode:"owner_collision"});
+    expect((await db.prepare(`SELECT customer_id,kind,subject,status FROM customer_identities
+      ORDER BY customer_id,kind`).all()).results).toEqual([
+      {customer_id:local,kind:"hsk_ai_issuer",subject:matchingIssuer,status:"active"},
+      {customer_id:local,kind:"verified_telegram",subject:telegramSub,status:"active"},
+      {customer_id:other,kind:"hsk_ai_issuer",subject:otherIssuer,status:"active"},
+    ]);
+    expect(await db.prepare("SELECT count(*) n FROM customers").first("n")).toBe(2);
+    expect(await db.prepare("SELECT (SELECT count(*) FROM auth_credentials) credentials,(SELECT count(*) FROM customer_auth_transactions) transactions").first())
+      .toEqual(before);
+
+    // An association result is not a login or a grant to a mounted data path.
+    const session=await app.request("/api/v1/auth/session",{},makeEnv());
+    expect(session.status).toBe(200);
+    expect(await session.json()).toEqual({authenticated:false});
+    expect(session.headers.has("Set-Cookie")).toBe(false);
+    expect((await app.request("/api/v1/customer/orders/records",{},makeEnv())).status).toBe(401);
+    expect(app.routes.some(route=>route.method==="GET" && route.path==="/api/v1/owner/links/:id/export")).toBe(true);
+    const deniedExport=await app.request("/api/v1/owner/links/qrl_association_fixture/export",{},makeEnv());
+    expect(deniedExport.status).toBe(401);
+    expect(await deniedExport.json()).toEqual({error:{code:"unauthorized"}});
+    expect(deniedExport.headers.has("Content-Disposition")).toBe(false);
+  });
+
   it("associates an existing independently verified Telegram local owner once and denies collisions, deleted owners, and revoked epochs", async () => {
     // 1. Seed Telegram-only local customer (no issuerSub yet).
     await db
