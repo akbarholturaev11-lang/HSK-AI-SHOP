@@ -118,6 +118,12 @@ async function run(browser, size, ru) {
     assert.equal(x,`/api/v1/owner/queue/custom-requests/${ref}/prepare`);
     f.events.push("post");
     f.posts.push({ref,key:req.headers()["idempotency-key"]});
+    if(f.posts.length===1 && f.mode==="timeout-before-ack"){
+     f.prepared=true;
+     await f.gate;
+     return send({sourcing:"prepared"});
+    }
+    if(f.posts.length===1 && f.mode==="timeout-read") return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
     if(f.posts.length===1 && f.mode==="committed"){
      f.prepared=true;
      return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
@@ -131,6 +137,10 @@ async function run(browser, size, ru) {
    assert.equal(x,"/api/v1/owner/queue/custom-requests");
    assert.equal(req.method(),"GET");
    f.events.push("get");
+   if((f.mode==="timeout-read"&&f.events.length===3)||(f.mode==="timeout-initial"&&f.events.length===1)){
+    await f.gate;
+    return send({requests:[{public_ref:REF,text:"Old fixture response",quantity:2,created_at:DATE,status:"inquiry_submitted",sourcing:"prepared"}],has_more:false});
+   }
    if(f.mode==="unknown"&&f.events.length===3) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    if(f.mode==="unknown"&&f.events.length===4) return send({requests:[{public_ref:OTH,text:"Second Custom fixture",quantity:1,created_at:DATE,status:"inquiry_submitted",sourcing:"pending"}],has_more:true});
    return send({requests:[
@@ -291,6 +301,67 @@ async function run(browser, size, ru) {
     assert.deepEqual(f.events,["get","post","get","get"],"reopening must read the durable state without another write");
    }
   } finally {ownerSourcing=null;}
+ });
+ for(const mode of ["timeout-before-ack","timeout-read","timeout-initial"]) await verify(`A03.1 / Custom prepare ${mode}`,async()=>{
+  const g=Promise.withResolvers(), f={mode,prepared:false,events:[],posts:[],gate:g.promise};
+  ownerSourcing=f;
+  try {
+   await goto("/admin/queue",true);
+   const readRequest=()=>page.waitForRequest(r=>r.method()==="GET"&&new URL(r.url()).pathname==="/api/v1/owner/queue/custom-requests");
+   const initial=readRequest();
+   await page.getByRole("button",{name:"Сўровлар",exact:true}).click();
+   await initial;
+   const queue=get("owner-custom-requests");
+   const title="Товар қидириш сўровлари";
+   const original="Қидирув вазифасини тайёрлаш";
+   const first=queue.getByRole("listitem").filter({hasText:REF});
+   const second=queue.getByRole("listitem").filter({hasText:OTH});
+   if(mode==="timeout-initial"){
+    await page.clock.fastForward(13_000);
+    const retry=page.getByRole("button",{name:"Қайта уриниш",exact:true});
+    await retry.waitFor({timeout:3000});
+    await retry.click();
+    await queue.getByRole("heading",{name:title,exact:true}).waitFor();
+    g.resolve();
+    await first.getByRole("button",{name:original,exact:true}).waitFor();
+    assert.deepEqual(f.events,["get","get"]);
+    assert.deepEqual(f.posts,[]);
+    return;
+   }
+   await queue.getByRole("heading",{name:title,exact:true}).waitFor();
+   const post=page.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/prepare"));
+   const read=mode==="timeout-read"?readRequest():null;
+   await first.getByRole("button",{name:original,exact:true}).click();
+   await post;
+   if(read) await read;
+   assert.equal(await first.getByRole("button",{name:original,exact:true}).getAttribute("aria-busy"),"true");
+   assert.equal(await second.getByRole("button",{name:original,exact:true}).isDisabled(),true);
+   await page.clock.fastForward(mode==="timeout-before-ack"?17_000:13_000);
+   const confirmed=first.getByText("Вазифа тайёр. Қидирув ҳали бошланмаган.",{exact:true});
+   if(mode==="timeout-before-ack") {
+    await confirmed.waitFor({timeout:3000});
+    g.resolve();
+    assert.deepEqual(f.events,["get","post","get"]);
+    assert.equal(f.posts.length,1);
+   } else {
+    const recheck=first.getByRole("button",{name:"Ҳолатни текшириш",exact:true});
+    await recheck.waitFor({timeout:3000});
+    assert.equal(await second.getByRole("button",{name:original,exact:true}).isEnabled(),true);
+    assert.deepEqual(f.events,["get","post","get"]);
+    assert.equal(f.posts.length,1);
+    g.resolve(); // This old read would have claimed prepared; it is no longer authoritative.
+    await recheck.click();
+    const retry=first.getByRole("button",{name:"Қайта уриниш",exact:true});
+    await retry.waitFor();
+    assert.equal(await confirmed.count(),0);
+    assert.equal(f.posts.length,1);
+    await retry.click();
+    await confirmed.waitFor();
+    assert.deepEqual(f.events,["get","post","get","get","post"]);
+    assert.equal(f.posts[1].key,f.posts[0].key);
+   }
+   assert.equal(await second.getByRole("button",{name:original,exact:true}).isEnabled(),true);
+  } finally {g.resolve();ownerSourcing=null;}
  });
  await verify("A04.3",async()=>{
   await goto("/admin/batches",true);

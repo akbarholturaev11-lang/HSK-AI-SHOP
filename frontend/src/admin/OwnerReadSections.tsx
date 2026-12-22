@@ -68,13 +68,15 @@ export function OwnerReadMessage({ lang, state, rows = 3, uzbek = false }: {
 }
 
 const sourcingPrepared = z.strictObject({ sourcing: z.literal("prepared") });
+const SOURCING_READ_TIMEOUT_MS = 12_000;
+const SOURCING_WRITE_TIMEOUT_MS = 16_000;
 type SourcingAttempt =
   | { phase: "retry" | "recheck"; key: string }
   | { phase: "prepared" | "not_available" };
 
 export function LiveCustomRequestQueue({ lang, query = "", uzbek = false }: { lang: Lang; query?: string; uzbek?: boolean }) {
   const path = "/api/v1/owner/queue/custom-requests";
-  const state = useOwnerRead(path, ownerCustomRequestQueueSchema);
+  const state = useOwnerRead(path, ownerCustomRequestQueueSchema, SOURCING_READ_TIMEOUT_MS);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, SourcingAttempt>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -87,30 +89,45 @@ export function LiveCustomRequestQueue({ lang, query = "", uzbek = false }: { la
     const key = prior && "key" in prior ? prior.key : newOperationKey();
     const controller = new AbortController();
     const { signal } = controller;
-    const init = { credentials: "same-origin", cache: "no-store", signal } as const;
+    const init = { credentials: "same-origin", cache: "no-store" } as const;
+    async function bounded<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+      const leg = new AbortController();
+      const cancel = () => leg.abort();
+      if (signal.aborted) cancel();
+      else signal.addEventListener("abort", cancel, { once: true });
+      const deadline = setTimeout(cancel, timeoutMs);
+      try {
+        const result = await run(leg.signal);
+        // Ignore a result delivered just after our deadline or unmount.
+        if (leg.signal.aborted) throw new Error("sourcing_request_ended");
+        return result;
+      } finally {
+        clearTimeout(deadline);
+        signal.removeEventListener("abort", cancel);
+      }
+    }
     const store = (value: SourcingAttempt) => {
       if (!signal.aborted) setAttempts((old) => new Map(old).set(ref, value));
     };
-    const expired = (response: Response) => {
-      if (response.status !== 401) return false;
+    const expired = () => {
       if (!signal.aborted) window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
-      return true;
     };
     active.current = controller;
     setBusy(ref);
     try {
       if (prior?.phase !== "recheck") {
         try {
-          const response = await fetch(`${path}/${encodeURIComponent(ref)}/prepare`, {
-            ...init, method: "POST", headers: { Accept: "application/json", "Idempotency-Key": key },
+          const outcome = await bounded(SOURCING_WRITE_TIMEOUT_MS, async (signal) => {
+            const response = await fetch(`${path}/${encodeURIComponent(ref)}/prepare`, {
+              ...init, signal, method: "POST", headers: { Accept: "application/json", "Idempotency-Key": key },
+            });
+            if (response.status === 401) return "expired";
+            return response.ok && sourcingPrepared.safeParse(await response.json()).success ? "prepared" : "unconfirmed";
           });
-          if (expired(response)) return;
-          if (response.ok && sourcingPrepared.safeParse(await response.json()).success) {
-            store({ phase: "prepared" });
-            return;
-          }
+          if (outcome === "expired") { expired(); return; }
+          if (outcome === "prepared") { store({ phase: "prepared" }); return; }
         } catch {
-          // A lost/malformed response says nothing about the recorded effect.
+          // A timed-out, lost or malformed response says nothing about the recorded effect.
         }
       }
       if (signal.aborted) return;
@@ -118,16 +135,17 @@ export function LiveCustomRequestQueue({ lang, query = "", uzbek = false }: { la
       // One read of the existing owner projection. The exact row, not a
       // successful HTTP status or absence from a limited list, is authoritative.
       try {
-        const response = await fetch(path, { ...init, headers: { Accept: "application/json" } });
-        if (expired(response)) return;
-        if (response.ok) {
-          const { requests } = ownerCustomRequestQueueSchema.parse(await response.json());
-          const matching = requests.filter((item) => item.public_ref === ref);
-          const row = matching.length === 1 ? matching[0] : undefined;
-          if (row) {
-            store(row.sourcing === "pending" ? { phase: "retry", key } : { phase: row.sourcing });
-            return;
-          }
+        const result = await bounded(SOURCING_READ_TIMEOUT_MS, async (signal) => {
+          const response = await fetch(path, { ...init, signal, headers: { Accept: "application/json" } });
+          if (response.status === 401) return "expired" as const;
+          return response.ok ? ownerCustomRequestQueueSchema.parse(await response.json()) : undefined;
+        });
+        if (result === "expired") { expired(); return; }
+        const matching = result?.requests.filter((item) => item.public_ref === ref);
+        const row = matching?.length === 1 ? matching[0] : undefined;
+        if (row) {
+          store(row.sourcing === "pending" ? { phase: "retry", key } : { phase: row.sourcing });
+          return;
         }
       } catch {
         // Keep the key; the next explicit check is still read-only.
