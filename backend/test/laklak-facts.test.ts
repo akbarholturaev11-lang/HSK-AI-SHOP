@@ -206,3 +206,80 @@ it("limits owner finance period to recorded TJS evidence without presenting in-p
     gross_sales_minor: 11200, sale_count: 2, known_fees_minor: 0, receivable_minor: 11200,
   });
 });
+
+it("S07.04a preserves historical commission evidence and never prices an unmapped fee", async () => {
+  const now = Date.now();
+  const at = (hoursAgo: number) => new Date(now - hoursAgo * 3_600_000).toISOString();
+  const env = testEnvBindings({ SHOP_DB: db });
+  const path = "/api/v1/owner/marketplace/laklak/summary";
+  const read = async (query = "") => {
+    const response = await app.request(`${path}${query}`, { headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}` } }, env);
+    expect(response.status).toBe(200);
+    return ownerLakLakSnapshotSchema.parse(await response.json());
+  };
+  const firstInput = {
+    key: "fixture_commission_first_182", profileCode: "fixture-book-category", categoryKey: "fixture-books",
+    rateBps: 300, basis: "gross_sale", effectiveFrom: at(125), effectiveTo: at(49), evidenceRef: "fixture-original-profile",
+  } as const;
+  const first = await createLakLakCommissionProfile(db, owner, firstInput);
+  if (first.outcome !== "applied") throw new Error(`first fixture profile: ${first.outcome}`);
+  const historicalSale = {
+    key: "fixture_commission_sale_182", externalKey: "fixture-historical-statement-sale", factKind: "sale", sku: "FIXTURE-BOOK",
+    qty: 1, grossAmountMinor: 10000, feeAmountMinor: 700, eventAt: at(96), evidenceRef: "fixture-historical-statement",
+  } as const;
+  const recorded = await ingestLakLakFact(db, owner, historicalSale);
+  if (recorded.outcome !== "applied") throw new Error(`historical fixture sale: ${recorded.outcome}`);
+  expect(recorded).toMatchObject({ shopCheckoutTriggered: false, externalMarketplaceMutated: false });
+  expect((await ingestLakLakFact(db, owner, {
+    key: "fixture_commission_settlement_182", externalKey: "fixture-historical-settlement", factKind: "settlement",
+    netAmountMinor: 9300, eventAt: at(72), evidenceRef: "fixture-historical-settlement-statement",
+  })).outcome).toBe("applied");
+  const readPostedSale = () => db.prepare("SELECT * FROM laklak_facts WHERE id = ?").bind(recorded.fact.id).first();
+  const posted = await readPostedSale();
+  const before = await read();
+  const historicalPeriod = await read("?period=week");
+  expect(before).toMatchObject({ sale_count: 1, settlement_count: 1, gross_sales_minor: 10000,
+    known_fees_minor: 700, settlements_minor: 9300, receivable_minor: 0, has_unknown_fee: false, latest_stock: null });
+  expect(historicalPeriod).toMatchObject({ sale_count: 1, known_fees_minor: 700, settlements_minor: 9300, receivable_minor: null });
+
+  const nextInput = { ...firstInput, key: "fixture_commission_next_182", rateBps: 1100,
+    effectiveFrom: at(48), effectiveTo: null, evidenceRef: "fixture-new-profile" };
+  const agentToken = await issueCredential(db, { kind: "agent", ref: "fixture-commission-agent", ttlSeconds: 3600,
+    scopes: ["catalog.prepare"] });
+  const agent = await resolveCredential(db, agentToken.token);
+  if (agent === null) throw new Error("missing synthetic agent");
+  expect(await createLakLakCommissionProfile(db, agent, nextInput)).toEqual({ outcome: "forbidden" });
+  const next = await createLakLakCommissionProfile(db, owner, nextInput);
+  if (next.outcome !== "applied") throw new Error(`second fixture profile: ${next.outcome}`);
+  expect(next.profile.id).not.toBe(first.profile.id);
+  expect(await createLakLakCommissionProfile(db, owner, nextInput)).toEqual({ outcome: "replayed", profile: next.profile });
+  const profiles = await db.prepare("SELECT * FROM laklak_commission_profiles ORDER BY effective_from").all();
+  expect(profiles.results).toEqual([first.profile, next.profile]);
+  expect(profiles.results).toMatchObject([
+    { rate_bps: 300, effective_to: at(49), revision: 1 },
+    { rate_bps: 1100, effective_from: at(48), effective_to: null, revision: 1 },
+  ]);
+
+  expect((await ingestLakLakFact(db, owner, {
+    ...historicalSale, key: "fixture_commission_duplicate_182", feeAmountMinor: 1100, evidenceRef: "fixture-late-duplicate",
+  })).outcome).toBe("duplicate_external_key");
+  expect(await readPostedSale()).toEqual(posted);
+  expect(posted).toMatchObject({ fee_amount_minor: 700, evidence_ref: "fixture-historical-statement", revision: 1 });
+  expect(await read()).toEqual(before);
+  expect(await read("?period=week")).toEqual(historicalPeriod);
+
+  const unmappedSku = "FIXTURE-UNMAPPED";
+  const unpriced = await ingestLakLakFact(db, owner, {
+    key: "fixture_commission_unmapped_182", externalKey: "fixture-unmapped-statement-sale", factKind: "sale", sku: unmappedSku,
+    qty: 1, grossAmountMinor: 5000, feeAmountMinor: null, eventAt: at(24), evidenceRef: "fixture-missing-statement-fee",
+  });
+  if (unpriced.outcome !== "applied") throw new Error(`unmapped fixture sale: ${unpriced.outcome}`);
+  expect(unpriced).toMatchObject({ fact: { fee_amount_minor: null }, shopCheckoutTriggered: false, externalMarketplaceMutated: false });
+  expect(await getLakLakReconciliationSummary(db, unmappedSku)).toMatchObject({ saleCount: 1, hasUnknownFee: true,
+    profitStatus: "pending_unknown_fee", receivableOutstandingMinor: null, latestStockProjection: { qty: null, isUnknown: true } });
+  expect(await read()).toMatchObject({ sale_count: 2, gross_sales_minor: 15000, known_fees_minor: 700,
+    settlements_minor: 9300, receivable_minor: null, has_unknown_fee: true, latest_stock: null });
+  expect(await db.prepare(`SELECT (SELECT COUNT(*) FROM orders) orders,
+    (SELECT COUNT(*) FROM payment_instructions) instructions, (SELECT COUNT(*) FROM ledger_entries) shop_entries`).first())
+    .toEqual({ orders: 0, instructions: 0, shop_entries: 0 });
+});
