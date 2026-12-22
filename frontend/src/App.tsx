@@ -1,5 +1,6 @@
 import { ownerQrProductId, ownerQueueRecordRef, ownerSkuId } from "./admin/queue-record";
 import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
+import { withCustomerReadDeadline } from "./account/customerRead";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import type { RemedySupportDraft } from "./account/return-history/remedyDraft";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
@@ -52,7 +53,7 @@ import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requ
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
-  parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
+  parseShopAccountPath, readShopCustomerSession, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
 } from "./account/shop-customer";
 import {
   buildCategorySeo,
@@ -227,10 +228,18 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [sessionStarted, setSessionStarted] = useState(false);
   const sessionWasOpened = useRef(false);
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [draftSuspended, setDraftSuspended] = useState(false);
+  const privateInquiry = useRef(false);
+  const inquirySessionEpoch = useRef(0);
   const refreshCustomerSession = useCallback(() => {
     setSessionStarted(true);
     setSessionRevision((r) => r + 1);
   }, []);
+  const revalidateInquirySession = useCallback(() => {
+    inquirySessionEpoch.current++;
+    setDraftSuspended(false);
+    refreshCustomerSession();
+  }, [refreshCustomerSession]);
   const customerSession = useShopCustomerSession(sessionStarted && !offline, sessionRevision);
   const orderSession: ShopOrdersSession = offline || customerSession.kind === "unavailable" ? { status: "error" }
     : customerSession.kind === "customer" ? { status: "signed-in", ownerKey: customerSession.ownerKey ?? String(sessionRevision) }
@@ -281,6 +290,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
   const navigate = useCallback((nextPath: string, replace = false) => {
     if (nextPath === currentPath.current) return;
+    const returnsToPrivateInquiry = privateInquiry.current && parseStorefrontRoute(nextPath).kind === "order"
+      && parseStorefrontRoute(currentPath.current).kind !== "order";
     saveScroll();
     if (typeof window !== "undefined") {
       if (replace) window.history.replaceState(null, "", nextPath);
@@ -288,7 +299,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     }
     currentPath.current = nextPath;
     setPath(nextPath);
-  }, [saveScroll]);
+    if (returnsToPrivateInquiry) revalidateInquirySession();
+  }, [saveScroll, revalidateInquirySession]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -300,31 +312,47 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       saveScroll();
       currentPath.current = next;
       setPath(next);
+      if (privateInquiry.current && parseStorefrontRoute(next).kind === "order") revalidateInquirySession();
     };
     const updateOffline = () => {
       setOffline(!navigator.onLine);
       if (navigator.onLine && sessionWasOpened.current) setSessionRevision((n) => n + 1);
     };
+    const showingPrivateInquiry = () => privateInquiry.current && parseStorefrontRoute(currentPath.current).kind === "order";
+    const maskInquiry = () => {
+      if (!showingPrivateInquiry()) return;
+      inquirySessionEpoch.current++;
+      setDraftSuspended(true);
+    };
+    const refocusInquiry = () => { if (showingPrivateInquiry()) revalidateInquirySession(); };
+    const restoreInquiry = (event: PageTransitionEvent) => { if (event.persisted) refocusInquiry(); };
     let hiddenAt = 0;
     const visibility = () => {
-      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); maskInquiry(); }
+      else if (showingPrivateInquiry()) { hiddenAt = 0; revalidateInquirySession(); }
       else if (hiddenAt && Date.now() - hiddenAt > 60_000 && sessionWasOpened.current) {
         hiddenAt = 0;
         setSessionRevision((n) => n + 1);
       }
     };
+    window.addEventListener("blur", maskInquiry);
+    window.addEventListener("focus", refocusInquiry);
+    window.addEventListener("pageshow", restoreInquiry);
     window.addEventListener("popstate", onPopState);
     window.addEventListener("online", updateOffline);
     window.addEventListener("offline", updateOffline);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       window.history.scrollRestoration = previousMode;
+      window.removeEventListener("blur", maskInquiry);
+      window.removeEventListener("focus", refocusInquiry);
+      window.removeEventListener("pageshow", restoreInquiry);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("online", updateOffline);
       window.removeEventListener("offline", updateOffline);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [saveScroll]);
+  }, [saveScroll, revalidateInquirySession]);
 
   const homeClient = useMemo(
     () => createHomeClient({ fetch: (...args) => fetch(...args) }),
@@ -410,7 +438,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   );
   const savedOwnedIntent = savedRequest?.ownerKey ? savedRequest.intent : null;
   const verifiedGuestReturn = draftProvenance === "resuming" && route.kind === "order" && ownerKey !== null;
-  const draftMatchesOwner = draftOwner !== null ? draftOwner === ownerKey
+  const draftMatchesOwner = draftOwner !== null ? !draftSuspended && draftOwner === ownerKey
     : draftProvenance === "current" || customerSession.kind === "guest" || verifiedGuestReturn;
   const [confirmationPending, setConfirmationPending] = useState(savedOwnedIntent?.confirmationPending === true);
   const [orderEntryState, setOrderEntryState] = useState(() => {
@@ -422,7 +450,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const [submittingDraft, setSubmittingDraft] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
   const [receivedRequest, setRequestReceipt] = useState<{ ownerKey: string; receipt: CustomerRequestReceipt }>();
-  const requestReceipt = ownerKey !== null && receivedRequest?.ownerKey === ownerKey ? receivedRequest.receipt : undefined;
+  privateInquiry.current = receivedRequest !== undefined || (draftOwner !== null && hasRequestDraftContent(orderEntryState.draft));
+  const requestReceipt = !draftSuspended && ownerKey !== null && receivedRequest?.ownerKey === ownerKey
+    ? receivedRequest.receipt : undefined;
   const [favoriteIntent, setFavoriteIntent] = useState<{ id: string; path: string }>();
   const favoriteOwner = customerSession.kind === "customer" && customerSession.status === "active" && !offline ? customerSession.ownerKey : null;
   const visibleFavoritesRecommendations = customerRecommendations && accountPath !== "/payments" && accountPath !== "/returns";
@@ -487,6 +517,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     }
     const ownerChanged = draftOwner !== null && (customerSession.kind === "guest" || (ownerKey !== null && ownerKey !== draftOwner));
     const orphanedDraft = draftOwner === null && draftProvenance === "unclaimed" && route.kind === "order" && ownerKey !== null;
+    if (receivedRequest && (customerSession.kind === "guest" || (ownerKey !== null && ownerKey !== receivedRequest.ownerKey))) {
+      setRequestReceipt(undefined);
+    }
     if (!ownerChanged && !orphanedDraft) return;
     const cleared = createOrderEntryState(createInitialSessionState());
     saveRequestDraft(cleared.draft, null);
@@ -494,11 +527,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     nextIntent.current = null;
     setConfirmationPending(false);
     bindDraftOwner(null);
+    setDraftSuspended(false);
     setDraftProvenance("current");
     setRequestReceipt(undefined);
     setSubmitError(undefined);
     setOrderEntryState((previous) => ({ ...cleared, draftOpen: previous.draftOpen }));
-  }, [route.kind, customerSession.kind, draftOwner, draftProvenance, ownerKey]);
+  }, [route.kind, customerSession.kind, draftOwner, draftProvenance, ownerKey, receivedRequest]);
 
   useEffect(() => {
     if (route.kind === "order" && (orderEntryState.draftOpen || draftOwner)) setSessionStarted(true);
@@ -518,14 +552,26 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     setSubmittingDraft(true);
     setSubmitError(undefined);
     markDraftChannelVerified(null);
+    const epoch = inquirySessionEpoch.current;
     try {
+      const read = await withCustomerReadDeadline(new AbortController().signal, (signal) => readShopCustomerSession(undefined, signal));
+      if (epoch !== inquirySessionEpoch.current || parseStorefrontRoute(currentPath.current).kind !== "order") return;
+      if (read.kind !== "customer" || read.ownerKey !== ownerKey || activeDraftOwner.current !== ownerKey
+        || read.status !== "active" || !read.documentsAccepted) {
+        setSubmitError("state_conflict");
+        revalidateInquirySession();
+        return;
+      }
       key = prior?.fingerprint === fingerprint ? prior.key : crypto.randomUUID();
       nextIntent.current = { fingerprint, key, confirmationPending: true };
       bindDraftOwner(ownerKey);
       // Persist before the POST: a reload during the send can also lose the response.
       saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
-      const receipt = await sendCustomerRequest(draft, key);
-      if (activeDraftOwner.current !== ownerKey) return;
+      const receipt = await sendCustomerRequest(draft, key, ownerKey);
+      if (epoch !== inquirySessionEpoch.current || activeDraftOwner.current !== ownerKey) {
+        if (nextIntent.current?.key === key) setConfirmationPending(true);
+        return;
+      }
       setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
       setConfirmationPending(false);
@@ -538,6 +584,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       if (activeDraftOwner.current === ownerKey) {
         const code = err instanceof Error ? err.message : "request_unavailable";
         setSubmitError(code);
+        if (key === undefined || code === "state_conflict" || code === "unauthorized") revalidateInquirySession();
         if (key === undefined) return;
         const pending = wasUnconfirmed || code === "submission_timeout" || code === "receipt_unconfirmed";
         nextIntent.current = { fingerprint, key, ...(pending ? { confirmationPending: true } : {}) };
@@ -548,7 +595,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       isSending.current = false;
       setSubmittingDraft(false);
     }
-  }, [canSubmitDraft, ownerKey]);
+  }, [canSubmitDraft, ownerKey, revalidateInquirySession]);
 
   // Use one bounded, storefront-scoped public cache, shared by Home/Order and
   // direct Search for category metadata. It never reads or caches an account API.

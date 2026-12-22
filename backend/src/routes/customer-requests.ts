@@ -2,7 +2,7 @@
 // Real issuer and notification activation remain separately gated.
 import { Hono } from "hono";
 import { z } from "zod";
-import { OPERATION_KEY_HEADER, operationKeySchema, type CustomerCustomCheckout } from "@hsk-ai-shop/shared";
+import { EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER, operationKeySchema, type CustomerCustomCheckout } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
@@ -25,6 +25,10 @@ customerRequests.route("/", customerOrderRecords);
 
 customerRequests.post("/custom-requests", async (c) => {
   const customer = c.get("principal");
+  const expectedOwner = c.req.header(EXPECTED_INQUIRY_OWNER_HEADER);
+  // A same-origin session cookie may change in another tab after verification.
+  // Compare the intended owner to the authenticated principal before reading or writing the draft.
+  if (expectedOwner !== undefined && expectedOwner !== customer.ref) return fail(c, "state_conflict");
   const parsed = inquirySchema.safeParse(await jsonBody(c, 8192));
   if (!parsed.success) return fail(c, "invalid_request");
   const { intent_key, ...body } = parsed.data;

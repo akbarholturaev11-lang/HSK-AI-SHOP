@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
 import type { OrderDraft } from "../ui";
 
 const REQUESTS_API = "/api/v1/customer/orders/custom-requests";
@@ -26,7 +27,8 @@ const submissionReceipt = z.object({
   request_quantity: z.number().int().min(1).max(99),
 });
 
-export async function sendCustomerRequest(draft: OrderDraft, key: string, timeoutMs = 15_000): Promise<CustomerRequestReceipt> {
+export async function sendCustomerRequest(draft: OrderDraft, key: string, expectedOwner: string, timeoutMs = 15_000): Promise<CustomerRequestReceipt> {
+  if (expectedOwner.length === 0) throw new Error("state_conflict");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const description = draft.query.trim();
@@ -42,7 +44,7 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, timeou
       cache: "no-store",
       credentials: "same-origin",
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key, [EXPECTED_INQUIRY_OWNER_HEADER]: expectedOwner },
       body: JSON.stringify({
         intent_key: key,
         request_text: description,

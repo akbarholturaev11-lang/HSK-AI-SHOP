@@ -50,6 +50,8 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 // Mutations carry an operation key (idempotency) and the expected revision.
 // Reads never need one. Bound to actor, action and payload hash in step 3.4.
 export const OPERATION_KEY_HEADER = "Idempotency-Key" as const;
+// A browser's intended inquiry owner is only a write precondition, never a credential.
+export const EXPECTED_INQUIRY_OWNER_HEADER = "X-Shop-Expected-Customer" as const;
 export const operationKeySchema = z
   .string()
   .min(16)

@@ -30,18 +30,26 @@ it("sends only the authoritative single intent and validates a real acknowledgem
   const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(result), { status: 201 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ reference: "not a receipt" }), { status: 200 }));
   vi.stubGlobal("fetch", fetcher);
-  expect(await sendCustomerRequest(draft, "explicit-fixture-intent")).toEqual(result);
+  expect(await sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).toEqual(result);
   const [path, opts] = fetcher.mock.calls[0] as [string, RequestInit];
   expect(path).toBe("/api/v1/customer/orders/custom-requests");
   expect(opts.credentials).toBe("same-origin");
   expect(opts.method).toBe("POST");
   expect(new Headers(opts.headers).get("Idempotency-Key")).toBe("explicit-fixture-intent");
+  expect(new Headers(opts.headers).get("X-Shop-Expected-Customer")).toBe("fixture_customer");
   expect(JSON.parse(String(opts.body))).toEqual({
     intent_key: "explicit-fixture-intent", request_text: draft.query, request_quantity: 2,
     request_preferences: "blue", request_source_url: draft.sourceUrl,
   });
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("receipt_unconfirmed");
   expect(fetcher).toHaveBeenCalledTimes(2); // Only two separate explicit calls.
+});
+
+it("never posts an inquiry if its expected owner is unavailable", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "")).rejects.toThrow("state_conflict");
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("surfaces timeout for reconciliation without an implicit retry", async () => {
@@ -49,7 +57,7 @@ it("surfaces timeout for reconciliation without an implicit retry", async () => 
     options.signal?.addEventListener("abort", () => reject(new Error("AbortError")));
   }));
   vi.stubGlobal("fetch", fetcher);
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", 5)).rejects.toThrow("submission_timeout");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer", 5)).rejects.toThrow("submission_timeout");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
@@ -58,16 +66,16 @@ it.each([{request_text:"Different fixture"},{request_quantity:3}])("does not con
   const fetcher=vi.fn().mockResolvedValueOnce(Response.json({...receipt,...mismatch},{status:201}))
     .mockResolvedValueOnce(Response.json(receipt,{status:200}));
   vi.stubGlobal("fetch",fetcher);
-  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent","fixture_customer")).rejects.toThrow("receipt_unconfirmed");
   expect(fetcher).toHaveBeenCalledTimes(1);
-  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent")).resolves.toEqual(receipt);
+  await expect(sendCustomerRequest({...draft,query:` ${draft.query} `},"explicit-fixture-intent","fixture_customer")).resolves.toEqual(receipt);
   expect(fetcher.mock.calls[0]?.[1]?.body).toBe(fetcher.mock.calls[1]?.[1]?.body);
 });
 
 it.each([408,500,503])("treats HTTP %d after posting as unconfirmed, not as a definite refusal", async (status)=>{
   const fetcher=vi.fn().mockResolvedValueOnce(Response.json({error:{code:"temporarily_unavailable"}},{status}));
   vi.stubGlobal("fetch",fetcher);
-  await expect(sendCustomerRequest(draft,"explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  await expect(sendCustomerRequest(draft,"explicit-fixture-intent","fixture_customer")).rejects.toThrow("receipt_unconfirmed");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
@@ -77,9 +85,9 @@ it("leaves an interrupted send or unreadable success unconfirmed without posting
     .mockRejectedValueOnce(new TypeError("Connection closed before the result arrived"))
     .mockResolvedValueOnce(new Response('{"public_ref":', { status: 201 }));
   vi.stubGlobal("fetch", fetcher);
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("receipt_unconfirmed");
   expect(fetcher).toHaveBeenCalledTimes(1);
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("receipt_unconfirmed");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("receipt_unconfirmed");
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
@@ -89,8 +97,8 @@ it("preserves real domain denials instead of reporting them as an unconfirmed re
     .mockResolvedValueOnce(Response.json({ error: { code: "operation_key_reused" } }, { status: 409 }))
     .mockResolvedValueOnce(new Response("Forbidden", { status: 403 }));
   vi.stubGlobal("fetch", fetcher);
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("reachability_required");
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("operation_key_reused");
-  await expect(sendCustomerRequest(draft, "explicit-fixture-intent")).rejects.toThrow("request_unavailable");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("reachability_required");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("operation_key_reused");
+  await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("request_unavailable");
   expect(fetcher).toHaveBeenCalledTimes(3);
 });

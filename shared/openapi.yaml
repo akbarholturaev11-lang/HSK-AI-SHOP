@@ -1450,6 +1450,11 @@ paths:
       security: [{ customerSession: [] }, { bearerCredential: [] }]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - name: X-Shop-Expected-Customer
+          in: header
+          required: false
+          description: Browser draft owner from a fresh Shop session read. When supplied, it must equal the authenticated customer before any inquiry write; it grants no authorization.
+          schema: {type: string, minLength: 1}
       requestBody:
         required: true
         content:

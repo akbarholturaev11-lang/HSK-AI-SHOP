@@ -35,6 +35,7 @@ async function run(browser, size, ru) {
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
  let inquirySessionUnavailable=false;
+ let inquirySwitchAtCommit=null, inquiryOwnerMismatch=0;
  const initialCheckoutScope="a".repeat(64);
  let fixtureCustomer="fixture-owner", fixtureCheckoutScope=initialCheckoutScope, remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
@@ -53,7 +54,15 @@ async function run(browser, size, ru) {
   const x=u.pathname;
   const send=json=>route.fulfill({json});
   if(x.endsWith("/customer/orders/custom-requests") && req.method()==="POST"){
-    postKeys.push(req.headers()["idempotency-key"]);
+   if(inquirySwitchAtCommit) {
+    fixtureCustomer=inquirySwitchAtCommit; inquirySwitchAtCommit=null;
+    const expected=req.headers()["x-shop-expected-customer"];
+    if(expected!==undefined&&expected!==fixtureCustomer) {
+     inquiryOwnerMismatch++;
+     return route.fulfill({status:409,json:{error:{code:"state_conflict"}}});
+    }
+   }
+   postKeys.push(req.headers()["idempotency-key"]);
    const draft=req.postDataJSON(); postDrafts.push(draft);
     return !channelReady ? route.fulfill({status:409,json:{error_code:"reachability_required"}})
       : send({public_ref:REF,revision:1,order_status:"inquiry_submitted",
@@ -577,6 +586,96 @@ async function run(browser, size, ru) {
    await page.evaluate(()=>{
     globalThis.sessionStorage.removeItem("hsk_shop_custom_draft_v1"); globalThis.sessionStorage.removeItem("hsk_shop_custom_resume_v1");
    });
+  }
+ });
+ for(const mode of ["quick account return","unchanged account return","submit preflight","change at commit"]) await verify(`C05.1 session fence / ${mode}`,async()=>{
+  const startOwner=fixtureCustomer, startGuest=guest,startChannel=channelReady, before=postKeys.length;
+  const author="fixture-fenced-author", replacement="fixture-fenced-replacement", text="Private fixture writing supplies";
+  const product=get("custom-draft-query"), notes=get("custom-draft-notes"), submit=get("custom-draft-submit");
+  const sessions=[];
+  const watch=r=>{ if(new URL(r.url()).pathname==="/api/v1/auth/session") sessions.push(fixtureCustomer); };
+  const sessionRead=()=>page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/auth/session");
+  try {
+   fixtureCustomer=author; guest=false; channelReady=true; page.on("request",watch);
+   const initial=sessionRead(); await goto("/order?auth=complete"); await get("order-open-custom-cta").click(); await initial;
+   await byText("Фармоиш додан","Заказать").waitFor();
+   await product.fill(text); await notes.fill("Private fixture preference");
+   await page.waitForFunction(()=>globalThis.document.querySelector('[data-testid="custom-draft-submit"]')?.disabled===false);
+   const priorReads=sessions.length;
+   if(mode==="submit preflight") {
+    fixtureCustomer=replacement;
+    await submit.click();
+   } else if(mode==="change at commit") {
+    inquirySwitchAtCommit=replacement;
+    const priorMismatches=inquiryOwnerMismatch;
+    const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/v1/customer/orders/custom-requests");
+    await submit.click(); assert.equal((await response).status(),409);
+    assert.equal(inquiryOwnerMismatch,priorMismatches+1);
+   } else {
+    if(mode==="quick account return") fixtureCustomer=replacement;
+    await page.evaluate(()=>{
+     let lifecycle="hidden";
+     Object.defineProperty(globalThis.document,"visibilityState",{get:()=>lifecycle,configurable:true});
+     globalThis.document.dispatchEvent(new globalThis.Event("visibilitychange"));
+     lifecycle="visible";
+     globalThis.document.dispatchEvent(new globalThis.Event("visibilitychange"));
+     Reflect.deleteProperty(globalThis.document,"visibilityState");
+     globalThis.dispatchEvent(new globalThis.Event("focus"));
+    });
+    await get("custom-draft-back").click();
+    await byText("Профил","Профиль").click(); await page.waitForURL(/\/profile$/);
+    await page.goBack(); await page.waitForURL(/\/order(?:[?]|$)/);
+    await get("order-open-custom-cta").click(); await product.waitFor();
+    if(mode==="quick account return"&&await product.inputValue()!==""&&await submit.isEnabled()) await submit.click();
+   }
+   if(mode==="unchanged account return") {
+    await page.waitForFunction(text=>globalThis.document.querySelector('[data-testid="custom-draft-query"]')?.value===text,text);
+    assert.equal(await notes.inputValue(),"Private fixture preference");
+   } else {
+    await page.waitForFunction(()=>globalThis.document.querySelector('[data-testid="custom-draft-query"]')?.value==="");
+    assert.equal(await notes.inputValue(),"");
+    assert.equal(await submit.isDisabled(),true);
+   }
+   assert.ok(sessions.length>priorReads,"the existing session read must be revalidated for this interaction");
+   assert.equal(postKeys.length,before,"no request may reach the replacement customer or replay automatically");
+  } finally {
+   page.off("request",watch); inquirySwitchAtCommit=null; channelReady=startChannel;
+   fixtureCustomer=startOwner; guest=startGuest;
+   await page.evaluate(()=>{
+    globalThis.sessionStorage.removeItem("hsk_shop_custom_draft_v1"); globalThis.sessionStorage.removeItem("hsk_shop_custom_resume_v1");
+   });
+  }
+ });
+ for(const replaced of [false,true]) await verify(`C05.1 session fence / submitted receipt ${replaced?"replacement":"same owner"}`,async()=>{
+  const startOwner=fixtureCustomer,startGuest=guest,startChannel=channelReady,before=postKeys.length;
+  const reads=[];
+  const watch=r=>{ if(new URL(r.url()).pathname==="/api/v1/auth/session") reads.push(fixtureCustomer); };
+  const description=page.locator("[data-c052-description]");
+  const text="Private fixture receipt";
+  try {
+   fixtureCustomer="fixture-receipt-author"; guest=false; channelReady=true; page.on("request",watch);
+   await goto("/order?auth=complete"); await get("order-open-custom-cta").click();
+   await byText("Фармоиш додан","Заказать").waitFor();
+   await get("custom-draft-query").fill(text); await get("custom-draft-submit").click();
+   await description.waitFor(); assert.equal(await description.textContent(),text);
+   const beforeReturn=reads.length;
+   if(replaced) fixtureCustomer="fixture-receipt-replacement";
+   await page.evaluate(()=>{
+    globalThis.dispatchEvent(new globalThis.Event("blur"));
+   });
+   await description.waitFor({state:"hidden",timeout:3000});
+   const currentRead=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/auth/session");
+   await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("focus")));
+   await currentRead;
+   if(replaced) {
+    await get("order-open-custom-cta").waitFor(); assert.equal(await description.isVisible(),false);
+   } else {
+    await description.waitFor(); assert.equal(await description.textContent(),text);
+   }
+   assert.ok(reads.length>beforeReturn);
+   assert.equal(postKeys.length,before+1,"receipt resumption never repeats the prior inquiry");
+  } finally {
+   page.off("request",watch); fixtureCustomer=startOwner; guest=startGuest; channelReady=startChannel;
   }
  });
  const prepareBoundQuote=async (outcome, options={})=>{

@@ -205,13 +205,14 @@ describe("9.2 Custom inquiry submission", () => {
 
 describe("Custom request — real Worker router and isolated D1", () => {
   const route = "/api/v1/customer/orders/custom-requests";
-  const req = (token?: string, body?: Record<string, unknown>) => app.request(
+  const req = (token?: string, body?: Record<string, unknown>, expectedCustomer?: string) => app.request(
     route,
     {
       method: body ? "POST" : "GET",
       headers: {
         ...(token ? { Cookie: `${CUSTOMER_SESSION_COOKIE}=${token}` } : {}),
         ...(body ? { Origin: "http://localhost:5173", "Content-Type": "application/json", "Idempotency-Key": String(body.intent_key) } : {}),
+        ...(expectedCustomer === undefined ? {} : { "X-Shop-Expected-Customer": expectedCustomer }),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     },
@@ -239,6 +240,33 @@ describe("Custom request — real Worker router and isolated D1", () => {
       .toEqual([{ payment_state: "not_started", quoted_total_tjs_minor: null }]);
     expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(0);
   }, 15_000);
+
+  it("does not commit a browser inquiry when the current session changed after the owner check", async () => {
+    const author = "cust_inquiry_author";
+    const replacement = "cust_inquiry_replacement";
+    await seedCustomer(author);
+    await seedCustomer(replacement);
+    await activateChannel(author, "tg_inquiry_author");
+    await activateChannel(replacement, "tg_inquiry_replacement");
+    const a = (await issueCredential(db, { kind: "customer", ref: author, ttlSeconds: 3600 })).token;
+    const b = (await issueCredential(db, { kind: "customer", ref: replacement, ttlSeconds: 3600 })).token;
+    const env = testEnvBindings({ SHOP_DB: db });
+    const before = await app.request("/api/v1/auth/session", {
+      headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${a}` },
+    }, env);
+    expect(await before.json()).toMatchObject({ authenticated: true, customer_id: author });
+    const body = { intent_key: "fixture-inquiry-expected-owner", request_text: "Fixture writing materials", request_preferences: "Blue cover" };
+    expect((await req(b, body, author)).status).toBe(409);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM orders").first("n")).toBe(0);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM operation_journal WHERE operation_key=?").bind(body.intent_key).first("n")).toBe(0);
+    const applied = await req(a, body, author);
+    expect(applied.status).toBe(201);
+    const receipt = await applied.json();
+    expect(await (await req(a, body, author)).json()).toEqual(receipt);
+    expect(await (await req(b)).json()).toEqual({ requests: [], has_more: false });
+    expect(await (await req(a)).json()).toEqual({ requests: [receipt], has_more: false });
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM payment_instructions").first("n")).toBe(0);
+  });
 
   it.each([
     { label: "exact", payment: 17100, late: false, routeLost: false, allocate: true },
