@@ -233,8 +233,10 @@ describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)"
     const second = await create(control, new Date(T0.getTime() + 1000));
     if (first.outcome !== "created" || second.outcome !== "created") throw new Error("fixture episodes missing");
 
-    const selected = Promise.withResolvers<undefined>();
-    const resumed = Promise.withResolvers<undefined>();
+    let signalSelected: () => void = () => undefined;
+    let resumeSelection: () => void = () => undefined;
+    const selected = new Promise<void>((resolve) => { signalSelected = resolve; });
+    const resumed = new Promise<void>((resolve) => { resumeSelection = resolve; });
     const sentTo: string[] = [];
     const now = new Date(T0.getTime() + 7 * 60_000);
     const sender: FeedbackSender = { async send(request) {
@@ -243,18 +245,18 @@ describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)"
     } };
     const tick = dispatchDueFeedbackAttempts(db, { sender, now, checkLiveEligibility: async episode => {
       if (episode.id === first.episode.id) {
-        selected.resolve(undefined);
-        await resumed.promise;
+        signalSelected();
+        await resumed;
       }
       return {};
     } });
     try {
-      await Promise.race([selected.promise, tick.then(() => { throw new Error("fixture did not reach awaited selection"); })]);
+      await Promise.race([selected, tick.then(() => { throw new Error("fixture did not reach awaited selection"); })]);
       const deletion = await requestAccountDeletion(db, { customerId: deleting }, now);
       expect(deletion).toMatchObject({ ok: true, status: "pending_obligations", canStartNewActivity: false,
         canAccessRestrictedService: true, openObligations: [kept], parentAccountUntouched: true, parentProUntouched: true });
     } finally {
-      resumed.resolve(undefined);
+      resumeSelection();
     }
 
     expect(await tick).toMatchObject({ sent: 1, suppressed: 1 });
