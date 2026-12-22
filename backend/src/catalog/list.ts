@@ -16,7 +16,7 @@ import type {
   PublicSearchResponse,
   PublicSearchSort,
 } from "@hsk-ai-shop/shared";
-import { listPublicSkuMedia } from "../media";
+import { listPublicSkuMedia, PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import type { Channel } from "./index";
 import { enabledChannels, projectSku, publicProduct, type LaklakLinkPolicy, type PublicOffer, type Surface } from "./offers";
 
@@ -564,6 +564,34 @@ export interface ProductDetailOptions {
   now?: Date;
 }
 
+// Resolve the already-advertised derivative from one public-visibility snapshot.
+// An approved image on a draft or a SKU with no currently visible offer is private.
+export async function getPublicCatalogMedia(
+  db: D1Database,
+  bucket: R2Bucket,
+  mediaId: string,
+  options: ProductDetailOptions,
+): Promise<R2ObjectBody | null> {
+  const channels = enabledChannels(options.flags, options.surface ?? "shop");
+  if (channels.size === 0) return null;
+  const { results } = await db.prepare(`
+    SELECT o.id, o.sku_id, o.channel, o.status, o.price_tjs_minor, o.availability_state, o.available_qty,
+           o.observed_at, o.expires_at, o.eta_min_days, o.eta_max_days, o.destination_ref, m.webp_object_key,
+           EXISTS (SELECT 1 FROM shop_pauses WHERE id='new_orders' AND active=1) AS new_orders_paused
+    FROM (SELECT id, sku_id, webp_object_key FROM sku_media WHERE ${PUBLIC_SKU_MEDIA_PREDICATE}) m
+    JOIN skus s ON s.id = m.sku_id AND s.status = 'ACTIVE'
+    JOIN products p ON p.id = s.product_id AND p.status = 'PUBLISHED' AND p.scope = 'educational'
+    JOIN offers o ON o.sku_id = s.id AND o.status = 'PUBLISHED'
+    WHERE m.id = ?
+  `).bind(mediaId).all<OfferRow & { webp_object_key: string; new_orders_paused: number }>();
+  const row = results[0];
+  if (row === undefined) return null;
+  const now = (options.now ?? new Date()).toISOString();
+  const visible = projectSku(results, channels, row.new_orders_paused === 1, now, options.laklakLinks);
+  if (visible.offers.length === 0) return null;
+  return bucket.get(row.webp_object_key);
+}
+
 function toProductOffer(offer: PublicOffer): PublicProductOffer {
   return {
     offer_id: offer.offer_id,
@@ -597,7 +625,7 @@ export async function getPublicProductDetail(
 
   const skus: PublicProductSku[] = await Promise.all(
     projected.skus.map(async (sku) => {
-      const mediaRows = await listPublicSkuMedia(db, sku.sku_id);
+      const mediaRows = sku.offers.length === 0 ? [] : await listPublicSkuMedia(db, sku.sku_id);
       return {
         sku_id: sku.sku_id,
         pack_qty: sku.pack_qty,

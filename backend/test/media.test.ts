@@ -2,11 +2,20 @@
 // integration tests (PLAN S06.05a).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { publicSkuMediaSchema, skuMediaSchema } from "@hsk-ai-shop/shared";
+import {
+  publicHomeResponseSchema,
+  publicProductDetailResponseSchema,
+  publicSearchResponseSchema,
+  publicSkuMediaSchema,
+  skuMediaSchema,
+} from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
 import type { Principal } from "../src/auth/policy";
-import { createProduct, resolveSku } from "../src/catalog";
+import { createOffer, createProduct, resolveSku } from "../src/catalog";
+import { editOffer } from "../src/catalog/admin";
+import { publishWebsiteOffer } from "../src/catalog/publication";
 import { attachSource } from "../src/catalog/sources";
 import { loadEvidence } from "../src/evidence/store";
 import { listPublicSkuMedia } from "../src/media";
@@ -122,6 +131,8 @@ async function seedSkuWithSource() {
     slug: "hsk-notebook-red",
     titleTj: "Дафтари HSK сурх",
     titleRu: "Тетрадь HSK красная",
+    descriptionTj: "Дафтар барои машқи навиштан.",
+    descriptionRu: "Тетрадь для практики письма.",
     scope: "educational",
     categories: ["writing"],
   });
@@ -157,7 +168,7 @@ async function seedSkuWithSource() {
     },
   });
   if (src.outcome !== "applied") throw new Error(`expected source: ${src.outcome}`);
-  return { skuId: sku.skuId, sourceId: src.sourceId, evidenceId: srcEv.id };
+  return { productId: prod.productId, skuId: sku.skuId, sourceId: src.sourceId, evidenceId: srcEv.id };
 }
 
 beforeEach(async () => {
@@ -318,6 +329,106 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     if (!original) throw new Error("fixture original missing");
     expect(await media.head(original.object_key)).not.toBeNull();
   }, 20_000);
+
+  it("serves the exact advertised guest WebP only while its approved SKU is publicly visible", async () => {
+    const { productId, skuId, sourceId, evidenceId } = await seedSkuWithSource();
+    const catalogEnv = (enabled = true) => testEnvBindings({
+      SHOP_DB: db, SHOP_MEDIA: media, RELEASE_FLAGS: enabled ? '{"catalog.laklak":true}' : "{}",
+    });
+    const guest = (path: string, enabled = true) => app.request(path, {}, catalogEnv(enabled));
+    const detailPath = "/api/v1/catalog/products/hsk-notebook-red";
+    const detail = async (enabled = true) => {
+      const response = await guest(detailPath, enabled);
+      expect(response.status).toBe(200);
+      return publicProductDetailResponseSchema.parse(await response.json());
+    };
+    const boundResponse = await ownerReq("POST", "/media", {
+      sku_id: skuId, source_id: sourceId, evidence_id: evidenceId, rights_state: "VERIFIED_OWNED",
+    }, key("guest_webp_bind"));
+    expect(boundResponse.status).toBe(201);
+    const pending = skuMediaSchema.parse(((await boundResponse.json()) as { media: unknown }).media);
+    const imagePath = `/api/v1/catalog/media/${pending.id}.webp`;
+    expect((await guest(imagePath)).status).toBe(404);
+    const reviewPath = `/media/${pending.id}/review`;
+    const review = await ownerReq("POST", reviewPath, {
+      expected_revision: pending.revision, rights_state: "VERIFIED_OWNED", accuracy_state: "APPROVED",
+      accuracy_blocker: null, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь",
+    }, key("guest_webp_approve"));
+    expect(review.status).toBe(200);
+    const approved = skuMediaSchema.parse(((await review.json()) as { media: unknown }).media);
+    expect((await ownerReq("GET", `/media/${approved.id}/webp`)).status).toBe(200);
+    expect((await guest(imagePath)).status).toBe(404);
+
+    const created = await createOffer(db, owner, { key: key("guest_webp_offer"), skuId, channel: "laklak" });
+    if (created.outcome !== "applied") throw new Error("fixture offer was not created");
+    const now = new Date();
+    const edited = await editOffer(db, owner, {
+      key: key("guest_webp_offer_terms"), offerId: created.offerId, expectedRevision: 1,
+      priceTjsMinor: 3900, availabilityState: "in_stock", availableQty: 2,
+      destinationRef: "https://laklak.tj/tg/products/900000000001",
+      observedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 12 * 3_600_000).toISOString(), now,
+    });
+    if (edited.outcome !== "applied") throw new Error("fixture offer did not pass verified settings");
+    const published = await publishWebsiteOffer(db, owner, {
+      key: key("guest_webp_publish"), offerId: created.offerId, expectedRevision: edited.offer.revision, now,
+      pricePolicy: () => ({ ok: true, policyRevision: 1, contributionMarginBps: 3000 }),
+    });
+    expect(published).toMatchObject({ outcome: "published", receipt: { website_published: true, channel: "laklak" } });
+    const item = (await detail()).skus[0];
+    expect(item?.media).toMatchObject([{ id: approved.id, url: imagePath, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь" }]);
+    const advertisedUrl = item?.media[0]?.url;
+    if (!advertisedUrl) throw new Error("published fixture did not advertise the derivative");
+    const rendered = await guest(advertisedUrl);
+    expect(rendered.status).toBe(200);
+    expect(rendered.headers.get("Content-Type")).toBe("image/webp");
+    expect(rendered.headers.get("Cache-Control")).toBe("no-store");
+    expect(rendered.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect((await app.request(advertisedUrl, { method: "POST" }, catalogEnv())).status).toBe(405);
+    expect(inspectWebpSquare(new Uint8Array(await rendered.arrayBuffer())))
+      .toEqual({ width: 512, height: 512, rgb: { r: 200, g: 62, b: 43 } });
+    expect(await (await guest(`/api/v1/catalog/media/${evidenceId}.webp`)).json()).toMatchObject({ error: { code: "not_found" } });
+    expect((await guest(`/api/v1/owner/media/${approved.id}/webp`)).status).toBe(401);
+    expect((await guest(`/api/v1/owner/evidence/${evidenceId}`)).status).toBe(401);
+
+    const home = publicHomeResponseSchema.parse(await (await guest("/api/v1/catalog/home")).json());
+    expect(home.laklak_items.find((row) => row.sku_id === skuId)?.image_url).toBe(imagePath);
+    const search = publicSearchResponseSchema.parse(await (await guest("/api/v1/catalog/search?q=HSK")).json());
+    expect(search.items.find((row) => row.sku_id === skuId)?.image_url).toBe(imagePath);
+
+    const customer = "cus_guest_webp_fixture";
+    await db.batch([
+      db.prepare("INSERT INTO customers (id,status,created_at,updated_at) VALUES (?,'active',?,?)")
+        .bind(customer, now.toISOString(), now.toISOString()),
+      db.prepare("INSERT INTO customer_favorites (id,customer_id,product_id,created_at) VALUES ('fav_guest_webp_fixture',?,?,?)")
+        .bind(customer, productId, now.toISOString()),
+    ]);
+    const buyer = await issueCredential(db, { kind: "customer", ref: customer, ttlSeconds: 900 });
+    const favorites = (enabled = true) => app.request("/api/v1/customer/favorites", {
+      headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${buyer.token}` },
+    }, catalogEnv(enabled));
+    expect(await (await favorites()).json()).toMatchObject({ items: [{ offers: [{ image: { url: imagePath } }] }] });
+
+    expect((await guest(imagePath, false)).status).toBe(404);
+    expect((await detail(false)).skus[0]?.media).toEqual([]);
+    expect(await (await favorites(false)).json()).toMatchObject({ items: [{ offers: [] }] });
+    await db.prepare("UPDATE offers SET status='UNPUBLISHED' WHERE id=?").bind(created.offerId).run();
+    expect((await guest(imagePath)).status).toBe(404);
+    expect((await detail()).skus[0]?.media).toEqual([]);
+    await db.prepare("UPDATE offers SET status='PUBLISHED' WHERE id=?").bind(created.offerId).run();
+    await db.prepare("UPDATE skus SET status='RETIRED' WHERE id=?").bind(skuId).run();
+    expect((await guest(imagePath)).status).toBe(404);
+    expect((await detail()).skus).toEqual([]);
+    await db.prepare("UPDATE skus SET status='ACTIVE' WHERE id=?").bind(skuId).run();
+    await db.prepare("UPDATE products SET status='UNPUBLISHED' WHERE id=?").bind(productId).run();
+    expect((await guest(detailPath)).status).toBe(404);
+    expect((await guest(imagePath)).status).toBe(404);
+    await db.prepare("UPDATE products SET status='PUBLISHED' WHERE id=?").bind(productId).run();
+    expect((await ownerReq("POST", reviewPath, {
+      expected_revision: approved.revision, rights_state: "DENIED", accuracy_state: "PENDING",
+    }, key("guest_webp_deny"))).status).toBe(200);
+    expect((await detail()).skus[0]?.media).toEqual([]);
+    expect((await guest(imagePath)).status).toBe(404);
+  }, 25_000);
 
   it("blocks mismatched or unlicensed images from public rendering without losing original evidence", async () => {
     const { skuId, evidenceId } = await seedSkuWithSource();

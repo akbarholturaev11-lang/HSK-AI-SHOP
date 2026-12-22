@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import { assertCustomerCanStartNewActivity, canAccessRestrictedService } from "../account/deletion";
 import { enabledChannels, projectSku, type PublicOffer } from "../catalog/offers";
+import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import { removeFavorite, saveFavorite } from "../profile/favorites";
 import { fail, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
@@ -96,11 +97,7 @@ customerFavorites.get("/", async (c) => {
       WITH eligible AS (
         SELECT id, sku_id, alt_tj, alt_ru,
                ROW_NUMBER() OVER (PARTITION BY sku_id ORDER BY sort_order ASC, id ASC) AS position
-        FROM sku_media WHERE sku_id IN (${inSkus})
-          AND status='APPROVED' AND rights_state IN ('VERIFIED_OWNED','VERIFIED_SUPPLIER_LICENSE')
-          AND accuracy_state='APPROVED' AND accuracy_blocker IS NULL
-          AND alt_tj IS NOT NULL AND alt_ru IS NOT NULL AND webp_object_key IS NOT NULL
-          AND webp_width IS NOT NULL AND webp_height IS NOT NULL AND webp_width=webp_height AND webp_sha256 IS NOT NULL
+        FROM sku_media WHERE sku_id IN (${inSkus}) AND ${PUBLIC_SKU_MEDIA_PREDICATE}
       )
       SELECT id, sku_id, alt_tj, alt_ru FROM eligible WHERE position=1
     `).bind(...skuIds).all<Media>();

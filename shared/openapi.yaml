@@ -119,6 +119,24 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/catalog/media/{file}:
+    get:
+      operationId: getPublicCatalogMedia
+      summary: Approved square WebP derivative for a currently visible public Shop SKU.
+      security: []
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string, pattern: '^med_[A-Za-z0-9_-]{22}\.webp$' }
+      responses:
+        "200":
+          description: Approved derivative bytes; publication visibility is checked on every read.
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
+        "405": { $ref: "#/components/responses/Error" }
   # Step 3.2. Operator passkey ceremonies. POST only; Origin must equal
   # SHOP_ORIGIN or the request gets 403.
   /api/v1/operator-auth/login/options:

@@ -2,12 +2,13 @@
 // Worldwide public browsing without sign-in or IP blocking (S01.01, S04.01a, S04.01b).
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
-import { listHomeCatalog, getPublicProductDetail, searchPublicCatalog } from "../catalog/list";
+import { getPublicCatalogMedia, getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
 import { CATALOG_FLAGS, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
 import { fail, type AppContext, type AppEnv } from "../http";
 
 const CATEGORY_SLUG = /^[a-z][a-z0-9-]{1,47}$/;
 const PRODUCT_SLUG = /^[a-z0-9][a-z0-9-]{1,79}$/;
+const MEDIA_FILE = /^(med_[A-Za-z0-9_-]{22})\.webp$/;
 const SORTS: readonly PublicSearchSort[] = ["relevance", "price_asc", "price_desc"];
 
 function parseNonNegInt(raw: string | undefined): number | null | "invalid" {
@@ -112,3 +113,21 @@ publicCatalog.get("/products/:slug", async (c) => {
 });
 
 publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+// Existing guest URL emitted by products, catalog cards and Favorites.
+publicCatalog.get("/media/:file", async (c) => {
+  const id = MEDIA_FILE.exec(c.req.param("file"))?.[1];
+  if (id === undefined) return fail(c, "not_found");
+  const object = await getPublicCatalogMedia(c.env.SHOP_DB, c.env.SHOP_MEDIA, id, catalogOptions(c, "shop"));
+  if (object === null) return fail(c, "not_found");
+  return new Response(await object.arrayBuffer(), {
+    headers: {
+      "Content-Type": "image/webp",
+      "Content-Security-Policy": "sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
+publicCatalog.all("/media/:file", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));

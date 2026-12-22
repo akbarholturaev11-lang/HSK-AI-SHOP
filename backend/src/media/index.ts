@@ -541,6 +541,19 @@ export async function listSkuMedia(
   return { outcome: "ok", media: rows.map(toSkuMedia) };
 }
 
+export const PUBLIC_SKU_MEDIA_PREDICATE = `
+  status = 'APPROVED'
+  AND rights_state IN ('VERIFIED_OWNED', 'VERIFIED_SUPPLIER_LICENSE')
+  AND accuracy_state = 'APPROVED'
+  AND accuracy_blocker IS NULL
+  AND alt_tj IS NOT NULL
+  AND alt_ru IS NOT NULL
+  AND webp_object_key IS NOT NULL
+  AND webp_width IS NOT NULL
+  AND webp_height IS NOT NULL
+  AND webp_width = webp_height
+  AND webp_sha256 IS NOT NULL`;
+
 // Public rendering list: returns ONLY APPROVED, rights-verified, accuracy-approved
 // square 1:1 WebP images with localized TJ/RU alt text. Never exposes original
 // evidence IDs, supplier provenance notes, or PENDING/BLOCKED/RETIRED assets.
@@ -551,18 +564,7 @@ export async function listPublicSkuMedia(db: D1Database, skuId: string): Promise
       .prepare(
         `SELECT id, sku_id, alt_tj, alt_ru, webp_width, webp_height, webp_sha256, sort_order
          FROM sku_media
-         WHERE sku_id = ?
-           AND status = 'APPROVED'
-           AND rights_state IN ('VERIFIED_OWNED', 'VERIFIED_SUPPLIER_LICENSE')
-           AND accuracy_state = 'APPROVED'
-           AND accuracy_blocker IS NULL
-           AND alt_tj IS NOT NULL
-           AND alt_ru IS NOT NULL
-           AND webp_object_key IS NOT NULL
-           AND webp_width IS NOT NULL
-           AND webp_height IS NOT NULL
-           AND webp_width = webp_height
-           AND webp_sha256 IS NOT NULL
+         WHERE sku_id = ? AND ${PUBLIC_SKU_MEDIA_PREDICATE}
          ORDER BY sort_order ASC, id ASC`,
       )
       .bind(skuId)
