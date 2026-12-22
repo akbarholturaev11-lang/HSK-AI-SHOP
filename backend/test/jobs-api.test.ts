@@ -3,13 +3,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { errorCodeSchema, jobViewSchema, MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
 import { POLICY, type Principal } from "../src/auth/policy";
-import { createJob, type JobView } from "../src/jobs";
+import { createJob, expireLeases, type JobView } from "../src/jobs";
 import { STATUS } from "../src/http";
 import { updateFinanceSettings } from "../src/finance/capacity";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
@@ -21,6 +21,7 @@ const key = () => `api-test-key-${String(++n).padStart(6, "0")}`;
 
 let tokens: Record<"agent" | "agent2" | "noJobs" | "otherScope" | "customer", string>;
 let owner: Principal;
+let ownerToken: string;
 
 beforeEach(async () => {
   ({ mf, db } = await localD1());
@@ -28,7 +29,7 @@ beforeEach(async () => {
   await seedOperators(db, ["akbarshoh"]);
   const issue = async (kind: Principal["kind"], ref: string, scopes: string[] = []) =>
     (await issueCredential(db, { kind, ref, ttlSeconds: 3600, scopes })).token;
-  const ownerToken = await issue("owner", "akbarshoh");
+  ownerToken = await issue("owner", "akbarshoh");
   const p = await resolveCredential(db, ownerToken);
   if (p === null) throw new Error("no owner");
   owner = p;
@@ -125,6 +126,71 @@ describe("3.7 one command layer for REST and MCP", () => {
     expect(await count("SELECT checkpoint_seq AS n FROM agent_jobs WHERE id = ?", id)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM job_outputs WHERE job_id = ?", id)).toBe(1);
     expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'job.checkpoint'")).toBe(1);
+  });
+
+  it("business-scope:113 — reclaims the same catalog checkpoint after a silent lease expiry", async () => {
+    // Date-only so the mounted handlers see lease time pass without waiting or
+    // changing any Workerd/D1 timers. The silent runner never sends release.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const id = await newJob("offer-catalog-lease-fixture");
+      const first = await claimRest();
+      const saved = await rest("agent", "POST", `/${id}/checkpoint`, {
+        generation:first.lease_generation, expected_revision:first.revision,
+        checkpoint:{ step:"synthetic-unpublished-source-check" },
+        outputs:[{ name:"weight_grams", value:450, basis:"verified" }],
+      }, key());
+      expect(saved.status).toBe(200);
+      const {job:withCheckpoint}=await saved.json() as {job:JobView};
+      expect(withCheckpoint).toMatchObject({id,checkpoint_seq:1,lease_generation:1});
+      if (!withCheckpoint.lease_until) throw new Error("fixture lease missing");
+
+      vi.setSystemTime(new Date(Date.parse(withCheckpoint.lease_until)+1000));
+      const stale = await rest("agent","POST",`/${id}/checkpoint`,{
+        generation:first.lease_generation, expected_revision:withCheckpoint.revision,
+        checkpoint:{step:"must-not-overwrite"},
+      },key());
+      expect([stale.status,await stale.json()]).toEqual([409,{error:{code:"lease_lost"}}]);
+      const premature = await rest("agent2","POST","/claim",{},key());
+      expect(premature.status).toBe(200);
+      expect(await premature.json()).toEqual({job:null});
+
+      // Exercise the existing bounded worker sweep, not a new scheduler/API.
+      expect(await expireLeases(db,new Date())).toBe(1);
+      expect(await expireLeases(db,new Date())).toBe(0);
+      const ownerView = async (view: "waiting" | "finished") => {
+        const reply=await app.request(`/api/v1/owner/catalog/jobs?view=${view}`,{
+          headers:{Cookie:`__Host-hsk_shop_owner=${ownerToken}`},
+        },env());
+        expect(reply.status).toBe(200);
+        return await reply.json();
+      };
+      const waiting=await ownerView("waiting");
+      expect(waiting).toMatchObject({items:[{id,state:"QUEUED",owner_holding:false}]});
+      expect(JSON.stringify(waiting)).not.toMatch(/synthetic-unpublished-source-check|weight_grams/);
+
+      const second=await tool("agent2","job_claim",{operation_key:key()});
+      expect(second.isError).toBe(false);
+      const reclaimed=jobViewSchema.parse(second.structuredContent.job);
+      expect(reclaimed).toMatchObject({id,state:"RUNNING",lease_generation:2,lease_owner:"agent:codex-b",checkpoint_seq:1});
+      const detail=await rest("agent2","GET",`/${id}`);
+      expect(detail.status).toBe(200);
+      expect(await detail.json()).toMatchObject({job:{id,checkpoint:{step:"synthetic-unpublished-source-check"}},
+        outputs:[{name:"weight_grams",seq:1,value:450,basis:"verified"}]});
+      const late=await rest("agent","POST",`/${id}/renew`,{generation:first.lease_generation,expected_revision:reclaimed.revision},key());
+      expect([late.status,await late.json()]).toEqual([409,{error:{code:"lease_lost"}}]);
+
+      const done=await rest("agent2","POST",`/${id}/complete`,{generation:reclaimed.lease_generation,expected_revision:reclaimed.revision},key());
+      expect(done.status).toBe(200);
+      expect(await done.json()).toMatchObject({job:{id,state:"SUCCEEDED",lease_generation:2,checkpoint_seq:1}});
+      expect(await ownerView("finished")).toMatchObject({items:[{id,state:"SUCCEEDED"}]});
+      expect(await count("SELECT COUNT(*) AS n FROM agent_jobs WHERE business_key = ?","prepare:offer-catalog-lease-fixture")).toBe(1);
+      expect(await count("SELECT COUNT(*) AS n FROM job_outputs WHERE job_id = ?",id)).toBe(1);
+      const noFinance=await app.request("/api/v1/owner/finance/settings",{
+        headers:{Cookie:`__Host-hsk_shop_owner=${tokens.agent2}`},
+      },env());
+      expect([noFinance.status,await noFinance.json()]).toEqual([403,{error:{code:"forbidden"}}]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("uses the owner pricing revision across REST and MCP; a changed policy requires recalculation", async () => {
