@@ -132,10 +132,13 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
   const t = labels[lang];
   const [read, setRead] = useState<{ key: string; tracking: ReturnType<typeof customerOrderTrackingSchema.parse> | null; offline?: boolean }>();
   const [attempt, setAttempt] = useState(0);
-  const key = `${ownerKey}:${reference}:${attempt}`;
+  const orderScope = `${ownerKey}:${reference}`;
+  const key = `${orderScope}:${attempt}`;
   const [handoverKey, setHandoverKey] = useState<string | null>(null);
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
-  const initialRemedyScope = resumeRemedy ? `${key}:${resumeRemedy.logistics}:${resumeRemedy.status}` : null;
+  // A read retry invalidates the previous response, not the private draft.
+  // Restore only once the renewed read confirms this order and lifecycle.
+  const initialRemedyScope = resumeRemedy ? `${orderScope}:${resumeRemedy.logistics}:${resumeRemedy.status}` : null;
   const [remedyPanel, setRemedyPanel] = useState(initialRemedyScope);
   const [remedyDraft, setRemedyDraft] = useState<{ scope: string; draft: RemedyDraft } | undefined>(() =>
     initialRemedyScope && resumeRemedy ? { scope: initialRemedyScope, draft: resumeRemedy.draft } : undefined);
@@ -157,7 +160,7 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
     return () => { clearTimeout(start); controller.abort(); };
   }, [key, ownerKey, reference]);
   const record = sessionState === "signed-in" && read?.key === key ? read.tracking : undefined;
-  const remedyScope = record ? `${key}:${record.logistics}:${record.status}` : null;
+  const remedyScope = record ? `${orderScope}:${record.logistics}:${record.status}` : null;
   if (record && remedyScope && remedyPanel === remedyScope) {
     const closeRemedy = () => {
       setRemedyPanel(null);

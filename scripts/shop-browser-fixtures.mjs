@@ -34,7 +34,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
- let fixtureCustomer="fixture-owner";
+ let fixtureCustomer="fixture-owner", remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
@@ -74,6 +74,10 @@ async function run(browser, size, ru) {
   if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
   if(x.endsWith("/owner/marketplace/laklak/summary"))return send({currency:"TJS",sale_count:1,return_count:0,settlement_count:1,gross_sales_minor:10000,returns_minor:0,known_fees_minor:100,settlements_minor:9000,receivable_minor:1000,has_unknown_fee:false,latest_financial_fact_at:DATE,latest_stock:null});
   if(x.endsWith("/orders/records"))return send({orders:u.searchParams.get("tab")==="history"?[{...order,ref:OTH,status:"completed",logistics:"received",case_open:false}]:[order],has_more:false});
+  if(x.endsWith("/orders/records/"+REF)&&remedyOrderReadFailures>0){
+   remedyOrderReadFailures--;
+   return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+  }
   if(x.endsWith("/orders/records/"+REF))return send({...order,ref:mismatchedRemedyRef?OTH:REF,...(receivedForRemedy?{status:"completed",logistics:"received"}:{}),
     parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,
     ...(paymentStateForRead ? {payment:paymentStateForRead} : {}),
@@ -622,13 +626,39 @@ async function run(browser, size, ru) {
    assert.equal(postKeys.length,before);
   } finally {receivedForRemedy=false;}
  });
- await verify("C10.3 / support return discards draft after order state or account changes",async()=>{
+ await verify("C10.3 / retry after a transient Support Back read keeps the same verified draft",async()=>{
+  const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
+  const damaged=draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/});
+  const noPhoto=draft.getByRole("checkbox",{name:/Акс гирифта наметавонам|Не могу сделать фото/});
+  const note=draft.getByRole("textbox"), marker="Synthetic note after retry";
+  receivedForRemedy=true;
+  try {
+   await goto("/orders/"+REF); await launch.click();
+   await damaged.check(); await note.fill(marker); await noPhoto.check();
+   await draft.getByTestId("shop-remedy-support").click();
+   await page.locator('[data-shop-account-board="/support"]').waitFor();
+   assert.equal(await page.evaluate(text=>decodeURI(globalThis.location.href).includes(text)||JSON.stringify(globalThis.history.state).includes(text),marker),false);
+   remedyOrderReadFailures=1;
+   await byText("Бозгашт","Назад").click();
+   await page.getByText(/Маълумоти фармоиш бор нашуд|Не удалось загрузить данные заказа/).waitFor();
+   assert.equal(await draft.count(),0);
+   assert.equal(await launch.count(),0);
+   await byText("Аз нав кӯшиш кардан","Повторить").click();
+   await draft.waitFor({timeout:4000});
+   assert.equal(await damaged.isChecked(),true);
+   assert.equal(await noPhoto.isChecked(),true);
+   assert.equal(await note.inputValue(),marker);
+   assert.equal(postKeys.length,before);
+  } finally { receivedForRemedy=false; remedyOrderReadFailures=0; }
+ });
+ await verify("C10.3 / support return discards draft after order, account or session changes",async()=>{
   const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
   const support=draft.getByTestId("shop-remedy-support"), note=draft.getByRole("textbox");
   const receivedReason=/Мол осеб дидааст|Товар повреждён/;
   const delayReason=/Таъхир ё нарасидани мол|Задержка или недоставка/;
   try {
-   for(const change of ["order", "account"]){
+   for(const change of ["order", "account", "session"]){
+    fixtureCustomer="fixture-owner";
     receivedForRemedy=true;
     await goto("/orders/"+REF); await launch.click();
     await draft.getByRole("radio",{name:receivedReason}).check();
@@ -637,7 +667,7 @@ async function run(browser, size, ru) {
     await page.locator('[data-shop-account-board="/support"]').waitFor();
     if(change==="order") receivedForRemedy=false;
     else {
-     fixtureCustomer="fixture-owner-replacement";
+     if(change==="account") fixtureCustomer="fixture-owner-replacement";
      const refreshed=page.waitForResponse(response=>response.url().endsWith("/api/v1/auth/session"));
      await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("online"))); await refreshed;
     }
