@@ -812,6 +812,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const backFromReturns = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "support", "order", "orders", "order-record", "home", "product"]);
   const backFromFavorites = () => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home", "search", "hsk", "product"]);
   const backFromCheckout = () => navigate(buildStorefrontPath("/orders?tab=requests", lang));
+  const checkoutResumeRef = route.kind === "checkout" ? /^HSK-([A-Z0-9-]{4,48})$/.exec(route.ref)?.[1] : undefined;
   const customerDesktopNavigation = <CustomerNav mobile={false} activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   const customerNavigation = <CustomerNav desktop={false} activeTab="profile" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />;
   return (
@@ -1091,8 +1092,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           failed={<CheckoutFrame lang={lang} back={backFromCheckout}><SplitRouteError lang={lang} /></CheckoutFrame>}>
         <CustomerCheckout key={`${route.ref}:${ownerKey ?? "unverified"}:${sessionRevision}`} ref={route.ref} lang={lang}
           access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
-          signIn={() => navigateAccount("/auth", "/orders")} retrySession={refreshCustomerSession}
-          back={backFromCheckout}
+          signIn={() => navigateAccount("/auth", checkoutResumeRef ? `/orders/HSK-${checkoutResumeRef}/checkout` : "/orders")}
+          retrySession={refreshCustomerSession} back={backFromCheckout}
           support={() => navigate(buildStorefrontPath("/support", lang))}
           addressesPage={() => navigateAccount("/addresses")} />
         </RouteLoadBoundary>

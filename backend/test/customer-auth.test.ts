@@ -609,6 +609,8 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
 
   it.each([
     ["/ru/order", "text/html,application/xhtml+xml,*/*;q=0.8", 303, "/ru/order?auth=complete"],
+    ["/orders/HSK-FIXTURE-1234/checkout", "text/html", 303, "/orders/HSK-FIXTURE-1234/checkout?auth=complete"],
+    ["/ru/orders/HSK-FIXTURE-1234/checkout", "text/html", 303, "/ru/orders/HSK-FIXTURE-1234/checkout?auth=complete"],
     ["/ru/admin/settings", "text/html", 303, "/ru/profile?auth=complete"],
     ["/p/hsk-writing-set", "application/json,text/html;q=0", 200, null],
     ["/p/hsk-writing-set", "application/json,text/html;q=0.1", 200, null],

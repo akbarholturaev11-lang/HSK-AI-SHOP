@@ -36,6 +36,7 @@ async function run(browser, size, ru) {
  let inquiryReceipt="matching";
  let fixtureCustomer="fixture-owner", remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
+ let checkoutAccess=null, watchCheckoutAuth=null;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
  let handoverForRead=null;
@@ -91,7 +92,10 @@ async function run(browser, size, ru) {
   }
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
-  if(x.endsWith("/auth/session")) return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
+  if(x.endsWith("/auth/session")) {
+   watchCheckoutAuth?.push("session");
+   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
+  }
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
   if(x.endsWith("/owner/pauses"))return send({pauses:[]});
   if(x.endsWith("/owner/overview"))return send({generated_at:DATE,sections:[],queue:{items:[],total:0},pauses:[]});
@@ -127,9 +131,12 @@ async function run(browser, size, ru) {
   }
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
+   watchCheckoutAuth?.push(`checkout:${ref}`);
+   if(checkoutAccess===401) return unauthorized();
+   if(checkoutAccess===404) return route.fulfill({status:404,json:{error:{code:"not_found"}}});
    if(boundQuote&&ref===REF)return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...boundQuote.accepted?{status:"accepted"}:{
     status:"review",quote_revision:boundQuote.version,exact_total_minor:boundQuote.version===2?AMOUNT:3900,
-    deadline:UNTIL,currency:"TJS",agreement_configured:true,
+    deadline:boundQuote.deadline??UNTIL,currency:"TJS",agreement_configured:true,
    }});
    return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...ref===OLD?{status:"expired"}:{status:"review",quote_revision:2,exact_total_minor:AMOUNT,deadline:shortQuote?new Date(Date.parse(DATE)+45*60_000).toISOString():UNTIL,currency:"TJS"}});
   }
@@ -326,6 +333,76 @@ async function run(browser, size, ru) {
    assert.deepEqual(boundQuote.events,["read","post"]);
    assert.equal(boundQuote.posts.length,1);
   }finally{boundQuote=null;}
+ });
+ await verify("C06 ID-02 / expired session offers sign-in to the exact intended quote",async()=>{
+  const path="/orders/"+REF+"/checkout", expected=(ru?"/ru":"")+path;
+  const signIn=byText("Ворид шудан","Войти");
+  try {
+   checkoutAccess=401;
+   watchCheckoutAuth=[];
+   await goto(path);
+   await page.locator('[data-quote-preview="unauthorized"]').waitFor();
+   assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF]);
+   assert.equal(await get("checkout-quote-costs").count(),0);
+   await signIn.click({timeout:3000});
+   await page.waitForURL("**/auth");
+   // Exercise the same exact fallback when auth's history entry no longer
+   // carries the previous page. No mock provider button or second route.
+   await page.evaluate(()=>globalThis.history.replaceState(null,"",globalThis.location.href));
+   await byText("Бозгашт ба мағоза","Вернуться в магазин").click();
+   await page.waitForURL((url)=>url.pathname===expected,{timeout:3000});
+
+   guest=true;
+   watchCheckoutAuth.length=0;
+   await goto(path);
+   await signIn.waitFor();
+   assert.deepEqual(watchCheckoutAuth,["session"],"a known guest must not fetch the private quote");
+  } finally { checkoutAccess=null; guest=false; watchCheckoutAuth=null; }
+ });
+ await verify("C06 ID-02 / sign-in return revalidates changed quote and ownership without retaining draft",async()=>{
+  const path="/orders/"+REF+"/checkout";
+  const panel=get("bound-quote-agreement"), accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+  const deadline=new Date(await page.evaluate(()=>Date.now())+10*60_000).toISOString();
+  boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[],deadline};
+  try {
+   await goto(path);
+   await panel.getByRole("combobox").selectOption(address.id);
+   await panel.getByRole("checkbox").check();
+   assert.equal(await accept.isEnabled(),true);
+   assert.equal(await panel.locator("time").last().getAttribute("datetime"),deadline);
+   await page.clock.fastForward(2*60_000);
+   boundQuote.version=3;
+   watchCheckoutAuth=[];
+   // Real Shop callback returns to this allowlisted route after issuer login.
+   // Only the joined provider exchange is simulated; browser session/quote
+   // startup uses the normal product path.
+   await goto(path+"?auth=complete");
+   await get("checkout-quote-costs").getByText("39 TJS",{exact:true}).waitFor();
+   await panel.getByRole("combobox").waitFor();
+   await byText("Хондани шартҳо","Читать условия").click();
+   await get("bound-quote-terms").getByText(ru?"Проверочные условия 3":"Шартҳои санҷишӣ 3",{exact:true}).waitFor();
+   await byText("Бозгашт","Назад").click();
+   assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF]);
+   assert.equal(await panel.locator("time").last().getAttribute("datetime"),deadline);
+   assert.equal(await panel.getByRole("combobox").inputValue(),"");
+   assert.equal(await panel.getByRole("checkbox").isChecked(),false);
+   assert.equal(await accept.isDisabled(),true);
+   assert.deepEqual(boundQuote.events,["read","read"]);
+   assert.deepEqual(boundQuote.posts,[]);
+
+   fixtureCustomer="fixture-different-owner";
+   checkoutAccess=404;
+   watchCheckoutAuth.length=0;
+   await goto(path+"?auth=complete");
+   await page.locator('[data-quote-preview="unavailable"]').waitFor();
+   assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF]);
+   assert.equal(await panel.count(),0);
+   assert.equal(await get("checkout-quote-costs").count(),0);
+   assert.equal(await get("bound-quote-accepted").count(),0);
+   assert.equal(await byText("Ворид шудан","Войти").count(),0);
+   assert.deepEqual(boundQuote.events,["read","read"],"the wrong owner must not reach private agreement or payment");
+   assert.deepEqual(boundQuote.posts,[]);
+  } finally { boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null; watchCheckoutAuth=null; }
  });
  await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};

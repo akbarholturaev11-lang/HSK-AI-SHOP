@@ -437,7 +437,11 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
         </div>}
         {quote && <p className="mt-6 rounded-md bg-card-surface p-4 text-sm leading-5">{quote.status === "expired" ? t.expiredNote : quote.status === "rejected" ? t.rejectedNote : t.pendingNote}</p>}
         <button type="button" onClick={support} className="mt-6 min-h-11 w-full text-cinnabar-dark">{t.help}</button>
-        {access === "guest" ? (signIn ? <button type="button" onClick={signIn} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">
+        {read.status === "unauthorized" ? (signIn ? <button type="button" onClick={() => {
+          // The private read can reject a session after its initial preview.
+          if (access === "owner") retrySession?.();
+          signIn();
+        }} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">
           {lang === "ru" ? "Войти" : "Ворид шудан"}</button> : null)
           : <button type="button" onClick={access === "error" ? retrySession : retry} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised">{t.retry}</button>}
       </section>}
