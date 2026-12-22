@@ -76,6 +76,7 @@ export interface CustomRequestDraftViewProps {
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
   confirmationPending?: boolean;
+  draftHidden?: boolean;
   submissionNotice?: string;
   submissionBlocked?: string;
   checkingSession?: boolean;
@@ -96,6 +97,7 @@ export function CustomRequestDraftView({
   onSubmitDraft,
   submitting = false,
   confirmationPending = false,
+  draftHidden = false,
   submissionNotice,
   submissionBlocked,
   checkingSession = false,
@@ -111,10 +113,10 @@ export function CustomRequestDraftView({
   const validation = validateCustomDraft(draft);
   const canOpenSignIn = !authenticated && onRequireAuth !== undefined;
   const submissionWired = onSubmitDraft !== undefined || canOpenSignIn;
-  const editingLocked = submitting || confirmationPending;
+  const editingLocked = submitting || confirmationPending || draftHidden;
   const invalidReason = validation.invalidUrl ? copy.linkInvalid : copy.descriptionRequired;
-  const disabledReason = checkingSession ? copy.checkingSession : !validation.valid ? invalidReason
-    : submissionBlocked ?? (!submissionWired ? copy.submissionPendingNote : undefined);
+  const disabledReason = checkingSession ? copy.checkingSession : onRetrySession && submissionBlocked ? submissionBlocked
+    : !validation.valid ? invalidReason : submissionBlocked ?? (!submissionWired ? copy.submissionPendingNote : undefined);
 
   return (
     <div data-testid="custom-request-draft-screen" className="min-h-dvh bg-paper-raised text-ink">
@@ -144,7 +146,7 @@ export function CustomRequestDraftView({
           className="flex flex-col gap-5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (disabledReason || submitting || offline) return;
+            if (disabledReason || submitting || offline || draftHidden) return;
             if (!authenticated && onRequireAuth) {
               onRequireAuth(draft);
               return;
@@ -247,7 +249,7 @@ export function CustomRequestDraftView({
           <div className="fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             <div className="mx-auto max-w-[528px] [&>div]:w-full">
               <Button id="custom-draft-submit" type="submit" variant="primary" data-testid="custom-draft-submit"
-                disabled={Boolean(disabledReason) || offline}
+                disabled={Boolean(disabledReason) || offline || draftHidden}
                 pending={submitting || checkingSession}
                 {...(disabledReason ? { disabledReason } : {})}
                 className="w-full text-base font-semibold"

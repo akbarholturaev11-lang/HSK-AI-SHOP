@@ -49,7 +49,7 @@ import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./order
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
 import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
-import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
+import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
   parseShopAccountPath, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
@@ -405,11 +405,17 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   // Order entry state
   const [savedRequest] = useState(readRequestDraft);
   const [draftOwner, bindDraftOwner] = useState(savedRequest?.ownerKey ?? null);
-  const draftMatchesOwner = !draftOwner || (ownerKey !== null && draftOwner === ownerKey);
-  const [confirmationPending, setConfirmationPending] = useState(savedRequest?.intent?.confirmationPending === true);
+  const [draftProvenance, setDraftProvenance] = useState<"current" | "unclaimed" | "resuming">(
+    savedRequest?.ownerKey === null ? "unclaimed" : "current",
+  );
+  const savedOwnedIntent = savedRequest?.ownerKey ? savedRequest.intent : null;
+  const verifiedGuestReturn = draftProvenance === "resuming" && route.kind === "order" && ownerKey !== null;
+  const draftMatchesOwner = draftOwner !== null ? draftOwner === ownerKey
+    : draftProvenance === "current" || customerSession.kind === "guest" || verifiedGuestReturn;
+  const [confirmationPending, setConfirmationPending] = useState(savedOwnedIntent?.confirmationPending === true);
   const [orderEntryState, setOrderEntryState] = useState(() => {
     const entry = createOrderEntryState({ ...createInitialSessionState(), publicDraft: savedRequest?.draft ?? null });
-    return savedRequest?.intent?.confirmationPending === true ? openCustomRequestDraft(entry) : entry;
+    return savedOwnedIntent?.confirmationPending === true ? openCustomRequestDraft(entry) : entry;
   });
   const canSubmitDraft = draftMatchesOwner && ownerKey !== null && customerSession.kind === "customer" && customerSession.status === "active" && customerSession.documentsAccepted && !offline;
   const guestSignIn = customerSession.kind === "guest";
@@ -430,7 +436,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const changeFavorite = (productId: string, saved: boolean) => { void favorites.toggle(productId, saved); };
   const activeDraftOwner = useRef(ownerKey);
   activeDraftOwner.current = ownerKey;
-  const nextIntent = useRef(savedRequest?.intent ?? null);
+  const nextIntent = useRef(savedOwnedIntent);
   const isSending = useRef(false);
   const resumeDraftChannel = useRef<string | null>(null);
   const [draftChannelVerifiedFor, markDraftChannelVerified] = useState<string | null>(null);
@@ -451,31 +457,52 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     return () => { clearTimeout(start); controller.abort(); };
   }, [route.kind, ownerKey, offline]);
   useEffect(() => {
-    if (draftMatchesOwner) saveRequestDraft(orderEntryState.draft, nextIntent.current, undefined, draftOwner);
-  }, [orderEntryState.draft, draftOwner, draftMatchesOwner]);
+    if (!draftMatchesOwner) return;
+    const hasDraft = hasRequestDraftContent(orderEntryState.draft);
+    const author = draftOwner ?? (hasDraft ? ownerKey : null);
+    // An authenticated draft is private before the first submission, too.
+    if (draftOwner === null && author !== null) bindDraftOwner(author);
+    if (hasDraft && author === null && draftProvenance === "current" && customerSession.kind === "guest") {
+      setDraftProvenance("unclaimed");
+    }
+    saveRequestDraft(orderEntryState.draft, nextIntent.current, undefined, author);
+  }, [orderEntryState.draft, draftOwner, draftMatchesOwner, draftProvenance, customerSession.kind, ownerKey]);
   useEffect(() => {
-    if (!draftOwner || (customerSession.kind !== "guest" && (ownerKey === null || ownerKey === draftOwner))) return;
+    if (route.kind === "order" && consumeRequestDraftResume()) {
+      const stored = readRequestDraft();
+      if (stored?.ownerKey === null && draftOwner === null) {
+        // Only the existing deliberate /order handoff can claim an unowned
+        // persisted draft. A guest has no previous protected operation to replay.
+        setDraftProvenance("resuming");
+        setOrderEntryState((previous) => openCustomRequestDraft({ ...previous, draft: stored.draft }));
+        nextIntent.current = null;
+        return;
+      }
+    }
+    if (draftOwner === null && draftProvenance === "resuming" && (route.kind !== "order" || customerSession.kind === "guest")) {
+      // The return either left C05 or was confirmed signed out. Keep the guest
+      // draft, but don't carry its one-time continuation into another visit.
+      setDraftProvenance("unclaimed");
+      return;
+    }
+    const ownerChanged = draftOwner !== null && (customerSession.kind === "guest" || (ownerKey !== null && ownerKey !== draftOwner));
+    const orphanedDraft = draftOwner === null && draftProvenance === "unclaimed" && route.kind === "order" && ownerKey !== null;
+    if (!ownerChanged && !orphanedDraft) return;
     const cleared = createOrderEntryState(createInitialSessionState());
     saveRequestDraft(cleared.draft, null);
     clearRequestDraftResume();
     nextIntent.current = null;
     setConfirmationPending(false);
     bindDraftOwner(null);
+    setDraftProvenance("current");
     setRequestReceipt(undefined);
     setSubmitError(undefined);
     setOrderEntryState((previous) => ({ ...cleared, draftOpen: previous.draftOpen }));
-  }, [customerSession.kind, draftOwner, ownerKey]);
+  }, [route.kind, customerSession.kind, draftOwner, draftProvenance, ownerKey]);
 
   useEffect(() => {
     if (route.kind === "order" && (orderEntryState.draftOpen || draftOwner)) setSessionStarted(true);
   }, [route.kind, orderEntryState.draftOpen, draftOwner]);
-  useEffect(() => {
-    if (route.kind !== "order" || !consumeRequestDraftResume()) return;
-    const stored = readRequestDraft();
-    if (!stored || stored.ownerKey) return;
-    setOrderEntryState((previous) => openCustomRequestDraft({ ...previous, draft: stored.draft }));
-    nextIntent.current = stored.intent;
-  }, [route.kind]);
 
   const submitDraft = useCallback(async (draft: OrderDraft) => {
     if (isSending.current || !canSubmitDraft || ownerKey === null) return;
@@ -503,6 +530,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       nextIntent.current = null;
       setConfirmationPending(false);
       bindDraftOwner(null);
+      setDraftProvenance("current");
       const cleared = createOrderEntryState(createInitialSessionState());
       saveRequestDraft(cleared.draft, null);
       setOrderEntryState(cleared);
@@ -1023,11 +1051,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
           {...(draftMatchesOwner && guestSignIn && !offline ? { onRequireAuthForDraft: (draft: OrderDraft) => {
-            saveRequestDraft(draft, nextIntent.current);
+            saveRequestDraft(draft, null);
             markRequestDraftResume();
             navigateAccount("/auth", "/order");
           } } : {})}
-          checkingSession={!offline && (!draftMatchesOwner || customerSession.kind === "idle" || customerSession.kind === "loading")}
+          checkingSession={!offline && customerSession.kind !== "unavailable"
+            && (!draftMatchesOwner || customerSession.kind === "idle" || customerSession.kind === "loading")}
           {...(customerSession.kind === "unavailable" && !offline ? { onRetrySession: refreshCustomerSession,
             submissionBlocked: lang === "ru" ? "Не удалось проверить аккаунт. Черновик сохранён." : "Ҳисоб санҷида нашуд. Пешнавис нигоҳ дошта шуд.",
           } : {})}
@@ -1035,6 +1064,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             ? "С этого аккаунта пока нельзя отправить запрос. Черновик сохранён." : "Аз ин ҳисоб ҳоло дархост фиристода намешавад. Пешнавис нигоҳ дошта шуд." } : {})}
           submitting={submittingDraft}
           confirmationPending={draftMatchesOwner && confirmationPending}
+          draftHidden={!draftMatchesOwner}
           {...(submitError === "reachability_required" && ownerKey ? { onConfigureChannel: () => {
             resumeDraftChannel.current = ownerKey;
             navigateAccount("/settings/notifications");

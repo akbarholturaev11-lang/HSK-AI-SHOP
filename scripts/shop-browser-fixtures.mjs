@@ -34,6 +34,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
+ let inquirySessionUnavailable=false;
  const initialCheckoutScope="a".repeat(64);
  let fixtureCustomer="fixture-owner", fixtureCheckoutScope=initialCheckoutScope, remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
@@ -152,6 +153,7 @@ async function run(browser, size, ru) {
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) {
+   if(inquirySessionUnavailable) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    watchCheckoutAuth?.push("session");
    return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL,checkout_draft_scope:fixtureCheckoutScope});
   }
@@ -490,6 +492,7 @@ async function run(browser, size, ru) {
    guest=false; // Synthetic authenticated browser state; no issuer is contacted.
    await goto("/order");
    await byText("Фармоиш додан","Заказать").waitFor();
+   await page.waitForFunction(()=>globalThis.document.querySelector('[data-testid="custom-draft-submit"]')?.disabled===false);
    assert.equal(await get("custom-draft-query").inputValue(),text);
    assert.equal(await get("custom-draft-notes").inputValue(),notes);
    assert.equal(postKeys.length,before,"return alone must not submit");
@@ -499,6 +502,82 @@ async function run(browser, size, ru) {
    assert.equal(postDrafts[before]?.request_quantity,1);
    assert.equal(await page.locator('[data-c052-description]').textContent(),text);
   } finally {guest=false; channelReady=initialChannel;}
+ });
+ for(const mode of ["signed-in author","verified guest handoff","unavailable session","unclaimed without handoff","abandoned handoff"]) await verify(`C05.1 ownership / ${mode}`,async()=>{
+  const startOwner=fixtureCustomer, startGuest=guest, postedBefore=postKeys.length;
+  const creator="fixture-draft-owner-a", other="fixture-draft-owner-b";
+  const text="Private fixture workbook", notes="Private fixture blue cover", source="https://example.invalid/workbook";
+  const product=get("custom-draft-query"), preferences=get("custom-draft-notes"), link=get("custom-draft-url");
+  const published=()=>page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/auth/session");
+  const open=async()=>{
+   if(!(await get("custom-request-draft-screen").isVisible())) await get("order-open-custom-cta").click();
+   await product.waitFor();
+  };
+  const expectBlank=async()=>{
+   assert.equal(await product.inputValue(),"","a different or unverified owner must not see the inquiry");
+   assert.equal(await preferences.inputValue(),"");
+   assert.equal(await link.inputValue(),"");
+  };
+  const expectOwned=async()=>{
+   await page.waitForFunction(text=>globalThis.document.querySelector('[data-testid="custom-draft-query"]')?.value===text,text);
+   assert.equal(await preferences.inputValue(),notes);
+   assert.equal(await link.inputValue(),source);
+  };
+  try {
+   fixtureCustomer=creator; guest=mode==="verified guest handoff"||mode==="unclaimed without handoff"||mode==="abandoned handoff";
+   let session=published(); await goto("/order?auth=complete"); await open(); await session;
+   await byText(guest?"Ворид шудан":"Фармоиш додан",guest?"Войти":"Заказать").waitFor();
+   await product.fill(text); await preferences.fill(notes); await link.fill(source);
+   if(guest){
+    session=published(); await page.reload(); await session; await open();
+    await byText("Ворид шудан","Войти").waitFor(); await expectOwned();
+    if(mode==="unclaimed without handoff") {
+     fixtureCustomer=other; guest=false;
+     session=published(); await page.reload(); await session; await open(); await expectBlank();
+     assert.equal(postKeys.length,postedBefore,"ordinary account entry cannot claim a guest draft");
+     return;
+    }
+    await byText("Ворид шудан","Войти").click(); await page.waitForURL(/\/auth(?:[/?]|$)/);
+    if(mode==="abandoned handoff") {
+     session=published(); await goto("/order?auth=complete"); await session; await open();
+     await byText("Ворид шудан","Войти").waitFor(); await expectOwned();
+     fixtureCustomer=other; guest=false;
+     session=published(); await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("online"))); await session;
+     await page.waitForFunction(()=>globalThis.document.querySelector('[data-testid="custom-draft-query"]')?.value==="");
+     await expectBlank();
+     assert.equal(postKeys.length,postedBefore,"a return confirmed signed out must not remain claimable");
+     return;
+    }
+    guest=false;
+    session=published(); await goto("/order?auth=complete"); await session; await open();
+    await byText("Фармоиш додан","Заказать").waitFor();
+    await expectOwned();
+   }
+   session=published(); await page.reload(); await session; await open(); await expectOwned();
+
+   if(mode==="unavailable session") {
+    inquirySessionUnavailable=true;
+    session=published(); await page.reload(); assert.equal((await session).status(),503); await open();
+    await page.getByText(ru?"Не удалось проверить аккаунт. Черновик сохранён.":"Ҳисоб санҷида нашуд. Пешнавис нигоҳ дошта шуд.",{exact:true}).waitFor();
+    await expectBlank();
+    assert.equal(await product.isDisabled(),true,"an unverified owner cannot edit a hidden draft");
+    assert.equal(await preferences.isDisabled(),true);
+    inquirySessionUnavailable=false;
+    session=published(); await byText("Аз нав кӯшиш кардан","Повторить").click(); await session; await expectOwned();
+   }
+   fixtureCustomer=other;
+   session=published(); await page.reload(); await session; await open(); await expectBlank();
+   assert.equal(await get("custom-draft-submit").isDisabled(),true);
+   await get("custom-draft-back").click();
+   await byText("Профил","Профиль").click(); await page.waitForURL(/\/profile$/);
+   await page.goBack(); await page.waitForURL(/\/order(?:[?]|$)/); await open(); await expectBlank();
+   assert.equal(postKeys.length,postedBefore,"ownership and navigation never send a request");
+  } finally {
+   fixtureCustomer=startOwner; guest=startGuest; inquirySessionUnavailable=false;
+   await page.evaluate(()=>{
+    globalThis.sessionStorage.removeItem("hsk_shop_custom_draft_v1"); globalThis.sessionStorage.removeItem("hsk_shop_custom_resume_v1");
+   });
+  }
  });
  const prepareBoundQuote=async (outcome, options={})=>{
   boundQuote={outcome,version:2,accepted:false,events:[],posts:[],...options};

@@ -32,10 +32,13 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
       typeof d.notes !== "string" || d.notes.length > 1000 || typeof d.sourceUrl !== "string" ||
       d.sourceUrl.length > 1000 || !Number.isInteger(d.quantity) || d.quantity < 1 || d.quantity > 99 ||
       !Number.isFinite(d.updatedAt)) return null;
+    const ownerKey = value.ownerKey ?? null;
+    // A malformed owner tag is not a guest draft.
+    if (ownerKey !== null && (typeof ownerKey !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerKey))) return null;
     const intent = value.intent;
     return {
       draft: d,
-      ownerKey: typeof value.ownerKey === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.ownerKey) ? value.ownerKey : null,
+      ownerKey,
       intent: intent && intent.fingerprint === customDraftFingerprint(d) && typeof intent.key === "string" &&
         /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? {
           fingerprint: intent.fingerprint, key: intent.key,
@@ -47,9 +50,13 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
   }
 }
 
+export function hasRequestDraftContent(draft: OrderDraft): boolean {
+  return Boolean(draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1);
+}
+
 export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent | null, storage = draftStorage(), ownerKey: string | null = null) {
   try {
-    if (draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1) {
+    if (hasRequestDraftContent(draft)) {
       storage?.setItem(SLOT, JSON.stringify({ draft, ownerKey, intent: intent?.fingerprint === customDraftFingerprint(draft) ? intent : null }));
     } else {
       storage?.removeItem(SLOT);

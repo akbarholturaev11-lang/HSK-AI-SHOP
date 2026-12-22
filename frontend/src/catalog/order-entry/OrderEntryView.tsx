@@ -67,6 +67,7 @@ export interface OrderEntryViewProps {
   onSubmitDraft?: (draft: OrderDraft) => void;
   submitting?: boolean;
   confirmationPending?: boolean;
+  draftHidden?: boolean;
   submissionNotice?: string;
   submissionBlocked?: string;
   checkingSession?: boolean;
@@ -99,6 +100,7 @@ export function OrderEntryView({
   onSubmitDraft,
   submitting = false,
   confirmationPending = false,
+  draftHidden = false,
   submissionNotice,
   submissionBlocked,
   checkingSession,
@@ -123,6 +125,7 @@ export function OrderEntryView({
         onBack={onCloseCustomDraft}
         submitting={submitting}
         confirmationPending={confirmationPending}
+        draftHidden={draftHidden}
         {...(submissionNotice ? { submissionNotice } : {})}
         {...(submissionBlocked ? { submissionBlocked } : {})}
         {...(checkingSession === undefined ? {} : { checkingSession })}
