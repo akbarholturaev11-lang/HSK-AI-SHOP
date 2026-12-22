@@ -34,7 +34,7 @@ const labels = {
     support: "Кумак", missingCode: "Рамзи карго ҳанӯз дода нашудааст.", moreParcels: "8 бори охир нишон дода мешавад.",
     offline: "Ба интернет пайваст нестед.", loading: "Маълумоти фармоиш бор мешавад", caseOpen: "Муроҷиат дар баррасӣ", viewCases: "Дидани муроҷиатҳои баргардонӣ", refreshed: "Навсозии охирин",
     status: { active: "Дар ҷараён", exception: "Дар баррасӣ", completed: "Анҷом ёфт", cancelled: "Бекор шуд", awaiting_payment: "Интизори пардохт" },
-    logistics: { not_started: "Интиқол ҳанӯз оғоз нашудааст", cargo_accepted: "Ба карго супорида шуд", in_transit: "Дар роҳ", arrived_tj: "Ба Тоҷикистон расид", ready_for_collection: "Омодаи қабул", delivery_requested: "Расонидан дархост шуд", out_for_delivery: "Расонида мешавад", received: "Қабул шуд", exception: "Дар баррасӣ" },
+    logistics: { not_started: "Интиқол ҳанӯз оғоз нашудааст", cargo_accepted: "Ба карго супорида шуд", in_transit: "Дар роҳ", arrived_tj: "Ба Тоҷикистон расид", ready_for_collection: "Омодаи қабул", delivery_requested: "Расонидан дархост шуд", out_for_delivery: "Расонида мешавад", received: "Қабул шуд", exception: "Мушкили расонидан дар баррасӣ" },
     payment: { not_started: "Оғоз нашудааст", awaiting_payment: "Интизори пардохт", pending_verification: "Дар санҷиш", partially_paid: "Қисман тасдиқ шуд", verified_paid: "Тасдиқ шуд", refund_pending: "Баргардонӣ дар баррасӣ", refunded: "Баргардонида шуд", exception: "Дар баррасӣ" },
   },
   ru: {
@@ -48,7 +48,7 @@ const labels = {
     support: "Поддержка", missingCode: "Перевозчик ещё не присвоил номер.", moreParcels: "Показаны последние 8 отправлений.",
     offline: "Нет подключения к интернету.", loading: "Загрузка данных заказа", caseOpen: "Обращение на рассмотрении", viewCases: "Посмотреть обращения о возврате", refreshed: "Последнее обновление",
     status: { active: "В работе", exception: "На рассмотрении", completed: "Завершён", cancelled: "Отменён", awaiting_payment: "Ожидает оплаты" },
-    logistics: { not_started: "Доставка ещё не началась", cargo_accepted: "Передано перевозчику", in_transit: "В пути", arrived_tj: "Прибыло в Таджикистан", ready_for_collection: "Готово к выдаче", delivery_requested: "Доставка запрошена", out_for_delivery: "Передано в доставку", received: "Получено", exception: "На рассмотрении" },
+    logistics: { not_started: "Доставка ещё не началась", cargo_accepted: "Передано перевозчику", in_transit: "В пути", arrived_tj: "Прибыло в Таджикистан", ready_for_collection: "Готово к выдаче", delivery_requested: "Доставка запрошена", out_for_delivery: "Передано в доставку", received: "Получено", exception: "Проблема с доставкой на рассмотрении" },
     payment: { not_started: "Не начата", awaiting_payment: "Ожидается оплата", pending_verification: "На проверке", partially_paid: "Подтверждена частично", verified_paid: "Подтверждена", refund_pending: "Возврат на рассмотрении", refunded: "Возвращена", exception: "На рассмотрении" },
   },
 } as const;
@@ -223,6 +223,10 @@ function TrackingSkeleton({ label }: { label: string }) {
 }
 
 type Tracking = ReturnType<typeof customerOrderTrackingSchema.parse>;
+function currentEta(record: Tracking, parcel: Tracking["parcels"][number] | undefined, lang: Lang) {
+  return record.logistics === "exception" ? null : localizedDate(parcel?.eta_at ?? null, lang);
+}
+
 function TrackingEvidence({ record, lang }: { record: Tracking; lang: Lang }) {
   const t = labels[lang];
   const stages = [t.accepted, t.dispatched, t.arrived] as const;
@@ -231,6 +235,7 @@ function TrackingEvidence({ record, lang }: { record: Tracking; lang: Lang }) {
   const latest = [...checkpoints].sort((a, b) => b.time - a.time)[0];
   const primary = record.parcels.find((parcel) => Boolean(parcel.tracking_code)) ?? record.parcels[0];
   const trackingCode = primary?.tracking_code;
+  const shipmentException = record.logistics === "exception";
 
   async function copyCode(code: string) {
     try {
@@ -252,11 +257,12 @@ function TrackingEvidence({ record, lang }: { record: Tracking; lang: Lang }) {
       <p className="mt-auto text-xs text-ink-secondary">{t.noGps}</p>
     </section>
     <section className="mt-[19px]" aria-label={t.route}>
-      <h2 className="text-xl font-bold">{record.case_open ? t.caseOpen : t.logistics[record.logistics]}</h2>
+      <h2 className="text-xl font-bold">{record.case_open && !shipmentException ? t.caseOpen : t.logistics[record.logistics]}</h2>
+      {shipmentException && record.case_open && <p className="mt-1 text-sm text-ink-secondary">{t.caseOpen}</p>}
       {latest && <p className="mt-1 text-sm text-ink-secondary">{latest.label} · {localizedDate(latest.value, lang)}</p>}
       <dl className="mt-3 divide-y divide-divider">
         <div className="flex min-h-9 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1 text-sm">
-          <dt className="text-ink-secondary">{t.eta}</dt><dd className="font-semibold">{localizedDate(primary?.eta_at ?? null, lang) ?? t.unknown}</dd>
+          <dt className="text-ink-secondary">{t.eta}</dt><dd className="font-semibold">{currentEta(record, primary, lang) ?? t.unknown}</dd>
         </div>
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1 text-sm">
           <dt className="text-ink-secondary">{t.cargo}</dt>
@@ -288,7 +294,7 @@ function TrackingHistory({ record, lang }: { record: Tracking; lang: Lang }) {
         {record.parcels.map((parcel, i) => (
           <div key={`${parcel.tracking_code ?? ""}:${i}`} className="space-y-1 border-t border-divider py-3 text-sm">
             {parcel.tracking_code && <p className="break-all"><strong>{t.cargo}:</strong> {parcel.tracking_code}</p>}
-            {record.parcels.length > 1 && <p>{t.eta}: {localizedDate(parcel.eta_at, lang) ?? t.unknown}</p>}
+            {record.parcels.length > 1 && <p>{t.eta}: {currentEta(record, parcel, lang) ?? t.unknown}</p>}
             {events(parcel, t).map((event) => <p key={event.index}>{event.label} · {localizedDate(event.value, lang)}</p>)}
           </div>
         ))}

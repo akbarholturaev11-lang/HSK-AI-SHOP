@@ -201,14 +201,15 @@ describe("My Orders active, history and tracking boundary", () => {
           VALUES (?,?,'pin_synthetic','TJS',?,?,?,0,?,?,?,'fixture','fixture_transaction')`)
           .bind(`brt_fixture_${id}`, `PRIVATE-BANK-REFERENCE-${id}`, amount, applied, shortfall, late, status, NOW).run();
       };
-      const read = async () => {
+      const readRecord = async () => {
         const res = await app.request(url, owner.options, env);
         expect(res.status).toBe(200);
         expect(res.headers.get("Cache-Control")).toMatch(/no-store/);
         const payload = customerOrderTrackingSchema.parse(await res.json());
         expect(JSON.stringify(payload)).not.toMatch(/PRIVATE-|fixture_transaction|Fixture name/);
-        return payload.payment_result;
+        return payload;
       };
+      const read = async () => (await readRecord()).payment_result;
       expect(await read()).toBeNull();
       await appendTxn("partial", "partial_shortfall", 1000, 1000, 1900, 0);
       expect(await read()).toBeNull();
@@ -219,6 +220,50 @@ describe("My Orders active, history and tracking boundary", () => {
       expect(await read()).toBeNull();
       await db.prepare("UPDATE payment_instructions SET payment_state = 'verified_paid' WHERE id = 'pin_synthetic'").run();
       expect(await read()).toEqual({ amount_tjs_minor: 2900, method: "Example method", received_at: NOW });
+
+      // S07.01h: preserve the paid/order and real shipment facts when a
+      // separate logistics exception opens a remedy, without promising the old ETA.
+      const priorEta = "2027-01-16T11:00:00.000Z";
+      await db.batch([
+        db.prepare(`INSERT INTO carrier_services
+          (id,provider_code,provider_name,service_mode,billing_basis,tariff_rate_minor,tariff_currency,
+          eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,actor_ref,last_operation_key)
+          VALUES ('csv_exception_fixture','fixture-exception','Fixture carrier','ordinary','weight_kg',100,'TJS',
+          1,2,'Fixture warehouse','Fixture contact','fixture','fixture-carrier')`),
+        db.prepare(`INSERT INTO cargo_batches
+          (id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,accepted_at,dispatched_at,actor_ref,last_operation_key)
+          VALUES ('cb_exception_fixture','csv_exception_fixture','FIXTURE-EXCEPTION','fixture_city','land','dispatched',?,?,?,
+          'fixture','fixture-cargo-batch')`).bind(NOW,NOW,NOW),
+        db.prepare(`INSERT INTO cargo_parcels
+          (id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,tracking_code,custody_state,booked_at,
+          accepted_at,dispatched_at,eta_at,actor_ref,last_operation_key)
+          VALUES ('cp_exception_fixture','cb_exception_fixture',?,'oi_records_29',2,2,'FIXTURE-PARCEL','TRACK-EXCEPTION','in_transit',
+          ?,?,?,?,'fixture','fixture-cargo-parcel')`).bind(ref,NOW,NOW,NOW,priorEta),
+        db.prepare("UPDATE orders SET payment_state='verified_paid',procurement_state='purchased' WHERE order_ref=?").bind(ref),
+      ]);
+      expect(await readRecord()).toMatchObject({
+        status:"active",logistics:"in_transit",payment:"verified_paid",case_open:false,
+        parcels:[{tracking_code:"TRACK-EXCEPTION",accepted_at:NOW,dispatched_at:NOW,arrived_at:null,eta_at:priorEta}],
+      });
+      await db.batch([
+        db.prepare("UPDATE orders SET order_status='exception',logistics_state='exception' WHERE order_ref=?").bind(ref),
+        db.prepare("UPDATE cargo_parcels SET custody_state='held_disputed' WHERE id='cp_exception_fixture'"),
+        db.prepare(`INSERT INTO return_cases
+          (id,order_ref,item_ref,issue_key,authorized_customer_ref,contract_kind,formed,purchased,custody_state,route,
+          reason_code,quantity,eligible_amount_minor,evidence_status,status,actor_ref,last_operation_key)
+          VALUES ('rc_exception_fixture',?,'oi_records_29','issue_exception_fixture',?,'custom_agency',1,1,'in_transit',
+          'in_flight_remedy_review','delay_or_non_delivery',2,0,'unavailable_support_fallback','active','fixture','fixture-exception-case')`)
+          .bind(ref,owner.customer),
+      ]);
+      expect(await readRecord()).toMatchObject({
+        ref,status:"active",logistics:"exception",payment:"verified_paid",case_open:true,
+        payment_result:{amount_tjs_minor:2900,method:"Example method",received_at:NOW},
+        parcels:[{tracking_code:"TRACK-EXCEPTION",accepted_at:NOW,dispatched_at:NOW,arrived_at:null,eta_at:null}],
+      });
+      const history = await app.request(BASE + "/records?tab=history", owner.options, env);
+      expect(customerOrderRecordsSchema.parse(await history.json()).orders).toEqual([]);
+      expect(await db.prepare("SELECT eta_at FROM cargo_parcels WHERE id='cp_exception_fixture'").first("eta_at")).toBe(priorEta);
+      expect(await db.prepare("SELECT procurement_state FROM orders WHERE order_ref=?").bind(ref).first("procurement_state")).toBe("purchased");
       expect((await app.request(url, other.options, env)).status).toBe(404);
       expect((await app.request(url, {}, env)).status).toBe(401);
       await appendTxn("conflict", "exact", 2900, 2900, 0, 0);

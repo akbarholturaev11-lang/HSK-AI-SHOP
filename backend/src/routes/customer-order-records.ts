@@ -89,9 +89,11 @@ customerOrderRecords.get("/records/:ref", async (c) => {
   if (!row) return fail(c, "not_found");
   // The owned record above fixes the scope. A second ownership join avoids
   // displaying logistics if the order ceases to be visible in the meantime.
+  // A stored estimate is not a current ETA while shipment is under review.
   const parcels = await c.env.SHOP_DB.prepare(`
     SELECT CASE WHEN LENGTH(p.tracking_code) <= 120 THEN p.tracking_code ELSE NULL END AS tracking_code,
-      p.accepted_at, p.dispatched_at, p.arrived_at, p.eta_at
+      p.accepted_at, p.dispatched_at, p.arrived_at,
+      CASE WHEN o.logistics_state <> 'exception' THEN p.eta_at ELSE NULL END AS eta_at
     FROM cargo_parcels p
     JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = ?
     JOIN order_items i ON i.id = p.item_ref AND i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1

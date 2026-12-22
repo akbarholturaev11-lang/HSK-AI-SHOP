@@ -36,6 +36,7 @@ async function run(browser, size, ru) {
  let inquiryReceipt="matching";
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
+ let trackingForRead=null;
  let handoverForRead=null;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
@@ -75,7 +76,8 @@ async function run(browser, size, ru) {
   if(x.endsWith("/orders/records/"+REF))return send({...order,ref:mismatchedRemedyRef?OTH:REF,...(receivedForRemedy?{status:"completed",logistics:"received"}:{}),
     parcels:[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,eta_at:null}],has_more_parcels:false,
     ...(paymentStateForRead ? {payment:paymentStateForRead} : {}),
-    payment_result:paid&&!paymentStateForRead?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null});
+    payment_result:paid&&!paymentStateForRead?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null,
+    ...trackingForRead});
   if(handoverForRead && x.endsWith("/orders/records/"+REF+"/handover")) return send(handoverForRead);
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
@@ -358,6 +360,46 @@ async function run(browser, size, ru) {
   await byText("Таърих","История").click();
   await page.getByText(new RegExp(OTH)).waitFor();
   assert.equal(await page.getByText(new RegExp(REF)).count(),0);
+ });
+ await verify("S07.01h / C08 paid shipment exception preserves facts, not the old estimate",async()=>{
+  const oldEstimate="2027-01-16T11:00:00.000Z";
+  const estimate=ru?"Ориентировочный срок":"Муҳлати тахминӣ";
+  const unknown=ru?"Пока не подтверждён":"Ҳоло тасдиқ нашуд";
+  const route=ru?"Ход доставки":"Раванди расонидан";
+  const remedy=ru?"Обращение на рассмотрении":"Муроҷиат дар баррасӣ";
+  const shipmentException=ru?"Проблема с доставкой на рассмотрении":"Мушкили расонидан дар баррасӣ";
+  const parcels=[{tracking_code:"TRACK-FIXTURE",accepted_at:DATE,dispatched_at:DATE,arrived_at:null,eta_at:oldEstimate},
+    {tracking_code:"TRACK-SECOND",accepted_at:DATE,dispatched_at:null,arrived_at:null,eta_at:oldEstimate}];
+  try {
+   const before=postKeys.length;
+   trackingForRead={case_open:false,logistics:"in_transit",parcels};
+   await goto("/orders/"+REF);
+   const current=page.getByRole("region",{name:route});
+   await current.getByRole("heading",{name:ru?"В пути":"Дар роҳ",exact:true}).waitFor();
+   const value=current.locator("dl div").filter({hasText:estimate}).locator("dd");
+   const knownEstimate=await value.innerText();
+   assert.ok(knownEstimate.length>0 && knownEstimate!==unknown);
+
+   trackingForRead={case_open:true,logistics:"exception",parcels};
+   await page.reload();
+   assert.deepEqual({
+    heading:await current.getByRole("heading").innerText(),
+    currentEstimate:await value.innerText(),
+   },{heading:shipmentException,currentEstimate:unknown});
+   await current.getByText(remedy,{exact:true}).waitFor();
+   await current.getByText("TRACK-FIXTURE",{exact:true}).waitFor();
+   await page.locator("details").getByText(route,{exact:true}).click();
+   const history=page.locator("details").filter({hasText:route});
+   await history.getByText(/TRACK-SECOND/).waitFor();
+   assert.equal(await history.getByText(knownEstimate,{exact:false}).count(),0);
+   assert.ok(await history.getByText(ru?/^Отправлено · /:/^Фиристода шуд · /).isVisible());
+   await get("order-tracking-facts").getByText(ru?"Оплата: Подтверждена":"Пардохт: Тасдиқ шуд",{exact:true}).waitFor();
+   assert.equal(await page.getByRole("button",{name:/Информация о получении|Тафсилоти қабул/}).count(),0);
+   await byText("Дидани муроҷиатҳои баргардонӣ","Посмотреть обращения о возврате").waitFor();
+   await get("shop-open-payment-result").click();
+   await get("shop-payment-result").getByText("29 TJS",{exact:true}).waitFor();
+   assert.equal(postKeys.length,before); await overflow();
+  } finally {trackingForRead=null;}
  });
  await verify("S07.01e / C09 carrier withdrawal is explicit without pickup or payment",async()=>{
   handoverForRead={pickup:{status:"delivery_outcome_unknown",warehouse_name:null,warehouse_address:null,warehouse_contact:null,
