@@ -35,7 +35,7 @@ async function run(browser, size, ru) {
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
  let fixtureCustomer="fixture-owner", remedyOrderReadFailures=0;
- let shortQuote=false, omitLocality=false, inactiveRecipient=false;
+ let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
  let handoverForRead=null;
@@ -55,7 +55,39 @@ async function run(browser, size, ru) {
         request_text:inquiryReceipt==="mismatched"?"Different inquiry in fixture":draft.request_text,
         request_quantity:inquiryReceipt==="mismatched"?2:draft.request_quantity});
   }
-  assert.equal(req.method(),"GET","only the intercepted fixture submit may POST");
+  if(boundQuote && x.endsWith(`/custom-requests/${REF}/agreement`)){
+   const b=boundQuote;
+   if(req.method()==="POST"){
+    b.events.push("post");
+    b.posts.push({key:req.headers()["idempotency-key"], payload:req.postDataJSON()});
+    if(b.outcome==="normal"){
+     b.accepted=true;
+     return send({state:"accepted",order_revision:5});
+    }
+    if(b.posts.length===1){
+     if(b.outcome==="committed") b.accepted=true;
+     if(b.outcome==="changed") b.version=3;
+     return route.fulfill({status:b.outcome==="not-committed"?408:503,json:{error:{code:"unavailable"}}});
+    }
+    if(b.outcome==="changed") return route.fulfill({status:409,json:{error:{code:"revision_conflict"}}});
+    b.accepted=true;
+    return send({state:"accepted",order_revision:5});
+   }
+   assert.equal(req.method(),"GET");
+   b.events.push("read");
+   if(b.outcome==="not-committed"&&b.events.filter(v=>v==="read").length===2){
+    return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+   }
+   if(b.accepted) return send({state:"accepted"});
+   return send({state:"available",order_revision:b.version+2,quote_revision:b.version,policy_version:b.version,
+     seller_legal_name:"Fixture seller",terms_tj:`Шартҳои санҷишӣ ${b.version}`,terms_ru:`Проверочные условия ${b.version}`,
+     delivery_locality_id:"loc_fixture",locality_tj:"Душанбе",locality_ru:"Душанбе",pickup_point_name:"Fixture warehouse",
+     pickup_point_address:"Fixture address",earliest_delivery_days:4,latest_delivery_days:10,delivery_deadline_at:UNTIL,
+     supplier_unit_minor:1100,supplier_original_minor:2200,supplier_currency:"TJS",supplier_tjs_minor:2200,supplier_fx_micros:1000000,
+     freight_mode:"carrier_direct",freight_original_minor:100,freight_currency:"TJS",freight_tjs_minor:100,freight_fx_micros:1000000,
+     recipients:[{id:address.id,revision:1,name:address.recipient_name,masked_phone:address.masked_phone,is_default:true}]});
+  }
+  assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
@@ -87,6 +119,10 @@ async function run(browser, size, ru) {
   if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
+   if(boundQuote&&ref===REF)return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...boundQuote.accepted?{status:"accepted"}:{
+    status:"review",quote_revision:boundQuote.version,exact_total_minor:boundQuote.version===2?AMOUNT:3900,
+    deadline:UNTIL,currency:"TJS",agreement_configured:true,
+   }});
    return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...ref===OLD?{status:"expired"}:{status:"review",quote_revision:2,exact_total_minor:AMOUNT,deadline:shortQuote?new Date(Date.parse(DATE)+45*60_000).toISOString():UNTIL,currency:"TJS"}});
   }
   if(x.endsWith("/payment-history")){
@@ -218,6 +254,70 @@ async function run(browser, size, ru) {
    assert.equal(postDrafts[before]?.request_quantity,1);
    assert.equal(await page.locator('[data-c052-description]').textContent(),text);
   } finally {guest=false; channelReady=initialChannel;}
+ });
+ const reviewBoundQuote=async outcome=>{
+  boundQuote={outcome,version:2,accepted:false,events:[],posts:[]};
+  await goto("/orders/"+REF+"/checkout");
+  const panel=get("bound-quote-agreement");
+  await panel.getByRole("combobox").selectOption(address.id);
+  await panel.getByRole("checkbox").check();
+  await byText("Қабул кардан ва идома додан","Принять и продолжить").click();
+  if(outcome!=="normal")await panel.getByRole("alert").waitFor();
+  return panel;
+ };
+ const checkAgreement=()=>byText("Аз нав санҷидан","Проверить снова").and(page.locator("button:enabled"));
+ await verify("C06 agreement recovery / accepted response lost, reconcile without a second submit",async()=>{
+  try{
+   await reviewBoundQuote("committed");
+   await checkAgreement().click();
+   await get("bound-quote-accepted").waitFor({timeout:4000});
+   assert.deepEqual(boundQuote.events,["read","post","read"]);
+   assert.equal(boundQuote.posts.length,1);
+  }finally{boundQuote=null;}
+ });
+ await verify("C06 agreement recovery / uncertain read holds and only explicit exact retry resends",async()=>{
+  try{
+   const panel=await reviewBoundQuote("not-committed");
+   assert.equal(await panel.getByRole("combobox").isDisabled(),true);
+   await checkAgreement().click();
+   await checkAgreement().waitFor({timeout:4000}); // first reconciliation still unavailable
+   assert.deepEqual(boundQuote.events,["read","post","read"]);
+   assert.equal(boundQuote.posts.length,1);
+   await checkAgreement().click();
+   const resend=byText("Дубора фиристодан","Отправить повторно");
+   await resend.waitFor({timeout:4000});
+   assert.deepEqual(boundQuote.events,["read","post","read","read"]);
+   assert.equal(boundQuote.posts.length,1);
+   await resend.click();
+   await get("bound-quote-accepted").waitFor({timeout:4000});
+   assert.deepEqual(boundQuote.events,["read","post","read","read","post"]);
+   assert.equal(boundQuote.posts.length,2);
+   assert.match(boundQuote.posts[0].key,/^[0-9a-f-]{36}$/);
+   assert.deepEqual(boundQuote.posts[1],boundQuote.posts[0]);
+  }finally{boundQuote=null;}
+ });
+ await verify("C06 agreement recovery / changed terms require a fresh unselected consent",async()=>{
+  try{
+   const panel=await reviewBoundQuote("changed");
+   await checkAgreement().click();
+   await panel.getByText(/Шартҳо ё масир дигар дастрас нестанд|Условия или маршрут больше недоступны/).waitFor();
+   assert.deepEqual(boundQuote.events,["read","post","read"]);
+   assert.equal(boundQuote.posts.length,1);
+   await checkAgreement().click();
+   await get("checkout-quote-costs").getByText("39 TJS",{exact:true}).waitFor();
+   assert.equal(await panel.getByRole("checkbox").isChecked(),false);
+   assert.equal(await panel.getByRole("combobox").inputValue(),"");
+   assert.equal(await byText("Қабул кардан ва идома додан","Принять и продолжить").isDisabled(),true);
+   assert.equal(boundQuote.posts.length,1);
+  }finally{boundQuote=null;}
+ });
+ await verify("C06 agreement recovery / normal acceptance still submits once",async()=>{
+  try{
+   await reviewBoundQuote("normal");
+   await get("bound-quote-accepted").waitFor({timeout:4000});
+   assert.deepEqual(boundQuote.events,["read","post"]);
+   assert.equal(boundQuote.posts.length,1);
+  }finally{boundQuote=null;}
  });
  await verify("C06.1 / C06.2 / C06.3",async()=>{
   await goto("/orders/"+REF+"/checkout");

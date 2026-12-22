@@ -16,7 +16,8 @@ const agreementCopy = {
     sourceCost:"Арзиши мол аз таъминкунанда", freightCost:"Хароҷоти боркашонӣ (тахмин)", direct:"Алоҳида ба боркашон пардохт мешавад; ба ҷамъи мағоза дохил нест.",
     entrusted:"Амонат барои боркашонӣ ба маблағи фармоиш дохил аст.", rate:"Қурби тасдиқшуда",
     accepted:"Шартҳо қабул шуданд", noPay:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", support:"Тамос бо мо",
-    invalid:"Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.", unknown:"Натиҷа тасдиқ нашуд. Бо ҳамон маълумот такрор кунед.", retry:"Аз нав санҷидан" },
+    invalid:"Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.", unknown:"Натиҷа тасдиқ нашуд. Аввал ҳолатро аз нав санҷед.",
+    retry:"Аз нав санҷидан", retryReady:"Қабули шартҳо ҳанӯз сабт нашудааст. Метавонед бо ҳамон интихоб дубора фиристед.", resend:"Дубора фиристодан" },
   ru: { heading:"Подтверждение заказа", terms:"Условия заказа", read:"Читать условия", consent:"Я принимаю условия этого заказа",
     supplier:"Продавец", route:"Получение на складе", recipient:"Получатель", select:"Выберите получателя",
     add:"Адреса и получатели", addNote:"Выберите или добавьте получателя для этого города.",
@@ -24,7 +25,8 @@ const agreementCopy = {
     sourceCost:"Стоимость товара у поставщика", freightCost:"Расходы на перевозку (оценка)", direct:"Оплачивается перевозчику отдельно; не входит в сумму магазина.",
     entrusted:"Депозит на перевозку включён в сумму заказа.", rate:"Подтверждённый курс",
     accepted:"Условия приняты", noPay:"Подтверждённых реквизитов пока нет. Не переводите деньги.", support:"Связаться с нами",
-    invalid:"Условия или маршрут больше недоступны. Проверьте снова.", unknown:"Результат не подтверждён. Повторите с теми же данными.", retry:"Проверить снова" },
+    invalid:"Условия или маршрут больше недоступны. Проверьте снова.", unknown:"Результат не подтверждён. Сначала проверьте статус.",
+    retry:"Проверить снова", retryReady:"Принятие пока не зарегистрировано. Можно отправить повторно с теми же данными.", resend:"Отправить повторно" },
 } as const;
 const revision = z.number().int().positive();
 const agreement = z.discriminatedUnion("state", [z.object({state:z.literal("available"), order_revision:revision, quote_revision:revision,
@@ -86,7 +88,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   const alternatePickup = pickup !== value.delivery_locality_id;
   const [consent,setConsent] = useState(false);
   const [pending,setPending] = useState(false);
-  const [error,setError] = useState<"conflict"|"unknown"|null>(null);
+  const [error,setError] = useState<"conflict"|"unknown"|"retryable"|null>(null);
   const inFlight = useRef(false);
   const request = useRef<{key:string;body:string}|null>(null);
   const recipient = value.recipients.find((r) => r.id === address);
@@ -100,19 +102,35 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
     request.current = null;
   };
   async function accept() {
-    if (alternatePickup || !recipient || !consent || inFlight.current || error === "conflict" || Date.parse(quote.deadline) <= Date.now()) return;
+    if (alternatePickup || !recipient || !consent || inFlight.current || error === "conflict") return;
+    if (error !== "unknown" && Date.parse(quote.deadline) <= Date.now()) return;
     const body = JSON.stringify({expected_order_revision:value.order_revision, expected_quote_revision:value.quote_revision,
       policy_version:value.policy_version, recipient_address_id:recipient.id, recipient_address_revision:recipient.revision,
       terms_accepted:true, displayed_locale:lang});
-    if (error === "unknown" && request.current?.body !== body) return;
+    if ((error === "unknown" || error === "retryable") && request.current?.body !== body) return;
     if (request.current?.body !== body) request.current = {key:crypto.randomUUID(),body};
+    const intent = request.current;
     inFlight.current = true; setPending(true); setError(null);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 16000);
     try {
-      const response = await fetcher(path,{method:"POST", credentials:"same-origin", cache:"no-store", signal:controller.signal, body,
-        headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:request.current.key, Accept:"application/json"}});
-      if (response.status >= 500) throw new Error("unknown");
+      if (error === "unknown") {
+        // Reconcile through the existing owner-scoped read. A still-available
+        // response permits only a separate, explicit retry of this exact intent.
+        const response = await fetcher(path,{cache:"no-store",credentials:"same-origin",signal:controller.signal});
+        if ([401,403,404,409].includes(response.status)) return setError("conflict");
+        if (!response.ok) throw new Error("unknown");
+        const current = agreement.parse(await response.json());
+        if (current.state === "accepted") { done(); return; }
+        if (current.state !== "available" || current.order_revision !== value.order_revision ||
+          current.quote_revision !== value.quote_revision || current.policy_version !== value.policy_version ||
+          current.delivery_locality_id !== value.delivery_locality_id || Date.parse(quote.deadline) <= Date.now() ||
+          !current.recipients.some((r) => r.id === recipient.id && r.revision === recipient.revision)) return setError("conflict");
+        return setError("retryable");
+      }
+      const response = await fetcher(path,{method:"POST", credentials:"same-origin", cache:"no-store", signal:controller.signal, body:intent.body,
+        headers:{"Content-Type":"application/json",[OPERATION_KEY_HEADER]:intent.key, Accept:"application/json"}});
+      if (response.status === 408 || response.status >= 500) throw new Error("unknown");
       if (!response.ok) return setError("conflict");
       const res = acceptResult.parse(await response.json());
       if (res.order_revision !== value.order_revision + 1) throw new Error("unknown");
@@ -158,10 +176,11 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><label className="flex items-center gap-2"><input className="size-[22px]" type="checkbox" checked={consent}
         disabled={!recipient || frozen} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
         <button type="button" onClick={() => setShowTerms(true)} className="min-h-11 text-cinnabar-dark underline">{t.read}</button></div>
-      {error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>}
+      {error === "retryable" ? <p role="status">{t.retryReady}</p>
+        : error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>}
       <button type="button" disabled={pending || !recipient || !consent || error === "conflict"}
         onClick={() => void accept()} className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised disabled:bg-card-surface disabled:text-ink-secondary">
-        {error === "unknown" ? t.retry : t.accept}</button>
+        {error === "unknown" ? t.retry : error === "retryable" ? t.resend : t.accept}</button>
       {error === "conflict" && <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refresh}>{t.retry}</button>}
       <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
       </>}
