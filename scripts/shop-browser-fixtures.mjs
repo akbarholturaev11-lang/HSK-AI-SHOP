@@ -110,6 +110,11 @@ async function run(browser, size, ru) {
   if(x.endsWith("/owner/logistics/batches"))return send({items:[batch],next_offset:null});
   if(x.endsWith("/"+batch.id)) return send({batch,tracking_code:null,accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,released_at:null,cost:null,has_carrier_evidence:true,parcels:[parcel],next_offset:null});
   if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
+  if(x.endsWith("/owner/finance/shop-ledger")) {
+   const expense={id:"fixture-expense",category:"operating_expense",entry_kind:"original",accounting_effect:"decrease",effective_at:DATE,cash_movement:0,proof_available:1,amount_minor:-1200};
+   const cash={id:"fixture-cash",category:"cash",entry_kind:"original",accounting_effect:"increase",effective_at:DATE,cash_movement:1,proof_available:1,amount_minor:3000};
+   return send({currency:"TJS",from:DATE,to:UNTIL,next_offset:null,items:u.searchParams.get("filter")==="expense"?[expense]:[cash,expense]});
+  }
   if(x.endsWith("/owner/marketplace/laklak/summary"))return send({currency:"TJS",sale_count:1,return_count:0,settlement_count:1,gross_sales_minor:10000,returns_minor:0,known_fees_minor:100,settlements_minor:9000,receivable_minor:1000,has_unknown_fee:false,latest_financial_fact_at:DATE,latest_stock:null});
   if(x.endsWith("/orders/records"))return send({orders:u.searchParams.get("tab")==="history"?[{...order,ref:OTH,status:"completed",logistics:"received",case_open:false}]:[order],has_more:false});
   if(x.endsWith("/orders/records/"+REF)&&remedyOrderReadFailures>0){
@@ -169,9 +174,15 @@ async function run(browser, size, ru) {
    const dock=get("admin-mobile-nav"); await dock.waitFor();
    const more=dock.locator("button"); await more.click();
    const dialog=page.getByRole("dialog"); await dialog.waitFor();
-   assert.equal(await dialog.getByRole("link").count(),3);
+   assert.deepEqual(await dialog.getByRole("link").evaluateAll(links=>links.map(link=>link.getAttribute("href"))),
+    ["/admin/carriers","/admin/returns","/admin/demand","/admin/marketing"]);
    await dialog.locator("button").click(); assert.equal(await dialog.isVisible(),false);
-   await more.click(); await dialog.locator('a[href="/admin/settings"]').click();
+   await more.click(); await dialog.getByRole("link",{name:"Етказиш",exact:true}).click();
+   await page.waitForURL("**/admin/carriers");
+   assert.equal(await dialog.isVisible(),false);
+   const header=get("shop-admin-top");
+   await header.getByRole("link",{name:"Хабарлар",exact:true}).waitFor();
+   await header.getByRole("link",{name:"Созламалар",exact:true}).click();
    await page.waitForURL("**/admin/settings");
    assert.equal(await dialog.isVisible(),false);
   } else { await get("admin-section-nav").waitFor(); assert.equal(await get("admin-mobile-nav").isVisible(),false); }
@@ -192,8 +203,23 @@ async function run(browser, size, ru) {
  });
  await verify("A06.4",async()=>{
   await goto("/admin/finance",true);
-  await page.getByRole("button",{name:/Хароҷот|Расходы/}).click();
-  await get("finance-evidence").waitFor(); await overflow();
+  await page.getByRole("button",{name:"Ҳисоб дафтарини очиш",exact:true}).click();
+  const ledger=get("shop-ledger-evidence");
+  const cash=ledger.getByText("Ҳақиқий пул ҳаракати",{exact:true});
+  await cash.waitFor();
+  const request=page.waitForRequest(r=>{
+   const url=new URL(r.url());
+   return url.pathname==="/api/v1/owner/finance/shop-ledger"&&url.searchParams.get("filter")==="expense";
+  });
+  const expense=ledger.getByRole("button",{name:"Харажат",exact:true});
+  await expense.click();
+  assert.equal((await request).method(),"GET");
+  assert.equal(await expense.getAttribute("aria-pressed"),"true");
+  await cash.waitFor({state:"hidden"});
+  await ledger.getByText("Иш харажати",{exact:true}).waitFor();
+  await ledger.getByText("-12.00 TJS",{exact:true}).waitFor();
+  assert.equal(await get("finance-evidence-summary").count(),0,"Shop ledger is separate from LakLak");
+  await overflow();
  });
  await verify("C05.1-ok",async()=>{
   await goto("/order"); await get("order-open-custom-cta").click();
