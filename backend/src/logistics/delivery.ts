@@ -235,6 +235,10 @@ export async function updateDeliveryFeeOrConsent(
   if (intent.state === "delivery_dispatched" || intent.state === "dispatch_outcome_unknown" || intent.state === "completed") {
     return { outcome: "blocked", reason: "cannot_change_fee_after_dispatch" };
   }
+  // Ordinary fee updates must not reopen a withdrawn or otherwise closed delivery.
+  if (intent.state !== "delivery_quote_pending_consent" && intent.state !== "delivery_consented") {
+    return { outcome: "blocked", reason: "delivery_requires_resolution_before_fee_update" };
+  }
 
   const feeChanged = intent.quoted_fee_tjs_minor !== input.quotedFeeTjsMinor;
   const accepted = input.explicitConsent && (!feeChanged || input.explicitConsent);

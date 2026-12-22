@@ -271,6 +271,62 @@ describe("Step 11.4 C09.2 Single handover intent, direct last-mile fee consent &
     expect(dispatched.state).toBe("delivery_dispatched");
   }, 15_000);
 
+  it.each([false, true])("keeps carrier withdrawal unresolved after an ordinary fee update (explicit consent: %s)", async (explicitConsent) => {
+    const releaseId = await seedReadyRelease("ORD-WITHDRAWAL-4");
+    const opened = await openHandoverIntent(db, agent, {
+      key: key("open_withdrawal"), releaseId, carrierId, mode: "carrier_delivery",
+      carrierCoversDestination: true, quotedFeeTjsMinor: 25_00, explicitConsent: true, occurredAt: T_RELEASE,
+    });
+    if (opened.outcome !== "applied") throw new Error("open failed");
+    const withdrawn = await recordCarrierDeliveryWithdrawal(db, agent, {
+      key: key("withdraw_carrier"), intentId: opened.intentId, expectedRevision: 1, notifiedAt: T_DISPATCH,
+    });
+    if (withdrawn.outcome !== "applied") throw new Error("withdraw failed");
+    expect(withdrawn.state).toBe("carrier_withdrawn_needs_resolution");
+
+    const readIntent = () => db.prepare("SELECT * FROM handover_intents WHERE id = ?").bind(opened.intentId).first();
+    const readEntries = async () => ({
+      journal: (await db.prepare("SELECT action FROM operation_journal WHERE resource_id = ? ORDER BY result_revision").bind(opened.intentId).all()).results,
+      audit: (await db.prepare("SELECT action FROM audit_events WHERE resource_id = ? ORDER BY id").bind(opened.intentId).all()).results,
+      ledger: await db.prepare("SELECT COUNT(*) AS entries FROM ledger_entries").first(),
+    });
+    const held = await readIntent();
+    const before = await readEntries();
+    expect(held).toMatchObject({
+      mode: "carrier_delivery", state: "carrier_withdrawn_needs_resolution", quoted_fee_tjs_minor: 2500,
+      consented_fee_tjs_minor: 2500, fee_consented_at: T_RELEASE, customer_notified_at: T_DISPATCH,
+      cancellation_verified_at: null, dispatch_evidence_ref: null, revision: 2,
+    });
+
+    const occurredAt = "2026-12-28T16:05:00.000Z";
+    const feeUpdate = await updateDeliveryFeeOrConsent(db, agent, {
+      key: key("change_after_withdrawal"), intentId: opened.intentId, expectedRevision: withdrawn.revision,
+      quotedFeeTjsMinor: 40_00, explicitConsent, occurredAt,
+    });
+    // Read the actual current revision so a stale revision cannot mask a restored dispatch state.
+    const afterFee = await readIntent();
+    if (typeof afterFee?.revision !== "number") throw new Error("intent read failed");
+    const secondDispatch = await dispatchCarrierDelivery(db, agent, {
+      key: key("dispatch_after_withdrawal"), intentId: opened.intentId, expectedRevision: afterFee.revision,
+      dispatchEvidenceRef: "synthetic_dispatch_not_performed", occurredAt,
+    });
+    expect({ feeUpdate: feeUpdate.outcome, dispatch: secondDispatch.outcome }).toEqual({
+      feeUpdate: "blocked", dispatch: "blocked",
+    });
+    expect(await readIntent()).toEqual(held);
+    expect(await readEntries()).toEqual(before);
+
+    const verifiedPickup = await switchIntentToPickup(db, owner, {
+      key: key("verified_pickup_after_withdrawal"), intentId: opened.intentId, expectedRevision: withdrawn.revision,
+      verifiedCarrierCancellation: true, occurredAt,
+    });
+    expect(verifiedPickup).toMatchObject({ outcome: "applied", mode: "self_pickup", state: "pickup_active", revision: 3 });
+    expect(await readIntent()).toMatchObject({
+      mode: "self_pickup", state: "pickup_active", cancellation_verified_at: occurredAt,
+      dispatch_evidence_ref: null, quoted_fee_tjs_minor: 2500, consented_fee_tjs_minor: 2500, direct_to_carrier_only: 1,
+    });
+  }, 15_000);
+
   it("blocks duplicate dispatch and unverified pickup switch on dispatch_outcome_unknown, and reconciles carrier withdrawal explicitly", async () => {
     const releaseId = await seedReadyRelease("ORD-UNK-3");
 
