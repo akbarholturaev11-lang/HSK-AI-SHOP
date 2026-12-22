@@ -37,7 +37,7 @@ export function savePickupDraft(scope: PickupScope | undefined, locality: string
     // store identity, credentials, recipient/contact, price or policy text.
     // The public draft-only scope cannot authenticate a request.
     const state: Record<string, unknown> = { ...window.history.state };
-    if (locality === scope.boundCity) delete state[HISTORY_KEY];
+    if (locality === scope.boundCity) delete state.shopPickupPreview;
     else state[HISTORY_KEY] = { ...scope, locality };
     window.history.replaceState(state, "");
   } catch { /* Navigation/privacy settings cannot block the current draft. */ }
