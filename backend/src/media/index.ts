@@ -30,6 +30,7 @@ import { digestToken } from "../auth/credentials";
 import { pauseActive, priorCreate } from "../db";
 import { loadEvidence, visibleTo } from "../evidence/store";
 import { runCreate, runUpdate, storedResult } from "../operations";
+import { quarantinedSql } from "../recovery/gates";
 import { DEFAULT_SQUARE_SIZE, generateSquareWebp } from "./webp";
 
 const TABLE = "sku_media";
@@ -552,7 +553,8 @@ export const PUBLIC_SKU_MEDIA_PREDICATE = `
   AND webp_width IS NOT NULL
   AND webp_height IS NOT NULL
   AND webp_width = webp_height
-  AND webp_sha256 IS NOT NULL`;
+  AND webp_sha256 IS NOT NULL
+  AND NOT ${quarantinedSql("evidence", "sku_media.evidence_id")}`;
 
 // Public rendering list: returns ONLY APPROVED, rights-verified, accuracy-approved
 // square 1:1 WebP images with localized TJ/RU alt text. Never exposes original

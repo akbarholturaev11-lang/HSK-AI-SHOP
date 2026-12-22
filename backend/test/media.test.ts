@@ -19,6 +19,7 @@ import { publishWebsiteOffer } from "../src/catalog/publication";
 import { attachSource } from "../src/catalog/sources";
 import { loadEvidence } from "../src/evidence/store";
 import { listPublicSkuMedia } from "../src/media";
+import { exportFixture, resolveQuarantine, restoreFixture } from "../src/recovery";
 import { inspectWebpSquare } from "../src/media/webp";
 import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
 
@@ -169,6 +170,71 @@ async function seedSkuWithSource() {
   });
   if (src.outcome !== "applied") throw new Error(`expected source: ${src.outcome}`);
   return { productId: prod.productId, skuId: sku.skuId, sourceId: src.sourceId, evidenceId: srcEv.id };
+}
+
+function publicMediaEnv(database: D1Database, bucket: R2Bucket, enabled = true) {
+  return testEnvBindings({
+    SHOP_DB: database, SHOP_MEDIA: bucket, RELEASE_FLAGS: enabled ? '{"catalog.laklak":true}' : "{}",
+  });
+}
+
+async function guestFavoriteReader(database: D1Database, bucket: R2Bucket, productId: string, now: Date) {
+  const customer = "cus_guest_webp_fixture";
+  await database.batch([
+    database.prepare("INSERT INTO customers (id,status,created_at,updated_at) VALUES (?,'active',?,?)")
+      .bind(customer, now.toISOString(), now.toISOString()),
+    database.prepare("INSERT INTO customer_favorites (id,customer_id,product_id,created_at) VALUES ('fav_guest_webp_fixture',?,?,?)")
+      .bind(customer, productId, now.toISOString()),
+  ]);
+  const buyer = await issueCredential(database, { kind: "customer", ref: customer, ttlSeconds: 900 });
+  return (enabled = true) => app.request("/api/v1/customer/favorites", {
+    headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${buyer.token}` },
+  }, publicMediaEnv(database, bucket, enabled));
+}
+
+async function publishGuestWebpFixture() {
+  const { productId, skuId, sourceId, evidenceId } = await seedSkuWithSource();
+  const catalogEnv = (enabled = true) => publicMediaEnv(db, media, enabled);
+  const guest = (path: string, enabled = true) => app.request(path, {}, catalogEnv(enabled));
+  const detailPath = "/api/v1/catalog/products/hsk-notebook-red";
+  const detail = async (enabled = true) => {
+    const response = await guest(detailPath, enabled);
+    expect(response.status).toBe(200);
+    return publicProductDetailResponseSchema.parse(await response.json());
+  };
+  const boundResponse = await ownerReq("POST", "/media", {
+    sku_id: skuId, source_id: sourceId, evidence_id: evidenceId, rights_state: "VERIFIED_OWNED",
+  }, key("guest_webp_bind"));
+  expect(boundResponse.status).toBe(201);
+  const pending = skuMediaSchema.parse(((await boundResponse.json()) as { media: unknown }).media);
+  const imagePath = `/api/v1/catalog/media/${pending.id}.webp`;
+  expect((await guest(imagePath)).status).toBe(404);
+  const reviewPath = `/media/${pending.id}/review`;
+  const review = await ownerReq("POST", reviewPath, {
+    expected_revision: pending.revision, rights_state: "VERIFIED_OWNED", accuracy_state: "APPROVED",
+    accuracy_blocker: null, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь",
+  }, key("guest_webp_approve"));
+  expect(review.status).toBe(200);
+  const approved = skuMediaSchema.parse(((await review.json()) as { media: unknown }).media);
+  expect((await ownerReq("GET", `/media/${approved.id}/webp`)).status).toBe(200);
+  expect((await guest(imagePath)).status).toBe(404);
+
+  const created = await createOffer(db, owner, { key: key("guest_webp_offer"), skuId, channel: "laklak" });
+  if (created.outcome !== "applied") throw new Error("fixture offer was not created");
+  const now = new Date();
+  const edited = await editOffer(db, owner, {
+    key: key("guest_webp_offer_terms"), offerId: created.offerId, expectedRevision: 1,
+    priceTjsMinor: 3900, availabilityState: "in_stock", availableQty: 2,
+    destinationRef: "https://laklak.tj/tg/products/900000000001",
+    observedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 12 * 3_600_000).toISOString(), now,
+  });
+  if (edited.outcome !== "applied") throw new Error("fixture offer did not pass verified settings");
+  const published = await publishWebsiteOffer(db, owner, {
+    key: key("guest_webp_publish"), offerId: created.offerId, expectedRevision: edited.offer.revision, now,
+    pricePolicy: () => ({ ok: true, policyRevision: 1, contributionMarginBps: 3000 }),
+  });
+  expect(published).toMatchObject({ outcome: "published", receipt: { website_published: true, channel: "laklak" } });
+  return { productId, skuId, evidenceId, catalogEnv, guest, detailPath, detail, imagePath, reviewPath, approved, offerId: created.offerId, now };
 }
 
 beforeEach(async () => {
@@ -331,49 +397,8 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
   }, 20_000);
 
   it("serves the exact advertised guest WebP only while its approved SKU is publicly visible", async () => {
-    const { productId, skuId, sourceId, evidenceId } = await seedSkuWithSource();
-    const catalogEnv = (enabled = true) => testEnvBindings({
-      SHOP_DB: db, SHOP_MEDIA: media, RELEASE_FLAGS: enabled ? '{"catalog.laklak":true}' : "{}",
-    });
-    const guest = (path: string, enabled = true) => app.request(path, {}, catalogEnv(enabled));
-    const detailPath = "/api/v1/catalog/products/hsk-notebook-red";
-    const detail = async (enabled = true) => {
-      const response = await guest(detailPath, enabled);
-      expect(response.status).toBe(200);
-      return publicProductDetailResponseSchema.parse(await response.json());
-    };
-    const boundResponse = await ownerReq("POST", "/media", {
-      sku_id: skuId, source_id: sourceId, evidence_id: evidenceId, rights_state: "VERIFIED_OWNED",
-    }, key("guest_webp_bind"));
-    expect(boundResponse.status).toBe(201);
-    const pending = skuMediaSchema.parse(((await boundResponse.json()) as { media: unknown }).media);
-    const imagePath = `/api/v1/catalog/media/${pending.id}.webp`;
-    expect((await guest(imagePath)).status).toBe(404);
-    const reviewPath = `/media/${pending.id}/review`;
-    const review = await ownerReq("POST", reviewPath, {
-      expected_revision: pending.revision, rights_state: "VERIFIED_OWNED", accuracy_state: "APPROVED",
-      accuracy_blocker: null, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь",
-    }, key("guest_webp_approve"));
-    expect(review.status).toBe(200);
-    const approved = skuMediaSchema.parse(((await review.json()) as { media: unknown }).media);
-    expect((await ownerReq("GET", `/media/${approved.id}/webp`)).status).toBe(200);
-    expect((await guest(imagePath)).status).toBe(404);
-
-    const created = await createOffer(db, owner, { key: key("guest_webp_offer"), skuId, channel: "laklak" });
-    if (created.outcome !== "applied") throw new Error("fixture offer was not created");
-    const now = new Date();
-    const edited = await editOffer(db, owner, {
-      key: key("guest_webp_offer_terms"), offerId: created.offerId, expectedRevision: 1,
-      priceTjsMinor: 3900, availabilityState: "in_stock", availableQty: 2,
-      destinationRef: "https://laklak.tj/tg/products/900000000001",
-      observedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 12 * 3_600_000).toISOString(), now,
-    });
-    if (edited.outcome !== "applied") throw new Error("fixture offer did not pass verified settings");
-    const published = await publishWebsiteOffer(db, owner, {
-      key: key("guest_webp_publish"), offerId: created.offerId, expectedRevision: edited.offer.revision, now,
-      pricePolicy: () => ({ ok: true, policyRevision: 1, contributionMarginBps: 3000 }),
-    });
-    expect(published).toMatchObject({ outcome: "published", receipt: { website_published: true, channel: "laklak" } });
+    const { productId, skuId, evidenceId, catalogEnv, guest, detailPath, detail, imagePath, reviewPath, approved, offerId, now }
+      = await publishGuestWebpFixture();
     const item = (await detail()).skus[0];
     expect(item?.media).toMatchObject([{ id: approved.id, url: imagePath, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь" }]);
     const advertisedUrl = item?.media[0]?.url;
@@ -395,26 +420,16 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     const search = publicSearchResponseSchema.parse(await (await guest("/api/v1/catalog/search?q=HSK")).json());
     expect(search.items.find((row) => row.sku_id === skuId)?.image_url).toBe(imagePath);
 
-    const customer = "cus_guest_webp_fixture";
-    await db.batch([
-      db.prepare("INSERT INTO customers (id,status,created_at,updated_at) VALUES (?,'active',?,?)")
-        .bind(customer, now.toISOString(), now.toISOString()),
-      db.prepare("INSERT INTO customer_favorites (id,customer_id,product_id,created_at) VALUES ('fav_guest_webp_fixture',?,?,?)")
-        .bind(customer, productId, now.toISOString()),
-    ]);
-    const buyer = await issueCredential(db, { kind: "customer", ref: customer, ttlSeconds: 900 });
-    const favorites = (enabled = true) => app.request("/api/v1/customer/favorites", {
-      headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${buyer.token}` },
-    }, catalogEnv(enabled));
+    const favorites = await guestFavoriteReader(db, media, productId, now);
     expect(await (await favorites()).json()).toMatchObject({ items: [{ offers: [{ image: { url: imagePath } }] }] });
 
     expect((await guest(imagePath, false)).status).toBe(404);
     expect((await detail(false)).skus[0]?.media).toEqual([]);
     expect(await (await favorites(false)).json()).toMatchObject({ items: [{ offers: [] }] });
-    await db.prepare("UPDATE offers SET status='UNPUBLISHED' WHERE id=?").bind(created.offerId).run();
+    await db.prepare("UPDATE offers SET status='UNPUBLISHED' WHERE id=?").bind(offerId).run();
     expect((await guest(imagePath)).status).toBe(404);
     expect((await detail()).skus[0]?.media).toEqual([]);
-    await db.prepare("UPDATE offers SET status='PUBLISHED' WHERE id=?").bind(created.offerId).run();
+    await db.prepare("UPDATE offers SET status='PUBLISHED' WHERE id=?").bind(offerId).run();
     await db.prepare("UPDATE skus SET status='RETIRED' WHERE id=?").bind(skuId).run();
     expect((await guest(imagePath)).status).toBe(404);
     expect((await detail()).skus).toEqual([]);
@@ -429,6 +444,78 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect((await detail()).skus[0]?.media).toEqual([]);
     expect((await guest(imagePath)).status).toBe(404);
   }, 25_000);
+
+  it.each(["missing_media", "media_mismatch"] as const)(
+    "withholds restored public media while source evidence has an open %s quarantine",
+    async (kind) => {
+      const { productId, skuId, evidenceId, approved, imagePath, detailPath, guest, now } = await publishGuestWebpFixture();
+      expect((await guest(imagePath)).status).toBe(200);
+      const raw = await loadEvidence(db, evidenceId);
+      const derivativeKey = await db.prepare("SELECT webp_object_key FROM sku_media WHERE id=?")
+        .bind(approved.id).first<string>("webp_object_key");
+      if (!raw || !derivativeKey) throw new Error("expected verified source and derivative");
+      const [original, derivative] = await Promise.all([media.get(raw.object_key), media.get(derivativeKey)]);
+      if (!original || !derivative) throw new Error("expected both fixture objects");
+      const originalBytes = new Uint8Array(await original.arrayBuffer());
+      const approvedBytes = await derivative.arrayBuffer();
+      const copy = await localStack();
+      try {
+        await applyMigrations(copy.db);
+        await copy.media.put(derivativeKey, approvedBytes, { httpMetadata: { contentType: "image/webp" } });
+        if (kind === "media_mismatch") {
+          const wrong = originalBytes.slice();
+          wrong.set([(wrong[0] ?? 0) ^ 1], 0);
+          await copy.media.put(raw.object_key, wrong, { httpMetadata: { contentType: raw.content_type } });
+        }
+        const restored = await restoreFixture(copy.db, {
+          fixture: await exportFixture(db), media: copy.media, restoredBy: "fixture owner", revocations: { revoked: [] },
+        });
+        expect(restored).toMatchObject({ outcome: "restored", report: { quarantined: { [kind]: 1 } } });
+        const hold = await copy.db.prepare("SELECT id,revision,state,kind FROM recovery_quarantine WHERE ref_id=?")
+          .bind(evidenceId).first<{ id: string; revision: number; state: string; kind: string }>();
+        expect(hold).toMatchObject({ state: "OPEN", kind });
+        if (!hold) throw new Error("expected native restore quarantine");
+        expect(await loadEvidence(copy.db, evidenceId)).toBeNull();
+        expect(await copy.media.head(derivativeKey)).not.toBeNull();
+        const copyGuest = (path: string) => app.request(path, {}, publicMediaEnv(copy.db, copy.media));
+        const favorites = await guestFavoriteReader(copy.db, copy.media, productId, now);
+        const metadata = async () => {
+          const [d,h,s,f] = await Promise.all([
+            copyGuest(detailPath), copyGuest("/api/v1/catalog/home"), copyGuest("/api/v1/catalog/search?q=HSK"), favorites(),
+          ]);
+          const detail = publicProductDetailResponseSchema.parse(await d.json());
+          const home = publicHomeResponseSchema.parse(await h.json());
+          const search = publicSearchResponseSchema.parse(await s.json());
+          return {
+            detail: detail.skus[0]?.media,
+            homeImage: home.laklak_items.find((row) => row.sku_id === skuId)?.image_url,
+            searchImage: search.items.find((row) => row.sku_id === skuId)?.image_url,
+            favorites: await f.json(),
+          };
+        };
+        expect((await copyGuest(imagePath)).status).toBe(404);
+        expect(await metadata()).toMatchObject({
+          detail: [], homeImage: null, searchImage: null, favorites: { items: [{ offers: [{ image: null }] }] },
+        });
+        expect(await resolveQuarantine(copy.db, copy.media, owner, {
+          key: key("recover_media_early"), id: hold.id, expectedRevision: hold.revision, resolution: "media_recovered",
+        })).toEqual({ outcome: "unresolved" });
+        await copy.media.put(raw.object_key, originalBytes, { httpMetadata: { contentType: raw.content_type } });
+        expect((await copyGuest(imagePath)).status).toBe(404);
+        expect(await resolveQuarantine(copy.db, copy.media, owner, {
+          key: key("recover_media_verified"), id: hold.id, expectedRevision: hold.revision, resolution: "media_recovered",
+        })).toMatchObject({ outcome: "applied" });
+        expect((await copyGuest(imagePath)).status).toBe(200);
+        expect(await metadata()).toMatchObject({
+          detail: [{ url: imagePath }], homeImage: imagePath, searchImage: imagePath,
+          favorites: { items: [{ offers: [{ image: { url: imagePath } }] }] },
+        });
+      } finally {
+        await copy.mf.dispose();
+      }
+    },
+    40_000,
+  );
 
   it("blocks mismatched or unlicensed images from public rendering without losing original evidence", async () => {
     const { skuId, evidenceId } = await seedSkuWithSource();
