@@ -40,7 +40,7 @@ export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lan
     <div className="grid gap-4 lg:grid-cols-2">
       <section data-testid="finance-settings-panel" className="min-w-0 rounded-2xl bg-paper-raised p-6">
         <h2 className="text-xl font-bold">Бюджет ва маржа</h2>
-        {shortage === true && <div className="mt-3"><BlockMessage text="Ҳисобда тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган." /></div>}
+        {shortage === true && <div className="mt-3"><BlockMessage text="Ҳисоб дафтаридаги тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган." /></div>}
         {settings !== null && shortage === null && <p className="mt-3 text-sm text-ink-secondary" role="status">Захира учун маблағ етарлилиги ҳозирча тасдиқланмаган.</p>}
         {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} uzbek />
           : !settings ? <p className="mt-3 text-sm text-ink-secondary" role="status">Ҳали молия созламалари сақланмаган.</p>

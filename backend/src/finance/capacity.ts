@@ -83,6 +83,7 @@ export interface CapacitySnapshot {
   hold_reason: "missing_funding_or_reserve" | null;
   shortage_alert: boolean;
   has_recorded_tjs_cash: boolean;
+  has_unusable_tjs_capacity_evidence: boolean;
   owed_refunds_minor: number;
   protected_customer_funds_minor: number;
   excluded_receivables_minor: number;
@@ -351,10 +352,10 @@ export async function updateFinanceSettings(
   return { outcome: res.outcome };
 }
 
-export async function computeAvailableCapacity(db: D1Database): Promise<CapacitySnapshot> {
+export async function computeAvailableCapacity(db: D1Database, capacityEvidenceAsOf?: string): Promise<CapacitySnapshot> {
   const [settings, ledger, poolRow, activeCommitRow] = await Promise.all([
     getCurrentFinanceSettings(db),
-    summarizeLedger(db, { currency: "TJS" }),
+    summarizeLedger(db, { currency: "TJS", ...(capacityEvidenceAsOf === undefined ? {} : { capacityEvidenceAsOf }) }),
     db.prepare("SELECT revision FROM finance_capacity_pools WHERE id = 'owner_tjs'").first<{ revision: number }>(),
     db
       .prepare(
@@ -393,6 +394,7 @@ export async function computeAvailableCapacity(db: D1Database): Promise<Capacity
     hold_reason: calc.fundingReady ? null : "missing_funding_or_reserve",
     shortage_alert: calc.shortageAlert,
     has_recorded_tjs_cash: ledger.has_recorded_cash_movement,
+    has_unusable_tjs_capacity_evidence: ledger.has_unusable_capacity_evidence,
     owed_refunds_minor: owedRefunds,
     protected_customer_funds_minor: protectedCustomerFunds,
     excluded_receivables_minor: Math.max(0, ledger.receivables_minor),

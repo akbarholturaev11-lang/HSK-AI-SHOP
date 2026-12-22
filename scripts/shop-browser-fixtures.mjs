@@ -415,7 +415,7 @@ async function run(browser, size, ru) {
    assert.equal(request.method(),"GET");
    const panel=get("finance-settings-panel");
    await panel.getByText("Сақланган бюджет",{exact:true}).waitFor();
-   const shortage=panel.getByRole("alert").getByText("Ҳисобда тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган.",{exact:true});
+   const shortage=panel.getByRole("alert").getByText("Ҳисоб дафтаридаги тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган.",{exact:true});
    const unknown=panel.getByText("Захира учун маблағ етарлилиги ҳозирча тасдиқланмаган.",{exact:true});
    assert.equal(await shortage.isVisible(),mode==="shortage","only known ledger shortage raises the scoped owner alert");
    assert.equal(await unknown.isVisible(),mode==="unknown"||mode==="legacy","missing evidence must not look like covered capacity");

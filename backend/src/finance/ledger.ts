@@ -19,6 +19,7 @@ import { digestToken } from "../auth/credentials";
 import type { Principal } from "../auth/policy";
 import type { DependentInsert } from "../db";
 import { runCreate, storedResult } from "../operations";
+import { quarantinedSql } from "../recovery/gates";
 
 export const LEDGER_CURRENCIES = ["TJS", "CNY", "USD"] as const;
 export type LedgerCurrency = (typeof LEDGER_CURRENCIES)[number];
@@ -156,6 +157,8 @@ export interface LedgerSummaryFilter {
   direction?: LedgerDirection;
   fromEffectiveAt?: string;
   toEffectiveAt?: string;
+  /** Optional owner-read confidence check. Never changes the accounting totals. */
+  capacityEvidenceAsOf?: string;
 }
 
 export interface LedgerSummary {
@@ -163,6 +166,7 @@ export interface LedgerSummary {
   direction: LedgerDirection | "all";
   cash_minor: number;
   has_recorded_cash_movement: boolean;
+  has_unusable_capacity_evidence: boolean;
   actual_cash_inflows_minor: number;
   actual_cash_outflows_minor: number;
   customer_advances_liability_minor: number;
@@ -739,11 +743,22 @@ export async function summarizeLedger(
     params.push(filter.toEffectiveAt);
   }
 
+  // Keep the canonical records and amount formula intact. A requested owner
+  // snapshot can withhold its claim if any amount used for B lacks current proof.
+  const asOf = filter.capacityEvidenceAsOf;
+  const evidenceCheck = asOf === undefined ? "" : `,
+    CASE WHEN l.category IN ('cash','customer_advance_liability','agency_principal_liability','refund_liability')
+      AND NOT (COALESCE(julianday(l.effective_at) <= julianday(?), 0)
+        AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND NOT ${quarantinedSql("evidence", "e.id")}))
+      THEN 1 ELSE 0 END AS unusable_capacity_evidence`;
   const rows = (
     await db
-      .prepare(`SELECT category, signed_amount_minor, entry_kind, is_cash_movement FROM ledger_entries WHERE ${clauses.join(" AND ")}`)
-      .bind(...params)
-      .all<Pick<LedgerEntryRow, "category" | "signed_amount_minor" | "entry_kind" | "is_cash_movement">>()
+      .prepare(`SELECT category, signed_amount_minor, entry_kind, is_cash_movement${evidenceCheck}
+        FROM ledger_entries l WHERE ${clauses.join(" AND ")}`)
+      .bind(...(asOf === undefined ? [] : [asOf]), ...params)
+      .all<Pick<LedgerEntryRow, "category" | "signed_amount_minor" | "entry_kind" | "is_cash_movement"> & {
+        unusable_capacity_evidence?: number;
+      }>()
   ).results;
 
   const summary: LedgerSummary = {
@@ -751,6 +766,7 @@ export async function summarizeLedger(
     direction: filter.direction ?? "all",
     cash_minor: 0,
     has_recorded_cash_movement: false,
+    has_unusable_capacity_evidence: false,
     actual_cash_inflows_minor: 0,
     actual_cash_outflows_minor: 0,
     customer_advances_liability_minor: 0,
@@ -775,6 +791,7 @@ export async function summarizeLedger(
   };
 
   for (const r of rows) {
+    if (r.unusable_capacity_evidence === 1) summary.has_unusable_capacity_evidence = true;
     if (r.entry_kind === "reversal") summary.reversal_count += 1;
     if (r.entry_kind === "correction") summary.correction_count += 1;
     if (r.is_cash_movement === 1) {

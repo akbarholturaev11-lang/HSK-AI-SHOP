@@ -415,3 +415,72 @@ it("reports unknown liquidity on the opt-in owner read until recorded TJS cash a
     method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${ownerCredential.token}`, Origin: "http://localhost:5173" },
   }, env)).status).toBe(404);
 });
+
+it.each(["future cash", "quarantined cash", "malformed cash", "future settings"] as const)(
+  "does not turn recorded shortage into apparent coverage with %s",
+  async (mode) => {
+    const env = testEnvBindings({ SHOP_DB: db });
+    const ownerCredential = await issueCredential(db, { kind: "owner", ref: owner.ref, ttlSeconds: 3600 });
+    const headers = { Cookie: `${OWNER_COOKIE}=${ownerCredential.token}` };
+    const read = async (): Promise<unknown> => {
+      const response = await app.request("/api/v1/owner/finance/settings?include=capacity", { headers }, env);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const observed = new Date(Date.now() - 86_400_000).toISOString();
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    await seedDiscretionaryCash(100_00, "recorded_for_shortage");
+    expect((await updateFinanceSettings(db, owner, {
+      key: key("current_reserve"), expectedVersion: 0, budgetTjsMinor: 1000_00, protectedReserveTjsMinor: 200_00,
+      minMarginBps: 2000, targetMarginBps: 3000, effectiveAt: T2,
+    })).outcome).toBe("applied");
+    expect(await read()).toMatchObject({ liquidity_shortage: true });
+
+    const ev = await seedEvidence("pending_capacity_fact");
+    expect((await postLedgerEntry(db, owner, {
+      key: key("future_receivable"), direction: "laklak", sourceKind: "laklak_sale", sourceRef: "fixture_future_payout",
+      category: "receivable", signedAmountMinor: 900_00, currency: "TJS", evidenceRef: ev, effectiveAt: future,
+    })).outcome).toBe("applied");
+    expect(await read()).toMatchObject({ liquidity_shortage: true });
+
+    if (mode === "future settings") {
+      expect((await updateFinanceSettings(db, owner, {
+        key: key("future_reserve"), expectedVersion: 1, budgetTjsMinor: 1000_00, protectedReserveTjsMinor: 0,
+        minMarginBps: 2000, targetMarginBps: 3000, effectiveAt: future,
+      })).outcome).toBe("applied");
+    } else if (mode === "malformed cash") {
+      // Simulate a malformed append-only fact in a restored fixture, not an
+      // accepted write through the canonical API.
+      await db.prepare(`INSERT INTO ledger_entries (id,posting_key,direction,source_kind,source_ref,category,
+        accounting_effect,signed_amount_minor,currency,entry_kind,is_cash_movement,evidence_ref,actor_ref,effective_at,last_operation_key)
+        VALUES ('led_fixture_bad_effective','fixture-malformed-effective','shared_unallocated','bank_receipt','fixture_restored_deposit',
+          'cash','increase',50000,'TJS','original',1,?,'akbarshoh','unparseable','fixture-malformed-effective')`).bind(ev).run();
+    } else {
+      const added = await postLedgerEntry(db, owner, {
+        key: key("uncertain_cash"), direction: "shared_unallocated", sourceKind: "bank_receipt", sourceRef: "fixture_uncertain_deposit",
+        category: "cash", signedAmountMinor: 500_00, currency: "TJS", evidenceRef: ev,
+        effectiveAt: mode === "future cash" ? future : observed,
+      });
+      expect(added.outcome).toBe("applied");
+      if (added.outcome !== "applied") throw new Error("failed to post isolated deposit");
+      if (mode === "quarantined cash") {
+        expect(await read()).toMatchObject({ liquidity_shortage: false });
+        await db.prepare(`INSERT INTO recovery_runs (id,fixture_sha256,fixture_version,backup_at,restored_at,restored_by,state,unlocked_by,unlocked_at)
+          VALUES ('rcv_cap_fixture',?,1,?,?,'akbarshoh','UNLOCKED','akbarshoh',?)`).bind("5".repeat(64),T1,T2,T2).run();
+        await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_cap_fixture','rcv_cap_fixture','missing_media','evidence',?,?)`).bind(ev,T2).run();
+        const ledger = await app.request("/api/v1/owner/finance/shop-ledger?days=90&filter=cash", { headers }, env);
+        expect(ledger.status).toBe(200);
+        expect(await ledger.json()).toMatchObject({ items: expect.arrayContaining([
+          expect.objectContaining({ id: added.entryId, proof_available: 0, amount_minor: null }),
+        ]) });
+      }
+    }
+    expect(await read()).toMatchObject({ liquidity_shortage: null });
+    if (mode === "quarantined cash") {
+      await db.prepare(`UPDATE recovery_quarantine SET state='RESOLVED',resolution='verified',resolved_by='akbarshoh',resolved_at=?
+        WHERE id='rq_cap_fixture'`).bind(T3).run();
+      expect(await read()).toMatchObject({ liquidity_shortage: false });
+    }
+  },
+);

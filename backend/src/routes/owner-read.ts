@@ -144,7 +144,8 @@ ownerRead.get("/operations/history", async (c) => {
 ownerRead.get("/finance/settings", async (c) => {
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
   // Opt in from the existing Shop Admin without changing the legacy read shape.
-  const capacity = c.req.query("include") === "capacity" ? await computeAvailableCapacity(c.env.SHOP_DB) : null;
+  const now = new Date();
+  const capacity = c.req.query("include") === "capacity" ? await computeAvailableCapacity(c.env.SHOP_DB, now.toISOString()) : null;
   const saved = capacity?.settings ?? await getCurrentFinanceSettings(c.env.SHOP_DB);
   // The policy's fallback margin constants are not a saved owner decision.
   const settings = saved.version === 0 ? null : {
@@ -156,8 +157,11 @@ ownerRead.get("/finance/settings", async (c) => {
     effective_at: saved.effective_at,
   };
   if (capacity === null) return c.json({ settings }, 200);
-  // An empty ledger sums to zero, but cannot establish observed liquidity.
-  const liquidity_shortage = capacity.funding_ready && capacity.has_recorded_tjs_cash ? capacity.shortage_alert : null;
+  const settingsEffective = saved.effective_at !== null && Date.parse(saved.effective_at) <= now.getTime();
+  // Neither an empty ledger nor future/uncertain finance evidence can establish
+  // coverage. The underlying accounting and new-commitment guards are unchanged.
+  const liquidity_shortage = settingsEffective && capacity.funding_ready && capacity.has_recorded_tjs_cash
+    && !capacity.has_unusable_tjs_capacity_evidence ? capacity.shortage_alert : null;
   return c.json({ settings, liquidity_shortage }, 200);
 });
 
