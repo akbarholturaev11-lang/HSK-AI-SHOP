@@ -263,32 +263,48 @@ export async function setQuoteAutoRenew(
 
   const nowIso = (input.now ?? new Date()).toISOString();
   const eventId = randomId("ome");
+  const effect = JSON.stringify({ quote_id: quote.id, auto_renew: input.autoRenew });
 
-  await db.batch([
-    db
-      .prepare("UPDATE quote_versions SET auto_renew = ? WHERE id = ?")
-      .bind(input.autoRenew ? 1 : 0, quote.id),
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO order_material_events (
-           id, order_id, event_type, actor_type, actor_id, reason,
-           after_json, operation_key, created_at
-         ) VALUES (?, ?, 'quote_auto_renew_updated', 'owner', ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        eventId,
-        input.orderId,
-        input.actorId,
-        input.autoRenew ? "Enabled quote auto-renewal" : "Disabled quote auto-renewal",
-        JSON.stringify({ quote_id: quote.id, auto_renew: input.autoRenew }),
-        input.operationKey,
-        nowIso,
-      ),
+  // The current quote and the unique operation must win in the same batch.
+  // In particular, replaying an older ON cannot overwrite a later owner OFF.
+  const [eventWrite, quoteWrite] = await db.batch([
+    db.prepare(
+      `INSERT INTO order_material_events (
+         id, order_id, event_type, actor_type, actor_id, reason, after_json, operation_key, created_at
+       ) SELECT ?, q.order_id, 'quote_auto_renew_updated', 'owner', ?, ?, ?, ?, ?
+       FROM quote_versions q JOIN orders o ON o.id = q.order_id AND o.active_quote_revision = q.quote_revision
+       WHERE q.id = ? AND q.order_id = ? AND q.status = ?
+         AND o.order_status IN ('quote_ready', 'awaiting_payment')
+       ON CONFLICT(order_id, operation_key) DO NOTHING`,
+    ).bind(eventId, input.actorId, input.autoRenew ? "Enabled quote auto-renewal" : "Disabled quote auto-renewal",
+      effect, input.operationKey, nowIso, quote.id, input.orderId, quote.status),
+    db.prepare(
+      `UPDATE quote_versions SET auto_renew = ?
+       WHERE id = ? AND order_id = ? AND status = ?
+         AND EXISTS (SELECT 1 FROM order_material_events e WHERE e.id = ? AND e.order_id = quote_versions.order_id)`,
+    ).bind(input.autoRenew ? 1 : 0, quote.id, input.orderId, quote.status, eventId),
   ]);
 
+  if (eventWrite?.meta.changes !== 1) {
+    const prior = await db.prepare(
+      "SELECT event_type, actor_type, actor_id, after_json FROM order_material_events WHERE order_id = ? AND operation_key = ?",
+    ).bind(input.orderId, input.operationKey).first<{
+      event_type: string; actor_type: string; actor_id: string; after_json: string | null;
+    }>();
+    if (prior === null) {
+      return { ok: false, outcome: "invalid_state", error: "Quote is not current on an open order" };
+    }
+    if (prior.event_type !== "quote_auto_renew_updated" || prior.actor_type !== "owner" ||
+        prior.actor_id !== input.actorId || prior.after_json !== effect) {
+      return { ok: false, outcome: "invalid_state", error: "Operation key already used for a different quote change" };
+    }
+  } else if (quoteWrite?.meta.changes !== 1) {
+    return { ok: false, outcome: "invalid_state", error: "Quote or order changed during renewal update" };
+  }
+
   const updated = await db
-    .prepare("SELECT * FROM quote_versions WHERE id = ?")
-    .bind(quote.id)
+    .prepare("SELECT * FROM quote_versions WHERE id = ? AND order_id = ?")
+    .bind(quote.id, input.orderId)
     .first<QuoteVersionRow>();
   if (updated === null) {
     return { ok: false, outcome: "not_found", error: "Updated quote missing" };

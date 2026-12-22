@@ -158,6 +158,75 @@ describe("9.4 Quote expiry, ON/OFF renewal and unresolved-funds hold", () => {
     expect(versions[1]?.status).toBe("expired");
   });
 
+  it("keeps owner renewal OFF when a committed older ON operation is replayed", async () => {
+    const { orderId, quote } = await seedCustomerAndQuote("cust_q94_toggle_replay", "iq_q94_toggle_replay", false);
+    const firstOn = {
+      orderId, quoteId: quote.id, autoRenew: true, actorId: "owner_1", operationKey: "op_q94_replay_first_on",
+      now: new Date("2026-12-19T12:00:00.000Z"),
+    };
+    const firstOff = {
+      ...firstOn, autoRenew: false, operationKey: "op_q94_replay_first_off",
+      now: new Date("2026-12-19T12:01:00.000Z"),
+    };
+    const events = async () => (await db.prepare(
+      `SELECT event_type,actor_id,operation_key,after_json FROM order_material_events
+       WHERE order_id = ? AND event_type = 'quote_auto_renew_updated' ORDER BY created_at`,
+    ).bind(orderId).all()).results;
+
+    expect(await setQuoteAutoRenew(db, firstOn)).toMatchObject({ ok: true, quote: { autoRenew: true } });
+    expect(await setQuoteAutoRenew(db, firstOff)).toMatchObject({ ok: true, quote: { autoRenew: false } });
+    const originalEvents = await events();
+    expect(originalEvents.map(({ operation_key }) => operation_key)).toEqual([firstOn.operationKey, firstOff.operationKey]);
+
+    const replay = await setQuoteAutoRenew(db, firstOn);
+    const [afterReplay] = await listQuoteVersionsForOrder(db, orderId);
+    expect(await events()).toEqual(originalEvents);
+    expect({ reply: replay.ok && replay.quote.autoRenew, persisted: afterReplay?.autoRenew })
+      .toEqual({ reply: false, persisted: false });
+
+    const conflict = await setQuoteAutoRenew(db, { ...firstOff, autoRenew: true });
+    expect(conflict).toMatchObject({ ok: false, outcome: "invalid_state" });
+    expect(await events()).toEqual(originalEvents);
+    expect((await listQuoteVersionsForOrder(db, orderId))[0]?.autoRenew).toBe(false);
+
+    const nextOn = { ...firstOn, operationKey: "op_q94_replay_new_on", now: new Date("2026-12-19T12:02:00.000Z") };
+    const nextOff = { ...firstOff, operationKey: "op_q94_replay_new_off", now: new Date("2026-12-19T12:03:00.000Z") };
+    expect(await setQuoteAutoRenew(db, nextOn)).toMatchObject({ ok: true, quote: { autoRenew: true } });
+    expect(await setQuoteAutoRenew(db, nextOff)).toMatchObject({ ok: true, quote: { autoRenew: false } });
+    expect((await events()).map(({ operation_key }) => operation_key))
+      .toEqual([firstOn.operationKey, firstOff.operationKey, nextOn.operationKey, nextOff.operationKey]);
+    const expiry = await processExpiredQuote(db, {
+      orderId, quoteId: quote.id, workerId: "synthetic_wait_after_off", now: new Date("2026-12-20T10:01:00.000Z"),
+    });
+    expect(expiry).toMatchObject({ ok: true, outcome: "expired_awaiting_manual", quote: { id: quote.id, autoRenew: false } });
+    expect(await listQuoteVersionsForOrder(db, orderId)).toHaveLength(1);
+  });
+
+  it("does not toggle renewal when the order closes before the write batch", async () => {
+    const { orderId, quote } = await seedCustomerAndQuote("cust_q94_toggle_closure", "iq_q94_toggle_closure", false);
+    const operationKey = "op_q94_toggle_at_closure";
+    const closingDb = new Proxy(db, {
+      get(target, key) {
+        if (key === "batch") return async (statements: D1PreparedStatement[]) => {
+          await target.prepare("UPDATE orders SET order_status = 'cancelled', revision = revision + 1 WHERE id = ?")
+            .bind(orderId).run();
+          return target.batch(statements);
+        };
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const attempt = await setQuoteAutoRenew(closingDb, {
+      orderId, quoteId: quote.id, autoRenew: true, actorId: "owner_1", operationKey,
+      now: new Date("2026-12-19T12:00:00.000Z"),
+    });
+    const [after] = await listQuoteVersionsForOrder(db, orderId);
+    const event = await db.prepare("SELECT operation_key FROM order_material_events WHERE order_id = ? AND operation_key = ?")
+      .bind(orderId, operationKey).first();
+    expect({ reply: attempt.ok, persisted: after?.autoRenew, event })
+      .toEqual({ reply: false, persisted: false, event: null });
+  });
+
   it("waits for manual continuation under OFF policy and stops renewal when late actual funds exist", async () => {
     // Case A: auto_renew toggled OFF -> expires without creating v2.
     const offCase = await seedCustomerAndQuote("cust_q94_02", "iq_q94_off_02", true);
