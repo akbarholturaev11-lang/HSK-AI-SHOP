@@ -9,12 +9,13 @@ const sessionSchema = z.discriminatedUnion("authenticated", [
     status: z.enum(["active", "restricted"]),
     acknowledgements_accepted: z.boolean(),
     expires_at: z.iso.datetime(),
+    checkout_draft_scope: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   }),
 ]);
 
 export type ShopCustomerSession =
   | { kind: "idle" | "loading" | "guest" | "unavailable" }
-  | { kind: "customer"; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string; ownerKey?: string };
+  | { kind: "customer"; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string; ownerKey?: string; checkoutDraftScope?: string };
 
 type Fetcher = typeof fetch;
 const builtinFetch: Fetcher = (...args) => fetch(...args);
@@ -33,7 +34,8 @@ export async function readShopCustomerSession(
     if (!session.success) return { kind: "unavailable" };
     if (!session.data.authenticated || Date.parse(session.data.expires_at) <= now) return { kind: "guest" };
     return { kind: "customer", status: session.data.status,
-      documentsAccepted: session.data.acknowledgements_accepted, expiresAt: session.data.expires_at, ownerKey: session.data.customer_id };
+      documentsAccepted: session.data.acknowledgements_accepted, expiresAt: session.data.expires_at, ownerKey: session.data.customer_id,
+      ...(session.data.checkout_draft_scope ? { checkoutDraftScope: session.data.checkout_draft_scope } : {}) };
   } catch {
     return { kind: "unavailable" };
   }

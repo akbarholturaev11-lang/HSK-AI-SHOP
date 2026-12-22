@@ -76,7 +76,7 @@ it("times out after five seconds and aborts the transport for an unresponsive qu
 it("restores only the same owned pickup scope without storing private checkout fields", () => {
   let state: unknown = { scroll: 27 };
   vi.stubGlobal("window", { history: { get state() { return state; }, replaceState(value: unknown) { state = value; } } });
-  const scope = { ref: quote.public_ref, quoteRevision: 2, boundCity: "loc_a", sessionExpiresAt: quote.deadline };
+  const scope = { ref: quote.public_ref, quoteRevision: 2, boundCity: "loc_a", sessionScope: "a".repeat(64) };
   try {
     savePickupDraft(scope, "loc_b");
     expect(state).toEqual({ scroll: 27, shopPickupPreview: { ...scope, locality: "loc_b" } });
@@ -85,7 +85,7 @@ it("restores only the same owned pickup scope without storing private checkout f
       { ...scope, ref: "HSK-QUOTE-OTHER" },
       { ...scope, quoteRevision: 3 },
       { ...scope, boundCity: "loc_c" },
-      { ...scope, sessionExpiresAt: "2030-01-02T10:00:00.000Z" },
+      { ...scope, sessionScope: "b".repeat(64) },
     ]) expect(readPickupDraft(changed, changed.boundCity)).toBe(changed.boundCity);
     expect(readPickupDraft(undefined, scope.boundCity)).toBe(scope.boundCity);
     savePickupDraft(scope, scope.boundCity);

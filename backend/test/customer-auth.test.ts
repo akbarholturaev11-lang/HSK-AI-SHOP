@@ -8,10 +8,11 @@ import {
   SYNTHETIC_ISSUER_CONFIG,
   type IssuerAssertion,
 } from "@hsk-ai-shop/shared";
-import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { digestToken, issueCredential, resolveCredential } from "../src/auth/credentials";
 import {
   AUTH_TX_COOKIE,
   CUSTOMER_SESSION_COOKIE,
+  CUSTOMER_SESSION_TTL_SECONDS,
   completeCustomerAuthCallback,
   logoutCustomerSession,
   lookupCustomerSession,
@@ -780,4 +781,37 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
     );
     expect(await afterLogout.json()).toEqual({ authenticated: false });
   });
+});
+
+
+it("gives a fresh non-authorizing checkout scope to a same-millisecond Shop session replacement",async()=>{
+  const now=new Date(Date.now()-1000);
+  const customer="fixture_equal_expiry_customer";
+  await db.prepare("INSERT INTO customers(id,status,created_at,updated_at) VALUES(?,'active',?,?)")
+    .bind(customer,now.toISOString(),now.toISOString()).run();
+  const initial=await issueCredential(db,{kind:"customer",ref:customer,ttlSeconds:CUSTOMER_SESSION_TTL_SECONDS,now});
+  const read=(token?:string)=>app.request("http://localhost:5173/api/v1/auth/session",{
+    headers:token?{Cookie:`${CUSTOMER_SESSION_COOKIE}=${token}`}:{},
+  },makeEnv());
+  const first=await read(initial.token);
+  expect(first.headers.get("Cache-Control")).toBe("no-store");
+  const before=await first.json<{checkout_draft_scope?:string}>();
+  expect(before).toMatchObject({authenticated:true,customer_id:customer,expires_at:initial.expiresAt});
+  expect(await (await read(initial.token)).json()).toEqual(before);
+  const rotated=await rotateCustomerSession(db,initial.token,now);
+  if(!rotated)throw Error("fixture session rotation did not complete");
+  expect(rotated.credentialId).not.toBe(initial.id);
+  expect(rotated.expiresAt).toBe(initial.expiresAt);
+  const after=await (await read(rotated.token)).json<{checkout_draft_scope?:string}>();
+  expect(after).toMatchObject({authenticated:true,customer_id:customer,expires_at:initial.expiresAt});
+  expect(after.checkout_draft_scope).not.toBe(before.checkout_draft_scope);
+  expect(await (await read(rotated.token)).json()).toEqual(after);
+  for (const marker of [before.checkout_draft_scope,after.checkout_draft_scope]) expect(marker).toMatch(/^[a-f0-9]{64}$/);
+  const disclosure=JSON.stringify([before,after]);
+  for(const raw of [initial.id,initial.token,await digestToken(initial.token),rotated.credentialId,rotated.token,await digestToken(rotated.token)]){
+    expect(disclosure).not.toContain(raw);
+  }
+  for(const token of [undefined,initial.token,after.checkout_draft_scope]){
+    expect(await (await read(token)).json()).toEqual({authenticated:false});
+  }
 });

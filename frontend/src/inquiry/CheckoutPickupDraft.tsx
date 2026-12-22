@@ -12,7 +12,7 @@ const localId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const integer = z.number().int().safe();
 const revision = integer.positive();
 const pickupScope = z.object({
-  ref: z.string(), quoteRevision: revision, boundCity: localId, sessionExpiresAt: z.iso.datetime(),
+  ref: z.string(), quoteRevision: revision, boundCity: localId, sessionScope: z.string().regex(/^[a-f0-9]{64}$/),
 });
 const pickupState = pickupScope.extend({ locality: localId }).strict();
 type PickupScope = z.infer<typeof pickupScope>;
@@ -25,7 +25,7 @@ export function readPickupDraft(scope: PickupScope | undefined, boundCity: strin
     if (!stored.success) return boundCity;
     const entry = stored.data;
     return entry.ref === scope.ref && entry.quoteRevision === scope.quoteRevision && entry.boundCity === scope.boundCity &&
-      entry.sessionExpiresAt === scope.sessionExpiresAt ? entry.locality : boundCity;
+      entry.sessionScope === scope.sessionScope ? entry.locality : boundCity;
   } catch { return boundCity; }
 }
 
@@ -35,6 +35,7 @@ export function savePickupDraft(scope: PickupScope | undefined, locality: string
     // Checkout has already verified the current owner and quote. The history
     // entry is only a city hint, not proof of ownership or consent. Do not
     // store identity, credentials, recipient/contact, price or policy text.
+    // The public draft-only scope cannot authenticate a request.
     const state: Record<string, unknown> = { ...window.history.state };
     if (locality === scope.boundCity) delete state[HISTORY_KEY];
     else state[HISTORY_KEY] = { ...scope, locality };

@@ -26,6 +26,7 @@ import {
   type CurrentLegalDocs,
 } from "../auth/terms";
 import { verifyMiniAppLaunch } from "../bot/launch";
+import { digestToken } from "../auth/credentials";
 import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
 const startBodySchema = z
@@ -272,6 +273,10 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         status: session.status,
         acknowledgements_accepted: session.acknowledgementsAccepted,
         expires_at: session.expiresAt,
+        // The verified row has independent random metadata. Scope that
+        // metadata for a browser draft only; never expose its ID or derive
+        // this from the bearer or token_digest. It confers no authorization.
+        checkout_draft_scope: await digestToken(JSON.stringify(["shop-checkout-draft-v1", session.credentialId])),
       },
       200,
     );

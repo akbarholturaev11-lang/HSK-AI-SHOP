@@ -34,7 +34,8 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
- let fixtureCustomer="fixture-owner", fixtureSessionUntil=UNTIL, remedyOrderReadFailures=0;
+ const initialCheckoutScope="a".repeat(64);
+ let fixtureCustomer="fixture-owner", fixtureCheckoutScope=initialCheckoutScope, remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
  let checkoutAccess=null, watchCheckoutAuth=null;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
@@ -113,7 +114,7 @@ async function run(browser, size, ru) {
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) {
    watchCheckoutAuth?.push("session");
-   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:fixtureSessionUntil});
+   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL,checkout_draft_scope:fixtureCheckoutScope});
   }
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
   if(x.endsWith("/owner/pauses"))return send({pauses:[]});
@@ -526,8 +527,14 @@ async function run(browser, size, ru) {
    assert.deepEqual(boundQuote.posts,[]);
   } finally { boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null; watchCheckoutAuth=null; }
  });
+ const clearPickupFixture=()=>page.evaluate(()=>{
+  if(!globalThis.history.state?.shopPickupPreview) return;
+  const other={...globalThis.history.state};
+  delete other.shopPickupPreview;
+  globalThis.history.replaceState(other,"");
+ });
  const preferAlternatePickup=async()=>{
-  await goto("/");
+  await clearPickupFixture();
   await prepareBoundQuote("normal");
   const pickup=get("checkout-pickup-locality");
   await get("checkout-pickup-open").click();
@@ -575,15 +582,15 @@ async function run(browser, size, ru) {
    assert.deepEqual(boundQuote.previews,[{city,quote:2},{city,quote:2}]);
   } finally {boundQuote=null;}
  });
- await verify("C06 S04.03a / discard the old city for a replacement session",async()=>{
+ await verify("C06 S04.03a / discard the old city for an equal-expiry replacement session",async()=>{
   try {
    const panel=await preferAlternatePickup();
    const city=secondAddress.locality.id;
-   fixtureSessionUntil="2027-01-22T00:00:00.000Z";
+   fixtureCheckoutScope="b".repeat(64);
    await page.reload();
    await verifyOnlyFreshBoundDraft(panel,"Fixture warehouse",address.id);
    assert.deepEqual(boundQuote.previews,[{city,quote:2}]);
-  } finally {boundQuote=null; fixtureSessionUntil=UNTIL;}
+  } finally {boundQuote=null; fixtureCheckoutScope=initialCheckoutScope; await clearPickupFixture();}
  });
  await verify("C06 S04.03a / no saved pickup or payment without the current owner read",async()=>{
   try {
@@ -599,7 +606,17 @@ async function run(browser, size, ru) {
    assert.equal(await get("prepare-payment").count(),0);
    assert.deepEqual(boundQuote.previews,[{city,quote:2}]);
    assert.deepEqual(boundQuote.posts,[]);
-  } finally {boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null;}
+  } finally {boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null; await clearPickupFixture();}
+ });
+ await verify("C06 S04.03a / absent session freshness marker keeps city only until reload",async()=>{
+  try {
+   fixtureCheckoutScope=undefined;
+   const panel=await preferAlternatePickup();
+   assert.equal(await page.evaluate(()=>globalThis.history.state?.shopPickupPreview??null),null);
+   await page.reload();
+   await verifyOnlyFreshBoundDraft(panel,"Fixture warehouse",address.id);
+   assert.deepEqual(boundQuote.previews,[{city:secondAddress.locality.id,quote:2}]);
+  } finally {boundQuote=null; fixtureCheckoutScope=initialCheckoutScope; await clearPickupFixture();}
  });
  await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};

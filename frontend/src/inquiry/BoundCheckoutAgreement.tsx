@@ -50,9 +50,9 @@ export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher, support }: 
   </div>;
 }
 
-export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher, refreshQuote, sessionExpiresAt }: {
+export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher, refreshQuote, checkoutDraftScope }: {
   quote: Extract<CustomerCustomCheckout,{status:"review"}>; costs:ReactNode; lang: Lang; back: () => void; support: () => void;
-  addressesPage?: (() => void) | undefined; fetcher:typeof fetch; refreshQuote:()=>void; sessionExpiresAt?: string | undefined;
+  addressesPage?: (() => void) | undefined; fetcher:typeof fetch; refreshQuote:()=>void; checkoutDraftScope?: string | undefined;
 }) {
   const t = agreementCopy[lang];
   const [value,setValue] = useState<Agreement | null>(null);
@@ -66,9 +66,9 @@ export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addr
     }).catch(() => { if (!controller.signal.aborted) setValue({state:"unavailable"}); });
     return () => controller.abort();
   },[path,quote.quote_revision,fetcher]);
-  if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version,value.delivery_locality_id,sessionExpiresAt,lang])}
+  if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version,value.delivery_locality_id,checkoutDraftScope,lang])}
     quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
-    refresh={refreshQuote} done={refreshQuote} sessionExpiresAt={sessionExpiresAt} />;
+    refresh={refreshQuote} done={refreshQuote} checkoutDraftScope={checkoutDraftScope} />;
   return <CheckoutFrame lang={lang} title={t.heading} back={back}>
     {!value ? <p role="status" className="py-8">{t.loading}</p>
       : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} />
@@ -82,10 +82,10 @@ export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addr
   </CheckoutFrame>;
 }
 
-function AgreementForm({ quote, costs, value, lang, back, support, openAddresses, path, fetcher, refresh, done, sessionExpiresAt }: {
+function AgreementForm({ quote, costs, value, lang, back, support, openAddresses, path, fetcher, refresh, done, checkoutDraftScope }: {
   quote: Extract<CustomerCustomCheckout,{status:"review"}>; costs:ReactNode; value:Extract<Agreement,{state:"available"}>; lang:Lang;
   back:()=>void; support:()=>void; openAddresses?: (() => void) | undefined; path:string; fetcher:typeof fetch;
-  refresh:()=>void; done:()=>void; sessionExpiresAt?: string | undefined;
+  refresh:()=>void; done:()=>void; checkoutDraftScope?: string | undefined;
 }) {
   const t = agreementCopy[lang];
   const number = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg",{maximumFractionDigits:6});
@@ -93,8 +93,8 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   const fx = (currency:string,value:number) => `${t.rate}: 1 ${currency} = ${number.format(value/1_000_000)} TJS`;
   const [showTerms,setShowTerms] = useState(false);
   const [address,setAddress] = useState("");
-  const pickupScope = sessionExpiresAt ? {
-    ref: quote.public_ref, quoteRevision: value.quote_revision, boundCity: value.delivery_locality_id, sessionExpiresAt,
+  const pickupScope = checkoutDraftScope ? {
+    ref: quote.public_ref, quoteRevision: value.quote_revision, boundCity: value.delivery_locality_id, sessionScope: checkoutDraftScope,
   } : undefined;
   const [pickup,setPickup] = useState(() => readPickupDraft(pickupScope, value.delivery_locality_id));
   const alternatePickup = pickup !== value.delivery_locality_id;

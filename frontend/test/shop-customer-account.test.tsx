@@ -60,6 +60,12 @@ describe("Shop account session", () => {
     expect(fetcher).toHaveBeenCalledWith("/api/v1/auth/session", { cache: "no-store", credentials: "same-origin" });
     expect(await readShopCustomerSession(fetchWith({ ...response, status: "restricted" }), undefined, 0))
       .toMatchObject({ kind: "customer", status: "restricted" });
+    const draftScope = "b".repeat(64);
+    expect(await readShopCustomerSession(fetchWith({ ...response, checkout_draft_scope: draftScope }), undefined, 0))
+      .toMatchObject({ kind: "customer", checkoutDraftScope: draftScope });
+    expect(await readShopCustomerSession(fetchWith({ ...response, checkout_draft_scope: "not-a-draft-scope" }), undefined, 0)).toEqual({
+      kind: "customer", status: "active", documentsAccepted: true, expiresAt: response.expires_at, ownerKey: response.customer_id,
+    });
   });
   it("fails closed for malformed, expired, unexpected status and outage, without faking guest", async () => {
     expect(await readShopCustomerSession(fetchWith({ authenticated: false }))).toEqual({ kind: "guest" });
