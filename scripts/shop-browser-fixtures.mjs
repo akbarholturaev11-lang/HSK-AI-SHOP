@@ -829,17 +829,27 @@ async function run(browser, size, ru) {
    await page.locator('[data-quote-preview="unauthorized"]').waitFor();
    assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF]);
    assert.equal(await get("checkout-quote-costs").count(),0);
+   const sessionResponse=()=>page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname==="/api/v1/auth/session");
+   const returnedSession=sessionResponse();
    await signIn.click({timeout:3000});
    await page.waitForURL("**/auth");
    // Exercise the same exact fallback when auth's history entry no longer
    // carries the previous page. No mock provider button or second route.
    await page.evaluate(()=>globalThis.history.replaceState(null,"",globalThis.location.href));
+   const returnedQuote=page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname===`/api/v1/customer/orders/custom-requests/${REF}/checkout`);
    await byText("Бозгашт ба мағоза","Вернуться в магазин").click();
    await page.waitForURL((url)=>url.pathname===expected,{timeout:3000});
+   assert.equal((await (await returnedSession).json()).authenticated,true);
+   assert.equal((await returnedQuote).status(),401);
+   await page.locator('[data-quote-preview="unauthorized"]').waitFor();
+   assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF,"session","checkout:"+REF]);
 
+   // Finish the preceding signed-in read before changing the fixture cookie.
    guest=true;
    watchCheckoutAuth.length=0;
+   const guestSession=sessionResponse();
    await goto(path);
+   assert.deepEqual(await (await guestSession).json(),{authenticated:false});
    await signIn.waitFor();
    assert.deepEqual(watchCheckoutAuth,["session"],"a known guest must not fetch the private quote");
   } finally { checkoutAccess=null; guest=false; watchCheckoutAuth=null; }
