@@ -38,6 +38,7 @@ const products={
   offers:["laklak","china"].map((ch,i)=>({offer_id:id("ofr",String(i+n*2)),...makeOffer(ch,n)}))
  }))
 };
+const expiryOnly=process.env.SHOP_PRODUCT_EXPIRY_ONLY==="1", expiryResults=[];
 const labels=[], imageUrls=["#dab8aa","#d8c69a","#bbc7b7","#bed4d8"];
 const svg=(url)=>{
  const c=imageUrls[Number(basename(url).slice(4,5))%imageUrls.length]??imageUrls[0];
@@ -67,7 +68,17 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
      delivery_deadline_at:expiry,supplier_unit_minor:500,supplier_original_minor:1000,supplier_currency:"CNY",supplier_tjs_minor:1400,supplier_fx_micros:1400000,
      freight_mode:"carrier_direct",freight_original_minor:150,freight_currency:"CNY",freight_tjs_minor:210,freight_fx_micros:1400000,
      recipients:[{id:"fixture-recipient",revision:1,name:customer,masked_phone:"+992 •• 42",is_default:true}]};
-   let requested=[]; let state="bound";
+   let requested=[]; let state="bound", productResponse=products, detailReads=0;
+   const blockedExternal=[];
+   await page.clock.install({time:new Date(today)});
+   if(expiryOnly){
+    // Context interception also applies to any attempted blank-tab link.
+    await page.context().route("**/*",route=>{
+     const u=new URL(route.request().url());
+     if(u.origin===origin)return route.fallback();
+     blockedExternal.push(u.href);return route.abort("blockedbyclient");
+    });
+   }
    const navigationStatus=async (headingLabel)=>{
      const head=page.getByRole("heading",{name:headingLabel,exact:true});
      const back=page.getByRole("button",{name:lang==="ru"?"Назад":"Бозгашт",exact:true});
@@ -116,10 +127,76 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
      const selected=query==="testzero"?[]:cards.map((v,i)=>mode==="laklak"?v:{...v,...makeOffer("china",i)});
      return route.fulfill({json:{generated_at:today,mode,query,applied_filters:f,has_active_filters:Object.values(f).some(x=>x!==null&&x!==false&&x!=="relevance"),total_count:selected.length,outcome:selected.length?"results":"no_match",items:selected,similar_items:selected.length?[]:cards.slice(1)}});
     }
-    if(u.pathname.endsWith("/catalog/products/"+slug))return route.fulfill({json:products});
+    if(u.pathname.endsWith("/catalog/products/"+slug)){detailReads++;return route.fulfill({json:productResponse});}
     if(u.pathname.includes("/catalog/media/"))return route.fulfill({body:svg(u.pathname),contentType:"image/svg+xml"});
     return route.fulfill({status:404,json:{error:{code:"not_found"}}});
    });
+   if(expiryOnly){
+    try {
+     // The selected local offer expires in this tab; independently offered
+     // China remains available but must not be selected by expiry.
+     productResponse={...products,skus:products.skus.map(sku=>({...sku,offers:sku.offers.map(offer=>
+      offer.channel==="china"?{...offer,stale_after:expiry}:offer)}))};
+     await page.goto(p("/p/"+slug),{waitUntil:"domcontentloaded"});
+     const localAction=get("product-cta-laklak").filter({visible:true});
+     const chinaAction=get("product-cta-china").filter({visible:true});
+     const unavailable=get("product-cta-unavailable").filter({visible:true});
+     const price=get("product-price");
+     const available=get("product-availability");
+     await localAction.waitFor();
+     assert.equal(await localAction.getAttribute("href"),link);
+     await page.clock.pauseAt(new Date(Date.parse(expires)-1000));
+     await page.clock.runFor(999);
+     assert.equal(await localAction.isVisible(),true,"the exact verified link should still be ready one millisecond before expiry");
+     assert.equal(await price.isVisible(),true);
+     const currentReadCount=detailReads;
+     await page.clock.runFor(1);
+     await unavailable.waitFor({timeout:2000});
+     assert.equal(await unavailable.isDisabled(),true);
+     assert.equal(await localAction.count(),0);
+     assert.equal(await price.count(),0);
+     assert.equal(await chinaAction.count(),0,"stale stock is not zero and must not reroute automatically");
+     assert.equal(await available.textContent(),lang==="ru"?"Наличие не подтверждено":"Мавҷудият тасдиқ нашудааст");
+     assert.equal(await get("product-last-observed").getAttribute("datetime"),today);
+     assert.equal(detailReads,currentReadCount,"the open view should age its existing evidence without duplicate requests");
+     await get("product-channel-switcher").getByRole("button",{name:/Чин|Кита/}).click();
+     await chinaAction.waitFor();
+     assert.equal(await localAction.count(),0);
+
+     // A genuine fresh ready response can restore the normal LakLak CTA.
+     const replenish=async (observed, until)=>{
+      productResponse={...productResponse,skus:productResponse.skus.map(sku=>({...sku,offers:sku.offers.map(offer=>
+       offer.channel==="laklak"?{...offer,observed_at:observed,stale_after:until}:offer)}))};
+      await page.reload({waitUntil:"domcontentloaded"});
+      await localAction.waitFor();
+      assert.equal(await localAction.getAttribute("href"),link);
+      assert.equal(await price.isVisible(),true);
+      assert.equal(await get("product-last-observed").count(),0);
+     };
+     const renewedUntil=new Date(Date.parse(expires)+60_000).toISOString();
+     await replenish(expires,renewedUntil);
+     // Changing system time does not run scheduled JS timers. The normal click
+     // still has to check the deadline before a new tab can be followed.
+     await page.clock.setSystemTime(new Date(renewedUntil));
+     assert.equal(await localAction.isVisible(),true,"fixture did not leave a rendered link awaiting its delayed timer");
+     const accepted=await localAction.evaluate(link=>["click","auxclick"].map((kind,index)=>
+      link.dispatchEvent(new globalThis.MouseEvent(kind,{bubbles:true,cancelable:true,button:index}))));
+     assert.deepEqual(accepted,[false,false],"expired link must cancel ordinary and auxiliary navigation before its timer runs");
+     await unavailable.waitFor({timeout:2000});
+     const lastUntil=new Date(Date.parse(renewedUntil)+60_000).toISOString();
+     await replenish(renewedUntil,lastUntil);
+     await page.clock.setSystemTime(new Date(lastUntil));
+     await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("focus")));
+     await unavailable.waitFor({timeout:2000});
+     assert.deepEqual(requested,[]);
+     assert.deepEqual(blockedExternal,[]);
+     assert.deepEqual(errs,[]);
+     expiryResults.push({engine,width,lang,result:"PASS"});
+    } catch(error) {
+     expiryResults.push({engine,width,lang,result:"FAIL",reason:error instanceof Error?error.message:String(error)});
+    } finally { await page.close(); }
+    continue;
+   }
    await page.goto(p("/"),{waitUntil:"domcontentloaded"});
    await get("home-screen").waitFor();
    await get("product-open-"+cards[0].product_id).waitFor();
@@ -234,5 +311,11 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
   }
  } finally {await browser.close();}
 }
-writeFileSync(join(out,"geometry.json"),JSON.stringify(labels,null,2));
-console.log(JSON.stringify(labels));
+if(expiryOnly){
+ for(const row of expiryResults)console.log(JSON.stringify(row));
+ assert.ok(expiryResults.length>0,"no C03.1 expiry fixture ran");
+ if(expiryResults.some(row=>row.result==="FAIL"))process.exitCode=1;
+} else {
+ writeFileSync(join(out,"geometry.json"),JSON.stringify(labels,null,2));
+ console.log(JSON.stringify(labels));
+}

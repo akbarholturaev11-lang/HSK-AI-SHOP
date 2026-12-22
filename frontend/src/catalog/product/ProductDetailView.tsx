@@ -7,14 +7,17 @@
 // - Persistent action bar: independent favorite heart + ONE dominant CTA
 //   (LakLak -> verified external link only; China -> opens C04.1 sheet; NO cart)
 // - Similar recommendations using shared ProductGrid beneath
+import { useEffect, useState, type MouseEvent } from "react";
 import type { CatalogChannel, PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
+import { formatDushanbeTime } from "../../locales/dushanbe-time";
 import { Button, FilterChip, IconButton, OfflineBanner, ProductGrid } from "../../ui";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
 import {
   getSelectedOffer,
   getSelectedSku,
+  isFreshLaklakOffer,
   verifiedLaklakUrl,
   type ProductSelectionState,
   type SingleSkuOrderIntent,
@@ -28,6 +31,7 @@ const PRODUCT_COPY = {
     variantLabel: "Навъ",
     description: "Тавсиф",
     availabilityUnknown: "Мавҷудият тасдиқ нашудааст",
+    lastChecked: "Санҷиши охирин:",
     inStock: "Дар фурӯш",
     preorder: "Пешфармоиш",
     laklakFulfillment: "LakLak  ·  Расонидан дар Тоҷикистон",
@@ -45,6 +49,7 @@ const PRODUCT_COPY = {
     variantLabel: "Вариант",
     description: "Описание",
     availabilityUnknown: "Наличие не подтверждено",
+    lastChecked: "Последняя проверка:",
     inStock: "В наличии",
     preorder: "Предзаказ",
     laklakFulfillment: "LakLak  ·  Доставка по Таджикистану",
@@ -125,7 +130,34 @@ export function ProductDetailView({
 
   const sku = getSelectedSku(product, state);
   const offer = blocked ? null : getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
-  const laklakUrl = verifiedLaklakUrl(offer);
+  const localOffer = sku?.offers.find((candidate) => candidate.channel === "laklak") ?? null;
+  const deadline = localOffer?.stale_after ? Date.parse(localOffer.stale_after) : null;
+  const [readTime, setReadTime] = useState(Date.now);
+  useEffect(() => {
+    if (deadline === null || !Number.isFinite(deadline)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sync = () => {
+      clearTimeout(timer);
+      const timestamp = Date.now();
+      setReadTime((previous) => Math.max(previous, timestamp));
+      if (timestamp < deadline) timer = setTimeout(sync, Math.min(2_147_483_647, deadline - timestamp));
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("pageshow", sync);
+    };
+  }, [deadline]);
+  const now = Math.max(readTime, Date.now());
+  const localFresh = isFreshLaklakOffer(localOffer, now);
+  const localUnknown = offer?.channel === "laklak" && !isFreshLaklakOffer(offer, now);
+  const observedAt = localUnknown && offer.observed_at && Date.parse(offer.observed_at) <= now ? offer.observed_at : null;
+  const laklakUrl = verifiedLaklakUrl(offer, now);
   const primaryMedia = sku?.media[0] ?? null;
 
   const title = lang === "ru" ? product.title_ru : product.title_tj;
@@ -138,7 +170,7 @@ export function ProductDetailView({
       : t.card.addFavorite;
 
   const priceDisplay =
-    offer && offer.price_tjs_minor !== null && offer.action !== null
+    offer && !localUnknown && offer.price_tjs_minor !== null && offer.action !== null
       ? offer.price_preliminary
         ? formatTemplate(t.offer.priceFrom, { price: formatTjs(offer.price_tjs_minor) })
         : formatTjs(offer.price_tjs_minor)
@@ -147,7 +179,7 @@ export function ProductDetailView({
   const availabilityLabel =
     variantVerification === "checking" ? verificationCopy.checking :
     variantVerification === "failed" ? verificationCopy.failed :
-    !offer || !offer.fresh || offer.availability === "unknown"
+    !offer || localUnknown || !offer.fresh || offer.availability === "unknown"
       ? copy.availabilityUnknown
       : offer.availability === "out_of_stock"
         ? t.offer.outOfStock
@@ -171,6 +203,15 @@ export function ProductDetailView({
 
   const similarCards = product.similar_items.map((item) => toProductCardItem(item, lang, favoriteIds));
 
+  const checkLaklakDeadline = (event: MouseEvent<HTMLAnchorElement>) => {
+    // Background timers can be delayed. Recheck before any link activation.
+    const clickedAt = Math.max(readTime, Date.now());
+    if (verifiedLaklakUrl(offer, clickedAt) === null) {
+      event.preventDefault();
+      setReadTime(clickedAt);
+    }
+  };
+
   const primaryAction =
     laklakUrl !== null ? (
       <a
@@ -178,6 +219,8 @@ export function ProductDetailView({
         target="_blank"
         rel="noopener noreferrer"
         data-testid="product-cta-laklak"
+        onClick={checkLaklakDeadline}
+        onAuxClick={checkLaklakDeadline}
         className="inline-flex min-h-12 flex-1 items-center justify-center rounded-md bg-cinnabar-dark px-5 py-2.5 text-center text-base font-semibold text-paper-raised active:opacity-90"
       >
         {copy.buyOnLaklak}
@@ -275,7 +318,7 @@ export function ProductDetailView({
               </div>
             )}
 
-            {!blocked && sku?.route_reason === "local_stockout" && (
+            {!blocked && localFresh && sku?.route_reason === "local_stockout" && (
               <p data-testid="product-local-stockout" className="rounded-md bg-gold-soft px-3.5 py-2.5 text-xs text-ink">
                 {copy.localOutOfStockNotice}
               </p>
@@ -288,13 +331,16 @@ export function ProductDetailView({
                     {priceDisplay}
                   </p>
                 )}
-                <p data-testid="product-availability" className={`rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
+                <p data-testid="product-availability" className={`rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
                   {blocked ? <span role="status" data-testid="product-variant-check">{availabilityLabel}</span> : availabilityLabel}
                 </p>
                 {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="product-variant-retry"
                   className="min-h-11 font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
                   onClick={onRetryVariant}>{verificationCopy.retry}</button>}
               </div>
+              {observedAt && <p className="text-sm text-ink-secondary">
+                {copy.lastChecked} <time data-testid="product-last-observed" dateTime={observedAt}>{formatDushanbeTime(observedAt, lang)}</time>
+              </p>}
               <h1 className="shop-product-title break-words text-xl font-bold leading-snug text-ink">{title}</h1>
               {fulfillmentLine && <p className="shop-product-fulfillment text-[15px] text-ink-secondary">{fulfillmentLine}</p>}
             </div>

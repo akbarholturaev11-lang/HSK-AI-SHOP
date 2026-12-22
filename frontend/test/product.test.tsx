@@ -1,6 +1,6 @@
 // Step 6.4: C03.1 Product detail, C03.2 Gallery lightbox, C04.1 Variant/quantity sheet,
 // and single-SKU boundary tests.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import {
@@ -168,12 +168,13 @@ function renderProduct(
   lang: "tj" | "ru" = "tj",
   authenticated = false,
   verification: VariantVerification = "idle",
+  product = SAMPLE_PRODUCT,
 ): string {
   return renderToString(
     <ProductDetailView
       lang={lang}
       authenticated={authenticated}
-      product={SAMPLE_PRODUCT}
+      product={product}
       state={state}
       variantVerification={verification}
       onRetryVariant={() => undefined}
@@ -198,6 +199,47 @@ function renderProduct(
 }
 
 describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU boundary", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T12:00:00.000Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+  it("treats the cached LakLak observation as unknown at its exact expiry even when its old fresh flag is true", () => {
+    const session = createInitialProductState(SAMPLE_PRODUCT);
+    const offer = getSelectedOffer(getSelectedSku(SAMPLE_PRODUCT, session), "laklak");
+    if (!offer?.stale_after) throw new Error("fixture needs a freshness window");
+    const deadline = Date.parse(offer.stale_after);
+    vi.setSystemTime(deadline - 1);
+    expect(verifiedLaklakUrl(offer)).toBe("https://laklak.example/item/blue");
+    expect(verifiedLaklakUrl({ ...offer, stale_after: null })).toBeNull();
+    expect(verifiedLaklakUrl({ ...offer, stale_after: "invalid" })).toBeNull();
+    expect(verifiedLaklakUrl({ ...offer, observed_at: offer.stale_after })).toBeNull();
+    vi.setSystemTime(deadline);
+    expect(verifiedLaklakUrl(offer)).toBeNull();
+    const html = renderProduct(session, "tj", false);
+    expect(html).not.toContain('data-testid="product-cta-laklak"');
+    expect(html).not.toContain('data-testid="product-cta-china"');
+    expect(html).not.toContain('data-testid="product-price"');
+    expect(html).toContain(getProductDetailCopy("tj").availabilityUnknown);
+    expect(html).toContain('data-testid="product-last-observed"');
+    vi.setSystemTime(deadline + 1);
+    expect(verifiedLaklakUrl(offer)).toBeNull();
+  });
+
+  it("stops describing a cached verified zero as a stockout when its observation expires", () => {
+    const product: PublicProductDetailResponse = { ...SAMPLE_PRODUCT, skus: SAMPLE_PRODUCT.skus.map((sku) => ({
+      ...sku, route_reason: "local_stockout", primary: "china",
+      offers: sku.offers.map((offer) => offer.channel !== "laklak" ? offer
+        : { ...offer, availability: "out_of_stock", action: null }),
+    })) };
+    const selection = createInitialProductState(product);
+    expect(renderProduct(selection, "tj", false, "idle", product)).toContain('data-testid="product-local-stockout"');
+    vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+    const html = renderProduct(selection, "tj", false, "idle", product);
+    expect(html).not.toContain('data-testid="product-local-stockout"');
+    expect(html).toContain('data-testid="product-cta-china"');
+  });
+
   it("renders verified external LakLak link-out, no local cart, and switches cleanly to China CTA", () => {
     const initial = createInitialProductState(SAMPLE_PRODUCT);
     const sku = getSelectedSku(SAMPLE_PRODUCT, initial);

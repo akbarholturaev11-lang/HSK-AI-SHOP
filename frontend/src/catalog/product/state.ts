@@ -233,9 +233,15 @@ export function closeGallery(state: ProductSelectionState): ProductSelectionStat
   return { ...state, galleryOpen: false };
 }
 
-export function verifiedLaklakUrl(offer: PublicProductOffer | null): string | null {
-  if (!offer || offer.channel !== "laklak" || offer.action?.kind !== "link_out") return null;
-  if (!offer.fresh || offer.availability !== "in_stock") return null;
+export function isFreshLaklakOffer(offer: PublicProductOffer | null, now = Date.now()): boolean {
+  if (!offer || offer.channel !== "laklak" || !offer.fresh || !offer.observed_at || !offer.stale_after) return false;
+  const observed = Date.parse(offer.observed_at);
+  const expires = Date.parse(offer.stale_after);
+  return Number.isFinite(observed) && Number.isFinite(expires) && observed <= now && now < expires;
+}
+
+export function verifiedLaklakUrl(offer: PublicProductOffer | null, now = Date.now()): string | null {
+  if (!offer || offer.action?.kind !== "link_out" || offer.availability !== "in_stock" || !isFreshLaklakOffer(offer, now)) return null;
   const url = offer.action.url;
   return /^https:\/\/[^/\s]+/i.test(url) ? url : null;
 }
