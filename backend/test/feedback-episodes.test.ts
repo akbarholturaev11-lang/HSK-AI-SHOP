@@ -269,6 +269,26 @@ describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)"
     expect(await canAccessRestrictedService(db, deleting)).toEqual({ allowed: true, status: "restricted", minimalRecoveryOnly: true });
     expect(await dispatchDueFeedbackAttempts(db, { sender, now })).toMatchObject({ sent: 0 });
     expect(sentTo).toEqual([control]);
+
+    // In the other ordering, the unrelated buyer's first fake delivery
+    // already committed. Deletion leaves that real earlier result intact,
+    // but a newly due window can no longer reach the sender.
+    const prior = await getFeedbackEpisode(db, second.episode.id);
+    expect(prior?.attempts[0]).toMatchObject({ state: "SENT", providerReceiptRef: "synthetic-local-sender-only" });
+    const later = new Date(T0.getTime() + 130 * 60_000);
+    const retained = await registerAccountObligation(db, {
+      customerId: control, kind: "active_order", refId: "fixture-existing-order",
+    }, now);
+    expect(await requestAccountDeletion(db, { customerId: control }, later)).toMatchObject({
+      ok: true, status: "pending_obligations", openObligations: [retained], canAccessRestrictedService: true,
+    });
+    expect(await dispatchDueFeedbackAttempts(db, { sender, now: later })).toMatchObject({ sent: 0, suppressed: 1 });
+    expect(sentTo).toEqual([control]);
+    const persisted = await getFeedbackEpisode(db, second.episode.id);
+    expect(persisted).toMatchObject({ state: "SUPPRESSED", stopReason: "account_deleted", attemptsSent: 1 });
+    expect(persisted?.attempts[0]).toEqual(prior?.attempts[0]);
+    expect(persisted?.attempts.slice(1).map(attempt => attempt.state)).toEqual(["SUPPRESSED", "SUPPRESSED"]);
+    expect(await listOpenAccountObligations(db, control)).toEqual([retained]);
   });
 
   it("suppresses remaining attempts after reply, completion, opt-out, or account deletion, and enforces S12.03c insight limitations", async () => {
