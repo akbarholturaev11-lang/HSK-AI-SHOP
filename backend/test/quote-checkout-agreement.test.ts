@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
+import { customerInboxSchema } from "@hsk-ai-shop/shared";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { beginLogin,beginRegistration,createEnrollmentGrant,finishLogin,finishRegistration } from "../src/auth/operator";
@@ -10,6 +11,8 @@ import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
 import { app } from "../src/index";
 import { submitCustomInquiry } from "../src/inquiry";
 import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
+import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
+import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
 
 let db: D1Database;
 let mf: Miniflare;
@@ -375,13 +378,43 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       expect(await db.prepare("SELECT count(*) n FROM warehouse_releases").first("n")).toBe(0);
       expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("arrived_tj");
       await db.prepare("DROP TRIGGER fixture_quarantine_at_readiness").run();
+      // S05.03a: failed readiness cannot generate a notice, and a real
+      // reviewed commit must materialize the exact private buyer Inbox path.
+      const pickupTitle="Заказ готов к получению";
+      const inboxPath="/api/v1/customer/inbox";
+      const getPickupNotices=async (token: string)=>{
+        const reply=await call(inboxPath+"?filter=orders",token,undefined,undefined,false);
+        expect(reply.status).toBe(200);
+        return customerInboxSchema.parse(await reply.json()).items.filter(item=>item.title_ru===pickupTitle);
+      };
+      expect(await db.prepare(`SELECT count(*) n FROM outbox_events WHERE event_type=? AND json_extract(payload,'$.kind')='ready_for_pickup'`)
+        .bind(SHOP_CUSTOMER_NOTICE_SOURCE).first("n")).toBe(0);
+      expect(await getPickupNotices(customerToken.token)).toEqual([]);
+      // Fixture opt-out suppresses external pings, not the authoritative Inbox.
+      await db.prepare("INSERT INTO customer_settings(customer_id,order_notifications_enabled) VALUES (?,0)").bind(customer).run();
       const created=await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive");
       expect(created.status,await created.clone().text()).toBe(200);
       expect(await created.json()).toEqual({status:"ready_for_pickup",revision:1});
       expect(await (await call(details+"/pickup-ready",login.token,body,"fixture-pickup-positive")).json()).toEqual({status:"ready_for_pickup",revision:1});
       expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
-        status:"ready_for_pickup",warehouse_name:"Test Pickup",identification:"phone_only",recipient_name:null,recipient_phone:"+992123456789"},receipt:null});
+        status:"ready_for_pickup",warehouse_name:"Test Pickup",warehouse_address:"Warehouse #1",identification:"phone_only",
+        recipient_name:null,recipient_phone:"+992123456789"},delivery:null,receipt:null});
       expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
+      const source=await db.prepare(`SELECT id,resource_id,created_at FROM outbox_events
+        WHERE operation_key='fixture-pickup-positive' AND event_type=? AND json_extract(payload,'$.kind')='ready_for_pickup'`)
+        .bind(SHOP_CUSTOMER_NOTICE_SOURCE).first<{id:number;resource_id:string;created_at:string}>();
+      expect(source?.resource_id).toBe(await db.prepare("SELECT id FROM warehouse_releases WHERE order_ref=?").bind(ref).first("id"));
+      if(!source) throw new Error("reviewed pickup did not commit an outbox source");
+      expect(await projectCommittedShopOrderNotices(db,new Date(),source.created_at)).toEqual({projected:1,withheld:0});
+      expect(await projectCommittedShopOrderNotices(db,new Date(),source.created_at)).toEqual({projected:0,withheld:0});
+      const notices=await getPickupNotices(customerToken.token);
+      expect(notices).toEqual([expect.objectContaining({title_tj:"Фармоиш барои гирифтан омода аст",title_ru:pickupTitle,
+        body_ru:`Заказ ${ref} готов к выдаче в пункте получения.`,category:"orders",destination:"/orders",unread:true})]);
+      expect(JSON.stringify(notices)).not.toMatch(/Warehouse #1|992123456789|Fixture recipient/);
+      expect(await getPickupNotices(strangerToken.token)).toEqual([]);
+      const destination=`${inboxPath}/${notices[0]?.id}/destination`;
+      expect(await (await call(destination,customerToken.token,undefined,undefined,false)).json()).toEqual({destination:`/orders/${ref}`});
+      expect((await call(destination,strangerToken.token,undefined,undefined,false)).status).toBe(404);
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
       const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
         occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
@@ -396,7 +429,13 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
         VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
       expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
-        status:"pending_readiness",warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+        status:"pending_readiness",warehouse_name:null,warehouse_address:null,warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+      // Fixture replay of the real committed source after its proof is held:
+      // no new ready notice or external delivery, even if its original record
+      // is re-presented. The one prior historically correct Inbox item stays.
+      await db.prepare("UPDATE outbox_events SET planned_at=NULL WHERE id=?").bind(source.id).run();
+      expect(await projectCommittedShopOrderNotices(db,new Date(),source.created_at)).toEqual({projected:0,withheld:1});
+      expect(await getPickupNotices(customerToken.token)).toEqual(notices);
       expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-revoked-proof")).status).toBe(409);
       expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
