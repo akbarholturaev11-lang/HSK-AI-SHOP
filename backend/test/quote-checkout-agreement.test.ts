@@ -102,9 +102,11 @@ async function approveAlternativePickup() {
       ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
 }
 
-it.each(["unconfigured","partial_excess","exact","refund"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
+it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
   const collect = mode !== "unconfigured";
-  const settles = mode === "exact" || mode === "refund";
+  const pauseDuringRefund = mode === "refund_during_new_orders_pause";
+  const refundMode = mode === "refund" || pauseDuringRefund;
+  const settles = mode === "exact" || refundMode;
   await seedEvidence();
   const inquiry = await submitCustomInquiry(db, { customerId: customer, intentKey: "inquiry-contract-checkout-fixture",
     originHost: "browser", description: "Isolated goods", quantity: 2 });
@@ -399,7 +401,7 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
     }
-    if(mode!=="refund"){
+    if(!refundMode){
     const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",
       amount_minor:mode==="exact"?500:3600,received_at:now()};
     const excessNative=await proof("payment.reconcile_bank",bank.instruction.instruction_id,excess);
@@ -459,8 +461,9 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
         order_ref:ref,case_ref:caseId,target_ref:draft.id,reason:"refund_pending"}]);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"active",refunded_minor:0});
       expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer'").first("n")).toBe(0);
-      // S13.02a: an unrelated new commitment depends on the carrier; the already
-      // approved refund must not depend on that carrier remaining available.
+      // S13.02a and S11.06a: the independent next commitment may be held
+      // by an unavailable carrier OR by a scoped emergency pause. The already
+      // approved refund must continue in each separate isolated test.
       const next = await submitCustomInquiry(db, { customerId:customer, intentKey:"fixture-provider-hold-inquiry",
         originHost:"browser",description:"Separate synthetic goods",quantity:2 });
       if(!next.ok)throw Error(next.errorCode);
@@ -477,7 +480,34 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect((await call(nextAdmin+"/issuance",login.token,{...send,source_review},"fixture-provider-hold-issue")).status).toBe(200);
       expect(await (await call(nextBuyer+"/agreement",customerToken.token,undefined,undefined,false)).json())
         .toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1});
-      await db.prepare("UPDATE custom_checkout_locality_links SET enabled=0 WHERE delivery_locality_id='loc_dushanbe'").run();
+      const pausePath="/api/v1/owner/pauses/new_orders";
+      if (pauseDuringRefund) {
+        const agent=await issueCredential(db,{kind:"agent",ref:"fixture-agent",ttlSeconds:900,scopes:["jobs.run","catalog.prepare"]});
+        const activatePause={active:true,expected_revision:1,reason:"Synthetic new commitments only"};
+        const denied=await call(pausePath,agent.token,activatePause,"fixture-pause-agent-denied");
+        expect(denied.status).toBe(403);
+        expect(await denied.json()).toMatchObject({error:{code:"forbidden"}});
+        expect((await call("/api/v1/owner/finance/settings",agent.token)).status).toBe(403);
+        expect(await db.prepare("SELECT active,revision FROM shop_pauses WHERE id='new_orders'").first()).toEqual({active:0,revision:1});
+        const paused=await call(pausePath,login.token,activatePause,"fixture-owner-new-orders-pause");
+        expect(paused.status,await paused.clone().text()).toBe(200);
+        const effective=await paused.json();
+        expect(effective).toMatchObject({scope:"new_orders",active:true,revision:2});
+        expect(await (await call(pausePath,login.token,activatePause,"fixture-owner-new-orders-pause")).json()).toEqual(effective);
+        const newIntent="fixture-no-new-inquiry-when-paused";
+        const blocked=await call("/api/v1/customer/orders/custom-requests",customerToken.token,{
+          intent_key:newIntent,request_text:"Synthetic fresh inquiry",
+        },newIntent,false);
+        expect(blocked.status).toBe(423);
+        expect(await blocked.json()).toMatchObject({error:{code:"paused"}});
+        expect(await db.prepare("SELECT count(*) n FROM orders WHERE intent_key=?").bind(newIntent).first("n")).toBe(0);
+        expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
+          .toEqual({state:"verified",can_submit_receipt:false});
+        expect((await readQueue()).queue.items.map((i)=>i.action_id)).toContain(refundQueueId);
+        expect(await db.prepare("SELECT active FROM shop_pauses WHERE id='automation'").first("active")).toBe(0);
+      } else {
+        await db.prepare("UPDATE custom_checkout_locality_links SET enabled=0 WHERE delivery_locality_id='loc_dushanbe'").run();
+      }
       const held = await call(nextBuyer+"/agreement",customerToken.token,undefined,undefined,false);
       expect(held.status).toBe(200);
       expect(held.headers.get("Cache-Control")).toMatch(/\bno-store\b/);
@@ -524,16 +554,36 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(await db.prepare("SELECT state FROM payable_intentions").first("state")).toBe("released");
       expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"refunded",can_submit_receipt:false});
       expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer' AND accounting_effect='decrease' AND signed_amount_minor=-8100").first("n")).toBe(2);
+      if (pauseDuringRefund) {
+        expect(await db.prepare("SELECT count(*) n FROM owner_actual_refund_transfers WHERE intent_id=?").bind(draft.id).first("n")).toBe(1);
+        expect(await db.prepare(`SELECT count(*) n FROM outbox_events WHERE resource_id=? AND event_type='shop.customer_notice_candidate'
+          AND json_extract(payload,'$.kind')='refund_completed'`).bind(draft.id).first("n")).toBe(1);
+        expect(await db.prepare("SELECT active,revision FROM shop_pauses WHERE id='new_orders'").first()).toEqual({active:1,revision:2});
+        const reopen={active:false,expected_revision:2};
+        const denied=await call(pausePath,login.token,reopen,"fixture-no-unsigned-resume");
+        expect(await denied.json()).toMatchObject({error:{code:"step_up_required"}});
+        expect(await db.prepare("SELECT active,revision FROM shop_pauses WHERE id='new_orders'").first()).toEqual({active:1,revision:2});
+        const native=await proof("shop.set_pause","new_orders",reopen);
+        const reopened=await call(pausePath,login.token,reopen,"fixture-authorized-new-orders-resume",true,native);
+        expect(reopened.status,await reopened.clone().text()).toBe(200);
+        expect(await reopened.json()).toMatchObject({scope:"new_orders",active:false,revision:3});
+        expect(await (await call(nextBuyer+"/agreement",customerToken.token,undefined,undefined,false)).json())
+          .toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1});
+        expect(await db.prepare("SELECT consent_revision,payment_state FROM orders WHERE id=?").bind(next.order.id).first())
+          .toEqual({consent_revision:0,payment_state:"not_started"});
+        expect(await db.prepare("SELECT count(*) n FROM payment_instructions WHERE order_ref=?").bind(next.order.orderRef).first("n")).toBe(0);
+        expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toEqual({state:"refunded",can_submit_receipt:false});
+      }
     }
     expect(await db.prepare("SELECT procurement_authorized, salam_formed FROM payment_instructions").first()).toEqual({procurement_authorized:0,salam_formed:0});
-    expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(mode==="refund"?1:2);
+    expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(refundMode?1:2);
   }
   await db.prepare("UPDATE quote_versions SET expires_at = ? WHERE order_id = ?").bind(at(-1), inquiry.order.id).run();
   const checkout = `/api/v1/customer/orders/custom-requests/${ref}/checkout`;
   expect(await (await call(`${checkout}?decisions=1`,customerToken.token,undefined,undefined,false)).json())
     .toEqual({status:"accepted",public_ref:ref,item_label:"Isolated goods",quantity:2});
   expect(await (await call(checkout,customerToken.token,undefined,undefined,false)).json())
-    .toMatchObject((mode==="refund"||mode==="exact")?{error:{code:"state_conflict"}}:{status:"expired"});
+    .toMatchObject((refundMode||mode==="exact")?{error:{code:"state_conflict"}}:{status:"expired"});
   expect((await call(`${checkout}?decisions=1`,strangerToken.token,undefined,undefined,false)).status).toBe(404);
   await db.prepare("UPDATE customer_addresses SET recipient_name = 'A later change', revision = 3 WHERE id = 'fixture-address'").run();
   expect(await db.prepare("SELECT recipient_name, street_details, delivery_note, locality_label_tj, locality_label_ru FROM accepted_order_address_snapshots WHERE order_id = ?")
