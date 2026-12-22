@@ -162,6 +162,7 @@ export interface LedgerSummary {
   currency: LedgerCurrency;
   direction: LedgerDirection | "all";
   cash_minor: number;
+  has_recorded_cash_movement: boolean;
   actual_cash_inflows_minor: number;
   actual_cash_outflows_minor: number;
   customer_advances_liability_minor: number;
@@ -749,6 +750,7 @@ export async function summarizeLedger(
     currency: filter.currency,
     direction: filter.direction ?? "all",
     cash_minor: 0,
+    has_recorded_cash_movement: false,
     actual_cash_inflows_minor: 0,
     actual_cash_outflows_minor: 0,
     customer_advances_liability_minor: 0,
@@ -783,6 +785,7 @@ export async function summarizeLedger(
     switch (r.category) {
       case "cash":
         summary.cash_minor += r.signed_amount_minor;
+        if (r.entry_kind === "original" && r.is_cash_movement === 1) summary.has_recorded_cash_movement = true;
         break;
       case "customer_advance_liability":
         summary.customer_advances_liability_minor += r.signed_amount_minor;

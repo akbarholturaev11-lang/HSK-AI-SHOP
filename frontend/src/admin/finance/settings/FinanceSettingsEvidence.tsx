@@ -2,6 +2,7 @@ import { useState } from "react";
 import { z } from "zod";
 import type { Lang } from "../../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../../OwnerReadSections";
+import { BlockMessage } from "../../../ui/Card";
 
 const nonnegative = z.number().int().nonnegative();
 const schema = z.object({ settings: z.object({
@@ -9,7 +10,7 @@ const schema = z.object({ settings: z.object({
   budget_tjs_minor: nonnegative.nullable(), protected_reserve_tjs_minor: nonnegative.nullable(),
   min_margin_bps: nonnegative.max(10_000), target_margin_bps: nonnegative.max(10_000),
   effective_at: z.string().nullable(),
-}).strict().nullable() }).strict();
+}).strict().nullable(), liquidity_shortage: z.boolean().nullable().optional() }).strict();
 
 const copy = {
   tj: { finance: "Молия", version: "Нусха", owner: "Танҳо соҳиб", title: "Танзимоти молия", history: "Таърихи огоҳиҳо", main: "Усулҳои қабул ва маҳдудиятҳо", oversight: "Назорат ва тасдиқ", tabs: ["Қабули маблағ", "Қурб", "Буҷет", "Тарифҳо", "Маҳдудиятҳо"], fields: ["Усули пардохт", "Рақами қабул", "Тасдиқи қабули маблағ", "Қурби ҳисоб", "Буҷети сабтшуда", "Захираи муҳофизатшуда", "Ҳадди маржа / Ҳадаф"], side: ["Ҳаққи LakLak", "Нигоҳдорӣ", "Иқтидори харид", "Санаи эътибор"], held: "Маълумот дастрас нест", unset: "Ҳанӯз тасдиқ ё сабт нашудааст.", readOnly: "Танҳо дидани танзимоти сабтшуда. Тағйирот ва фаъолкунӣ аз ин экран иҷро намешаванд.", carriers: "Шартҳои карго", gap: "Аз буҷети сабтшуда бақия ё имкони харид ҳисоб карда намешавад." },
@@ -19,8 +20,9 @@ const copy = {
 export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
   const t = copy[lang];
   const [view, setView] = useState(0);
-  const state = useOwnerRead("/api/v1/owner/finance/settings", schema, 12_000);
+  const state = useOwnerRead(uzbek ? "/api/v1/owner/finance/settings?include=capacity" : "/api/v1/owner/finance/settings", schema, 12_000);
   const settings = state.status === "ready" ? state.data.settings : null;
+  const shortage = state.status === "ready" ? state.data.liquidity_shortage ?? null : null;
   const locale = uzbek ? "uz-Cyrl-UZ" : lang === "ru" ? "ru-RU" : "tg-TJ";
   const monetary = (value: number | null | undefined) => value == null ? "—" : new Intl.NumberFormat(locale, { currency: "TJS", style: "currency", currencyDisplay: "code" }).format(value / 100);
   const rate = (value: number) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(value / 10_000);
@@ -38,6 +40,8 @@ export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lan
     <div className="grid gap-4 lg:grid-cols-2">
       <section data-testid="finance-settings-panel" className="min-w-0 rounded-2xl bg-paper-raised p-6">
         <h2 className="text-xl font-bold">Бюджет ва маржа</h2>
+        {shortage === true && <div className="mt-3"><BlockMessage text="Ҳисобда тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган." /></div>}
+        {settings !== null && shortage === null && <p className="mt-3 text-sm text-ink-secondary" role="status">Захира учун маблағ етарлилиги ҳозирча тасдиқланмаган.</p>}
         {state.status !== "ready" ? <OwnerReadMessage lang={lang} state={state} uzbek />
           : !settings ? <p className="mt-3 text-sm text-ink-secondary" role="status">Ҳали молия созламалари сақланмаган.</p>
             : <dl className="mt-3 divide-y divide-divider">{[

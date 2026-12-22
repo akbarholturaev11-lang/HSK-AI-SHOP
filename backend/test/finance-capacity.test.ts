@@ -102,6 +102,20 @@ describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
   });
 
   it("computes A=max(0,B-R-C) accurately as R moves 200 -> 400 -> 800 with B=1000, C=300", async () => {
+    const env = testEnvBindings({ SHOP_DB: db });
+    const ownerCredential = await issueCredential(db, { kind: "owner", ref: owner.ref, ttlSeconds: 3600 });
+    async function expectProjectedShortage(version: number, reserve: number, shortage: boolean) {
+      const response = await app.request("/api/v1/owner/finance/settings?include=capacity", {
+        headers: { Cookie: `${OWNER_COOKIE}=${ownerCredential.token}` },
+      }, env);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toEqual({ settings: {
+        version, budget_tjs_minor: 1000_00, protected_reserve_tjs_minor: reserve,
+        min_margin_bps: 2000, target_margin_bps: 3000, effective_at: [T1, T2, T3][version - 1],
+      }, liquidity_shortage: shortage });
+    }
+
     await seedDiscretionaryCash(1000_00, "b1000");
 
     const ev = await seedEvidence("excl");
@@ -175,6 +189,7 @@ describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
     const snapR200 = await computeAvailableCapacity(db);
     expect(snapR200.available_tjs_minor).toBe(500_00);
     expect(snapR200.shortage_alert).toBe(false);
+    await expectProjectedShortage(1, 200_00, false);
 
     expect(
       (
@@ -193,6 +208,7 @@ describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
     expect(snapR400.outstanding_commitments_minor).toBe(300_00);
     expect(snapR400.available_tjs_minor).toBe(300_00);
     expect(snapR400.shortage_alert).toBe(false);
+    await expectProjectedShortage(2, 400_00, false);
 
     expect(
       (
@@ -211,6 +227,7 @@ describe("Step 10.2 A06.5 finance settings and atomic capacity", () => {
     expect(snapR800.outstanding_commitments_minor).toBe(300_00);
     expect(snapR800.available_tjs_minor).toBe(0);
     expect(snapR800.shortage_alert).toBe(true);
+    await expectProjectedShortage(3, 800_00, true);
   });
 
   it("allows a fully funded eligible Custom agency expense even when owner available capacity is 0", async () => {
@@ -362,4 +379,39 @@ it("shows only the saved owner finance settings, without defaults, notes or acto
   }});
   const response = await app.request(path,{method:"POST",headers:{ Cookie:`${OWNER_COOKIE}=${ownerCredential.token}`, Origin:"http://localhost:5173" }},env);
   expect(response.status).toBe(404);
+});
+
+it("reports unknown liquidity on the opt-in owner read until recorded TJS cash and saved limits exist", async () => {
+  const path = "/api/v1/owner/finance/settings?include=capacity";
+  const env = testEnvBindings({ SHOP_DB: db });
+  const ownerCredential = await issueCredential(db, { kind: "owner", ref: owner.ref, ttlSeconds: 3600 });
+  const agentCredential = await issueCredential(db, { kind: "agent", ref: agent.ref, ttlSeconds: 3600, scopes: ["catalog.prepare"] });
+  const get = (token?: string) => app.request(path, { headers: token ? { Cookie: `${OWNER_COOKIE}=${token}` } : {} }, env);
+  expect((await get()).status).toBe(401);
+  expect((await get(agentCredential.token)).status).toBe(403);
+  expect(await (await get(ownerCredential.token)).json()).toEqual({ settings: null, liquidity_shortage: null });
+
+  const ev = await seedEvidence("unusable_capacity");
+  expect((await postLedgerEntry(db, owner, {
+    key: key("receivable_not_cash"), direction: "laklak", sourceKind: "laklak_sale", sourceRef: "fixture_pending_payout",
+    category: "receivable", signedAmountMinor: 1000_00, currency: "TJS", evidenceRef: ev, effectiveAt: T1,
+  })).outcome).toBe("applied");
+  expect((await postLedgerEntry(db, owner, {
+    key: key("unconverted_cash"), direction: "shared_unallocated", sourceKind: "bank_receipt", sourceRef: "fixture_cny_deposit",
+    category: "cash", signedAmountMinor: 1500_00, currency: "CNY", evidenceRef: ev, effectiveAt: T1,
+  })).outcome).toBe("applied");
+  expect((await updateFinanceSettings(db, owner, {
+    key: key("settings_without_cash"), expectedVersion: 0, budgetTjsMinor: 1000_00, protectedReserveTjsMinor: 200_00,
+    minMarginBps: 2000, targetMarginBps: 3000, effectiveAt: T2,
+  })).outcome).toBe("applied");
+  const response = await get(ownerCredential.token);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({ settings: {
+    version: 1, budget_tjs_minor: 1000_00, protected_reserve_tjs_minor: 200_00,
+    min_margin_bps: 2000, target_margin_bps: 3000, effective_at: T2,
+  }, liquidity_shortage: null });
+  expect((await app.request(path, {
+    method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${ownerCredential.token}`, Origin: "http://localhost:5173" },
+  }, env)).status).toBe(404);
 });

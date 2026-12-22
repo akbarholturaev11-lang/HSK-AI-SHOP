@@ -82,6 +82,7 @@ export interface CapacitySnapshot {
   funding_ready: boolean;
   hold_reason: "missing_funding_or_reserve" | null;
   shortage_alert: boolean;
+  has_recorded_tjs_cash: boolean;
   owed_refunds_minor: number;
   protected_customer_funds_minor: number;
   excluded_receivables_minor: number;
@@ -391,6 +392,7 @@ export async function computeAvailableCapacity(db: D1Database): Promise<Capacity
     funding_ready: calc.fundingReady,
     hold_reason: calc.fundingReady ? null : "missing_funding_or_reserve",
     shortage_alert: calc.shortageAlert,
+    has_recorded_tjs_cash: ledger.has_recorded_cash_movement,
     owed_refunds_minor: owedRefunds,
     protected_customer_funds_minor: protectedCustomerFunds,
     excluded_receivables_minor: Math.max(0, ledger.receivables_minor),

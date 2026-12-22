@@ -42,6 +42,7 @@ async function run(browser, size, ru) {
  let trackingForRead=null;
  let handoverForRead=null;
  let ownerSourcing=null;
+ let financeShortage;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
@@ -168,6 +169,11 @@ async function run(browser, size, ru) {
   if(x.endsWith("/owner/logistics/batches"))return send({items:[batch],next_offset:null});
   if(x.endsWith("/"+batch.id)) return send({batch,tracking_code:null,accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,released_at:null,cost:null,has_carrier_evidence:true,parcels:[parcel],next_offset:null});
   if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
+  if(x.endsWith("/owner/finance/settings")) {
+   const settings={version:3,budget_tjs_minor:100000,protected_reserve_tjs_minor:80000,min_margin_bps:2000,target_margin_bps:3000,effective_at:DATE};
+   return send({settings,...u.searchParams.get("include")==="capacity"&&financeShortage!==undefined
+    ?{liquidity_shortage:financeShortage}:{} });
+  }
   if(x.endsWith("/owner/finance/shop-ledger")) {
    const expense={id:"fixture-expense",category:"operating_expense",entry_kind:"original",accounting_effect:"decrease",effective_at:DATE,cash_movement:0,proof_available:1,amount_minor:-1200};
    const cash={id:"fixture-cash",category:"cash",entry_kind:"original",accounting_effect:"increase",effective_at:DATE,cash_movement:1,proof_available:1,amount_minor:3000};
@@ -395,6 +401,29 @@ async function run(browser, size, ru) {
   await ledger.getByText("-12.00 TJS",{exact:true}).waitFor();
   assert.equal(await get("finance-evidence-summary").count(),0,"Shop ledger is separate from LakLak");
   await overflow();
+ });
+ for(const mode of ["shortage","covered","unknown","legacy"]) await verify(`A06.5 / Liquidity ${mode}`,async()=>{
+  financeShortage=mode==="shortage"?true:mode==="covered"?false:mode==="unknown"?null:undefined;
+  try {
+   const reading=page.waitForRequest(r=>new URL(r.url()).pathname==="/api/v1/owner/finance/settings");
+   if(mode==="shortage") {
+    await goto("/admin/finance",true);
+    await get("finance-overview").getByRole("link",{name:"Молия созламалари",exact:true}).click();
+    await page.waitForURL("**/admin/finance-settings");
+   } else await goto("/admin/finance-settings",true);
+   const request=await reading;
+   assert.equal(request.method(),"GET");
+   const panel=get("finance-settings-panel");
+   await panel.getByText("Сақланган бюджет",{exact:true}).waitFor();
+   const shortage=panel.getByRole("alert").getByText("Ҳисобда тасдиқланган маблағ ҳимояланган захира ва мавжуд мажбуриятларга етмайди. Шу маблағга боғлиқ янги мажбуриятлар тўхтатилган.",{exact:true});
+   const unknown=panel.getByText("Захира учун маблағ етарлилиги ҳозирча тасдиқланмаган.",{exact:true});
+   assert.equal(await shortage.isVisible(),mode==="shortage","only known ledger shortage raises the scoped owner alert");
+   assert.equal(await unknown.isVisible(),mode==="unknown"||mode==="legacy","missing evidence must not look like covered capacity");
+   assert.equal(new URL(request.url()).searchParams.get("include"),"capacity");
+   assert.equal(await panel.locator("form").count(),0);
+   await overflow();
+   if(mode==="shortage") await capture("finance-shortage");
+  } finally {financeShortage=undefined;}
  });
  await verify("C05.1-ok",async()=>{
   await goto("/order"); await get("order-open-custom-cta").click();

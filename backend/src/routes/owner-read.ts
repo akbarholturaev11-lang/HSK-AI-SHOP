@@ -7,7 +7,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { fail, sameOriginWrite, type AppEnv } from "../http";
-import { getCurrentFinanceSettings } from "../finance/capacity";
+import { computeAvailableCapacity, getCurrentFinanceSettings } from "../finance/capacity";
 import { getLakLakReconciliationSummary } from "../laklak";
 import { CUSTOM_SOURCING_EVENT, prepareCustomSourcing } from "../outbox/custom-sourcing";
 
@@ -143,17 +143,22 @@ ownerRead.get("/operations/history", async (c) => {
 
 ownerRead.get("/finance/settings", async (c) => {
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
-  const saved = await getCurrentFinanceSettings(c.env.SHOP_DB);
+  // Opt in from the existing Shop Admin without changing the legacy read shape.
+  const capacity = c.req.query("include") === "capacity" ? await computeAvailableCapacity(c.env.SHOP_DB) : null;
+  const saved = capacity?.settings ?? await getCurrentFinanceSettings(c.env.SHOP_DB);
   // The policy's fallback margin constants are not a saved owner decision.
-  if (saved.version === 0) return c.json({ settings: null }, 200);
-  return c.json({ settings: {
+  const settings = saved.version === 0 ? null : {
     version: saved.version,
     budget_tjs_minor: saved.budget_tjs_minor,
     protected_reserve_tjs_minor: saved.protected_reserve_tjs_minor,
     min_margin_bps: saved.min_margin_bps,
     target_margin_bps: saved.target_margin_bps,
     effective_at: saved.effective_at,
-  } }, 200);
+  };
+  if (capacity === null) return c.json({ settings }, 200);
+  // An empty ledger sums to zero, but cannot establish observed liquidity.
+  const liquidity_shortage = capacity.funding_ready && capacity.has_recorded_tjs_cash ? capacity.shortage_alert : null;
+  return c.json({ settings, liquidity_shortage }, 200);
 });
 
 // A06.4 exact protected ledger activity. Each accounting category is
