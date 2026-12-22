@@ -187,8 +187,10 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><label className="flex items-center gap-2"><input className="size-[22px]" type="checkbox" checked={consent}
         disabled={!recipient || frozen} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
         <button type="button" onClick={() => setShowTerms(true)} className="min-h-11 text-cinnabar-dark underline">{t.read}</button></div>
-      {!pending && (error === "retryable" ? <p role="status">{t.retryReady}</p>
-        : error && <p role="alert">{error === "conflict" ? t.invalid : t.unknown}</p>)}
+      {/* Keep the notice in flow until the authoritative result arrives so
+          the pending action and the independent Support control stay put. */}
+      {error === "retryable" ? <p role={pending ? undefined : "status"}>{t.retryReady}</p>
+        : error && <p role={pending ? undefined : "alert"}>{error === "conflict" ? t.invalid : t.unknown}</p>}
       <Button variant="primary" pending={pending} disabled={!recipient || !consent || error === "conflict"}
         onClick={() => void accept()} className="w-full text-base font-semibold disabled:bg-card-surface disabled:text-ink-secondary">
         {error === "unknown" ? t.retry : error === "retryable" ? t.resend : t.accept}</Button>

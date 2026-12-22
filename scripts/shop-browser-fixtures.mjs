@@ -368,6 +368,15 @@ async function run(browser, size, ru) {
  });
  const agreementRequest=(method)=>page.waitForRequest(r=>r.method()===method&&
   new URL(r.url()).pathname.endsWith(`/custom-requests/${REF}/agreement`));
+ const actionGeometry=(control)=>control.evaluate(el=>{
+  const rect=el.getBoundingClientRect();
+  return {top:rect.top+globalThis.scrollY,height:rect.height};
+ });
+ const assertStableAction=async (control,before,label)=>{
+  const after=await actionGeometry(control);
+  assert.ok(Math.abs(after.top-before.top)<=1,`${label} must keep its document position: ${before.top} → ${after.top}`);
+  assert.ok(Math.abs(after.height-before.height)<=1,`${label} must keep its height: ${before.height} → ${after.height}`);
+ };
  const assertBusyButton=async control=>{
   const busy=control.and(page.locator('[aria-busy="true"]'));
   await busy.waitFor({timeout:3000});
@@ -381,17 +390,16 @@ async function run(browser, size, ru) {
   try {
    await prepareBoundQuote("normal",{pendingPost:pending.promise});
    const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
-   const initial=await accept.boundingBox();
-   assert.ok(initial);
+   const support=byText("Тамос бо мо","Связаться с нами");
+   const before={accept:await actionGeometry(accept),support:await actionGeometry(support)};
    const post=agreementRequest("POST");
    // Dispatch both taps before the first request can resolve.
    await accept.evaluate(button=>{button.click();button.click();});
    await post;
    assert.equal(await get("bound-quote-accepted").count(),0);
    await assertBusyButton(accept);
-   const waiting=await accept.boundingBox();
-   assert.ok(waiting);
-   assert.ok(Math.abs(waiting.height-initial.height)<=1,"the spinner must not shift the control height");
+   await assertStableAction(accept,before.accept,"Consent");
+   await assertStableAction(support,before.support,"Support");
    assert.equal(boundQuote.posts.length,1);
    assert.equal(await byText("Хондани шартҳо","Читать условия").isEnabled(),true);
    pending.resolve();
@@ -402,8 +410,12 @@ async function run(browser, size, ru) {
  await verify("C06 S03.03b / slow status retry retains its label and never resubmits",async()=>{
   const pending=Promise.withResolvers();
   try {
-   await reviewBoundQuote("interaction",{pendingReconcile:pending.promise});
+   const panel=await reviewBoundQuote("interaction",{pendingReconcile:pending.promise});
    const retry=byText("Аз нав санҷидан","Проверить снова");
+   const support=byText("Тамос бо мо","Связаться с нами");
+   const warning=panel.getByRole("alert");
+   const previousNotice=panel.getByText(await warning.innerText(),{exact:true});
+   const before={retry:await actionGeometry(retry),support:await actionGeometry(support)};
    const reading=agreementRequest("GET");
    await retry.click();
    await reading;
@@ -412,11 +424,16 @@ async function run(browser, size, ru) {
    assert.equal(await retry.count(),1,"running a read-only retry must keep the Retry label");
    assert.equal(await accept.count(),0);
    await assertBusyButton(retry);
+   await assertStableAction(retry,before.retry,"Retry");
+   await assertStableAction(support,before.support,"Support");
+   assert.equal(await previousNotice.isVisible(),true);
+   assert.equal(await warning.count(),0,"a running status check must not emit a new failure alert");
    assert.equal(await get("bound-quote-accepted").count(),0);
-   assert.equal(await byText("Тамос бо мо","Связаться с нами").isEnabled(),true);
+   assert.equal(await support.isEnabled(),true);
    assert.equal(boundQuote.posts.length,1);
    pending.resolve();
    await byText("Дубора фиристодан","Отправить повторно").waitFor();
+   await previousNotice.waitFor({state:"hidden"});
    assert.deepEqual(boundQuote.events,["read","post","read"]);
    assert.equal(boundQuote.posts.length,1);
    assert.equal(await get("bound-quote-accepted").count(),0);
