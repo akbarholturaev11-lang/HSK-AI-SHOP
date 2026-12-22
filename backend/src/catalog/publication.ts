@@ -25,7 +25,7 @@ import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/p
 import { journalEntry, type Condition } from "../db";
 import { createJob } from "../jobs";
 import { listPublicSkuMedia } from "../media";
-import { runUpdate, storedResult } from "../operations";
+import { runUpdate, storedResult, type UpdateCommand } from "../operations";
 import { getCurrentFinanceSettings } from "../finance/capacity";
 import { selectVerifiedSourceCost } from "../pricing/source";
 import type { CatalogDenial, Channel } from "./index";
@@ -138,6 +138,7 @@ interface OfferJoinRow {
   offer_revision: number;
   sku_id: string;
   sku_status: string;
+  sku_revision: number;
   product_id: string;
   product_slug: string;
   product_title_tj: string;
@@ -166,6 +167,7 @@ async function loadOfferContext(db: D1Database, offerId: string): Promise<OfferJ
               o.revision AS offer_revision,
               s.id AS sku_id,
               s.status AS sku_status,
+              s.revision AS sku_revision,
               p.id AS product_id,
               p.slug AS product_slug,
               p.title_tj AS product_title_tj,
@@ -377,6 +379,8 @@ export interface PublishWebsiteOfferInput {
   key: string;
   offerId: string;
   expectedRevision: number;
+  expectedProductRevision?: number;
+  expectedSkuRevision?: number;
   dryRun?: boolean;
   dispatchSocial?: boolean;
   enhancer?: OfferEnhancer;
@@ -448,14 +452,18 @@ export async function publishWebsiteOffer(
   });
   if (evalRes.outcome === "not_found") return { outcome: "not_found" };
 
+  const staleReview = (input.expectedProductRevision !== undefined && evalRes.row.product_revision !== input.expectedProductRevision)
+    || (input.expectedSkuRevision !== undefined && evalRes.row.sku_revision !== input.expectedSkuRevision);
   if (input.dryRun === true) {
-    if (evalRes.row.offer_revision !== input.expectedRevision) return { outcome: "conflict" };
+    if (staleReview || evalRes.row.offer_revision !== input.expectedRevision) return { outcome: "conflict" };
     return { outcome: "dry_run", evaluation: evalRes.evaluation };
   }
 
   const actor = actorLabel(principal);
   const hash = await payloadHash("offer.publish_website", evalRes.row.offer_id, {
     expected_revision: input.expectedRevision,
+    ...(input.expectedProductRevision === undefined ? {} : { expected_product_revision: input.expectedProductRevision }),
+    ...(input.expectedSkuRevision === undefined ? {} : { expected_sku_revision: input.expectedSkuRevision }),
     dispatch_social: input.dispatchSocial ?? false,
     enhancer: input.enhancer ?? null,
   });
@@ -474,6 +482,7 @@ export async function publishWebsiteOffer(
     return { outcome: "replayed", receipt: JSON.parse(prior.result) as PublishedOfferReceipt };
   }
 
+  if (staleReview) return { outcome: "conflict" };
   if (!evalRes.evaluation.eligible) {
     return { outcome: "blocked", evaluation: evalRes.evaluation };
   }
@@ -510,6 +519,17 @@ export async function publishWebsiteOffer(
     social_job_id: null,
   };
 
+  const requireExisting: NonNullable<UpdateCommand["requireExisting"]> = [
+    { table: "products", where: productCondition },
+    ...(input.expectedSkuRevision === undefined ? [] : [{
+      table: "skus" as const, where: [
+        { column: "id", op: "=" as const, value: evalRes.row.sku_id },
+        { column: "product_id", op: "=" as const, value: evalRes.row.product_id },
+        { column: "revision", op: "=" as const, value: input.expectedSkuRevision },
+        { column: "status", op: "=" as const, value: "ACTIVE" },
+      ],
+    }]),
+  ];
   const offerUpdate = await runUpdate(db, {
     table: "offers",
     id: evalRes.row.offer_id,
@@ -517,7 +537,7 @@ export async function publishWebsiteOffer(
     operation: { key: input.key, actor, action: "offer.publish_website", payloadHash: hash },
     credentialId: principal.credentialId,
     pauseScopes: pauseScopesFor(decision.rule, principal),
-    requireExisting: [{ table: "products", where: productCondition }],
+    requireExisting,
     conditions: [{ column: "sku_id", op: "=", value: evalRes.row.sku_id }],
     set: { status: "PUBLISHED", updated_at: nowIso },
     ...(productChanged ? {

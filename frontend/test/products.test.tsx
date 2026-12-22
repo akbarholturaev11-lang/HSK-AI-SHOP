@@ -160,7 +160,7 @@ describe("A02.2 LakLak publication receipt", () => {
   ])("does not treat an unrelated HTTP 200 response as this website publication: %#", async (body) => {
     const { fn, calls } = fakeFetch([{ status: 200, json: body }]);
     const client = createProductsClient({ fetch: fn });
-    const result = client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary);
+    const result = client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary, 1);
     await expect(result).rejects.toMatchObject({ code: "bad_response", status: 200 });
     expect(calls).toHaveLength(1);
   });
@@ -168,11 +168,11 @@ describe("A02.2 LakLak publication receipt", () => {
   it("accepts only the existing exact website-only receipt and sends one existing operation", async () => {
     const { fn, calls } = fakeFetch([{ status: 200, json: { receipt: publishedReceipt } }]);
     const client = createProductsClient({ fetch: fn });
-    await expect(client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary)).resolves.toBeUndefined();
+    await expect(client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary, 1)).resolves.toBeUndefined();
     expect(calls).toEqual([{
       url: `/api/v1/owner/offers/${laklakOffer.id}/publish`, method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": "ofr_test_key_00000001" },
-      body: { expected_revision: 1, dispatch_social: false },
+      body: { expected_revision: 1, expected_product_revision: 1, expected_sku_revision: 1, dispatch_social: false },
     }]);
   });
 });

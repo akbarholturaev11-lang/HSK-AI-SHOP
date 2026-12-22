@@ -24,6 +24,12 @@ import {
 import { withCustomerReadDeadline } from "../../account/customerRead";
 import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT, type FailureCode } from "../access/api";
 
+export type ReviewedPublicationProduct = Pick<AdminProductDetail, "id" | "slug" | "revision" | "status">;
+
+export function websitePublishedProductRevision(product: ReviewedPublicationProduct): number {
+  return product.status === "PUBLISHED" ? product.revision : product.revision + 1;
+}
+
 export interface ProductsClient {
   listProducts(): Promise<AdminProductSummary[]>;
   getProduct(id: string, signal?: AbortSignal): Promise<AdminProductDetail>;
@@ -32,8 +38,8 @@ export interface ProductsClient {
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
   publishLaklak(offerId: string, revision: number, key: string,
-    product: Pick<AdminProductDetail, "id" | "slug" | "revision" | "status">, signal?: AbortSignal): Promise<void>;
-  checkPublication(offer: AdminOffer): Promise<{ eligible: boolean; blockers: PublicationBlocker[] }>;
+    product: ReviewedPublicationProduct, skuRevision: number, signal?: AbortSignal): Promise<void>;
+  checkPublication(offer: AdminOffer, productRevision: number, skuRevision: number): Promise<{ eligible: boolean; blockers: PublicationBlocker[] }>;
   newKey(): string;
 }
 
@@ -153,10 +159,11 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       if (!parsed.success) throw new ApiError("bad_response", 200);
       return parsed.data;
     },
-    async checkPublication(offer) {
+    async checkPublication(offer, productRevision, skuRevision) {
       const data = await req<unknown>(`/api/v1/owner/offers/${encodeURIComponent(offer.id)}/publish`, {
         method: "POST", headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: nextKey() },
-        body: JSON.stringify({ expected_revision: offer.revision, dry_run: true, dispatch_social: false }),
+        body: JSON.stringify({ expected_revision: offer.revision, expected_product_revision: productRevision,
+          expected_sku_revision: skuRevision, dry_run: true, dispatch_social: false }),
       });
       const checked = z.object({ evaluation: z.object({
         offerId: z.literal(offer.id), skuId: z.literal(offer.sku_id), channel: z.literal(offer.channel),
@@ -167,18 +174,19 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       }
       return checked.data.evaluation;
     },
-    async publishLaklak(offerId, revision, key, product, signal = new AbortController().signal) {
+    async publishLaklak(offerId, revision, key, product, skuRevision, signal = new AbortController().signal) {
       try {
         await withCustomerReadDeadline(signal, async (boundedSignal) => {
           const data = await req<unknown>(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {
             method: "POST", cache: "no-store", signal: boundedSignal,
             headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
-            body: JSON.stringify({ expected_revision: revision, dispatch_social: false }),
+            body: JSON.stringify({ expected_revision: revision, expected_product_revision: product.revision,
+              expected_sku_revision: skuRevision, dispatch_social: false }),
           });
           const receipt = z.object({ receipt: z.object({
             offer_id: z.literal(offerId), product_id: z.literal(product.id), channel: z.literal("laklak"),
             canonical_url: z.literal(`/p/${product.slug}`), offer_revision: z.literal(revision + 1),
-            product_revision: z.literal(product.status === "PUBLISHED" ? product.revision : product.revision + 1), website_published: z.literal(true),
+            product_revision: z.literal(websitePublishedProductRevision(product)), website_published: z.literal(true),
             policy_revision: z.number().int().positive(), contribution_margin_bps: z.number().int().nullable(),
             social_status: z.literal("not_dispatched"), social_job_id: z.null(),
           }) }).safeParse(data);

@@ -1027,6 +1027,8 @@ paths:
               required: [expected_revision]
               properties:
                 expected_revision: { type: integer, minimum: 1 }
+                expected_product_revision: { type: integer, minimum: 1, description: Existing owner review's product revision; stale review returns 409 before publication. }
+                expected_sku_revision: { type: integer, minimum: 1, description: Existing owner review's selected SKU revision; stale review returns 409 before publication. }
                 dry_run: { type: boolean }
                 dispatch_social: { type: boolean }
                 enhancer: { type: object }

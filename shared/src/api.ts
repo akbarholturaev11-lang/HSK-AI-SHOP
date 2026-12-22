@@ -936,6 +936,12 @@ export const publishWebsiteOfferRequestSchema = z
   .strict();
 export type PublishWebsiteOfferRequest = z.infer<typeof publishWebsiteOfferRequestSchema>;
 
+// The existing Shop owner review can bind the exact parent and SKU it read.
+export const ownerPublishWebsiteOfferRequestSchema = publishWebsiteOfferRequestSchema.extend({
+  expected_product_revision: z.number().int().min(1).optional(),
+  expected_sku_revision: z.number().int().min(1).optional(),
+});
+
 // Step 6.2. Public customer catalog home projection (C01.1, S01.01, S04.01a).
 export const publicCategorySchema = z
   .object({

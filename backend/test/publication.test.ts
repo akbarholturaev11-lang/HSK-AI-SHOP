@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
-import { createOffer, createProduct, resolveSku } from "../src/catalog";
+import { app } from "../src/index";
+import { createOffer, createProduct, resolveSku, setProductCategories } from "../src/catalog";
+import { setBundleComposition } from "../src/catalog/bundles";
 import { editOffer } from "../src/catalog/admin";
 import {
   createD1PricePolicy,
@@ -16,7 +18,7 @@ import {
 import { updateFinanceSettings } from "../src/finance/capacity";
 import { recordVerifiedFxRate } from "../src/pricing/quote";
 import { attachSource } from "../src/catalog/sources";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
 const NOW = new Date("2026-12-18T08:00:00.000Z");
 const later = (hours: number) => new Date(NOW.getTime() + hours * 3600_000);
@@ -520,6 +522,129 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     expect(await product()).toMatchObject({ status: "PUBLISHED" });
     expect(await offer()).toMatchObject({ status: "PUBLISHED", revision: pick.offerRevision + 2 });
     expect(await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?").bind(finalKey).first()).toBeTruthy();
+  });
+
+  it.each(["product", "sku"] as const)("mounts the owner route and refuses a changed reviewed %s before any publication", async (scope) => {
+    const now = new Date();
+    const expires = new Date(now.getTime() + 3600_000);
+    const { token } = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
+    const headers = { Cookie: `__Host-hsk_shop_owner=${token}`, Origin: "http://localhost:5173", "Content-Type": "application/json" };
+    const env = testEnvBindings({ SHOP_DB: db });
+    const seeded = await seedOffer({ channel: "laklak", slug: `fixture-reviewed-${scope}`, withVerifiedSource: false });
+    const component = await resolveSku(db, owner, {
+      key: key("fixture-component"), productId: seeded.productId, packQty: 1, attributes: { level: "hsk2" }, now,
+    });
+    if (component.outcome !== "created") throw new Error("fixture component missing");
+    expect((await updateFinanceSettings(db, owner, {
+      key: key("fixture-price-policy"), expectedVersion: 0, budgetTjsMinor: null, protectedReserveTjsMinor: null,
+      minMarginBps: 2000, targetMarginBps: 3000, effectiveAt: now.toISOString(),
+    })).outcome).toBe("applied");
+    const fresh = await editOffer(db, owner, {
+      key: key("fresh-reviewed-offer"), offerId: seeded.offerId, expectedRevision: seeded.offerRevision,
+      priceTjsMinor: 4500, availabilityState: "in_stock", availableQty: 25,
+      destinationRef: "https://laklak.tj/tg/products/10000001", observedAt: now.toISOString(), expiresAt: expires.toISOString(), now,
+    });
+    if (fresh.outcome !== "applied") throw new Error("fixture offer missing");
+    const product = async () => {
+      const response = await app.request(`/api/v1/owner/products/${seeded.productId}`, { headers }, env);
+      expect(response.status).toBe(200);
+      return (await response.json() as {product: {revision: number; status: string; categories: string[];
+        skus: Array<{ id: string; revision: number }> }}).product;
+    };
+    const skuRevision = (row: Awaited<ReturnType<typeof product>>) => {
+      const sku = row.skus.find((item) => item.id === seeded.skuId);
+      if (!sku) throw new Error("reviewed SKU missing");
+      return sku.revision;
+    };
+    const offer = () => db.prepare("SELECT status,revision FROM offers WHERE id=?").bind(seeded.offerId).first();
+    const audit = () => db.prepare("SELECT count(*) AS n FROM audit_events WHERE action IN ('offer.publish_website','product.publish')").first("n");
+    const path = `/api/v1/owner/offers/${seeded.offerId}/publish`;
+    const body = { expected_revision: fresh.offer.revision, dispatch_social: false };
+    const post = (id: string, extra: object) => app.request(path, {
+      method: "POST", headers: { ...headers, "Idempotency-Key": id }, body: JSON.stringify({ ...body, ...extra }),
+    }, env);
+
+    const reviewed = await product();
+    expect(reviewed).toMatchObject({ status: "DRAFT", categories: ["memorization"] });
+    const reviewedGuards = { expected_product_revision: reviewed.revision, expected_sku_revision: skuRevision(reviewed) };
+    const before = await post(key("reviewed-dry"), { ...reviewedGuards, dry_run: true });
+    expect(before.status).toBe(200);
+    expect(await before.json()).toMatchObject({ evaluation: { eligible: true } });
+    if (scope === "product") {
+      expect(await setProductCategories(db, owner, {
+        key: key("changed-product"), productId: seeded.productId, expectedRevision: reviewed.revision, categories: ["writing"], now,
+      })).toEqual({ outcome: "applied", revision: reviewed.revision + 1 });
+    } else {
+      expect(await setBundleComposition(db, owner, {
+        key: key("changed-sku"), bundleSkuId: seeded.skuId, expectedRevision: skuRevision(reviewed),
+        components: [{ skuId: component.skuId, quantity: 2 }], now,
+      })).toMatchObject({ outcome: "applied", revision: skuRevision(reviewed) + 1 });
+    }
+    const revised = await product();
+    expect([revised.revision, skuRevision(revised)]).toEqual([
+      reviewed.revision + (scope === "product" ? 1 : 0), skuRevision(reviewed) + (scope === "sku" ? 1 : 0),
+    ]);
+    const uncommitted = { status: "DRAFT", revision: fresh.offer.revision };
+    expect(await offer()).toEqual(uncommitted);
+
+    const auditBefore = await audit();
+    const staleCheck = await post(key("stale-reviewed-dry"), { ...reviewedGuards, dry_run: true });
+    expect(staleCheck.status).toBe(409);
+    const staleKey = key("stale-reviewed-commit");
+    const stale = await post(staleKey, reviewedGuards);
+    const result = await stale.json();
+    expect([stale.status, (await product()).status, await offer()], JSON.stringify(result)).toEqual([409, "DRAFT", uncommitted]);
+    expect(await audit()).toBe(auditBefore);
+    expect(await db.prepare("SELECT 1 FROM operation_journal WHERE operation_key=?").bind(staleKey).first()).toBeNull();
+
+    const currentGuards = { expected_product_revision: revised.revision, expected_sku_revision: skuRevision(revised) };
+    const acceptedCheck = await post(key("fresh-reviewed-dry"), { ...currentGuards, dry_run: true });
+    expect(acceptedCheck.status).toBe(200);
+    expect(await acceptedCheck.json()).toMatchObject({ evaluation: { eligible: true } });
+    const sameKey = key("fresh-reviewed-commit");
+    const published = await post(sameKey, currentGuards);
+    expect(published.status).toBe(200);
+    const receipt = await published.json();
+    expect(receipt).toMatchObject({ receipt: { offer_id: seeded.offerId, product_id: seeded.productId,
+      offer_revision: fresh.offer.revision + 1, product_revision: revised.revision + 1,
+      website_published: true, social_status: "not_dispatched", social_job_id: null } });
+    expect(await offer()).toEqual({ status: "PUBLISHED", revision: fresh.offer.revision + 1 });
+    const replay = await post(sameKey, currentGuards);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+    const wrongGuard = await post(sameKey, {
+      ...currentGuards, ...(scope === "product" ? { expected_product_revision: revised.revision + 1 }
+        : { expected_sku_revision: skuRevision(revised) + 1 }),
+    });
+    expect(wrongGuard.status).toBe(409);
+    expect(await db.prepare("SELECT count(*) AS n FROM operation_journal WHERE operation_key=?").bind(sameKey).first("n")).toBe(1);
+    expect(await db.prepare("SELECT count(*) AS n FROM agent_jobs WHERE kind='marketing.social_post'").first("n")).toBe(0);
+  });
+
+  it("rechecks the reviewed SKU revision at the visibility commit if composition changes inside evaluation", async () => {
+    const seeded = await seedOffer({ channel: "laklak", slug: "fixture-sku-cas", withVerifiedSource: false });
+    const other = await resolveSku(db, owner, {
+      key: key("cas-component"), productId: seeded.productId, packQty: 1, attributes: { level: "hsk2" }, now: NOW,
+    });
+    if (other.outcome !== "created") throw new Error("fixture component missing");
+    const op = key("reviewed-sku-cas");
+    const guarded = await publishWebsiteOffer(db, owner, {
+      key: op, offerId: seeded.offerId, expectedRevision: seeded.offerRevision,
+      expectedProductRevision: 1, expectedSkuRevision: 1, now: NOW,
+      pricePolicy: async (input) => {
+        expect(await setBundleComposition(db, owner, {
+          key: key("sku-cas-proof"), bundleSkuId: seeded.skuId, expectedRevision: 1,
+          components: [{ skuId: other.skuId, quantity: 2 }], now: NOW,
+        })).toMatchObject({ outcome: "applied", revision: 2 });
+        return APPROVED_MARGIN_POLICY(input);
+      },
+    });
+    expect(guarded).toEqual({ outcome: "conflict" });
+    expect(await db.prepare("SELECT status,revision FROM offers WHERE id=?").bind(seeded.offerId).first())
+      .toEqual({ status: "DRAFT", revision: seeded.offerRevision });
+    expect(await db.prepare("SELECT status,revision FROM products WHERE id=?").bind(seeded.productId).first())
+      .toEqual({ status: "DRAFT", revision: 1 });
+    expect(await db.prepare("SELECT 1 FROM operation_journal WHERE operation_key=?").bind(op).first()).toBeNull();
   });
 
 });

@@ -17,7 +17,7 @@ import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { Button } from "../../ui/Button";
 import { ApiError } from "../access/api";
 import type { Lang } from "../access/copy";
-import type { ProductsClient } from "./api";
+import { websitePublishedProductRevision, type ProductsClient, type ReviewedPublicationProduct } from "./api";
 import { PRODUCTS_COPY, UZ_PRODUCTS_COPY, type ProductsCopy } from "./copy";
 import { reviewCopy, uzReviewCopy } from "./reviewCopy";
 import { AdminBackButton } from "../navigation/BackButton";
@@ -37,7 +37,7 @@ export interface OfferEditorProps {
   publicationScope?: string | undefined;
   notice: OfferNotice | null;
   onPublish?: ((offer: AdminOffer) => void) | undefined;
-  onCheck?: ProductsClient["checkPublication"] | undefined;
+  onCheck?: ((offer: AdminOffer) => ReturnType<ProductsClient["checkPublication"]>) | undefined;
   uzbek?: boolean;
 }
 
@@ -63,7 +63,9 @@ const publicationCopy: Record<string, string> = {
   price_policy_unwired: "Нархни текшириш йўли ёпиқ.",
 };
 type OfferNotice = "saved" | "conflict" | "error" | "published" | "publishBlocked";
-type PublicationAttempt = { revision: number; key: string; phase: "retry" | "recheck" };
+type PublicationAttempt = {
+  revision: number; key: string; phase: "retry" | "recheck"; product: ReviewedPublicationProduct; skuRevision: number;
+};
 
 export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false, publicationRecovery, publicationScope, notice, onPublish, onCheck, uzbek = false }: OfferEditorProps) {
   const [status, setStatus] = useState<CatalogStatus>(offer.status);
@@ -163,6 +165,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false,
       </div>
       <p className="mt-2 text-sm text-ink-secondary">Нашрдаги таклиф фақат кўриш учун. Нарх, қолдиқ ва ҳаволани ўзгартириш ҳали очилмаган.</p>
       {notice === "published" && <p role="status" className="text-sm text-ink">{copy.publishedLaklak}</p>}
+      {notice === "conflict" && <p role="alert" className="text-sm text-cinnabar-dark">{copy.conflict}</p>}
       <ProductFacts fields={[
         [copy.status, uzReviewCopy.state.PUBLISHED],
         [copy.priceMinor, offer.price_tjs_minor === null ? "—" : money(offer.price_tjs_minor, "TJS")],
@@ -603,7 +606,9 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
         {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
           <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
             busy={busyOffer === offer.id} publishing={publishingOffer === offer.id} publicationRecovery={publicationRecovery?.(offer)}
-            publicationScope={`${product.id}:${product.revision}:${sku.id}:${sku.revision}`} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} onCheck={checkPublication} />
+            publicationScope={`${product.id}:${product.revision}:${sku.id}:${sku.revision}`} uzbek={uzbek}
+            onSave={onSaveOffer} onPublish={onPublishLaklak}
+            onCheck={checkPublication ? (row) => checkPublication(row, product.revision, sku.revision) : undefined} />
         </div>)}
         {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
           aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
@@ -680,9 +685,15 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   };
   const publish = async (offer: AdminOffer) => {
     if (!product || busy === offer.id || publicationPending.current || offer.channel !== "laklak" || offer.status === "PUBLISHED") return;
+    const sku = product.skus.find((entry) => entry.id === offer.sku_id);
+    if (!sku || sku.status !== "ACTIVE") return;
     const pending = publicationAttempts[offer.id];
     const prior = pending?.revision === offer.revision ? pending : undefined;
     const key = prior?.key ?? client.newKey();
+    const reviewProduct: ReviewedPublicationProduct = prior?.product ?? {
+      id: product.id, slug: product.slug, revision: product.revision, status: product.status,
+    };
+    const reviewSkuRevision = prior?.skuRevision ?? sku.revision;
     const controller = new AbortController();
     const signal = controller.signal;
     publicationPending.current = controller;
@@ -690,7 +701,7 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
     const remember = (phase?: PublicationAttempt["phase"]) => {
       if (signal.aborted) return;
       setPublicationAttempts((old) => phase
-        ? { ...old, [offer.id]: { revision: offer.revision, key, phase } }
+        ? { ...old, [offer.id]: { revision: offer.revision, key, phase, product: reviewProduct, skuRevision: reviewSkuRevision } }
         : Object.fromEntries(Object.entries(old).filter(([id]) => id !== offer.id)));
     };
     const notice = (result?: OfferNotice) => {
@@ -700,9 +711,9 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
     };
     notice();
     try {
-      if (prior?.phase !== "recheck") {
+      if (prior?.phase !== "recheck" && product.revision === reviewProduct.revision && sku.revision === reviewSkuRevision) {
         try {
-          await client.publishLaklak(offer.id, offer.revision, key, product, signal);
+          await client.publishLaklak(offer.id, offer.revision, key, reviewProduct, reviewSkuRevision, signal);
           if (signal.aborted) return;
           remember();
           notice("published");
@@ -723,18 +734,18 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
       try {
         const current = await client.getProduct(id, signal);
         if (signal.aborted) return;
-        const sku = current.skus.find((entry) => entry.id === offer.sku_id);
-        const matches = sku?.offers.filter((row) => row.id === offer.id && row.channel === "laklak" && row.sku_id === sku.id);
+        const currentSku = current.skus.find((entry) => entry.id === offer.sku_id);
+        const matches = currentSku?.offers.filter((row) => row.id === offer.id && row.channel === "laklak" && row.sku_id === currentSku.id);
         const row = matches?.length === 1 ? matches[0] : undefined;
-        if (row && current.slug === product.slug && current.scope === "educational"
+        if (row && current.slug === reviewProduct.slug && current.scope === "educational"
             && (row.status !== "PUBLISHED" || current.status === "PUBLISHED")) {
-          const intendedSku = product.skus.find((entry) => entry.id === offer.sku_id);
-          if (row.revision === offer.revision && row.status === offer.status && sku?.status === "ACTIVE"
-              && current.revision === product.revision && sku.revision === intendedSku?.revision) {
+          if (row.revision === offer.revision && row.status === offer.status && currentSku?.status === "ACTIVE"
+              && current.revision === reviewProduct.revision && currentSku.revision === reviewSkuRevision) {
             remember("retry");
             return;
           }
-          const recorded = row.status === "PUBLISHED" && current.status === "PUBLISHED" && row.revision === offer.revision + 1;
+          const recorded = row.status === "PUBLISHED" && current.status === "PUBLISHED" && row.revision === offer.revision + 1
+            && current.revision === websitePublishedProductRevision(reviewProduct) && currentSku?.revision === reviewSkuRevision;
           remember();
           setConfirmedProduct(current);
           setEdited((old) => ({ ...old, [offer.id]: row }));
@@ -783,7 +794,7 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
   })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
-    checkPublication={uzbek ? (offer) => client.checkPublication(offer) : undefined}
+    checkPublication={uzbek ? client.checkPublication : undefined}
     onPublishLaklak={(offer) => { void publish(offer); }} publishingOffer={publishingOffer} publicationRecovery={publicationRecovery}
     onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
     onCreateChina={uzbek ? (skuId) => { void createChannel(skuId, "china"); } : undefined}

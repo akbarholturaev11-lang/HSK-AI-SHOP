@@ -16,7 +16,7 @@ import {
   ownerResolveVariantRequestSchema,
   pauseScopeSchema,
   pauseStateSchema,
-  publishWebsiteOfferRequestSchema,
+  ownerPublishWebsiteOfferRequestSchema,
   resumeIntakeRequestSchema,
   reviewSkuMediaRequestSchema,
   scheduleSourceChecksRequestSchema,
@@ -743,13 +743,15 @@ owner.post("/sources/schedule-checks", async (c) => {
 owner.post("/offers/:id/publish", async (c) => {
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!key.success) return fail(c, "invalid_request");
-  const body = publishWebsiteOfferRequestSchema.safeParse(await jsonBody(c));
+  const body = ownerPublishWebsiteOfferRequestSchema.safeParse(await jsonBody(c));
   if (!body.success) return fail(c, "invalid_request");
   const d = body.data;
   const r = await publishWebsiteOffer(c.env.SHOP_DB, c.get("principal"), {
     key: key.data,
     offerId: c.req.param("id"),
     expectedRevision: d.expected_revision,
+    ...(d.expected_product_revision === undefined ? {} : { expectedProductRevision: d.expected_product_revision }),
+    ...(d.expected_sku_revision === undefined ? {} : { expectedSkuRevision: d.expected_sku_revision }),
     pricePolicy: createD1PricePolicy(c.env.SHOP_DB),
     ...(d.dry_run === undefined ? {} : { dryRun: d.dry_run }),
     ...(d.dispatch_social === undefined ? {} : { dispatchSocial: d.dispatch_social }),
