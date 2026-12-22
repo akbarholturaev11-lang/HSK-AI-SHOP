@@ -2,7 +2,9 @@
 // and unresolved-funds hold D1 tests.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { applyMigrations, localD1 } from "./helpers";
+import { applyMigrations, localD1, testEnvBindings } from "./helpers";
+import { issueCredential } from "../src/auth/credentials";
+import { app } from "../src/index";
 import {
   stagePendingNotificationBinding,
   verifyAndSwitchNotificationDestination,
@@ -32,8 +34,9 @@ async function seedCustomerAndQuote(
   intentKey: string,
   autoRenew = true,
   evidenceRef = SOURCE_PROOF,
+  baseTime = BASE_NOW,
 ) {
-  const nowIso = BASE_NOW.toISOString();
+  const nowIso = baseTime.toISOString();
   await db
     .prepare(
       `INSERT INTO customers (
@@ -53,7 +56,7 @@ async function seedCustomerAndQuote(
       evidenceRef: `ev_${customerId}`,
       evidenceProof: `proof_${customerId}`,
     },
-    BASE_NOW,
+    baseTime,
   );
   if (!staged.staged) throw new Error(`stage failed: ${staged.errorCode}`);
   const verified = await verifyAndSwitchNotificationDestination(
@@ -65,7 +68,7 @@ async function seedCustomerAndQuote(
       verificationEvidenceRef: `ver_${customerId}`,
       verificationProof: `vproof_${customerId}`,
     },
-    BASE_NOW,
+    baseTime,
   );
   if (!verified.switched) throw new Error(`verify failed: ${verified.errorCode}`);
 
@@ -78,7 +81,7 @@ async function seedCustomerAndQuote(
       description: "Китоби HSK 5",
       quantity: 1,
     },
-    new Date("2026-12-19T09:00:00.000Z"),
+    new Date(baseTime.getTime() + 3_600_000),
   );
   if (!inquiry.ok) throw new Error(`inquiry failed: ${inquiry.errorCode}`);
 
@@ -94,10 +97,10 @@ async function seedCustomerAndQuote(
     quotedTotalTjsMinor: 15000,
     expiryHours: 24,
     autoRenew,
-    now: new Date("2026-12-19T10:00:00.000Z"),
+    now: new Date(baseTime.getTime() + 2 * 3_600_000),
   });
   if (!issued.ok) throw new Error(`issue failed: ${issued.outcome}`);
-  return { orderId: inquiry.order.id, quote: issued.quote };
+  return { orderId: inquiry.order.id, ref: inquiry.order.orderRef, quote: issued.quote };
 }
 
 beforeEach(async () => {
@@ -225,6 +228,65 @@ describe("9.4 Quote expiry, ON/OFF renewal and unresolved-funds hold", () => {
     expect(await listQuoteVersionsForOrder(db, completed.orderId)).toHaveLength(2);
     expect(await countNotices()).toBe(after);
   });
+
+  it("orders-and-quotes:149 — reads the same eligible reissued order without creating payment", async () => {
+    const now = new Date();
+    const base = new Date(now.getTime() - 27 * 3_600_000);
+    const seed = async (kind: "eligible" | "closed" | "uncertain") => {
+      const customerId = `cust_q94_mounted_${kind}`;
+      // The existing quote issuance path controls renewal. Do not change an
+      // owner-reviewed bound checkout's separate manual-only policy.
+      const fixture = await seedCustomerAndQuote(customerId, `iq_q94_mounted_${kind}`, true, SOURCE_PROOF, base);
+      const { token } = await issueCredential(db, { kind: "customer", ref: customerId, ttlSeconds: 900 });
+      return { ...fixture, token };
+    };
+    const eligible = await seed("eligible"), closed = await seed("closed"), uncertain = await seed("uncertain");
+    const env = testEnvBindings({ SHOP_DB: db });
+    const get = (ref: string, token: string, page: "checkout?decisions=1" | "agreement" | "payment") =>
+      app.request(`/api/v1/customer/orders/custom-requests/${ref}/${page}`, { headers: { Authorization: `Bearer ${token}` } }, env);
+    async function assertNotPayable(fixture: typeof eligible) {
+      expect(await (await get(fixture.ref, fixture.token, "agreement")).json()).toEqual({ state: "unavailable" });
+      expect(await (await get(fixture.ref, fixture.token, "payment")).json()).toEqual({ state: "unavailable" });
+    }
+    expect(eligible.quote.autoRenew).toBe(true);
+    expect(await (await get(eligible.ref, eligible.token, "checkout?decisions=1")).json())
+      .toMatchObject({ public_ref: eligible.ref, status: "expired" });
+    await db.prepare("UPDATE orders SET order_status='cancelled' WHERE id=?").bind(closed.orderId).run();
+    // Persist the canonical uncertainty state, rather than passing the
+    // service an explicit flag. No transfer or bank/provider is involved.
+    await db.prepare("UPDATE orders SET payment_state='pending_verification' WHERE id=?").bind(uncertain.orderId).run();
+    const process = (f: typeof eligible) => processExpiredQuote(db, {
+      orderId: f.orderId, quoteId: f.quote.id, workerId: "fixture-mounted-renewal", now,
+    });
+    const renewal = await process(eligible);
+    expect(renewal).toMatchObject({ ok: true, outcome: "renewed", expiredQuoteId: eligible.quote.id,
+      renewedQuote: { orderId: eligible.orderId, quoteRevision: 2, supersedesQuoteId: eligible.quote.id, acceptedAt: null } });
+    expect(await process(eligible)).toMatchObject({ ok: true, outcome: "already_renewed", renewedQuote: { quoteRevision: 2 } });
+    expect(await process(closed)).toMatchObject({ ok: false, outcome: "invalid_state" });
+    expect(await process(uncertain)).toMatchObject({ ok: true, outcome: "held_unresolved_funds" });
+
+    const buyer = await get(eligible.ref, eligible.token, "checkout?decisions=1");
+    expect(buyer.status).toBe(200);
+    expect(await buyer.json()).toEqual({ public_ref: eligible.ref, status: "review", item_label: "Китоби HSK 5", quantity: 1,
+      currency: "TJS", quote_revision: 2, exact_total_minor: 15000, deadline: new Date(now.getTime() + 24 * 3_600_000).toISOString() });
+    expect((await get(eligible.ref, closed.token, "checkout?decisions=1")).status).toBe(404);
+    expect((await get(closed.ref, closed.token, "checkout?decisions=1")).status).toBe(409);
+    expect((await get(uncertain.ref, uncertain.token, "checkout?decisions=1")).status).toBe(409);
+    for (const f of [eligible, closed, uncertain]) await assertNotPayable(f);
+
+    expect((await listQuoteVersionsForOrder(db, eligible.orderId)).map(q=>q.status)).toEqual(["issued", "expired"]);
+    expect((await listQuoteVersionsForOrder(db, closed.orderId)).map(q=>q.status)).toEqual(["issued"]);
+    expect((await listQuoteVersionsForOrder(db, uncertain.orderId)).map(q=>q.status)).toEqual(["held_unresolved_funds"]);
+    expect(await db.prepare("SELECT order_status,payment_state FROM orders WHERE id=?").bind(uncertain.orderId).first())
+      .toEqual({ order_status: "exception", payment_state: "pending_verification" });
+    expect(await db.prepare("SELECT count(*) n FROM order_material_events WHERE event_type='quote_auto_renewed' AND order_id=?")
+      .bind(eligible.orderId).first("n")).toBe(1);
+    expect(await db.prepare(`SELECT (SELECT count(*) FROM agent_jobs) jobs,
+      (SELECT count(*) FROM custom_quote_checkout_acceptances) acceptances,
+      (SELECT count(*) FROM payment_instructions) instructions,
+      (SELECT count(*) FROM procurement_purchase_attempts) purchases`).first())
+      .toEqual({ jobs: 0, acceptances: 0, instructions: 0, purchases: 0 });
+  }, 15_000);
 
   it("respects a legitimate order closure between the eligibility read and the D1 write", async () => {
     const variants = [

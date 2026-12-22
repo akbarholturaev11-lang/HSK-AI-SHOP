@@ -161,7 +161,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   const issued = await Promise.all([call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send"),
     call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send")]);
   expect(issued.map((r)=>r.status)).toEqual([200,200]);
-  expect(await db.prepare("SELECT count(*) n FROM quote_versions WHERE order_id = ?").bind(inquiry.order.id).first("n")).toBe(1);
+  // The mounted owner-reviewed bound contract remains manual-only.
+  expect((await db.prepare("SELECT quote_revision,auto_renew FROM quote_versions WHERE order_id = ?").bind(inquiry.order.id).all()).results)
+    .toEqual([{quote_revision:1,auto_renew:0}]);
   await db.prepare(`INSERT INTO customer_addresses (id,customer_id,label,recipient_name,contact_phone,locality_id,street_details,delivery_note,is_default)
     VALUES ('fixture-address',?, 'Fixture', 'Fixture recipient', '+992123456789','loc_dushanbe','PRIVATE STREET','PRIVATE NOTE',1),
       ('fixture-foreign-address',?, 'Other', 'Other recipient', '+992123456780','loc_dushanbe',NULL,NULL,1)`).bind(customer,stranger).run();
