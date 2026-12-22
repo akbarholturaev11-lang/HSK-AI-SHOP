@@ -105,7 +105,9 @@ async function approveAlternativePickup() {
       ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
 }
 
-it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (mode) => {
+it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
+  const pauseDuringPickup = fixtureMode === "exact_pickup_during_new_orders_pause";
+  const mode = pauseDuringPickup ? "exact" : fixtureMode;
   const collect = mode !== "unconfigured";
   const pauseDuringRefund = mode === "refund_during_new_orders_pause";
   const refundMode = mode === "refund" || pauseDuringRefund;
@@ -363,6 +365,27 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
         VALUES (?,?,?,?,2,2,'FIXTURE-PICKUP','released_to_warehouse',?,?,?,?,'fixture-pickup-parcel')`).bind(parcel,batch,ref,item,at(-1),at(-1),arrived,owner).run();
       const details=`/api/v1/owner/logistics/batches/${batch}/parcels/${parcel}`;
       const buyerPickup=`/api/v1/customer/orders/records/${ref}/handover`;
+      const deliveryPause="/api/v1/owner/pauses/new_orders";
+      const blockedIntent="fixture-paid-pickup-no-new-inquiry";
+      const ledgerSnapshot=()=>db.prepare("SELECT id,signed_amount_minor,source_kind FROM ledger_entries ORDER BY id").all();
+      const beforePickup=pauseDuringPickup ? (await ledgerSnapshot()).results : [];
+      if (pauseDuringPickup) {
+        // S11.06a: exact owner pause blocks new commitments, not obligations
+        // already paid and on the original active carrier's route.
+        const activate={active:true,expected_revision:1,reason:"Synthetic paid pickup scope"};
+        const paused=await call(deliveryPause,login.token,activate,"fixture-paid-pickup-owner-pause");
+        expect(paused.status,await paused.clone().text()).toBe(200);
+        const result=await paused.json();
+        expect(result).toMatchObject({scope:"new_orders",active:true,revision:2});
+        expect(await (await call(deliveryPause,login.token,activate,"fixture-paid-pickup-owner-pause")).json()).toEqual(result);
+        const blocked=await call("/api/v1/customer/orders/custom-requests",customerToken.token,{
+          intent_key:blockedIntent,request_text:"Separate synthetic fresh inquiry",
+        },blockedIntent,false);
+        expect(blocked.status).toBe(423);
+        expect(await blocked.json()).toMatchObject({error:{code:"paused"}});
+        expect(await db.prepare("SELECT count(*) n FROM orders WHERE intent_key=?").bind(blockedIntent).first("n")).toBe(0);
+        expect(await db.prepare("SELECT status FROM carrier_services WHERE id=?").bind(service).first("status")).toBe("active");
+      }
       const pickupDetails=await call(details,login.token);
       expect(pickupDetails.status,await pickupDetails.clone().text()).toBe(200);
       const projection=await pickupDetails.json<{pickup_edits:{order_revision:number;parcel_revision:number}}>();
@@ -421,26 +444,56 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
         occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
       expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:ready},"fixture-not-handover-evidence")).status).toBe(409);
-      await db.prepare(`CREATE TRIGGER fixture_quarantine_at_actual_handover BEFORE UPDATE OF status ON warehouse_releases
-        WHEN NEW.status='handed_over' BEGIN
-        INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
-          VALUES ('rq_pickup_handover_race','rcv_c07_fixture','missing_media','evidence','${ready}','2026-12-20');
-        END`).run();
-      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-raced-proof")).status).toBe(409);
-      await db.prepare("DROP TRIGGER fixture_quarantine_at_actual_handover").run();
-      await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
-        VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
-      expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
-        status:"pending_readiness",warehouse_name:null,warehouse_address:null,warehouse_contact:null,recipient_name:null,recipient_phone:null}});
-      // Fixture replay of the real committed source after its proof is held:
-      // no new ready notice or external delivery, even if its original record
-      // is re-presented. The one prior historically correct Inbox item stays.
-      await db.prepare("UPDATE outbox_events SET planned_at=NULL WHERE id=?").bind(source.id).run();
-      expect(await projectCommittedShopOrderNotices(db,new Date(),source.created_at)).toEqual({projected:0,withheld:1});
-      expect(await getPickupNotices(customerToken.token)).toEqual(notices);
-      expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-revoked-proof")).status).toBe(409);
-      expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
-      expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+      if (pauseDuringPickup) {
+        const handoverKey="fixture-paid-pickup-confirm-handover";
+        const completed=await call(details+"/handover",login.token,handoverRequest,handoverKey);
+        expect(completed.status,await completed.clone().text()).toBe(200);
+        expect(await completed.json()).toEqual({status:"handed_over",revision:2});
+        expect(await (await call(details+"/handover",login.token,handoverRequest,handoverKey)).json()).toEqual({status:"handed_over",revision:2});
+        expect((await db.prepare(`SELECT parcel_id,batch_id,release_revision,evidence_ref
+          FROM verified_warehouse_handovers WHERE release_id=?`).bind(source.resource_id).all()).results)
+          .toEqual([{parcel_id:parcel,batch_id:batch,release_revision:2,evidence_ref:handover}]);
+        expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json())
+          .toMatchObject({pickup:{status:"handed_over",warehouse_contact:null,recipient_phone:null}});
+        expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
+        expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
+          .toEqual({state:"verified",can_submit_receipt:false});
+        expect((await ledgerSnapshot()).results).toEqual(beforePickup);
+        expect(await db.prepare("SELECT status FROM carrier_services WHERE id=?").bind(service).first("status")).toBe("active");
+        expect(await db.prepare("SELECT carrier_id FROM cargo_batches WHERE id=?").bind(batch).first("carrier_id")).toBe(service);
+        expect(await db.prepare("SELECT active,revision FROM shop_pauses WHERE id='new_orders'").first()).toEqual({active:1,revision:2});
+        expect(await db.prepare("SELECT active FROM shop_pauses WHERE id='automation'").first("active")).toBe(0);
+        const reopen={active:false,expected_revision:2};
+        expect(await (await call(deliveryPause,login.token,reopen,"fixture-paid-pickup-unsigned-resume")).json())
+          .toEqual({error:{code:"step_up_required"}});
+        const native=await proof("shop.set_pause","new_orders",reopen);
+        const reopened=await call(deliveryPause,login.token,reopen,"fixture-paid-pickup-owner-resume",true,native);
+        expect(reopened.status,await reopened.clone().text()).toBe(200);
+        expect(await reopened.json()).toMatchObject({scope:"new_orders",active:false,revision:3});
+        expect(await db.prepare("SELECT count(*) n FROM orders WHERE intent_key=?").bind(blockedIntent).first("n")).toBe(0);
+        expect((await ledgerSnapshot()).results).toEqual(beforePickup);
+      } else {
+        await db.prepare(`CREATE TRIGGER fixture_quarantine_at_actual_handover BEFORE UPDATE OF status ON warehouse_releases
+          WHEN NEW.status='handed_over' BEGIN
+          INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+            VALUES ('rq_pickup_handover_race','rcv_c07_fixture','missing_media','evidence','${ready}','2026-12-20');
+          END`).run();
+        expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-raced-proof")).status).toBe(409);
+        await db.prepare("DROP TRIGGER fixture_quarantine_at_actual_handover").run();
+        await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+          VALUES ('rq_pickup_proof','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(ready).run();
+        expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{
+          status:"pending_readiness",warehouse_name:null,warehouse_address:null,warehouse_contact:null,recipient_name:null,recipient_phone:null}});
+        // Fixture replay of the real committed source after its proof is held:
+        // no new ready notice or external delivery, even if its original record
+        // is re-presented. The one prior historically correct Inbox item stays.
+        await db.prepare("UPDATE outbox_events SET planned_at=NULL WHERE id=?").bind(source.id).run();
+        expect(await projectCommittedShopOrderNotices(db,new Date(),source.created_at)).toEqual({projected:0,withheld:1});
+        expect(await getPickupNotices(customerToken.token)).toEqual(notices);
+        expect((await call(details+"/handover",login.token,handoverRequest,"fixture-handover-revoked-proof")).status).toBe(409);
+        expect(await db.prepare("SELECT status FROM warehouse_releases").first("status")).toBe("ready_for_pickup");
+        expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
+      }
     }
     if(!refundMode){
     const excess={...partial,expected_revision:bank.instruction.revision+1,statement_evidence:extraStatement,bank_reference:"SYNTHETIC-EXCESS-02",
