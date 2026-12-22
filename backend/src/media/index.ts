@@ -454,7 +454,7 @@ export async function reviewSkuMedia(
     ]),
   );
 
-  let keptNewWebp = false;
+  let discardUncommittedWebp = false;
   try {
     const result = await runUpdate(db, {
       table: TABLE,
@@ -490,7 +490,6 @@ export async function reviewSkuMedia(
     });
 
     if (result.outcome === "applied") {
-      keptNewWebp = true;
       // If a prior derived WebP existed (e.g. re-approved or now blocked), delete
       // ONLY the old derived WebP — never touch original evidence_objects.
       if (row.webp_object_key !== null && row.webp_object_key !== newWebpKey) {
@@ -498,6 +497,9 @@ export async function reviewSkuMedia(
       }
       return { outcome: "applied", media: afterMedia };
     }
+    // Only a definite non-commit of this new key permits cleanup. If D1
+    // throws after committing, the approved row may already reference it.
+    discardUncommittedWebp = true;
     if (result.outcome === "replayed") {
       const first = storedResult(result, (v) => skuMediaSchema.parse(v));
       if (first !== null) return { outcome: "replayed", media: first };
@@ -507,7 +509,7 @@ export async function reviewSkuMedia(
     if (result.outcome === "step_up_required") return { outcome: "forbidden" };
     return result;
   } finally {
-    if (!keptNewWebp && newWebpKey !== null) {
+    if (discardUncommittedWebp && newWebpKey !== null) {
       await mediaBucket.delete(newWebpKey).catch(() => undefined);
     }
   }

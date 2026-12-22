@@ -83,9 +83,9 @@ let owner: Principal;
 let keySeq = 0;
 const key = (tag: string) => `media_52_${tag}_${String(++keySeq).padStart(4, "0")}`;
 
-const env = () => testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media });
+const env = (database = db) => testEnvBindings({ SHOP_DB: database, SHOP_MEDIA: media });
 
-function ownerReq(method: string, path: string, body?: unknown, opKey?: string) {
+function ownerReq(method: string, path: string, body?: unknown, opKey?: string, database = db) {
   const headers: Record<string, string> = { Cookie: `__Host-hsk_shop_owner=${ownerCookie}` };
   if (method !== "GET") headers.Origin = ORIGIN;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -93,7 +93,7 @@ function ownerReq(method: string, path: string, body?: unknown, opKey?: string) 
   return app.request(
     `/api/v1/owner${path}`,
     { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
-    env(),
+    env(database),
   );
 }
 
@@ -260,6 +260,64 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect(pubItem.height).toBe(512);
     expect("evidence_id" in pubItem).toBe(false);
   });
+
+  it("retains the approved image when the D1 review commits but its response is lost", async () => {
+    const { skuId, sourceId, evidenceId } = await seedSkuWithSource();
+    const boundResponse = await ownerReq("POST", "/media", {
+      sku_id: skuId, source_id: sourceId, evidence_id: evidenceId, rights_state: "VERIFIED_OWNED",
+    }, key("lost_review_bind"));
+    expect(boundResponse.status).toBe(201);
+    const bound = skuMediaSchema.parse(((await boundResponse.json()) as { media: unknown }).media);
+    const path = `/media/${bound.id}/review`;
+    const imagePath = `/media/${bound.id}/webp`;
+    const operationKey = key("lost_review_approve");
+    const review = {
+      expected_revision: bound.revision, rights_state: "VERIFIED_OWNED", accuracy_state: "APPROVED",
+      accuracy_blocker: null, alt_tj: "Дафтари сурх", alt_ru: "Красная тетрадь",
+    };
+    expect((await ownerReq("GET", imagePath)).status).toBe(404);
+    expect(await listPublicSkuMedia(db, skuId)).toEqual([]);
+
+    let lostAfterCommit = false;
+    const lostResponseDb = new Proxy(db, {
+      get(target, property) {
+        if (property === "batch") return async (statements: D1PreparedStatement[]) => {
+          await target.batch(statements);
+          lostAfterCommit = true;
+          throw new Error("synthetic lost D1 media review response");
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const lost = await ownerReq("POST", path, review, operationKey, lostResponseDb);
+    expect(lost.status).toBe(500);
+    expect(lostAfterCommit).toBe(true);
+    const current = await db.prepare("SELECT status,revision,webp_object_key FROM sku_media WHERE id = ?")
+      .bind(bound.id).first<{ status: string; revision: number; webp_object_key: string }>();
+    if (!current) throw new Error("committed review not found");
+    expect(current).toMatchObject({ status: "APPROVED", revision: bound.revision + 1 });
+    expect(await listPublicSkuMedia(db, skuId)).toMatchObject([{ id: bound.id, alt_tj: review.alt_tj, alt_ru: review.alt_ru }]);
+    const served = await ownerReq("GET", imagePath);
+    expect({ status: served.status, retained: (await media.head(current.webp_object_key)) !== null })
+      .toEqual({ status: 200, retained: true });
+    expect(served.headers.get("Content-Type")).toBe("image/webp");
+    expect(inspectWebpSquare(new Uint8Array(await served.arrayBuffer())))
+      .toEqual({ width: 512, height: 512, rgb: { r: 200, g: 62, b: 43 } });
+
+    const replay = await ownerReq("POST", path, review, operationKey);
+    expect(replay.status).toBe(200);
+    expect(skuMediaSchema.parse(((await replay.json()) as { media: unknown }).media).revision).toBe(current.revision);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM operation_journal WHERE operation_key = ?").bind(operationKey).first("n")).toBe(1);
+
+    const conflict = await ownerReq("POST", path, review, key("known_review_conflict"));
+    expect(conflict.status).toBe(409);
+    expect((await media.list({ prefix: "media/" })).objects.map((object) => object.key)).toEqual([current.webp_object_key]);
+    expect((await ownerReq("GET", imagePath)).status).toBe(200);
+    const original = await loadEvidence(db, evidenceId);
+    if (!original) throw new Error("fixture original missing");
+    expect(await media.head(original.object_key)).not.toBeNull();
+  }, 20_000);
 
   it("blocks mismatched or unlicensed images from public rendering without losing original evidence", async () => {
     const { skuId, evidenceId } = await seedSkuWithSource();
