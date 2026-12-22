@@ -8,6 +8,7 @@ export type RemedyDraft = RemedyAnswer & {
   reason: RemedyReason | null;
   answersByReason: Partial<Record<RemedyReason, RemedyAnswer>>;
 };
+export type RemedySupportDraft = Pick<CustomerOrderRecord, "logistics" | "status"> & { draft: RemedyDraft };
 const emptyRemedyAnswer: RemedyAnswer = { note: "", photoUnavailable: false };
 export const emptyRemedyDraft: RemedyDraft = { reason: null, answersByReason: {}, ...emptyRemedyAnswer };
 export const remedyNoteLimit = 400;

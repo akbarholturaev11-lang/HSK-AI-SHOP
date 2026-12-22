@@ -7,6 +7,8 @@ import type { Principal } from "../src/auth/policy";
 import { createOffer, createProduct, publishProduct, resolveSku } from "../src/catalog";
 import { getPublicProductDetail } from "../src/catalog/list";
 import { CATALOG_FLAGS } from "../src/catalog/offers";
+import { bundleComposition, setBundleComposition } from "../src/catalog/bundles";
+import { computePotentialKits, getStockPositionForA024, packPhysicalKits, postStockLot } from "../src/stock";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
@@ -230,4 +232,85 @@ describe("6.4 public C03.1-C04.1 canonical product detail projection", () => {
     );
     expect(badMethod.status).toBe(405);
   });
+});
+
+it("S06.01c keeps possible and packed Shop kits separate from marketplace stock and China supply", async () => {
+  const now = Date.now();
+  const old = new Date(now - 120_000).toISOString();
+  const observed = new Date(now - 60_000).toISOString();
+  const fresh = new Date(now + 600_000).toISOString();
+  const instant = new Date(now).toISOString();
+  const location = "dushanbe_warehouse" as const;
+  const sku = async (slug: string) => {
+    const product = await createProduct(db, owner, { key: nextKey(), slug, titleTj: slug, titleRu: slug,
+      scope: "educational", categories: [slug === "channel-isolation-kit" ? "sets" : "writing"] });
+    if (product.outcome !== "applied") throw Error("recipe product fixture not created");
+    const result = await resolveSku(db, owner, { key: nextKey(), productId: product.productId, attributes: {}, packQty: 1 });
+    if (result.outcome !== "created") throw Error("recipe SKU fixture not created");
+    return { productId: product.productId, skuId: result.skuId };
+  };
+  const [{ skuId: a }, { skuId: b }, { productId, skuId: kit }] = await Promise.all([
+    sku("channel-isolation-notebook"), sku("channel-isolation-cards"), sku("channel-isolation-kit"),
+  ]);
+  const parts = [{ skuId: a, quantity: 2 }, { skuId: b, quantity: 1 }];
+  expect(await setBundleComposition(db, owner, { key: nextKey(), bundleSkuId: kit, expectedRevision: 1, components: parts }))
+    .toMatchObject({ outcome: "applied", version: 1 });
+  const original = await bundleComposition(db, kit, 1);
+  expect((await publishProduct(db, owner, { key: nextKey(), productId, expectedRevision: 1 })).outcome).toBe("applied");
+  const laklak = await createOffer(db, owner, { key: nextKey(), skuId: kit, channel: "laklak" });
+  const china = await createOffer(db, owner, { key: nextKey(), skuId: kit, channel: "china" });
+  if (laklak.outcome !== "applied" || china.outcome !== "applied") throw Error("kit offer fixture not created");
+  const outlet = "https://laklak.tj/tg/products/900000000012";
+  await db.batch([
+    db.prepare(`UPDATE offers SET status='PUBLISHED', price_tjs_minor=6900, availability_state='in_stock',
+      available_qty=1, observed_at=?, expires_at=?, destination_ref=? WHERE id=?`).bind(old, observed, outlet, laklak.offerId),
+    db.prepare(`UPDATE offers SET status='PUBLISHED', price_tjs_minor=6400, availability_state='unknown',
+      eta_min_days=14, eta_max_days=20, observed_at=?, expires_at=? WHERE id=?`).bind(observed, fresh, china.offerId),
+  ]);
+  const fixtureFlags = { [CATALOG_FLAGS.laklak]: true };
+  const env = { ...makeEnv(), RELEASE_FLAGS: JSON.stringify(fixtureFlags) };
+  const read = async () => {
+    const response = await app.request("/api/v1/catalog/products/channel-isolation-kit", {}, env);
+    expect(response.status).toBe(200);
+    return publicProductDetailResponseSchema.parse(await response.json()).skus[0];
+  };
+  const verifyUnconfirmedChannels = async () => {
+    expect(await read()).toMatchObject({ sku_id: kit, primary: null,
+      offers: [{ channel: "laklak", availability: "unknown", action: null, available_qty: null }] });
+    // A local projection can test the gated channel independently, but the
+    // mounted release still has China off. Even with a price and ETA, no
+    // source confirmation means no supplier action.
+    const internal = await getPublicProductDetail(db, "channel-isolation-kit", {
+      now: new Date(now), flags: { ...fixtureFlags, [CATALOG_FLAGS.china]: true },
+    });
+    expect(internal?.skus[0]?.offers.map(offer => offer.channel)).toEqual(["laklak"]);
+  };
+  for (const [skuId, qty, unitCostMinor] of [[a, 10, 1500], [b, 3, 2500]] as const) {
+    expect((await postStockLot(db, owner, { key: nextKey(), sku: skuId, location, ownershipKind: "shop_owned",
+      custodyState: "sellable", titleVerified: true, qty, unitCostMinor, intakeAt: observed,
+      evidenceRef: "kit-channel-fixture-" + skuId })).outcome).toBe("applied");
+  }
+  const recipe = { kitSku: kit, componentVersion: 1, components: parts.map(p => ({ sku: p.skuId, qtyPerKit: p.quantity })) };
+  expect(await computePotentialKits(db, recipe, instant, location)).toMatchObject({
+    potentialAssemblyKits: 3, isPhysicalStock: false, sellableAsMarketplaceKit: false,
+  });
+  expect((await getStockPositionForA024(db, kit)).sellableQty).toBe(0);
+  await verifyUnconfirmedChannels();
+  const packed = await packPhysicalKits(db, owner, { ...recipe, key: nextKey(), packKey: "kit-channel-fixture-packing",
+    kitQty: 2, location, occurredAt: instant });
+  expect(packed).toMatchObject({ outcome: "applied", provenance: {
+    componentVersion: 1, totalComponentCostMinor: 11000, kitUnitCostMinor: 5500, laklakStockMutated: false,
+  } });
+  expect((await getStockPositionForA024(db, kit)).sellableQty).toBe(2);
+  await verifyUnconfirmedChannels();
+  expect(await setBundleComposition(db, owner, { key: nextKey(), bundleSkuId: kit, expectedRevision: 2,
+    components: [{ skuId: a, quantity: 1 }, { skuId: b, quantity: 1 }] })).toMatchObject({ outcome: "applied", version: 2 });
+  expect(await bundleComposition(db, kit, 1)).toEqual(original);
+  expect((await getStockPositionForA024(db, kit)).lots).toMatchObject([{ unit_cost_minor: 5500 }]);
+
+  await db.prepare("UPDATE offers SET observed_at=?, expires_at=? WHERE id=?").bind(observed, fresh, laklak.offerId).run();
+  expect(await read()).toMatchObject({ sku_id: kit, primary: "laklak",
+    offers: [{ channel: "laklak", availability: "in_stock", available_qty: 1, action: { kind: "link_out", url: outlet } }] });
+  expect((await getStockPositionForA024(db, kit)).sellableQty).toBe(2);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM orders").first("n")).toBe(0);
 });

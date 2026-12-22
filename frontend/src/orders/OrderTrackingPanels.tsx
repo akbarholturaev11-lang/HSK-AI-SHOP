@@ -5,7 +5,7 @@ import { Button, IconButton, ListRowSkeleton } from "../ui";
 import { withCustomerReadDeadline } from "../account/customerRead";
 import { ReturnHeading, ReturnSkeleton } from "../account/return-history/ReturnHistoryFrame";
 import { RouteLoadBoundary } from "../ui/RouteLoadBoundary";
-import { emptyRemedyDraft, type RemedyDraft } from "../account/return-history/remedyDraft";
+import { emptyRemedyDraft, type RemedyDraft, type RemedySupportDraft } from "../account/return-history/remedyDraft";
 import { OrderHandoverPanel } from "./OrderHandoverPanel";
 import { PaymentResultPanel } from "./PaymentResultPanel";
 import type { ShopOrdersTab } from "./ShopOrdersRoute";
@@ -124,9 +124,10 @@ export function OrderRecordPanel({ lang, state, onRetry, onOpen }: {
   </div>;
 }
 
-export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onBack, onRetrySession, onSignIn, onOpenReturns, recommendations }: {
+export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onBack, onRetrySession, onSignIn, onOpenReturns, onRemedySupport, resumeRemedy, recommendations }: {
   lang: Lang; reference: string; ownerKey: string | null; sessionState: "loading" | "guest" | "error" | "signed-in";
-  onBack: () => void; onRetrySession: () => void; onSignIn: () => void; onOpenReturns?: (ref: string) => void; recommendations?: ReactNode;
+  onBack: () => void; onRetrySession: () => void; onSignIn: () => void; onOpenReturns?: (ref: string) => void;
+  onRemedySupport: (snapshot: RemedySupportDraft) => void; resumeRemedy?: RemedySupportDraft | undefined; recommendations?: ReactNode;
 }) {
   const t = labels[lang];
   const [read, setRead] = useState<{ key: string; tracking: ReturnType<typeof customerOrderTrackingSchema.parse> | null; offline?: boolean }>();
@@ -134,8 +135,10 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
   const key = `${ownerKey}:${reference}:${attempt}`;
   const [handoverKey, setHandoverKey] = useState<string | null>(null);
   const [paymentKey, setPaymentKey] = useState<string | null>(null);
-  const [remedyPanel, setRemedyPanel] = useState<string | null>(null);
-  const [remedyDraft, setRemedyDraft] = useState<{ scope: string; draft: RemedyDraft }>();
+  const initialRemedyScope = resumeRemedy ? `${key}:${resumeRemedy.logistics}:${resumeRemedy.status}` : null;
+  const [remedyPanel, setRemedyPanel] = useState(initialRemedyScope);
+  const [remedyDraft, setRemedyDraft] = useState<{ scope: string; draft: RemedyDraft } | undefined>(() =>
+    initialRemedyScope && resumeRemedy ? { scope: initialRemedyScope, draft: resumeRemedy.draft } : undefined);
   const remedyTrigger = useRef<HTMLDivElement>(null);
   const remedyScroll = useRef(0);
   useEffect(() => {
@@ -169,10 +172,11 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
         lang === "ru" ? "Черновик не удалось открыть." : "Пешнавис бор нашуд."
       }</p> : <ReturnSkeleton label={lang === "ru" ? "Загружаем черновик" : "Пешнавис бор мешавад"} />}
     </main>;
+    const draft = remedyDraft?.scope === remedyScope ? remedyDraft.draft : emptyRemedyDraft;
     return <RouteLoadBoundary loading={fallback(false)} failed={fallback(true)}>
-      <ReturnRemedyDraft order={record} lang={lang}
-        draft={remedyDraft?.scope === remedyScope ? remedyDraft.draft : emptyRemedyDraft}
-        update={(draft) => setRemedyDraft({ scope: remedyScope, draft })} onBack={closeRemedy} />
+      <ReturnRemedyDraft order={record} lang={lang} draft={draft}
+        update={(next) => setRemedyDraft({ scope: remedyScope, draft: next })} onBack={closeRemedy}
+        onSupport={() => onRemedySupport({ draft, status: record.status, logistics: record.logistics })} />
     </RouteLoadBoundary>;
   }
   if (record?.payment_result && paymentKey === key) return (

@@ -34,6 +34,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
+ let fixtureCustomer="fixture-owner";
  let shortQuote=false, omitLocality=false, inactiveRecipient=false;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
@@ -56,7 +57,7 @@ async function run(browser, size, ru) {
   }
   assert.equal(req.method(),"GET","only the intercepted fixture submit may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
-  if(x.endsWith("/auth/session")) return send(guest?{authenticated:false}:{authenticated:true,customer_id:"fixture-owner",status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
+  if(x.endsWith("/auth/session")) return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
   if(x.endsWith("/owner/pauses"))return send({pauses:[]});
   if(x.endsWith("/owner/overview"))return send({generated_at:DATE,sections:[],queue:{items:[],total:0},pauses:[]});
@@ -591,6 +592,96 @@ async function run(browser, size, ru) {
    assert.equal(postKeys.length,before);
    await overflow();
   } finally {receivedForRemedy=false;}
+ });
+ await verify("C10.3 / no-photo support returns to the same private draft",async()=>{
+  const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
+  const support=draft.getByTestId("shop-remedy-support");
+  const damaged=draft.getByRole("radio",{name:/Мол осеб дидааст|Товар повреждён/});
+  const noPhoto=draft.getByRole("checkbox",{name:/Акс гирифта наметавонам|Не могу сделать фото/});
+  const note=draft.getByRole("textbox"), marker="Synthetic private support draft";
+  receivedForRemedy=true;
+  try {
+   await goto("/orders/"+REF);
+   await launch.click(); await damaged.check(); await note.fill(marker); await noPhoto.check();
+   await support.click();
+   await page.locator('[data-shop-account-board="/support"]').waitFor();
+   assert.equal(new URL(page.url()).search,"");
+   assert.equal(await page.getByText(marker,{exact:true}).count(),0);
+   await byText("Бозгашт","Назад").click();
+   await page.waitForURL(new RegExp("/orders/"+REF+"$"),{timeout:4000});
+   await draft.waitFor({timeout:4000});
+   assert.equal(await damaged.isChecked(),true);
+   assert.equal(await noPhoto.isChecked(),true);
+   assert.equal(await note.inputValue(),marker);
+   assert.equal(await page.evaluate(text=>[globalThis.localStorage,globalThis.sessionStorage].some(storage=>Object.values(storage).some(value=>value.includes(text))),marker),false);
+   await support.click();
+   await page.locator('[data-shop-account-board="/support"]').waitFor();
+   await page.goBack();
+   await draft.waitFor({timeout:4000});
+   assert.equal(await note.inputValue(),marker);
+   assert.equal(postKeys.length,before);
+  } finally {receivedForRemedy=false;}
+ });
+ await verify("C10.3 / support return discards draft after order state or account changes",async()=>{
+  const before=postKeys.length, launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft");
+  const support=draft.getByTestId("shop-remedy-support"), note=draft.getByRole("textbox");
+  const receivedReason=/Мол осеб дидааст|Товар повреждён/;
+  const delayReason=/Таъхир ё нарасидани мол|Задержка или недоставка/;
+  try {
+   for(const change of ["order", "account"]){
+    receivedForRemedy=true;
+    await goto("/orders/"+REF); await launch.click();
+    await draft.getByRole("radio",{name:receivedReason}).check();
+    await note.fill("Synthetic discarded support draft");
+    await support.click();
+    await page.locator('[data-shop-account-board="/support"]').waitFor();
+    if(change==="order") receivedForRemedy=false;
+    else {
+     fixtureCustomer="fixture-owner-replacement";
+     const refreshed=page.waitForResponse(response=>response.url().endsWith("/api/v1/auth/session"));
+     await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("online"))); await refreshed;
+    }
+    await byText("Бозгашт","Назад").click();
+    await launch.waitFor();
+    assert.equal(await draft.count(),0);
+    await launch.click();
+    assert.equal(await draft.getByRole("radio",{checked:true}).count(),0);
+    if(change==="order"){
+     assert.equal(await draft.getByRole("radio",{name:receivedReason}).count(),0);
+     await draft.getByRole("radio",{name:delayReason}).check();
+    }else await draft.getByRole("radio",{name:receivedReason}).check();
+    assert.equal(await note.inputValue(),"");
+   }
+   assert.equal(postKeys.length,before);
+  } finally {receivedForRemedy=false; fixtureCustomer="fixture-owner";}
+ });
+ await verify("C10.3 / support preserves ordinary navigation and never persists a draft across refresh",async()=>{
+  const launch=get("shop-open-remedy-draft"), draft=get("shop-remedy-draft"), back=byText("Бозгашт","Назад");
+  const support=draft.getByTestId("shop-remedy-support");
+  const other=draft.getByRole("radio",{name:/^Дигар$|^Другое$/});
+  const mark="Synthetic tab-only draft", note=draft.getByRole("textbox");
+  await goto("/orders");
+  await byText("Пайгирӣ","Отследить").click();
+  await launch.click(); await other.check(); await note.fill(mark);
+  await support.click();
+  await page.locator('[data-shop-account-board="/support"]').waitFor();
+  await back.click(); await note.waitFor();
+  assert.equal(await note.inputValue(),mark);
+  await back.click(); await launch.waitFor();
+  await back.click(); await page.waitForURL(/\/orders$/);
+  assert.equal(await draft.count(),0);
+  await goto("/orders/"+REF); await launch.click(); await other.check(); await note.fill(mark);
+  await support.click();
+  await page.locator('[data-shop-account-board="/support"]').waitFor();
+  await page.reload();
+  await back.click(); await launch.waitFor();
+  assert.equal(await draft.count(),0);
+  await launch.click(); await other.check(); assert.equal(await note.inputValue(),"");
+  await goto("/support");
+  await page.locator('[data-shop-account-board="/support"]').waitFor();
+  await back.click();
+  await page.locator('[data-shop-account-board="/profile"]').waitFor();
+  assert.equal(await draft.count(),0);
  });
  await verify("C10.3 / mismatched order and signed-out session hide draft",async()=>{
   const launch=get("shop-open-remedy-draft");

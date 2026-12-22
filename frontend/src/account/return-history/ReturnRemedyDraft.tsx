@@ -38,8 +38,8 @@ const COPY = {
   },
 } as const;
 
-export function ReturnRemedyDraft({ order, lang, draft, update, onBack }: {
-  order: CustomerOrderRecord; lang: Lang; draft: RemedyDraft; update: (value: RemedyDraft) => void; onBack: () => void;
+export function ReturnRemedyDraft({ order, lang, draft, update, onBack, onSupport }: {
+  order: CustomerOrderRecord; lang: Lang; draft: RemedyDraft; update: (value: RemedyDraft) => void; onBack: () => void; onSupport: () => void;
 }) {
   const t = COPY[lang];
   const heading = useRef<HTMLHeadingElement>(null);
@@ -90,6 +90,11 @@ export function ReturnRemedyDraft({ order, lang, draft, update, onBack }: {
       <p role="status" className="font-medium">{t.boundary}</p>
       <p className="text-sm text-ink-secondary">{t.lifetime}</p>
       <a data-testid="shop-remedy-support" href={lang === "ru" ? "/ru/support" : "/support"}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onSupport();
+        }}
         className="inline-flex min-h-11 items-center font-semibold text-cinnabar-dark">{t.support}</a>
     </section>
     <Button className="mt-4 min-h-12 w-full" variant="secondary" onClick={onBack}>{t.close}</Button>

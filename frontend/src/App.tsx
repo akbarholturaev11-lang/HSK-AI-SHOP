@@ -1,6 +1,7 @@
 import { ownerQrProductId, ownerQueueRecordRef, ownerSkuId } from "./admin/queue-record";
 import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
+import type { RemedySupportDraft } from "./account/return-history/remedyDraft";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
 import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
@@ -239,6 +240,18 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const returnOrderQuery = routeQuery.get("order");
   const returnOrderRef = returnOrderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(returnOrderQuery) ? returnOrderQuery : null;
   const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
+  // A single in-memory handoff for Support -> the same order. No customer
+  // text leaves the tab or is placed in URLs, history state or storage.
+  const [remedySupport, setRemedySupport] = useState<{
+    owner: string; session: number; reference: string; snapshot: RemedySupportDraft;
+  }>();
+  const currentRemedySupport = remedySupport?.owner === ownerKey && remedySupport.session === sessionRevision
+    ? remedySupport : undefined;
+  useEffect(() => {
+    // On return, the freshly mounted order consumes the handoff on first
+    // render. Any other destination or auth change discards it.
+    if (remedySupport && (route.kind !== "support" || !currentRemedySupport)) setRemedySupport(undefined);
+  }, [route.kind, remedySupport, currentRemedySupport]);
   const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
   // Browser auth returns to the saved page. This marker only requests a
   // session read; it never asserts sign-in or automatically submits a draft.
@@ -1061,6 +1074,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onBack={() => goBackFrom(buildStorefrontPath("/orders", lang), ["orders"])}
           onRetrySession={refreshCustomerSession} onSignIn={() => navigateAccount("/auth", `/orders/${route.ref}`)}
           onOpenReturns={(ref) => navigate(buildStorefrontPath(`/returns?order=${encodeURIComponent(ref)}`, lang))}
+          resumeRemedy={currentRemedySupport?.reference === route.ref ? currentRemedySupport.snapshot : undefined}
+          onRemedySupport={(snapshot) => {
+            if (!ownerKey) return;
+            setRemedySupport({ owner: ownerKey, session: sessionRevision, reference: route.ref, snapshot });
+            navigateAccount("/support");
+          }}
           recommendations={customerCatalogRecommendations && <section className="mt-8">
             <h2 className="mb-3 text-xl font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>{customerCatalogRecommendations}
           </section>} />
