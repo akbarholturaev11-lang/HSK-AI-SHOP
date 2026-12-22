@@ -287,6 +287,20 @@ export async function recordHandoverReceipt(
       qty_disputed: qtyDisputed,
       status: nextStatus,
     },
+    // The actual per-unit evidence must commit with the receipt, operation and audit.
+    rows: [{
+      table: "handover_receipt_events",
+      values: {
+        id: eventId,
+        receipt_id: row.id,
+        source: input.source,
+        quantity_received: qtyReceived,
+        quantity_disputed: qtyDisputed,
+        evidence_ref: input.evidenceRef.trim(),
+        actor_ref: principal.ref,
+        occurred_at: input.occurredAt,
+      },
+    }],
     result: {
       receiptId: row.id,
       receivedUnits: nextReceived,
@@ -296,24 +310,6 @@ export async function recordHandoverReceipt(
       revision: input.expectedRevision + 1,
     },
   });
-
-  if (res.outcome === "applied") {
-    await db
-      .prepare(
-        "INSERT OR IGNORE INTO handover_receipt_events (id, receipt_id, source, quantity_received, quantity_disputed, evidence_ref, actor_ref, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .bind(
-        eventId,
-        row.id,
-        input.source,
-        qtyReceived,
-        qtyDisputed,
-        input.evidenceRef.trim(),
-        principal.ref,
-        input.occurredAt,
-      )
-      .run();
-  }
 
   if (res.outcome === "applied" || res.outcome === "replayed") {
     const prev = storedResult(

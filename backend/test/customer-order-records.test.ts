@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { applyMigrations, localD1, testEnvBindings } from "./helpers";
-import { issueCredential } from "../src/auth/credentials";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
 import { app } from "../src/index";
-import { customerOrderRecordsSchema, customerOrderTrackingSchema, customerReturnsSchema } from "@hsk-ai-shop/shared";
+import { openReceiptTracker, recordHandoverReceipt } from "../src/logistics/receipt";
+import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema, customerReturnsSchema } from "@hsk-ai-shop/shared";
 
 const BASE = "http://localhost:5173/api/v1/customer/orders";
 const NOW = "2026-12-20T00:00:00.000Z";
@@ -173,6 +174,92 @@ describe("My Orders active, history and tracking boundary", () => {
       expect((await app.request(url, other.options, env)).status).toBe(404);
     } finally { await mf.dispose(); }
   }, 30_000);
+
+  it("C09 keeps verified receipt evidence and quantity atomic when the event insert fails", async () => {
+    const { mf, db } = await localD1();
+    try {
+      await applyMigrations(db);
+      const buyer = await seedCustomer(db, "receipt_atomic");
+      const other = await seedCustomer(db, "receipt_atomic_other");
+      const ref = await seedOrder(db, buyer, 93, "active", "ready_for_collection");
+      await db.prepare("UPDATE orders SET payment_state = 'verified_paid' WHERE order_ref = ?").bind(ref).run();
+      await seedOperators(db, ["fixture_atomic_owner"]);
+      const ownerCredential = await issueCredential(db, { kind: "owner", ref: "fixture_atomic_owner", ttlSeconds: 3600 });
+      const owner = await resolveCredential(db, ownerCredential.token);
+      const buyerCredential = await issueCredential(db, { kind: "customer", ref: buyer.customer, ttlSeconds: 3600 });
+      const customer = await resolveCredential(db, buyerCredential.token);
+      if (!owner || !customer) throw new Error("fixture principal missing");
+      const releaseId = "atomic-fixture-release";
+      await db.prepare(`INSERT INTO warehouse_releases
+        (id,order_ref,item_ref,authorized_customer_ref,contract_kind,warehouse_name,warehouse_address,warehouse_contact,
+         required_id_mode,status,recipient_phone,actor_ref,last_operation_key)
+        VALUES (?,?,'oi_records_93',?,'custom_agency','Fixture warehouse','Fixture address','Fixture contact',
+         'phone_only','ready_for_pickup','+992000000001','fixture','fixture-release')`).bind(releaseId, ref, buyer.customer).run();
+      const opened = await openReceiptTracker(db, owner, {
+        key: "atomic_fixture_open", releaseId, totalUnits: 2, milestoneAt: NOW,
+      });
+      if (opened.outcome !== "applied") throw new Error("open fixture receipt failed");
+      const input = {
+        key: "atomic_fixture_record_first", receiptId: opened.receiptId, expectedRevision: opened.revision,
+        source: "carrier_handover" as const, quantityReceived: 1, evidenceRef: "synthetic-atomic-event-first", occurredAt: NOW,
+      };
+      const env = testEnvBindings({ SHOP_DB: db });
+      const path = BASE + "/records/" + ref;
+      const readHandover = async () => {
+        const response = await app.request(path + "/handover", buyer.options, env);
+        expect(response.status).toBe(200);
+        const parsed = customerHandoverSchema.parse(await response.json());
+        expect(JSON.stringify(parsed)).not.toContain(input.evidenceRef);
+        return parsed.receipt;
+      };
+      const readPayment = async () => {
+        const response = await app.request(path, buyer.options, env);
+        expect(response.status).toBe(200);
+        const record = customerOrderTrackingSchema.parse(await response.json());
+        return [record.payment, record.payment_result];
+      };
+      const snapshot = async () => ({
+        receipt: await db.prepare("SELECT received_units,disputed_units,status,revision,last_operation_key FROM handover_receipts WHERE id=?")
+          .bind(opened.receiptId).first(),
+        journal: await db.prepare("SELECT COUNT(*) n FROM operation_journal WHERE operation_key=?").bind(input.key).first("n"),
+        audit: await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE resource_id=? AND action='logistics.receipt_confirm'")
+          .bind(opened.receiptId).first("n"),
+        events: await db.prepare("SELECT COUNT(*) n FROM handover_receipt_events WHERE receipt_id=?").bind(opened.receiptId).first("n"),
+        ledger: await db.prepare("SELECT COUNT(*) n FROM ledger_entries").first("n"),
+      });
+      const before = { db: await snapshot(), handover: await readHandover(), payment: await readPayment() };
+      expect(before.handover).toEqual({ state: "open", total: 2, received: 0, disputed: 0 });
+      expect(before.payment).toEqual(["verified_paid", null]);
+
+      // Native SQLite failure, on this specific evidence write in the isolated D1 only.
+      await db.prepare(`CREATE TRIGGER atomic_fixture_fail_evidence BEFORE INSERT ON handover_receipt_events
+        WHEN NEW.evidence_ref = 'synthetic-atomic-event-first' BEGIN
+          SELECT RAISE(ABORT, 'synthetic atomic evidence failure');
+        END`).run();
+      await expect(recordHandoverReceipt(db, owner, input)).rejects.toThrow(/synthetic atomic evidence failure/);
+      expect({ db: await snapshot(), handover: await readHandover(), payment: await readPayment() }).toEqual(before);
+      await db.prepare("DROP TRIGGER atomic_fixture_fail_evidence").run();
+
+      const retry = await recordHandoverReceipt(db, owner, input);
+      expect(retry).toMatchObject({
+        outcome: "applied", receivedUnits: 1, remainingUnits: 1, status: "partially_received", inferredCarrierFeePaid: false,
+      });
+      if (retry.outcome !== "applied") throw new Error("same operation retry did not commit");
+      expect(await readHandover()).toEqual({ state: "partially_received", total: 2, received: 1, disputed: 0 });
+      expect(await recordHandoverReceipt(db, owner, { ...input, key: "atomic_fixture_duplicate", expectedRevision: retry.revision }))
+        .toMatchObject({ outcome: "duplicate_evidence", receivedUnits: 1, remainingUnits: 1 });
+      expect(await snapshot()).toMatchObject({ journal: 1, audit: 1, events: 1, ledger: before.db.ledger });
+
+      expect(await recordHandoverReceipt(db, customer, {
+        ...input, key: "atomic_fixture_confirm_last", expectedRevision: retry.revision,
+        source: "customer_receipt", evidenceRef: "synthetic-atomic-event-last",
+      })).toMatchObject({ outcome: "applied", status: "received", receivedUnits: 2, inferredCarrierFeePaid: false });
+      expect(await readHandover()).toEqual({ state: "received", total: 2, received: 2, disputed: 0 });
+      expect(await readPayment()).toEqual(before.payment);
+      expect(await snapshot()).toMatchObject({ journal: 1, audit: 2, events: 2, ledger: before.db.ledger });
+      expect((await app.request(path + "/handover", other.options, env)).status).toBe(404);
+    } finally { await mf.dispose(); }
+  }, 20_000);
 
   it("C07.3 exposes only a single exact settled payment, never private fields or an invented result", async () => {
     const { mf, db } = await localD1();
