@@ -34,7 +34,7 @@ async function run(browser, size, ru) {
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
  let inquiryReceipt="matching";
- let fixtureCustomer="fixture-owner", remedyOrderReadFailures=0;
+ let fixtureCustomer="fixture-owner", fixtureSessionUntil=UNTIL, remedyOrderReadFailures=0;
  let shortQuote=false, omitLocality=false, inactiveRecipient=false, boundQuote=null;
  let checkoutAccess=null, watchCheckoutAuth=null;
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
@@ -76,6 +76,21 @@ async function run(browser, size, ru) {
     return send({state:"accepted",order_revision:5});
    }
    assert.equal(req.method(),"GET");
+   const previewCity=u.searchParams.get("pickup_preview");
+   if(previewCity!==null){
+    const requestedQuote=Number(u.searchParams.get("quote_revision"));
+    assert.equal(requestedQuote,b.version,"must revalidate the selected city on the current quote");
+    assert.equal(Number(u.searchParams.get("order_revision")),b.version+2);
+    (b.previews??=[]).push({city:previewCity,quote:requestedQuote});
+    if(previewCity!==secondAddress.locality.id) return send({state:"unavailable",locality_id:previewCity});
+    return send({state:"review_required",order_revision:b.version+2,quote_revision:b.version,policy_version:b.version,
+     seller_legal_name:"Fixture seller",terms_tj:"Қоидаи нақлиёти санҷишӣ",terms_ru:"Условия тестовой перевозки",
+     locality_id:previewCity,locality_tj:secondAddress.locality.label_tj,locality_ru:secondAddress.locality.label_ru,
+     pickup_point_name:"Fixture alternate warehouse",pickup_point_address:"Fixture alternate address",earliest_delivery_days:5,latest_delivery_days:11,
+     delivery_deadline_at:UNTIL,currency:"TJS",exact_total_minor:3600,service_fee_minor:900,supplier_tjs_minor:2200,
+     freight_tjs_minor:500,freight_deposit_minor:500,freight_mode:"entrusted_agency_funds",
+     recipients:[{id:secondAddress.id,revision:1,name:secondAddress.recipient_name,masked_phone:"+992 **** 07",is_default:false}]});
+   }
    b.events.push("read");
    if(b.pendingReconcile && b.events.filter(event=>event==="read").length===2) await b.pendingReconcile;
    if(b.outcome==="carrier-hold") return send({state:"unavailable"});
@@ -84,19 +99,21 @@ async function run(browser, size, ru) {
     return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    }
    if(b.accepted) return send({state:"accepted"});
+   const currentCity=areas.find(city=>city.id===b.currentCity)??areas[0];
    return send({state:"available",order_revision:b.version+2,quote_revision:b.version,policy_version:b.version,
      seller_legal_name:"Fixture seller",terms_tj:`Шартҳои санҷишӣ ${b.version}`,terms_ru:`Проверочные условия ${b.version}`,
-     delivery_locality_id:"loc_fixture",locality_tj:"Душанбе",locality_ru:"Душанбе",pickup_point_name:"Fixture warehouse",
+     delivery_locality_id:currentCity.id,locality_tj:currentCity.label_tj,locality_ru:currentCity.label_ru,
+     pickup_point_name:b.currentCity?"Fixture new issued warehouse":"Fixture warehouse",
      pickup_point_address:"Fixture address",earliest_delivery_days:4,latest_delivery_days:10,delivery_deadline_at:UNTIL,
      supplier_unit_minor:1100,supplier_original_minor:2200,supplier_currency:"TJS",supplier_tjs_minor:2200,supplier_fx_micros:1000000,
      freight_mode:"carrier_direct",freight_original_minor:100,freight_currency:"TJS",freight_tjs_minor:100,freight_fx_micros:1000000,
-     recipients:[{id:address.id,revision:1,name:address.recipient_name,masked_phone:address.masked_phone,is_default:true}]});
+     recipients:[{id:b.currentCity?"fixture-issued-recipient":address.id,revision:1,name:address.recipient_name,masked_phone:address.masked_phone,is_default:true}]});
   }
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) {
    watchCheckoutAuth?.push("session");
-   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL});
+   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:fixtureSessionUntil});
   }
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
   if(x.endsWith("/owner/pauses"))return send({pauses:[]});
@@ -508,6 +525,81 @@ async function run(browser, size, ru) {
    assert.deepEqual(boundQuote.events,["read","read"],"the wrong owner must not reach private agreement or payment");
    assert.deepEqual(boundQuote.posts,[]);
   } finally { boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null; watchCheckoutAuth=null; }
+ });
+ const preferAlternatePickup=async()=>{
+  await goto("/");
+  await prepareBoundQuote("normal");
+  const pickup=get("checkout-pickup-locality");
+  await get("checkout-pickup-open").click();
+  await pickup.selectOption(secondAddress.locality.id);
+  await get("checkout-pickup-preview").and(page.locator('[data-state="review_required"]')).waitFor();
+  assert.equal(await get("checkout-pickup-preview-total").textContent(),"36 TJS");
+  await get("checkout-pickup-preview-recipient").selectOption(secondAddress.id);
+  assert.equal(await page.getByRole("checkbox").count(),0);
+  assert.equal(await get("prepare-payment").count(),0);
+  return get("bound-quote-agreement");
+ };
+ const verifyOnlyFreshBoundDraft=async(panel, label, issuedRecipient)=>{
+  await panel.waitFor();
+  assert.equal(await get("checkout-pickup-preview").count(),0,"an old city must not replace the freshly verified offer");
+  await panel.getByText(new RegExp(` · ${label}$`)).waitFor({timeout:3500});
+  assert.equal(await get("checkout-pickup-selection").count(),0);
+  assert.equal(await panel.getByRole("checkbox").isChecked(),false);
+  assert.equal(await panel.getByRole("combobox").inputValue(),"");
+  assert.equal(await panel.getByRole("combobox").locator(`option[value="${issuedRecipient}"]`).count(),1);
+  assert.equal(await byText("Қабул кардан ва идома додан","Принять и продолжить").isDisabled(),true);
+  assert.equal(await get("prepare-payment").count(),0);
+  assert.deepEqual(boundQuote.posts,[]);
+ };
+ await verify("C06 S04.03a / keep deliberate city on reload only for the same issued quote",async()=>{
+  try {
+   const panel=await preferAlternatePickup();
+   const city=secondAddress.locality.id;
+   await page.reload();
+   await get("checkout-pickup-preview").and(page.locator('[data-state="review_required"]')).waitFor();
+   assert.equal(await get("checkout-pickup-preview-total").textContent(),"36 TJS");
+   assert.equal(await get("checkout-pickup-selection").getAttribute("data-locality"),city);
+   assert.equal(await get("checkout-pickup-preview-recipient").inputValue(),"");
+   assert.deepEqual(boundQuote.previews,[{city,quote:2},{city,quote:2}]);
+   const stored=await page.evaluate(()=>JSON.stringify(globalThis.history.state));
+   for(const unwanted of [fixtureCustomer,secondAddress.id,secondAddress.recipient_name,secondAddress.masked_phone])assert.equal(stored.includes(unwanted),false);
+   assert.deepEqual(boundQuote.posts,[]);
+
+   // Same owned order gets a new issued quote and actual bound city. A page
+   // reload must display the new reviewed terms, not rerun a past preview.
+   boundQuote.version=3;
+   boundQuote.currentCity="loc_fixture_c";
+   await page.reload();
+   await verifyOnlyFreshBoundDraft(panel,"Fixture new issued warehouse","fixture-issued-recipient");
+   await get("checkout-quote-costs").getByText("39 TJS",{exact:true}).waitFor();
+   assert.deepEqual(boundQuote.previews,[{city,quote:2},{city,quote:2}]);
+  } finally {boundQuote=null;}
+ });
+ await verify("C06 S04.03a / discard the old city for a replacement session",async()=>{
+  try {
+   const panel=await preferAlternatePickup();
+   const city=secondAddress.locality.id;
+   fixtureSessionUntil="2027-01-22T00:00:00.000Z";
+   await page.reload();
+   await verifyOnlyFreshBoundDraft(panel,"Fixture warehouse",address.id);
+   assert.deepEqual(boundQuote.previews,[{city,quote:2}]);
+  } finally {boundQuote=null; fixtureSessionUntil=UNTIL;}
+ });
+ await verify("C06 S04.03a / no saved pickup or payment without the current owner read",async()=>{
+  try {
+   const panel=await preferAlternatePickup();
+   const city=secondAddress.locality.id;
+   // An alternate city was genuinely saved for the previous verified owner.
+   // A replacement account cannot use the path to open that private order.
+   fixtureCustomer="fixture-wrong-owner"; checkoutAccess=404;
+   await page.reload();
+   await page.locator('[data-quote-preview="unavailable"]').waitFor();
+   assert.equal(await panel.count(),0);
+   assert.equal(await get("checkout-pickup-preview").count(),0);
+   assert.equal(await get("prepare-payment").count(),0);
+   assert.deepEqual(boundQuote.previews,[{city,quote:2}]);
+   assert.deepEqual(boundQuote.posts,[]);
+  } finally {boundQuote=null; fixtureCustomer="fixture-owner"; checkoutAccess=null;}
  });
  await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};

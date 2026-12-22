@@ -1091,6 +1091,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           loading={<CheckoutFrame lang={lang} back={backFromCheckout}><CheckoutLoading label={lang === "ru" ? "Загрузка предложения…" : "Боргирии пешниҳод…"} /></CheckoutFrame>}
           failed={<CheckoutFrame lang={lang} back={backFromCheckout}><SplitRouteError lang={lang} /></CheckoutFrame>}>
         <CustomerCheckout key={`${route.ref}:${ownerKey ?? "unverified"}:${sessionRevision}`} ref={route.ref} lang={lang}
+          sessionExpiresAt={ownerKey && customerSession.kind === "customer" ? customerSession.expiresAt : undefined}
           access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
           signIn={() => navigateAccount("/auth", checkoutResumeRef ? `/orders/HSK-${checkoutResumeRef}/checkout` : "/orders")}
           retrySession={refreshCustomerSession} back={backFromCheckout}

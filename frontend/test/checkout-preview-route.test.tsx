@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { CheckoutQuoteCosts, CustomerCheckout } from "../src/inquiry/CustomerCustomCheckout";
+import { readPickupDraft, savePickupDraft } from "../src/inquiry/CheckoutPickupDraft";
 import { effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview } from "../src/inquiry/checkoutPreview";
 
 const controller = () => new AbortController().signal;
@@ -69,4 +70,29 @@ it("times out after five seconds and aborts the transport for an unresponsive qu
     await wait;
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   } finally { vi.useRealTimers(); }
+});
+
+
+it("restores only the same owned pickup scope without storing private checkout fields", () => {
+  let state: unknown = { scroll: 27 };
+  vi.stubGlobal("window", { history: { get state() { return state; }, replaceState(value: unknown) { state = value; } } });
+  const scope = { ref: quote.public_ref, quoteRevision: 2, boundCity: "loc_a", sessionExpiresAt: quote.deadline };
+  try {
+    savePickupDraft(scope, "loc_b");
+    expect(state).toEqual({ scroll: 27, shopPickupPreview: { ...scope, locality: "loc_b" } });
+    expect(readPickupDraft(scope, scope.boundCity)).toBe("loc_b");
+    for (const changed of [
+      { ...scope, ref: "HSK-QUOTE-OTHER" },
+      { ...scope, quoteRevision: 3 },
+      { ...scope, boundCity: "loc_c" },
+      { ...scope, sessionExpiresAt: "2030-01-02T10:00:00.000Z" },
+    ]) expect(readPickupDraft(changed, changed.boundCity)).toBe(changed.boundCity);
+    expect(readPickupDraft(undefined, scope.boundCity)).toBe(scope.boundCity);
+    savePickupDraft(scope, scope.boundCity);
+    expect(state).toEqual({ scroll: 27 });
+    state = { shopPickupPreview: { ref: scope.ref, locality: "loc_b" } };
+    expect(readPickupDraft(scope, scope.boundCity)).toBe(scope.boundCity);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

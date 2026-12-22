@@ -360,9 +360,9 @@ function CheckoutReviewScope({ quote, lang, t, back, support, addressesPage, fet
   </CheckoutFrame>;
 }
 
-export function CustomerCheckout({ ref, lang, back, support, addressesPage, access = "owner", signIn, retrySession, fetcher = checkoutFetch }: {
+export function CustomerCheckout({ ref, lang, back, support, addressesPage, access = "owner", signIn, retrySession, fetcher = checkoutFetch, sessionExpiresAt }: {
   ref: string; lang: Lang; back: () => void; support: () => void; addressesPage?: () => void; fetcher?: typeof fetch;
-  access?: "owner" | "loading" | "guest" | "offline" | "error"; signIn?: () => void; retrySession?: () => void;
+  access?: "owner" | "loading" | "guest" | "offline" | "error"; signIn?: () => void; retrySession?: () => void; sessionExpiresAt?: string | undefined;
 }) {
   const t = COPY[lang];
   const [revision, setRevision] = useState(0);
@@ -416,7 +416,7 @@ export function CustomerCheckout({ ref, lang, back, support, addressesPage, acce
   if (quote?.status === "review") {
     const scope = JSON.stringify([quote.public_ref, quote.quote_revision, quote.deadline, quote.quantity, quote.exact_total_minor]);
     if (quote.agreement_configured) return <BoundCheckoutAgreement key={scope} quote={quote} costs={<CheckoutQuoteCosts quote={quote} lang={lang} />} lang={lang} back={back} support={support}
-      addressesPage={addressesPage} fetcher={fetcher} refreshQuote={() => setRevision((n) => n + 1)} />;
+      addressesPage={addressesPage} fetcher={fetcher} sessionExpiresAt={sessionExpiresAt} refreshQuote={() => setRevision((n) => n + 1)} />;
     return <CheckoutReviewScope key={scope} quote={quote} lang={lang} t={t} back={back} support={support}
       addressesPage={addressesPage} fetcher={fetcher}/>;
   }

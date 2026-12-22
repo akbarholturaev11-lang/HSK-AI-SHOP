@@ -11,23 +11,33 @@ import { formatDushanbeTime } from "../locales/dushanbe-time";
 const localId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const integer = z.number().int().safe();
 const revision = integer.positive();
-const pickupState = z.object({ ref: z.string(), locality: localId });
+const pickupScope = z.object({
+  ref: z.string(), quoteRevision: revision, boundCity: localId, sessionExpiresAt: z.iso.datetime(),
+});
+const pickupState = pickupScope.extend({ locality: localId }).strict();
+type PickupScope = z.infer<typeof pickupScope>;
 const HISTORY_KEY = "shopPickupPreview";
 
-export function readPickupDraft(ref: string, boundCity: string): string {
+export function readPickupDraft(scope: PickupScope | undefined, boundCity: string): string {
+  if (!scope) return boundCity;
   try {
     const stored = pickupState.safeParse(window.history.state?.[HISTORY_KEY]);
-    return stored.success && stored.data.ref === ref ? stored.data.locality : boundCity;
+    if (!stored.success) return boundCity;
+    const entry = stored.data;
+    return entry.ref === scope.ref && entry.quoteRevision === scope.quoteRevision && entry.boundCity === scope.boundCity &&
+      entry.sessionExpiresAt === scope.sessionExpiresAt ? entry.locality : boundCity;
   } catch { return boundCity; }
 }
 
-export function savePickupDraft(ref: string, locality: string, current: string): void {
+export function savePickupDraft(scope: PickupScope | undefined, locality: string): void {
+  if (!scope) return;
   try {
-    // Only the public city key for the current owned order entry. No name,
-    // address, recipient, price, terms or consent is put in browser history.
+    // Checkout has already verified the current owner and quote. The history
+    // entry is only a city hint, not proof of ownership or consent. Do not
+    // store identity, credentials, recipient/contact, price or policy text.
     const state: Record<string, unknown> = { ...window.history.state };
-    if (locality === current) delete state.shopPickupPreview;
-    else state[HISTORY_KEY] = { ref, locality };
+    if (locality === scope.boundCity) delete state[HISTORY_KEY];
+    else state[HISTORY_KEY] = { ...scope, locality };
     window.history.replaceState(state, "");
   } catch { /* Navigation/privacy settings cannot block the current draft. */ }
 }
