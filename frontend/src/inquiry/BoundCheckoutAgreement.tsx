@@ -69,7 +69,15 @@ export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addr
     quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
     refresh={refreshQuote} done={refreshQuote} />;
   return <CheckoutFrame lang={lang} title={t.heading} back={back}>
-    {!value ? <p role="status" className="py-8">{t.loading}</p> : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} /> : <div className="space-y-4 py-8"><p role="status">{t.invalid}</p><button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button></div>}
+    {!value ? <p role="status" className="py-8">{t.loading}</p>
+      : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} />
+      : <div className="space-y-4 py-8">
+        <p role="status">{t.invalid}</p>
+        <div className="flex flex-wrap gap-x-5">
+          <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button>
+          <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
+        </div>
+      </div>}
   </CheckoutFrame>;
 }
 

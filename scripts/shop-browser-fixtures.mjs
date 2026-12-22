@@ -75,6 +75,8 @@ async function run(browser, size, ru) {
    }
    assert.equal(req.method(),"GET");
    b.events.push("read");
+   if(b.outcome==="carrier-hold") return send({state:"unavailable"});
+   if(b.outcome==="provider-error") return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    if(b.outcome==="not-committed"&&b.events.filter(v=>v==="read").length===2){
     return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    }
@@ -116,7 +118,13 @@ async function run(browser, size, ru) {
     payment_result:paid&&!paymentStateForRead?{amount_tjs_minor:AMOUNT,method:"Fixture method",received_at:DATE}:null,
     ...trackingForRead});
   if(handoverForRead && x.endsWith("/orders/records/"+REF+"/handover")) return send(handoverForRead);
-  if(x.endsWith("/returns"))return send({cases:u.searchParams.get("tab")==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
+  if(x.endsWith("/returns")) {
+   const tab=u.searchParams.get("tab");
+   if(boundQuote?.outcome==="provider-error") return send({cases:tab==="history"?[{
+    ...returnCase,case_ref:"cs_separate_refund",order_ref:OTH,status:"refunded",verified_refund_tjs_minor:1100,
+   }]:[],has_more:false});
+   return send({cases:tab==="active"&&u.searchParams.get("order_ref")!==OTH?[returnCase]:[],has_more:false});
+  }
   if(x.endsWith("/checkout")) {
    const ref=x.split("/").at(-2);
    if(boundQuote&&ref===REF)return send({public_ref:ref,item_label:"Fixture quote",quantity:2,...boundQuote.accepted?{status:"accepted"}:{
@@ -317,6 +325,42 @@ async function run(browser, size, ru) {
    await get("bound-quote-accepted").waitFor({timeout:4000});
    assert.deepEqual(boundQuote.events,["read","post"]);
    assert.equal(boundQuote.posts.length,1);
+  }finally{boundQuote=null;}
+ });
+ await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
+  boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};
+  const support=byText("Тамос бо мо","Связаться с нами");
+  const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+  const awaiting="Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.";
+  const held=page.getByText(ru?"Условия или маршрут больше недоступны. Проверьте снова.":awaiting,{exact:true});
+  try{
+   await goto("/orders/"+REF+"/checkout");
+   await get("bound-quote-agreement").waitFor();
+   assert.equal(await support.isEnabled(),true);
+   assert.equal(await accept.isDisabled(),true); // Normal ready checkout still requires recipient and explicit consent.
+   boundQuote.outcome="carrier-hold";
+   await page.reload(); await held.waitFor();
+   assert.equal(await accept.count(),0);
+   assert.equal(await get("checkout-quote-costs").count(),0);
+   assert.equal(await get("bound-quote-accepted").count(),0);
+   await support.waitFor({timeout:4000});
+   boundQuote.outcome="provider-error";
+   const unavailable=page.waitForResponse(response=>response.url().endsWith("/agreement")&&response.status()===503);
+   await byText("Аз нав санҷидан","Проверить снова").click(); await unavailable; await held.waitFor();
+   assert.equal(await get("checkout-quote-costs").count(),0);
+   assert.equal(await accept.count(),0);
+   await support.click();
+   await page.locator('[data-shop-account-board="/support"]').waitFor();
+   assert.equal(new URL(page.url()).search,"");
+   await byText("Молро чӣ гуна баргардонам?","Как вернуть товар?").click();
+   await byText("Кушодан","Открыть").click();
+   const history=get("shop-return-history");
+   await history.waitFor();
+   await byText("Таърих","История").click();
+   await history.getByText(OTH,{exact:false}).filter({visible:true}).waitFor();
+   await history.getByText("+11 TJS",{exact:true}).waitFor();
+   assert.equal(await history.getByText(REF,{exact:false}).count(),0);
+   assert.deepEqual(boundQuote.posts,[]);
   }finally{boundQuote=null;}
  });
  await verify("C06.1 / C06.2 / C06.3",async()=>{

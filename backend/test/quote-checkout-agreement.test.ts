@@ -459,6 +459,37 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
         order_ref:ref,case_ref:caseId,target_ref:draft.id,reason:"refund_pending"}]);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"active",refunded_minor:0});
       expect(await db.prepare("SELECT count(*) n FROM ledger_entries WHERE source_kind='refund_transfer'").first("n")).toBe(0);
+      // S13.02a: an unrelated new commitment depends on the carrier; the already
+      // approved refund must not depend on that carrier remaining available.
+      const next = await submitCustomInquiry(db, { customerId:customer, intentKey:"fixture-provider-hold-inquiry",
+        originHost:"browser",description:"Separate synthetic goods",quantity:2 });
+      if(!next.ok)throw Error(next.errorCode);
+      const nextAdmin = `/api/v1/owner/custom-commerce/quotes/${next.order.orderRef}`;
+      const nextBuyer = `/api/v1/customer/orders/custom-requests/${next.order.orderRef}`;
+      expect((await call(nextAdmin+"/draft",login.token,{expected_order_revision:1,expected_draft_revision:0,
+        shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24},"fixture-provider-hold-draft")).status).toBe(200);
+      const nextProof=evidence("nextsupplier");
+      await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+        VALUES (?,'supplier_document','owner',?,'application/pdf',40,?,?,?)`).bind(nextProof,owner,"6".repeat(64),`evidence/${nextProof}`,"fixture-provider-hold-evidence").run();
+      const nextSource = await call(nextAdmin+"/issuance/source",login.token,{...sourceBody,evidence_ref:nextProof},"fixture-provider-hold-source");
+      expect(nextSource.status,await nextSource.clone().text()).toBe(200);
+      const {source_review} = await nextSource.json() as {source_review:string};
+      expect((await call(nextAdmin+"/issuance",login.token,{...send,source_review},"fixture-provider-hold-issue")).status).toBe(200);
+      expect(await (await call(nextBuyer+"/agreement",customerToken.token,undefined,undefined,false)).json())
+        .toMatchObject({state:"available",order_revision:2,quote_revision:1,policy_version:1});
+      await db.prepare("UPDATE custom_checkout_locality_links SET enabled=0 WHERE delivery_locality_id='loc_dushanbe'").run();
+      const held = await call(nextBuyer+"/agreement",customerToken.token,undefined,undefined,false);
+      expect(held.status).toBe(200);
+      expect(held.headers.get("Cache-Control")).toMatch(/\bno-store\b/);
+      expect(await held.json()).toEqual({state:"unavailable"});
+      expect((await call(nextBuyer+"/agreement",customerToken.token,acceptedBody,"fixture-provider-hold-no-consent",false)).status).toBe(404);
+      expect(await (await call(nextBuyer+"/payment",customerToken.token,{},"fixture-provider-hold-no-payment",false)).json())
+        .toEqual({state:"unavailable"});
+      expect(await db.prepare("SELECT consent_revision,payment_state FROM orders WHERE id=?").bind(next.order.id).first())
+        .toEqual({consent_revision:0,payment_state:"not_started"});
+      expect(await db.prepare("SELECT count(*) n FROM payment_instructions WHERE order_ref=?").bind(next.order.orderRef).first("n")).toBe(0);
+      expect(await (await call(`/api/v1/customer/returns?tab=active&order_ref=${ref}`,customerToken.token,undefined,undefined,false)).json())
+        .toMatchObject({cases:[{case_ref:caseId,order_ref:ref,status:"active",verified_refund_tjs_minor:null}]});
       const transfer={expected_revision:1,receiving_destination_version:1,statement_evidence:documents.payout,
         bank_reference:"SYNTHETIC-REFUND-FAKE-ONLY",bank_amount_minor:8100,account_suffix:"1141",occurred_at:now(),
         confirmed_actual_outgoing_bank_transfer:true};
@@ -478,6 +509,10 @@ it.each(["unconfigured","partial_excess","exact","refund"])("binds documented ex
       expect(finished.status,await finished.clone().text()).toBe(200);
       const refundOutcome={id:draft.id,state:"verified_refund",paid:true};
       expect(await finished.json()).toEqual(refundOutcome);
+      expect(await (await call(`/api/v1/customer/returns?tab=history&order_ref=${ref}`,customerToken.token,undefined,undefined,false)).json())
+        .toMatchObject({cases:[{case_ref:caseId,order_ref:ref,status:"refunded",verified_refund_tjs_minor:8100}]});
+      expect(await (await call("/api/v1/customer/payment-history?filter=refunds",customerToken.token,undefined,undefined,false)).json())
+        .toMatchObject({items:[{id:draft.id,kind:"refund",status:"verified_refund",amount_minor:8100,order_ref:ref}],scope:"verified_shop_only"});
       expect((await readQueue()).queue.items.map((i)=>i.action_id)).not.toContain(refundQueueId);
       expect(await (await call(refundPath,login.token,bankProofBody,"fixture-record-refund",true,secondNative)).json()).toEqual(refundOutcome);
       expect(await db.prepare("SELECT status,refunded_minor FROM return_cases WHERE id=?").bind(caseId).first()).toEqual({status:"refunded",refunded_minor:8100});
