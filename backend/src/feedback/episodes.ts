@@ -597,7 +597,13 @@ export async function dispatchDueFeedbackAttempts(
       continue;
     }
 
-    // 8. Dispatch neutral optional question
+    // 8. Selection may have awaited other checks. A verified deletion
+    // that landed meanwhile must fence this still-unsent attempt.
+    if (await hasActiveAccountDeletion(db, epRow.customer_id)) {
+      await suppressFeedbackEpisode(db, epRow.id, "account_deleted", now);
+      suppressed += 1;
+      continue;
+    }
     const outcome = await opts.sender.send({
       episodeId: epRow.id,
       attemptId: dueAttempt.id,

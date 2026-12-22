@@ -1,6 +1,7 @@
 import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { canAccessRestrictedService, listOpenAccountObligations, registerAccountObligation, requestAccountDeletion } from "../src/account/deletion";
 import type { Principal } from "../src/auth/policy";
 import {
   dispatchDueFeedbackAttempts,
@@ -210,6 +211,64 @@ describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)"
     expect(ep?.attempts[1]?.state).toBe("SENT");
     expect(ep?.attempts[2]?.state).toBe("SENT");
     expect(ep?.attemptsSent).toBe(2);
+  });
+
+  it("security-privacy:55 — stops selected outreach when verified deletion lands during eligibility", async () => {
+    const owner = await makeOwner();
+    await setFeedbackEnabled(db, owner, true, T0);
+    const deleting = "cust_deleted_mid_feedback";
+    const control = "cust_feedback_control";
+    for (const id of [deleting, control]) {
+      await db.prepare("INSERT INTO customers (id,status,min_revocation_epoch,created_at,updated_at) VALUES (?,'active',0,?,?)")
+        .bind(id, T0.toISOString(), T0.toISOString()).run();
+    }
+    const kept = await registerAccountObligation(db, {
+      customerId: deleting, kind: "pending_refund", refId: "fixture-existing-refund-obligation",
+    }, T0);
+    const create = (customerId: string, abandonedAt: Date) => openAbandonmentEpisode(db, {
+      abandonmentRef: `abn_race_${customerId}`, customerId, isGuest: false, purchaseKind: "direct_purchase",
+      channel: "web_inbox", locale: "ru", feedbackConsent: true, abandonedAt,
+    });
+    const first = await create(deleting, T0);
+    const second = await create(control, new Date(T0.getTime() + 1000));
+    if (first.outcome !== "created" || second.outcome !== "created") throw new Error("fixture episodes missing");
+
+    const selected = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    const sentTo: string[] = [];
+    const now = new Date(T0.getTime() + 7 * 60_000);
+    const sender: FeedbackSender = { async send(request) {
+      sentTo.push(request.customerId);
+      return { status: "sent", receiptRef: "synthetic-local-sender-only" };
+    } };
+    const tick = dispatchDueFeedbackAttempts(db, { sender, now, checkLiveEligibility: async episode => {
+      if (episode.id === first.episode.id) {
+        selected.resolve();
+        await resumed.promise;
+      }
+      return {};
+    } });
+    try {
+      await Promise.race([selected.promise, tick.then(() => { throw new Error("fixture did not reach awaited selection"); })]);
+      const deletion = await requestAccountDeletion(db, { customerId: deleting }, now);
+      expect(deletion).toMatchObject({ ok: true, status: "pending_obligations", canStartNewActivity: false,
+        canAccessRestrictedService: true, openObligations: [kept], parentAccountUntouched: true, parentProUntouched: true });
+    } finally {
+      resumed.resolve();
+    }
+
+    expect(await tick).toMatchObject({ sent: 1, suppressed: 1 });
+    expect(sentTo).toEqual([control]);
+    const held = await getFeedbackEpisode(db, first.episode.id);
+    expect(held).toMatchObject({ state: "SUPPRESSED", stopReason: "account_deleted", attemptsSent: 0 });
+    expect(held?.attempts).toHaveLength(3);
+    expect(held?.attempts.every(attempt => attempt.state === "SUPPRESSED" &&
+      attempt.providerReceiptRef === null && attempt.sentAt === null)).toBe(true);
+    expect(await getFeedbackEpisode(db, second.episode.id)).toMatchObject({ attemptsSent: 1 });
+    expect(await listOpenAccountObligations(db, deleting)).toEqual([kept]);
+    expect(await canAccessRestrictedService(db, deleting)).toEqual({ allowed: true, status: "restricted", minimalRecoveryOnly: true });
+    expect(await dispatchDueFeedbackAttempts(db, { sender, now })).toMatchObject({ sent: 0 });
+    expect(sentTo).toEqual([control]);
   });
 
   it("suppresses remaining attempts after reply, completion, opt-out, or account deletion, and enforces S12.03c insight limitations", async () => {
