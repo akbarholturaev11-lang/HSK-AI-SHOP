@@ -139,6 +139,44 @@ const detail: AdminProductDetail = {
   ],
 };
 
+const publishedReceipt = {
+  offer_id: laklakOffer.id, product_id: summary.id, channel: "laklak",
+  canonical_url: "/p/hsk1-workbook", offer_revision: 2, product_revision: 2,
+  website_published: true, policy_revision: 1, contribution_margin_bps: null,
+  social_status: "not_dispatched", social_job_id: null,
+};
+
+describe("A02.2 LakLak publication receipt", () => {
+  it.each([
+    { evaluation: { eligible: true, blockers: [] } },
+    { receipt: { ...publishedReceipt, offer_id: chinaOffer.id } },
+    { receipt: { ...publishedReceipt, product_id: "prd_differentfixturex1234" } },
+    { receipt: { ...publishedReceipt, offer_revision: 3 } },
+    { receipt: { ...publishedReceipt, product_revision: 3 } },
+    { receipt: { ...publishedReceipt, channel: "china" } },
+    { receipt: { ...publishedReceipt, canonical_url: "/p/other-fixture" } },
+    { receipt: { ...publishedReceipt, website_published: false } },
+    { receipt: { ...publishedReceipt, social_status: "dispatched" } },
+  ])("does not treat an unrelated HTTP 200 response as this website publication: %#", async (body) => {
+    const { fn, calls } = fakeFetch([{ status: 200, json: body }]);
+    const client = createProductsClient({ fetch: fn });
+    const result = client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary);
+    await expect(result).rejects.toMatchObject({ code: "bad_response", status: 200 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("accepts only the existing exact website-only receipt and sends one existing operation", async () => {
+    const { fn, calls } = fakeFetch([{ status: 200, json: { receipt: publishedReceipt } }]);
+    const client = createProductsClient({ fetch: fn });
+    await expect(client.publishLaklak(laklakOffer.id, 1, "ofr_test_key_00000001", summary)).resolves.toBeUndefined();
+    expect(calls).toEqual([{
+      url: `/api/v1/owner/offers/${laklakOffer.id}/publish`, method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "ofr_test_key_00000001" },
+      body: { expected_revision: 1, dispatch_social: false },
+    }]);
+  });
+});
+
 describe("4.6 products client & TJ/RU copy", () => {
   it("lists products, saves offers with Idempotency-Key, and surfaces revision_conflict", async () => {
     const f = fakeFetch([

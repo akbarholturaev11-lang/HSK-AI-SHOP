@@ -44,6 +44,24 @@ async function run(browser, size, ru) {
  let trackingForRead=null;
  let handoverForRead=null;
  let ownerSourcing=null;
+ let ownerPublish=null;
+ const ownerProductId="prd_"+"P".repeat(22), ownerSkuId="sku_"+"S".repeat(22), ownerOfferId="ofr_"+"O".repeat(22);
+ const ownerProductPath=`/api/v1/owner/products/${ownerProductId}`, ownerPublishPath=`/api/v1/owner/offers/${ownerOfferId}/publish`;
+ const publishedOfferReceipt={offer_id:ownerOfferId,product_id:ownerProductId,channel:"laklak",canonical_url:"/p/fixture-workbook",
+   offer_revision:2,product_revision:2,website_published:true,policy_revision:1,contribution_margin_bps:null,
+   social_status:"not_dispatched",social_job_id:null};
+ const fixtureOffer=(published,revision)=>({
+   id:ownerOfferId,sku_id:ownerSkuId,channel:"laklak",status:published?"PUBLISHED":"DRAFT",price_tjs_minor:2500,
+   availability_state:"in_stock",available_qty:5,observed_at:DATE,expires_at:UNTIL,fresh:true,
+   eta_min_days:null,eta_max_days:null,destination_ref:"https://laklak.example.invalid/items/fixture-workbook",
+   revision,updated_at:DATE,
+ });
+ const fixtureProduct=(published,revision,parentRevision=1)=>({
+   id:ownerProductId,slug:"fixture-workbook",title_tj:"Дафтари санҷишӣ",title_ru:"Тестовая тетрадь",
+   description_tj:"Тавсиф",description_ru:"Описание",scope:"educational",status:published?"PUBLISHED":"DRAFT",categories:["books"],tags:[],
+   revision:published?2:parentRevision,updated_at:DATE,skus:[{id:ownerSkuId,variant_key:"pack=1",attributes:{},pack_qty:1,barcode:null,weight_g:null,
+     status:"ACTIVE",revision:1,offers:[fixtureOffer(published,revision)],sources:[]}],pending_jobs:[],
+ });
  let financeShortage;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
@@ -121,6 +139,54 @@ async function run(browser, size, ru) {
      supplier_unit_minor:1100,supplier_original_minor:2200,supplier_currency:"TJS",supplier_tjs_minor:2200,supplier_fx_micros:1000000,
      freight_mode:"carrier_direct",freight_original_minor:100,freight_currency:"TJS",freight_tjs_minor:100,freight_fx_micros:1000000,
      recipients:[{id:b.currentCity?"fixture-issued-recipient":address.id,revision:1,name:address.recipient_name,masked_phone:address.masked_phone,is_default:true}]});
+  }
+  if(ownerPublish && (x===ownerProductPath||x===ownerPublishPath)){
+   const f=ownerPublish;
+   if(x===ownerProductPath){
+    assert.equal(req.method(),"GET");
+    f.events.push("read"); f.reads++;
+    if(f.reads===2&&f.mode==="unavailable-read") return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+    if(f.reads===2&&f.mode==="held-read"){
+     await f.gate;
+     return send({product:fixtureProduct(true,2)}).catch(()=>{}); // Late stale result must not render.
+    }
+    if(f.reads===2&&f.mode==="disagreement"){
+     const partial=fixtureProduct(false,2);
+     partial.skus[0].offers[0].status="PUBLISHED";
+     return send({product:partial});
+    }
+    return send({product:fixtureProduct(f.published,f.revision,f.parentRevision)});
+   }
+   assert.equal(req.method(),"POST");
+   const data=req.postDataJSON();
+   assert.equal(data.dispatch_social,false);
+   const key=req.headers()["idempotency-key"];
+   assert.ok(key);
+   assert.equal(data.expected_revision,f.revision);
+   if(data.dry_run===true){
+    f.events.push("preflight");
+    return send({evaluation:{offerId:ownerOfferId,skuId:ownerSkuId,channel:"laklak",eligible:true,blockers:[]}});
+   }
+   assert.deepEqual(data,{expected_revision:f.revision,dispatch_social:false});
+   f.events.push("post"); f.posts.push({key,data});
+   if(f.posts.length===1){
+    if(f.mode==="wrong-receipt") return send({receipt:{...publishedOfferReceipt,offer_id:"ofr_"+"X".repeat(22)}});
+    if(f.mode==="changed"||f.mode==="changed-parent"){
+     if(f.mode==="changed") f.revision++; else f.parentRevision++;
+     return route.fulfill({status:409,json:{error:{code:"revision_conflict"}}});
+    }
+    if(f.mode==="held-post"){
+     await f.gate;
+     return send({receipt:publishedOfferReceipt}).catch(()=>{}); // Late ACK from an expired leg.
+    }
+    if(f.mode==="committed-loss"){
+     f.published=true; f.revision++;
+     return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+    }
+    if(["held-read","unavailable-read","disagreement"].includes(f.mode)) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+   }
+   f.published=true; f.revision++;
+   return send({receipt:publishedOfferReceipt});
   }
   if(ownerSourcing && x.startsWith("/api/v1/owner/queue/custom-requests")){
    const f=ownerSourcing;
@@ -262,6 +328,80 @@ async function run(browser, size, ru) {
    assert.equal(await dialog.isVisible(),false);
   } else { await get("admin-section-nav").waitFor(); assert.equal(await get("admin-mobile-nav").isVisible(),false); }
   await overflow();
+ });
+ for(const mode of ["normal","wrong-receipt","committed-loss","changed","changed-parent","unavailable-read","disagreement","held-post","held-read"]) await verify(`A02.2 / LakLak website publication ${mode}`,async()=>{
+  const gate=Promise.withResolvers();
+  const f={mode,published:false,revision:1,parentRevision:1,events:[],reads:0,posts:[],gate:gate.promise};
+  ownerPublish=f;
+  const card=get("offer-editor-laklak"), tab=page.getByRole("button",{name:"LakLak",exact:true});
+  const preflight=card.getByRole("button",{name:"Нашрга тайёрлигини текшириш",exact:true});
+  const publish=card.getByRole("button",{name:"Дўконда нашр қилиш",exact:true});
+  const retry=card.getByRole("button",{name:"Нашр қилишни қайта синаш",exact:true});
+  const recheck=card.getByRole("button",{name:"Нашр ҳолатини текшириш",exact:true});
+  const success=card.getByText("LakLak таклифининг нашр ҳолати сақланди.",{exact:true});
+  const waitEvents=async count=>{
+   for(let i=0;i<50&&f.events.length<count;i++) await new Promise(resolve=>globalThis.setTimeout(resolve,20));
+   assert.ok(f.events.length>=count,JSON.stringify(f.events));
+  };
+  try {
+   await goto("/admin/products?record="+ownerProductId,true);
+   await tab.click(); await card.waitFor();
+   assert.equal(await publish.isDisabled(),true);
+   await preflight.click();
+   await card.getByText("Сақланган версия нашр текширувидан ўтди.",{exact:true}).waitFor();
+   await publish.click();
+   await waitEvents(3);
+   assert.deepEqual(f.events.slice(0,3),["read","preflight","post"]);
+   if(mode==="held-post"||mode==="held-read"){
+    if(mode==="held-read") await waitEvents(4);
+    const pending=card.getByRole("button",{name:"Нашр ҳолати текшириляпти…",exact:true});
+    await pending.waitFor(); assert.equal(await pending.getAttribute("aria-busy"),"true");
+    const other=page.getByRole("button",{name:"Хитой",exact:true});
+    await other.click(); await tab.click();
+    await page.clock.fastForward(mode==="held-post"?17_000:13_000);
+   }
+   if(mode==="normal"||mode==="committed-loss"){
+    await waitEvents(4);
+    if(!(await card.isVisible())) await tab.click();
+    await success.waitFor();
+    assert.equal(f.published,true); assert.equal(f.posts.length,1);
+    await card.getByText("Нашр қилинган",{exact:true}).waitFor();
+   } else if(mode==="changed"||mode==="changed-parent"){
+    await card.getByText("Маълумот бошқа жойдан ўзгарган. Янгилаб, қайта урининг.",{exact:true}).waitFor();
+    assert.equal(await publish.isDisabled(),true);
+    assert.equal(await retry.count(),0);
+    assert.equal(await success.count(),0);
+    assert.equal(f.posts.length,1);
+    await preflight.click();
+    await card.getByText("Сақланган версия нашр текширувидан ўтди.",{exact:true}).waitFor();
+    assert.deepEqual(f.events,["read","preflight","post","read","preflight"]);
+   } else {
+    if(["unavailable-read","held-read","disagreement"].includes(mode)){
+     await recheck.waitFor();
+     assert.equal(await success.count(),0);
+     assert.equal(f.posts.length,1);
+     gate.resolve();
+     await recheck.click();
+     await retry.waitFor();
+     assert.equal(f.posts.length,1,"read-only recheck must not issue another publication");
+    } else {
+     await retry.waitFor();
+     gate.resolve();
+    }
+    assert.equal(await success.count(),0,"invalid, timed out or lost acknowledgement is not success");
+    assert.equal(f.posts.length,1);
+    assert.equal(f.published,false);
+    await retry.click(); await waitEvents(["unavailable-read","held-read","disagreement"].includes(mode)?7:6);
+    assert.deepEqual(f.posts[1],f.posts[0],"explicit retry must reuse the same key and body");
+    if(!(await card.isVisible())) await tab.click();
+    await success.waitFor();
+    assert.equal(f.posts.length,2);
+    assert.equal(f.published,true);
+   }
+  } finally {
+   gate.resolve();
+   ownerPublish=null;
+  }
  });
  for(const mode of ["normal","committed","invalid-success","unknown","unavailable","expired-owner"]) await verify(`A03.1 / Custom prepare ${mode}`,async()=>{
   const f={mode,prepared:false,events:[],posts:[]};

@@ -32,6 +32,9 @@ export interface OfferEditorProps {
   copy: ProductsCopy;
   onSave: (offerId: string, body: EditOfferRequest) => Promise<void>;
   busy: boolean;
+  publishing?: boolean | undefined;
+  publicationRecovery?: PublicationAttempt["phase"] | undefined;
+  publicationScope?: string | undefined;
   notice: OfferNotice | null;
   onPublish?: ((offer: AdminOffer) => void) | undefined;
   onCheck?: ProductsClient["checkPublication"] | undefined;
@@ -60,8 +63,9 @@ const publicationCopy: Record<string, string> = {
   price_policy_unwired: "Нархни текшириш йўли ёпиқ.",
 };
 type OfferNotice = "saved" | "conflict" | "error" | "published" | "publishBlocked";
+type PublicationAttempt = { revision: number; key: string; phase: "retry" | "recheck" };
 
-export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, onCheck, uzbek = false }: OfferEditorProps) {
+export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false, publicationRecovery, publicationScope, notice, onPublish, onCheck, uzbek = false }: OfferEditorProps) {
   const [status, setStatus] = useState<CatalogStatus>(offer.status);
   const [price, setPrice] = useState<string>(offer.price_tjs_minor === null ? "" : String(offer.price_tjs_minor));
   const [availability, setAvailability] = useState<AvailabilityState>(offer.availability_state);
@@ -75,16 +79,17 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<{
     revision: number;
+    scope: string | undefined;
     result: Awaited<ReturnType<ProductsClient["checkPublication"]>> | null;
   }>();
   const checkPending = useRef(false);
   async function check() {
-    if (!onCheck || checkPending.current) return;
+    if (!onCheck || checkPending.current || publishing || publicationRecovery === "recheck") return;
     checkPending.current = true;
     setChecking(true);
     setChecked(undefined);
-    try { setChecked({ revision: offer.revision, result: await onCheck(offer) }); }
-    catch { setChecked({ revision: offer.revision, result: null }); }
+    try { setChecked({ revision: offer.revision, scope: publicationScope, result: await onCheck(offer) }); }
+    catch { setChecked({ revision: offer.revision, scope: publicationScope, result: null }); }
     finally { checkPending.current = false; setChecking(false); }
   }
 
@@ -110,7 +115,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
   const unchanged = status === offer.status && !observedFactsChanged && !observed && !expires
     && (etaMin.trim() === "" ? null : Number(etaMin)) === offer.eta_min_days
     && (etaMax.trim() === "" ? null : Number(etaMax)) === offer.eta_max_days;
-  const verified = checked?.revision === offer.revision ? checked.result : undefined;
+  const verified = checked?.revision === offer.revision && checked.scope === publicationScope ? checked.result : undefined;
   const canPublish = isLaklak && offer.status !== "PUBLISHED" && status === offer.status && !observedFactsChanged
     && !observed && !expires && offer.fresh && offer.expires_at !== null && Date.parse(offer.expires_at) > Date.now()
     && offer.availability_state === "in_stock" && offer.available_qty !== 0
@@ -157,6 +162,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
         <span className="text-xs text-muted">Версия {offer.revision}</span>
       </div>
       <p className="mt-2 text-sm text-ink-secondary">Нашрдаги таклиф фақат кўриш учун. Нарх, қолдиқ ва ҳаволани ўзгартириш ҳали очилмаган.</p>
+      {notice === "published" && <p role="status" className="text-sm text-ink">{copy.publishedLaklak}</p>}
       <ProductFacts fields={[
         [copy.status, uzReviewCopy.state.PUBLISHED],
         [copy.priceMinor, offer.price_tjs_minor === null ? "—" : money(offer.price_tjs_minor, "TJS")],
@@ -295,11 +301,14 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
         </p>
       )}
 
-      <Button type="submit" variant="primary" pending={busy}>
+      {publicationRecovery && <p role="status" className="text-sm text-ink-secondary">
+        {publicationRecovery === "retry" ? copy.publishRetryReady : copy.publishUnconfirmed}
+      </p>}
+      <Button type="submit" variant="primary" pending={busy} disabled={publishing || publicationRecovery === "recheck"}>
         {busy ? copy.saving : copy.saveOffer}
       </Button>
       {onCheck && offer.status !== "PUBLISHED" && <>
-        <Button type="button" className="ml-2" pending={checking} disabled={busy || !unchanged}
+        <Button type="button" className="ml-2" pending={checking} disabled={busy || publishing || publicationRecovery === "recheck" || !unchanged}
           onClick={() => void check()}>Нашрга тайёрлигини текшириш</Button>
         {!unchanged && <p className="mt-2 text-sm text-ink-secondary">Аввал ўзгаришларни сақланг.</p>}
         {unchanged && verified === null && <p role="alert" className="mt-2 text-sm">Нашрга тайёрликни текшириб бўлмади.</p>}
@@ -310,7 +319,9 @@ export function OfferEditorCard({ offer, copy, onSave, busy, notice, onPublish, 
         </div>}
       </>}
       {isLaklak && onPublish && offer.status !== "PUBLISHED" && <Button type="button" className="ml-2"
-        disabled={busy || !canPublish} onClick={() => onPublish(offer)}>{copy.publishLaklak}</Button>}
+        pending={publishing} disabled={busy || (publicationRecovery !== "recheck" && !canPublish)} onClick={() => onPublish(offer)}>
+        {publishing ? copy.publishPending : publicationRecovery === "recheck" ? copy.publishRecheck
+          : publicationRecovery === "retry" ? copy.publishRetry : copy.publishLaklak}</Button>}
     </form>
   );
 }
@@ -325,6 +336,8 @@ export interface ProductDetailViewProps {
   onSaveOffer: (offerId: string, body: EditOfferRequest) => Promise<void>;
   checkPublication?: ProductsClient["checkPublication"] | undefined;
   onPublishLaklak?: ((offer: AdminOffer) => void) | undefined;
+  publishingOffer?: string | null | undefined;
+  publicationRecovery?: ((offer: AdminOffer) => PublicationAttempt["phase"] | undefined) | undefined;
   onCreateLaklak?: ((skuId: string) => void) | undefined;
   onCreateChina?: ((skuId: string) => void) | undefined;
   resolveVariant?: ((body: OwnerResolveVariantRequest, key: string) => Promise<OwnerResolveVariantResponse>) | undefined;
@@ -488,7 +501,7 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
+export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, publishingOffer, publicationRecovery, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
   const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
   const t = uzbek ? uzReviewCopy : reviewCopy[lang];
   const [tab, setTab] = useState<ReviewTab>(selectedVariant ? "sku" : "product");
@@ -589,7 +602,8 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             a tab switch does not clear an unfinished form. Only one is visible. */}
         {sku?.offers.map((offer) => <div key={offer.id} hidden={preview || tab !== offer.channel} className="mt-5">
           <OfferEditorCard offer={offer} copy={copy} notice={notices[offer.id] ?? null}
-            busy={busyOffer === offer.id} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} onCheck={checkPublication} />
+            busy={busyOffer === offer.id} publishing={publishingOffer === offer.id} publicationRecovery={publicationRecovery?.(offer)}
+            publicationScope={`${product.id}:${product.revision}:${sku.id}:${sku.revision}`} uzbek={uzbek} onSave={onSaveOffer} onPublish={onPublishLaklak} onCheck={checkPublication} />
         </div>)}
         {!preview && tab !== "product" && tab !== "draft" && product.skus.length > 1 && <select
           aria-label={t.variants} value={sku?.id ?? ""} onChange={(e) => setSelected(e.target.value)}
@@ -638,14 +652,21 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const [busy, setBusy] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, OfferNotice>>({});
   const [selectedVariant, setSelectedVariant] = useState<OwnerResolveVariantResponse | null>(null);
-  const publicationWrites = useRef(new Map<string, string>());
-  const publicationPending = useRef(false);
+  const [confirmedProduct, setConfirmedProduct] = useState<AdminProductDetail>();
+  const [publicationAttempts, setPublicationAttempts] = useState<Record<string, PublicationAttempt>>({});
+  const [publishingOffer, setPublishingOffer] = useState<string | null>(null);
+  const publicationPending = useRef<AbortController | null>(null);
+  useEffect(() => () => publicationPending.current?.abort(), []);
   const channelWrites = useRef(new Map<string, string>());
   const channelPending = useRef(false);
-  const reload = () => { setEdited({}); initial.retry(); };
+  const product = initial.status === "ready" ? confirmedProduct ?? initial.data.product : undefined;
+  const publicationRecovery = (offer: AdminOffer) => publicationAttempts[offer.id]?.revision === offer.revision
+    ? publicationAttempts[offer.id]?.phase : undefined;
+  const reload = () => { setEdited({}); setConfirmedProduct(undefined); initial.retry(); };
   const save = async (offerId: string, body: EditOfferRequest) => {
-    if (busy !== null || (uzbek && initial.status === "ready" &&
-        (edited[offerId] ?? initial.data.product.skus.flatMap((sku) => sku.offers).find((offer) => offer.id === offerId))?.status === "PUBLISHED")) return;
+    const offer = edited[offerId] ?? product?.skus.flatMap((sku) => sku.offers).find((row) => row.id === offerId);
+    if (busy !== null || publishingOffer === offerId || (offer && publicationRecovery(offer) === "recheck")
+        || (uzbek && offer?.status === "PUBLISHED")) return;
     setBusy(offerId);
     try {
       const updated = await client.editOffer(offerId, body, client.newKey());
@@ -658,20 +679,76 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
     } finally { setBusy(null); }
   };
   const publish = async (offer: AdminOffer) => {
-    if (busy !== null || publicationPending.current || offer.channel !== "laklak") return;
-    publicationPending.current = true;
-    setBusy(offer.id);
-    const subject = `${offer.id}:${offer.revision}`;
-    const key = publicationWrites.current.get(subject) ?? client.newKey();
-    publicationWrites.current.set(subject, key);
+    if (!product || busy === offer.id || publicationPending.current || offer.channel !== "laklak" || offer.status === "PUBLISHED") return;
+    const pending = publicationAttempts[offer.id];
+    const prior = pending?.revision === offer.revision ? pending : undefined;
+    const key = prior?.key ?? client.newKey();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    publicationPending.current = controller;
+    setPublishingOffer(offer.id);
+    const remember = (phase?: PublicationAttempt["phase"]) => {
+      if (signal.aborted) return;
+      setPublicationAttempts((old) => phase
+        ? { ...old, [offer.id]: { revision: offer.revision, key, phase } }
+        : Object.fromEntries(Object.entries(old).filter(([id]) => id !== offer.id)));
+    };
+    const notice = (result?: OfferNotice) => {
+      if (signal.aborted) return;
+      setNotices((old) => result ? { ...old, [offer.id]: result }
+        : Object.fromEntries(Object.entries(old).filter(([id]) => id !== offer.id)));
+    };
+    notice();
     try {
-      await client.publishLaklak(offer.id, offer.revision, key);
-      publicationWrites.current.delete(subject);
-      setNotices((prev) => ({ ...prev, [offer.id]: "published" }));
-      reload();
-    } catch {
-      setNotices((prev) => ({ ...prev, [offer.id]: "publishBlocked" }));
-    } finally { publicationPending.current = false; setBusy(null); }
+      if (prior?.phase !== "recheck") {
+        try {
+          await client.publishLaklak(offer.id, offer.revision, key, product, signal);
+          if (signal.aborted) return;
+          remember();
+          notice("published");
+          reload();
+          return;
+        } catch (error) {
+          if (signal.aborted || (error instanceof ApiError && error.status === 401)) return;
+          if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 409) {
+            remember();
+            notice("publishBlocked");
+            return;
+          }
+        }
+      }
+
+      // No acknowledgement does not mean no write. Read the exact product,
+      // SKU and offer before enabling any deliberate repeat of this operation.
+      try {
+        const current = await client.getProduct(id, signal);
+        if (signal.aborted) return;
+        const sku = current.skus.find((entry) => entry.id === offer.sku_id);
+        const matches = sku?.offers.filter((row) => row.id === offer.id && row.channel === "laklak" && row.sku_id === sku.id);
+        const row = matches?.length === 1 ? matches[0] : undefined;
+        if (row && current.slug === product.slug && current.scope === "educational"
+            && (row.status !== "PUBLISHED" || current.status === "PUBLISHED")) {
+          const intendedSku = product.skus.find((entry) => entry.id === offer.sku_id);
+          if (row.revision === offer.revision && row.status === offer.status && sku?.status === "ACTIVE"
+              && current.revision === product.revision && sku.revision === intendedSku?.revision) {
+            remember("retry");
+            return;
+          }
+          const recorded = row.status === "PUBLISHED" && current.status === "PUBLISHED" && row.revision === offer.revision + 1;
+          remember();
+          setConfirmedProduct(current);
+          setEdited((old) => ({ ...old, [offer.id]: row }));
+          notice(recorded ? "published" : "conflict");
+          return;
+        }
+      } catch (error) {
+        if (signal.aborted || (error instanceof ApiError && error.status === 401)) return;
+      }
+      remember("recheck");
+    } finally {
+      if (publicationPending.current === controller) publicationPending.current = null;
+      if (!signal.aborted) setPublishingOffer(null);
+    }
   };
   const createChannel = async (skuId: string, channel: AdminOffer["channel"]) => {
     if (busy !== null || channelPending.current) return;
@@ -702,12 +779,13 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
       <div className={`${reviewPanel} hidden lg:block`} aria-hidden="true"><div className="h-5 w-1/2 rounded bg-card-surface" /></div>
     </div>
   </section>;
-  const product = initial.data.product;
+  if (!product) return null;
   return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
   })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
     checkPublication={uzbek ? (offer) => client.checkPublication(offer) : undefined}
-    onPublishLaklak={(offer) => { void publish(offer); }} onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
+    onPublishLaklak={(offer) => { void publish(offer); }} publishingOffer={publishingOffer} publicationRecovery={publicationRecovery}
+    onCreateLaklak={(skuId) => { void createChannel(skuId, "laklak"); }}
     onCreateChina={uzbek ? (skuId) => { void createChannel(skuId, "china"); } : undefined}
     resolveVariant={uzbek ? (body, key) => client.resolveVariant(id, body, key) : undefined}
     onVariantSaved={uzbek ? (result) => { setSelectedVariant(result); reload(); } : undefined}

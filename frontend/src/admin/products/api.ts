@@ -21,16 +21,18 @@ import {
   type CatalogChannel,
   type EditOfferRequest,
 } from "@hsk-ai-shop/shared";
+import { withCustomerReadDeadline } from "../../account/customerRead";
 import { ApiError, newOperationKey, OWNER_SESSION_INVALID_EVENT, type FailureCode } from "../access/api";
 
 export interface ProductsClient {
   listProducts(): Promise<AdminProductSummary[]>;
-  getProduct(id: string): Promise<AdminProductDetail>;
+  getProduct(id: string, signal?: AbortSignal): Promise<AdminProductDetail>;
   resolveVariant(productId: string, body: OwnerResolveVariantRequest, key: string): Promise<OwnerResolveVariantResponse>;
   createDraft(body: OwnerCreateProductDraftRequest, key: string): Promise<string>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
-  publishLaklak(offerId: string, revision: number, key?: string): Promise<void>;
+  publishLaklak(offerId: string, revision: number, key: string,
+    product: Pick<AdminProductDetail, "id" | "slug" | "revision" | "status">, signal?: AbortSignal): Promise<void>;
   checkPublication(offer: AdminOffer): Promise<{ eligible: boolean; blockers: PublicationBlocker[] }>;
   newKey(): string;
 }
@@ -76,11 +78,21 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       if (parsed.some((r) => !r.success)) throw new ApiError("bad_response", 200);
       return parsed.map((r) => r.data as AdminProductSummary);
     },
-    async getProduct(id) {
-      const data = await req<{ product: unknown }>(`/api/v1/owner/products/${encodeURIComponent(id)}`);
-      const parsed = adminProductDetailSchema.safeParse(data.product);
-      if (!parsed.success) throw new ApiError("bad_response", 200);
-      return parsed.data;
+    async getProduct(id, signal = new AbortController().signal) {
+      try {
+        return await withCustomerReadDeadline(signal, async (boundedSignal) => {
+          const data = await req<{ product: unknown }>(`/api/v1/owner/products/${encodeURIComponent(id)}`,
+            { cache: "no-store", signal: boundedSignal });
+          const parsed = adminProductDetailSchema.safeParse(data?.product);
+          if (!parsed.success || parsed.data.id !== id) throw new ApiError("bad_response", 200);
+          return parsed.data;
+        }, 12_000);
+      } catch (error) {
+        if (!signal.aborted && error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      }
     },
     async createDraft(body, key) {
       const request = new AbortController();
@@ -155,12 +167,29 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
       }
       return checked.data.evaluation;
     },
-    async publishLaklak(offerId, revision, key = nextKey()) {
-      await req(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
-        body: JSON.stringify({ expected_revision: revision, dispatch_social: false }),
-      });
+    async publishLaklak(offerId, revision, key, product, signal = new AbortController().signal) {
+      try {
+        await withCustomerReadDeadline(signal, async (boundedSignal) => {
+          const data = await req<unknown>(`/api/v1/owner/offers/${encodeURIComponent(offerId)}/publish`, {
+            method: "POST", cache: "no-store", signal: boundedSignal,
+            headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+            body: JSON.stringify({ expected_revision: revision, dispatch_social: false }),
+          });
+          const receipt = z.object({ receipt: z.object({
+            offer_id: z.literal(offerId), product_id: z.literal(product.id), channel: z.literal("laklak"),
+            canonical_url: z.literal(`/p/${product.slug}`), offer_revision: z.literal(revision + 1),
+            product_revision: z.literal(product.status === "PUBLISHED" ? product.revision : product.revision + 1), website_published: z.literal(true),
+            policy_revision: z.number().int().positive(), contribution_margin_bps: z.number().int().nullable(),
+            social_status: z.literal("not_dispatched"), social_job_id: z.null(),
+          }) }).safeParse(data);
+          if (!receipt.success) throw new ApiError("bad_response", 200);
+        }, 16_000);
+      } catch (error) {
+        if (!signal.aborted && error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
+      }
     },
     newKey: nextKey,
   };

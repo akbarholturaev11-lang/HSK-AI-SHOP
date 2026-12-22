@@ -38,6 +38,11 @@ export interface ProductsCopy {
   publishLaklak: string;
   publishedLaklak: string;
   publishBlocked: string;
+  publishPending: string;
+  publishUnconfirmed: string;
+  publishRecheck: string;
+  publishRetry: string;
+  publishRetryReady: string;
 }
 
 export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
@@ -77,6 +82,11 @@ export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
     publishLaklak: "Дар мағоза нашр кунед",
     publishedLaklak: "Ҳолати нашри пешниҳоди LakLak сабт шуд.",
     publishBlocked: "Нашр нашуд. Акс, категория, далели мавҷудият ва танзимоти молияро санҷед.",
+    publishPending: "Ҳолати нашр санҷида мешавад…",
+    publishUnconfirmed: "Нашр ҳоло тасдиқ нашудааст.",
+    publishRecheck: "Ҳолати нашрро санҷед",
+    publishRetry: "Нашрро такрор кунед",
+    publishRetryReady: "Ҳамин пешнавис ҳоло нашр нашудааст.",
   },
   ru: {
     title: "Товары и предложения",
@@ -114,6 +124,11 @@ export const PRODUCTS_COPY: Record<Lang, ProductsCopy> = {
     publishLaklak: "Опубликовать в магазине",
     publishedLaklak: "Статус публикации предложения LakLak сохранён.",
     publishBlocked: "Не опубликовано. Проверьте фото, категорию, подтверждённое наличие и настройки финансов.",
+    publishPending: "Проверяется публикация…",
+    publishUnconfirmed: "Публикация пока не подтверждена.",
+    publishRecheck: "Проверить статус публикации",
+    publishRetry: "Повторить публикацию",
+    publishRetryReady: "Этот черновик ещё не опубликован.",
   },
 };
 
@@ -134,4 +149,9 @@ export const UZ_PRODUCTS_COPY: ProductsCopy = {
   addLaklak: "LakLak қораламасини қўшиш", publishLaklak: "Дўконда нашр қилиш",
   publishedLaklak: "LakLak таклифининг нашр ҳолати сақланди.",
   publishBlocked: "Нашр қилинмади. Расм, бўлим, қолдиқ далили ва молия созламаларини текширинг.",
+  publishPending: "Нашр ҳолати текшириляпти…",
+  publishUnconfirmed: "Нашр ҳали тасдиқланмади.",
+  publishRecheck: "Нашр ҳолатини текшириш",
+  publishRetry: "Нашр қилишни қайта синаш",
+  publishRetryReady: "Шу қоралама ҳали нашр қилинмаган.",
 };
