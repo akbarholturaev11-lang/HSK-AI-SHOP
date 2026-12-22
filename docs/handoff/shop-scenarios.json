@@ -523,7 +523,7 @@
   },
   "continuation_review": {
     "base_pr_head": "e2b179902c0b6f02bef7d0b853a49a3deb4d1d7c",
-    "tested_product_head": "abbd9191e41f1de80f127f661f4005a7d2839edb",
+    "tested_product_head": "41ebf7b2e38fbdbfbc5da5511274595c341cbae2",
     "reviewed_new_pass_claims": 61,
     "claims_moved_to_partial": 20,
     "effective_result_counts": {
