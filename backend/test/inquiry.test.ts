@@ -297,12 +297,22 @@ describe("Custom request — real Worker router and isolated D1", () => {
       method: "POST", headers: { Origin: "http://localhost:5173", Cookie: `${OWNER_COOKIE}=${owner}`,
         "Idempotency-Key": "fixture-owner-prepare-0001" },
     }, env);
-    expect((await prepare()).status).toBe(200);
-    expect((await prepare()).status).toBe(200);
-    expect((await db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE kind = 'order.source_custom'").first<{ n: number }>())?.n).toBe(1);
-    expect(ownerCustomRequestQueueSchema.parse(await (await list()).json()).requests[0]?.sourcing).toBe("prepared");
+    const discardedReply = await prepare();
+    expect(discardedReply.status).toBe(200);
+    await discardedReply.body?.cancel();
+    expect(ownerCustomRequestQueueSchema.parse(await (await list()).json()).requests)
+      .toEqual([expect.objectContaining({ public_ref: ref, sourcing: "prepared" })]);
+    const replay = await prepare();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ sourcing: "prepared" });
     const order = await db.prepare("SELECT id, consent_revision FROM orders WHERE order_ref = ?").bind(ref).first<{ id: string; consent_revision: number }>();
     if (!order) throw new Error("Missing synthetic order");
+    const canonicalJobs = await db.prepare(
+      "SELECT business_key, target_kind, target_ref, state FROM agent_jobs WHERE kind = 'order.source_custom'",
+    ).all();
+    expect(canonicalJobs.results).toEqual([{
+      business_key: `custom-source:${order.id}`, target_kind: "order", target_ref: order.id, state: "QUEUED",
+    }]);
     const ownerRead = (tab: string) => app.request(`/api/v1/owner/custom-commerce/${tab}`, { headers: {
       Cookie: `${OWNER_COOKIE}=${owner}`,
     } }, env);

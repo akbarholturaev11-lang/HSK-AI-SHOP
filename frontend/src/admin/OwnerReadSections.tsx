@@ -1,7 +1,8 @@
 // Reuses the standalone owner's session. Fetch only while the selected section
 // is mounted; do not cache a prior owner response across section visits.
 import { ownerCustomRequestQueueSchema } from "@hsk-ai-shop/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import type { ZodType } from "zod";
 import type { Lang } from "./access/copy";
 import { newOperationKey, OWNER_SESSION_INVALID_EVENT } from "./access/api";
@@ -66,34 +67,88 @@ export function OwnerReadMessage({ lang, state, rows = 3, uzbek = false }: {
       </div>)}</div>;
 }
 
-export function LiveCustomRequestQueue({ lang, query = "" }: { lang: Lang; query?: string }) {
+const sourcingPrepared = z.strictObject({ sourcing: z.literal("prepared") });
+type SourcingAttempt =
+  | { phase: "retry" | "recheck"; key: string }
+  | { phase: "prepared" | "not_available" };
+
+export function LiveCustomRequestQueue({ lang, query = "", uzbek = false }: { lang: Lang; query?: string; uzbek?: boolean }) {
   const path = "/api/v1/owner/queue/custom-requests";
   const state = useOwnerRead(path, ownerCustomRequestQueueSchema);
-  const [prepared, setPrepared] = useState<ReadonlySet<string>>(new Set());
+  const [attempts, setAttempts] = useState<ReadonlyMap<string, SourcingAttempt>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
   async function prepare(ref: string) {
-    if (busy !== null) return;
+    if (active.current !== null) return;
+    const prior = attempts.get(ref);
+    if (prior?.phase === "prepared" || prior?.phase === "not_available") return;
+    const key = prior && "key" in prior ? prior.key : newOperationKey();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const init = { credentials: "same-origin", cache: "no-store", signal } as const;
+    const store = (value: SourcingAttempt) => {
+      if (!signal.aborted) setAttempts((old) => new Map(old).set(ref, value));
+    };
+    const expired = (response: Response) => {
+      if (response.status !== 401) return false;
+      if (!signal.aborted) window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+      return true;
+    };
+    active.current = controller;
     setBusy(ref);
-    setFailed(false);
     try {
-      const result = await fetch(`${path}/${encodeURIComponent(ref)}/prepare`, {
-        method: "POST", credentials: "same-origin", headers: { "Idempotency-Key": newOperationKey() },
-      });
-      if (!result.ok) throw new Error("prepare_failed");
-      setPrepared((old) => new Set([...old, ref]));
-    } catch {
-      setFailed(true);
+      if (prior?.phase !== "recheck") {
+        try {
+          const response = await fetch(`${path}/${encodeURIComponent(ref)}/prepare`, {
+            ...init, method: "POST", headers: { Accept: "application/json", "Idempotency-Key": key },
+          });
+          if (expired(response)) return;
+          if (response.ok && sourcingPrepared.safeParse(await response.json()).success) {
+            store({ phase: "prepared" });
+            return;
+          }
+        } catch {
+          // A lost/malformed response says nothing about the recorded effect.
+        }
+      }
+      if (signal.aborted) return;
+
+      // One read of the existing owner projection. The exact row, not a
+      // successful HTTP status or absence from a limited list, is authoritative.
+      try {
+        const response = await fetch(path, { ...init, headers: { Accept: "application/json" } });
+        if (expired(response)) return;
+        if (response.ok) {
+          const { requests } = ownerCustomRequestQueueSchema.parse(await response.json());
+          const matching = requests.filter((item) => item.public_ref === ref);
+          const row = matching.length === 1 ? matching[0] : undefined;
+          if (row) {
+            store(row.sourcing === "pending" ? { phase: "retry", key } : { phase: row.sourcing });
+            return;
+          }
+        }
+      } catch {
+        // Keep the key; the next explicit check is still read-only.
+      }
+      store({ phase: "recheck", key });
     } finally {
-      setBusy(null);
+      active.current = null;
+      if (!signal.aborted) setBusy(null);
     }
   }
+  const needle = query.trim().toLowerCase();
   return state.status === "ready"
-    ? <>
-      {failed && <p role="alert">{lang === "ru" ? "Не удалось подготовить задачу." : "Вазифа омода нашуд."}</p>}
-      <A031ActionQueue lang={lang} items={[]} preparingRef={busy} onPrepareSourcing={prepare} requestsFiltered={query.trim() !== ""}
-        customQueue={{ ...state.data, requests: state.data.requests.filter((item) => !query.trim() || item.public_ref.toLowerCase().includes(query.trim().toLowerCase()) || item.text.toLowerCase().includes(query.trim().toLowerCase())).map((request) =>
-          prepared.has(request.public_ref) ? { ...request, sourcing: "prepared" } : request) }} />
-    </>
-    : <OwnerReadMessage lang={lang} state={state} rows={4} />;
+    ? <A031ActionQueue lang={lang} uzbek={uzbek} items={[]} preparingRef={busy} onPrepareSourcing={prepare}
+        requestsFiltered={needle !== ""} sourcingRecovery={(ref) => {
+          const phase = attempts.get(ref)?.phase;
+          return phase === "retry" || phase === "recheck" ? phase : undefined;
+        }}
+        customQueue={{ ...state.data, requests: state.data.requests.filter((item) =>
+          !needle || item.public_ref.toLowerCase().includes(needle) || item.text.toLowerCase().includes(needle)).map((request) => {
+          const phase = attempts.get(request.public_ref)?.phase;
+          return phase === "prepared" || phase === "not_available" ? { ...request, sourcing: phase } : request;
+        }) }} />
+    : <OwnerReadMessage lang={lang} state={state} rows={4} uzbek={uzbek} />;
 }

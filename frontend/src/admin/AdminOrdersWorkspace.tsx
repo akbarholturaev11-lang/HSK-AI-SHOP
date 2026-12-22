@@ -148,7 +148,7 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
             {state.data.queue.total > state.data.queue.items.length && <p className="mt-3 text-sm text-ink-secondary">{t.showing}: {state.data.queue.items.length} / {state.data.queue.total}</p>}
           </>}
         </div>
-      </> : tab === "requests" ? <LiveCustomRequestQueue lang={lang} query={query} /> : <p className="px-2 py-4 text-sm text-ink-secondary">{t.noSource}</p>}
+      </> : tab === "requests" ? <LiveCustomRequestQueue lang={lang} query={query} uzbek={uzbek} /> : <p className="px-2 py-4 text-sm text-ink-secondary">{t.noSource}</p>}
     </section>
   </div>;
 }

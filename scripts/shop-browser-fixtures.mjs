@@ -41,6 +41,7 @@ async function run(browser, size, ru) {
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
  let handoverForRead=null;
+ let ownerSourcing=null;
  await page.clock.install({time:new Date(DATE)});
  page.on("pageerror", e => errs.push(e.message));
  await page.route("**/*", async route => {
@@ -109,6 +110,33 @@ async function run(browser, size, ru) {
      supplier_unit_minor:1100,supplier_original_minor:2200,supplier_currency:"TJS",supplier_tjs_minor:2200,supplier_fx_micros:1000000,
      freight_mode:"carrier_direct",freight_original_minor:100,freight_currency:"TJS",freight_tjs_minor:100,freight_fx_micros:1000000,
      recipients:[{id:b.currentCity?"fixture-issued-recipient":address.id,revision:1,name:address.recipient_name,masked_phone:address.masked_phone,is_default:true}]});
+  }
+  if(ownerSourcing && x.startsWith("/api/v1/owner/queue/custom-requests")){
+   const f=ownerSourcing;
+   if(req.method()==="POST"){
+    const ref=x.split("/").at(-2);
+    assert.equal(x,`/api/v1/owner/queue/custom-requests/${ref}/prepare`);
+    f.events.push("post");
+    f.posts.push({ref,key:req.headers()["idempotency-key"]});
+    if(f.posts.length===1 && f.mode==="committed"){
+     f.prepared=true;
+     return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+    }
+    if(f.posts.length===1 && f.mode==="invalid-success") return send({sourcing:"pending"});
+    if(f.posts.length===1 && (f.mode==="unknown"||f.mode==="unavailable")) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+    if(f.posts.length===1 && f.mode==="expired-owner") return route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
+    f.prepared=true;
+    return send({sourcing:"prepared"});
+   }
+   assert.equal(x,"/api/v1/owner/queue/custom-requests");
+   assert.equal(req.method(),"GET");
+   f.events.push("get");
+   if(f.mode==="unknown"&&f.events.length===3) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+   if(f.mode==="unknown"&&f.events.length===4) return send({requests:[{public_ref:OTH,text:"Second Custom fixture",quantity:1,created_at:DATE,status:"inquiry_submitted",sourcing:"pending"}],has_more:true});
+   return send({requests:[
+    {public_ref:REF,text:"First Custom fixture",quantity:2,created_at:DATE,status:"inquiry_submitted",sourcing:f.prepared?"prepared":f.mode==="unavailable"&&f.events.length===3?"not_available":"pending"},
+    {public_ref:OTH,text:"Second Custom fixture",quantity:1,created_at:DATE,status:"inquiry_submitted",sourcing:"pending"},
+   ],has_more:false});
   }
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
@@ -207,6 +235,62 @@ async function run(browser, size, ru) {
    assert.equal(await dialog.isVisible(),false);
   } else { await get("admin-section-nav").waitFor(); assert.equal(await get("admin-mobile-nav").isVisible(),false); }
   await overflow();
+ });
+ for(const mode of ["normal","committed","invalid-success","unknown","unavailable","expired-owner"]) await verify(`A03.1 / Custom prepare ${mode}`,async()=>{
+  const f={mode,prepared:false,events:[],posts:[]};
+  ownerSourcing=f;
+  try {
+   await goto("/admin/queue",true);
+   await page.getByRole("button",{name:"Сўровлар",exact:true}).click();
+   const queue=get("owner-custom-requests");
+   const first=queue.getByRole("listitem").filter({hasText:REF});
+   const second=queue.getByRole("listitem").filter({hasText:OTH});
+   const original="Қидирув вазифасини тайёрлаш";
+   const confirmed="Вазифа тайёр. Қидирув ҳали бошланмаган.";
+   await queue.getByRole("heading",{name:"Товар қидириш сўровлари",exact:true}).waitFor();
+   const retry="Қайта уриниш";
+   const recheck="Ҳолатни текшириш";
+   await first.getByRole("button",{name:original}).click();
+   if(mode==="expired-owner"){
+    await page.getByRole("heading",{name:"Кириш",exact:true}).waitFor();
+    assert.equal(await queue.count(),0,"expired owner must not see a prior authenticated queue");
+    assert.deepEqual(f.events,["get","post"]);
+    return;
+   }
+   if(mode==="unavailable"){
+    await first.getByText("Вазифани тайёрлаш ҳозир мумкин эмас.",{exact:true}).waitFor();
+    assert.equal(await first.getByText(confirmed).count(),0);
+    assert.deepEqual(f.events,["get","post","get"]);
+   } else if(mode==="normal"||mode==="committed"){
+    await first.getByText(confirmed).waitFor();
+    assert.deepEqual(f.events,mode==="normal"?["get","post"]:["get","post","get"]);
+   } else {
+    if(mode==="unknown"){
+     await first.getByRole("button",{name:recheck}).click();
+     await first.getByRole("button",{name:recheck}).waitFor();
+     await first.getByRole("button",{name:recheck}).click();
+     assert.equal(f.posts.length,1,"failed or missing exact queue read cannot write again");
+    }
+    const explicit=first.getByRole("button",{name:retry});
+    await explicit.waitFor({timeout:4500});
+    assert.equal(await first.getByText(confirmed).count(),0,"uncertain response must not pretend success");
+    assert.equal(f.posts.length,1);
+    await explicit.click();
+    await first.getByText(confirmed).waitFor();
+    assert.deepEqual(f.events,mode==="unknown"?["get","post","get","get","get","post"]:["get","post","get","post"]);
+    assert.equal(f.posts[1].key,f.posts[0].key,"explicit retry must reuse the original operation key");
+   }
+   assert.equal(await first.getByRole("button").count(),0);
+   assert.equal(await second.getByText(confirmed).count(),0,"do not alter a different pending request");
+   await second.getByRole("button",{name:original}).waitFor();
+   assert.ok(f.posts.every(post=>post.ref===REF&&typeof post.key==="string"&&post.key.length>0));
+   if(mode==="committed"){
+    await page.reload();
+    await page.getByRole("button",{name:"Сўровлар",exact:true}).click();
+    await first.getByText(confirmed,{exact:true}).waitFor();
+    assert.deepEqual(f.events,["get","post","get","get"],"reopening must read the durable state without another write");
+   }
+  } finally {ownerSourcing=null;}
  });
  await verify("A04.3",async()=>{
   await goto("/admin/batches",true);
