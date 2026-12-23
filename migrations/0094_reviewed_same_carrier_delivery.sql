@@ -121,7 +121,15 @@ DROP TRIGGER reviewed_pickup_handover_exact_parcel;
 CREATE TRIGGER reviewed_pickup_handover_exact_parcel BEFORE INSERT ON verified_warehouse_handovers
 WHEN EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m WHERE m.release_id=NEW.release_id)
   AND NOT EXISTS (
-    SELECT 1 FROM warehouse_releases w WHERE w.id=NEW.release_id AND (
+    SELECT 1 FROM warehouse_releases w WHERE w.id=NEW.release_id
+    -- A prior request, quote, uncertain attempt or verified cancellation
+    -- explains the workflow; none proves actual physical receipt.
+    AND NOT EXISTS (
+      SELECT 1 FROM handover_intents d JOIN orders o ON o.order_ref=w.order_ref AND o.customer_id=w.authorized_customer_ref
+      JOIN order_material_events e ON e.order_id=o.id AND e.evidence_ref=NEW.evidence_ref
+        AND e.event_type IN ('carrier_request_sent','carrier_quote','carrier_dispatch_unknown','carrier_dispatch_confirmed','carrier_dispatch_not_sent')
+      WHERE d.release_id=w.id AND d.reviewed_delivery_parcel_id=NEW.parcel_id
+    ) AND (
       (w.handover_mode='self_pickup' AND EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases v WHERE v.release_id=NEW.release_id
         AND v.parcel_id=NEW.parcel_id AND v.batch_id=NEW.batch_id AND v.evidence_ref<>NEW.evidence_ref)
         AND (NOT EXISTS(SELECT 1 FROM handover_intents d WHERE d.release_id=NEW.release_id AND d.reviewed_delivery_parcel_id IS NOT NULL)

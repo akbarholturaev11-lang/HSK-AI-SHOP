@@ -537,6 +537,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
           expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("ready_for_collection");
           expect(await db.prepare("SELECT state FROM handover_intents").first("state")).toBe("cancelled_verified");
           expect((await ownerWrite(dispatched(9,unknownProof),"fixture-no-new-dispatch-after-cancel")).status).toBe(409);
+          expect((await call(details+"/handover",login.token,{...handoverRequest,expected_release_revision:4,
+            evidence_ref:negativeProof,occurred_at:now()},"fixture-negative-proof-not-handover")).status).toBe(409);
+          expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
           await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
             VALUES ('rq_carrier_negative_custody','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(negativeProof).run();
           expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({
@@ -562,6 +565,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
         expect(await db.prepare("SELECT optional_last_mile_fee_minor FROM warehouse_releases WHERE order_ref=?").bind(ref).first("optional_last_mile_fee_minor")).toBe(3100);
         expect(await db.prepare("SELECT count(*) n FROM handover_intents").first("n")).toBe(1);
         expect(await db.prepare("SELECT count(*) n FROM reviewed_carrier_delivery_quotes").first("n")).toBe(2);
+        expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:unknownProof,
+          occurred_at:now(),expected_release_revision:4},"fixture-attempt-proof-not-handover")).status).toBe(409);
+        expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
         const done=await call(details+"/handover",login.token,{...handoverRequest,occurred_at:now(),expected_release_revision:4},"fixture-carrier-final-handover");
         expect(done.status,await done.clone().text()).toBe(200);
         expect(await done.json()).toEqual({status:"handed_over",revision:5});

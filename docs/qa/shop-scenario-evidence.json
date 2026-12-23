@@ -430,7 +430,7 @@
         {
           "path": "backend/test/quote-checkout-agreement.test.ts",
           "check": "synthetic payment mode exact_carrier_delivery",
-          "scope": "One canonical intent; buyer request is pending, owner records one actual manual request proof (synthetic receipt), unknown dispatch keeps fee/pickup hidden and cannot repeat, then explicit matching dispatch and physical handover proof synchronize the release, delivery intent and order. No real carrier call, Telegram confirmation or live operation. Reconciles against immutable accepted destination and original attempt after profile address edit or quote expiry.",
+          "scope": "One canonical intent; buyer request is pending, owner records one actual manual request proof (synthetic receipt), unknown dispatch keeps fee/pickup hidden and cannot repeat, then explicit matching dispatch and physical handover proof synchronize the release, delivery intent and order. No real carrier call, Telegram confirmation or live operation. Reconciles against immutable accepted destination and original attempt after profile address edit or quote expiry. Buyer-facing state is unchanged if historic unknown-attempt evidence is reused as purported physical handover proof.",
           "run": "Mac Node 22, mounted Worker and isolated D1, 2026-12-23"
         },
         {
@@ -454,7 +454,7 @@
         {
           "path": "backend/test/quote-checkout-agreement.test.ts",
           "check": "synthetic payment mode exact_carrier_delivery_pickup",
-          "scope": "Verified no-dispatch proof does not automatically expose pickup. Only the owning customer can opt in while prior pickup is still verified, and quarantining its resolution proof withholds pickup and physical handover again. No real carrier, location or recipient.",
+          "scope": "Verified no-dispatch proof does not automatically expose pickup. Only the owning customer can opt in while prior pickup is still verified, and quarantining its resolution proof withholds pickup and physical handover again. No real carrier, location or recipient. No-dispatch evidence cannot also be used as physical receipt proof.",
           "run": "Mac Node 22, mounted Worker and isolated D1, 2026-12-23"
         }
       ]
