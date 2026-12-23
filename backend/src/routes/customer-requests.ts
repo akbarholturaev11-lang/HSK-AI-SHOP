@@ -32,6 +32,8 @@ customerRequests.post("/custom-requests", async (c) => {
   const parsed = inquirySchema.safeParse(await jsonBody(c, 8192));
   if (!parsed.success) return fail(c, "invalid_request");
   const { intent_key, ...body } = parsed.data;
+  if (body.request_media_refs?.length && c.get("config").customReferenceFixtureTtlSeconds === null) return fail(c, "forbidden");
+  if (body.request_media_refs?.length && expectedOwner !== customer.ref) return fail(c, "invalid_request");
   const operationKey = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!operationKey.success || operationKey.data !== intent_key) return fail(c, "invalid_request");
   const decision = authorize(customer, {
@@ -55,6 +57,8 @@ customerRequests.post("/custom-requests", async (c) => {
   });
   if (!result.ok) {
     switch (result.errorCode) {
+      case "invalid_attachment":
+        return c.json({ error_code: "invalid_attachment" }, 400);
       case "paused":
         return fail(c, "paused");
       case "intent_conflict":

@@ -383,6 +383,12 @@ describe("9.1 Guarded single-item order & inquiry intent command", () => {
     expect(laklakAttempt.ok).toBe(false);
     expect(laklakAttempt.errorCode).toBe("offer_not_orderable");
 
+    // The reference is already an owned, private and exact-intent image.
+    await db.prepare(`INSERT INTO evidence_objects (id, kind, owner_kind, owner_ref, content_type,
+      byte_size, sha256, object_key, created_at, last_operation_key, custom_reference_intent_key, custom_reference_expires_at)
+      VALUES ('ev_photo_001','listing_capture','customer','cust_rules_01','image/png',32,?,
+        'evidence/order-intent-fixture',?,'seed_photo_001','intent_custom_0001',?)`)
+      .bind("a".repeat(64), NOW.toISOString(), new Date(NOW.getTime() + 600000).toISOString()).run();
     // Custom inquiry succeeds without invented SKU, price, address, phone, or payment.
     const custom = await submitOrderIntent(
       db,

@@ -94,7 +94,7 @@ export function applyNoMatchPrefill(
 
 export function updateCustomDraft(
   state: OrderEntryState,
-  patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>,
+  patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl" | "referenceSlots">>,
   now = Date.now(),
 ): OrderEntryState {
   return {
@@ -105,6 +105,7 @@ export function updateCustomDraft(
       ...(patch.quantity !== undefined ? { quantity: clampCustomQty(patch.quantity) } : {}),
       ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
       ...(patch.sourceUrl !== undefined ? { sourceUrl: patch.sourceUrl } : {}),
+      ...(patch.referenceSlots !== undefined ? { referenceSlots: patch.referenceSlots } : {}),
       updatedAt: now,
     },
   };

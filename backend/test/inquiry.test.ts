@@ -81,10 +81,11 @@ async function seedEvidence(
     .prepare(
       `INSERT INTO evidence_objects (
          id, kind, owner_kind, owner_ref, content_type, byte_size, sha256,
-         object_key, created_at, revision, last_operation_key
-       ) VALUES (?, 'listing_capture', 'customer', ?, ?, 2048, ?, ?, ?, 1, 'op_seed_ev_0001')`,
+         object_key, created_at, revision, last_operation_key, custom_reference_intent_key, custom_reference_expires_at
+       ) VALUES (?, 'listing_capture', 'customer', ?, ?, 2048, ?, ?, ?, 1, 'op_seed_ev_0001', ?, ?)`,
     )
-    .bind(id, ownerRef, contentType, sha, `evidence/${id}.jpg`, NOW.toISOString())
+    .bind(id, ownerRef, contentType, sha, `evidence/${id}.jpg`, NOW.toISOString(),
+      id === "ev_owned_photo1" ? "inq_valid_00001" : "inq_foreign_0001", "2026-12-19T10:00:00.000Z")
     .run();
 }
 
@@ -131,7 +132,7 @@ describe("9.2 Custom inquiry submission", () => {
       NOW,
     );
     expect(foreignPhoto.ok).toBe(false);
-    expect(foreignPhoto.errorCode).toBe("foreign_attachment");
+    expect(foreignPhoto.errorCode).toBe("invalid_attachment");
 
     const count = await db
       .prepare("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ?")

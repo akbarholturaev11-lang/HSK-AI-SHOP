@@ -827,7 +827,7 @@ export async function submitCustomerReceipt(
     }
   }
   const ev = await db
-    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ?" +
+    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL" +
       (custom ? " AND owner_kind = 'customer' AND owner_ref = ? AND kind = 'payment_receipt'" : ""))
     .bind(input.evidenceRef.trim(), ...(custom ? [principal.ref] : []))
     .first<{ ok: number }>();

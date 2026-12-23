@@ -110,6 +110,7 @@ export const evidenceKindSchema = z.enum([
   "listing_capture",
   "delivery_proof",
   "supplier_document",
+  "custom_reference_photo",
 ]);
 export type EvidenceKind = z.infer<typeof evidenceKindSchema>;
 
@@ -882,6 +883,7 @@ export const ownerCustomRequestQueueSchema = z.object({
     created_at: z.string(),
     status: z.enum(["inquiry_submitted", "quote_pending"]),
     sourcing: z.enum(["pending", "prepared", "not_available"]),
+    reference_photos: z.array(z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/)).max(8).optional(),
   }).strict()).max(50),
   has_more: z.boolean(),
 }).strict();

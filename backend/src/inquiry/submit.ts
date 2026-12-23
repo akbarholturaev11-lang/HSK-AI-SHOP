@@ -29,11 +29,7 @@ export interface SubmitCustomInquiryInput {
   expectedNotificationRevision?: number;
 }
 
-export type CustomInquiryErrorCode =
-  | "missing_description"
-  | "foreign_attachment"
-  | "unsupported_attachment_type"
-  | OrderIntentErrorCode;
+export type CustomInquiryErrorCode = "missing_description" | OrderIntentErrorCode;
 
 export type SubmitCustomInquiryResult =
   | {
@@ -52,42 +48,6 @@ export type SubmitCustomInquiryResult =
       nextRoute: null;
       errorCode: CustomInquiryErrorCode;
     };
-
-const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-
-/**
- * Verifies every optional attachment exists in evidence_objects, is owned by
- * this customer, and is an allowed image type. Foreign or missing references
- * fail before any order intent is created.
- */
-async function verifyCustomerPhotoAttachments(
-  db: D1Database,
-  customerId: string,
-  attachmentIds: string[],
-): Promise<{ ok: true } | { ok: false; errorCode: "foreign_attachment" | "unsupported_attachment_type" }> {
-  if (attachmentIds.length === 0) return { ok: true };
-
-  const uniqueIds = [...new Set(attachmentIds)];
-  for (const id of uniqueIds) {
-    const row = await db
-      .prepare(
-        `SELECT owner_kind, owner_ref, content_type
-         FROM evidence_objects
-         WHERE id = ?`,
-      )
-      .bind(id)
-      .first<{ owner_kind: string; owner_ref: string; content_type: string }>();
-
-    if (row === null || row.owner_kind !== "customer" || row.owner_ref !== customerId) {
-      return { ok: false, errorCode: "foreign_attachment" };
-    }
-    if (!ALLOWED_IMAGE_TYPES.has(row.content_type)) {
-      return { ok: false, errorCode: "unsupported_attachment_type" };
-    }
-  }
-
-  return { ok: true };
-}
 
 export async function submitCustomInquiry(
   db: D1Database,
@@ -108,22 +68,6 @@ export async function submitCustomInquiry(
 
   const quantity = input.quantity ?? 1;
   const attachmentEvidenceIds = input.attachmentEvidenceIds ?? [];
-
-  const attachmentCheck = await verifyCustomerPhotoAttachments(
-    db,
-    input.customerId,
-    attachmentEvidenceIds,
-  );
-  if (!attachmentCheck.ok) {
-    return {
-      ok: false,
-      outcome: "rejected",
-      order: null,
-      item: null,
-      nextRoute: null,
-      errorCode: attachmentCheck.errorCode,
-    };
-  }
 
   const result = await submitOrderIntent(
     db,

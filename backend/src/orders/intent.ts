@@ -669,6 +669,23 @@ export async function submitOrderIntent(
     : `intent:${input.intentKey}`.slice(0, 128);
   const activeBinding = readiness.activeBinding;
 
+  // No fresh order may bind an expired, quarantined, foreign or unrelated
+  // attachment. This predicate is part of the winning order INSERT, not a
+  // time-of-check-only preflight. A matching durable retry above can still
+  // read its historical receipt after the reference photo is removed.
+  const validReferences = `NOT EXISTS (
+    SELECT 1 FROM json_each(?) ref WHERE NOT EXISTS (
+      SELECT 1 FROM evidence_objects e WHERE e.id = ref.value
+        AND e.owner_kind='customer' AND e.owner_ref=? AND e.custom_reference_intent_key=?
+        AND e.custom_reference_expires_at > ?
+        AND NOT ${quarantinedSql("evidence", "e.id")}
+    )
+  )`;
+  const referenceParams = [JSON.stringify(normalizedAttachments), input.customerId, input.intentKey, nowIso] as const;
+  if (normalizedAttachments.length && !(await db.prepare(`SELECT 1 WHERE ${validReferences}`).bind(...referenceParams).first())) {
+    return { ok: false, outcome: "rejected", order: null, item: null, errorCode: "invalid_attachment" };
+  }
+
   const afterSnapshot = JSON.stringify({
     orderKind: line.kind,
     contractModel,
@@ -713,7 +730,7 @@ export async function submitOrderIntent(
                    AND ac.revoked_at IS NULL AND ac.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                    AND NOT ${quarantinedSql("credential", "ac.id")}
                )))
-           )`,
+           ) ${normalizedAttachments.length > 0 ? `AND ${validReferences}` : ""}`,
         )
         .bind(
           orderId,
@@ -737,6 +754,7 @@ export async function submitOrderIntent(
           readiness.bindingRevision,
           input.credentialId ?? null,
           input.credentialId ?? null,
+          ...(normalizedAttachments.length > 0 ? referenceParams : []),
         ),
       // 2. Single line item: inserted ONLY if step 1 inserted the parent order.
       db

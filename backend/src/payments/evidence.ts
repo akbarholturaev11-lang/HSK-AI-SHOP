@@ -158,7 +158,7 @@ export async function submitPaymentReceipt(
   const evidence = await db
     .prepare(
       `SELECT id FROM evidence_objects
-       WHERE id = ? AND owner_kind = 'customer' AND owner_ref = ?`,
+       WHERE id = ? AND owner_kind = 'customer' AND owner_ref = ? AND custom_reference_intent_key IS NULL`,
     )
     .bind(input.evidenceId, input.customerId)
     .first<{ id: string }>();

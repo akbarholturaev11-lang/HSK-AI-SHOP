@@ -27,6 +27,7 @@ export interface OrderDraft {
   notes: string;
   sourceUrl: string;
   updatedAt: number;
+  referenceSlots?: string[];
 }
 
 export interface SelectedSkuState {

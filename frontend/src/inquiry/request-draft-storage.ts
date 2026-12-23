@@ -3,7 +3,10 @@
 import type { OrderDraft } from "../ui";
 
 const SLOT = "hsk_shop_custom_draft_v1";
-export type SavedRequestIntent = { fingerprint: string; key: string; confirmationPending?: true };
+export const REFERENCE_SLOT_ID = /^[a-f0-9-]{36}$/;
+const REFERENCE_EVIDENCE_ID = /^ev_[A-Za-z0-9_-]{22}$/;
+export type SavedRequestIntent = { fingerprint: string; key: string; confirmationPending?: true;
+  uploadedReferences?: Readonly<Record<string, string>> };
 export interface SavedRequestDraft {
   draft: OrderDraft;
   intent: SavedRequestIntent | null;
@@ -11,7 +14,7 @@ export interface SavedRequestDraft {
 }
 
 export function customDraftFingerprint(draft: OrderDraft): string {
-  return JSON.stringify([draft.query.trim(), draft.quantity, draft.notes.trim(), draft.sourceUrl.trim()]);
+  return JSON.stringify([draft.query.trim(), draft.quantity, draft.notes.trim(), draft.sourceUrl.trim(), ...(draft.referenceSlots?.length ? [draft.referenceSlots] : [])]);
 }
 
 function draftStorage(): Storage | null {
@@ -32,10 +35,17 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
       typeof d.notes !== "string" || d.notes.length > 1000 || typeof d.sourceUrl !== "string" ||
       d.sourceUrl.length > 1000 || !Number.isInteger(d.quantity) || d.quantity < 1 || d.quantity > 99 ||
       !Number.isFinite(d.updatedAt)) return null;
+    if (d.referenceSlots !== undefined && (!Array.isArray(d.referenceSlots) || d.referenceSlots.length > 8 ||
+      new Set(d.referenceSlots).size !== d.referenceSlots.length ||
+      d.referenceSlots.some(id => typeof id !== "string" || !REFERENCE_SLOT_ID.test(id)))) return null;
     const ownerKey = value.ownerKey ?? null;
     // A malformed owner tag is not a guest draft.
     if (ownerKey !== null && (typeof ownerKey !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerKey))) return null;
     const intent = value.intent;
+    const references = intent?.uploadedReferences;
+    const uploadedReferences = references && typeof references === "object" && !Array.isArray(references) ?
+      Object.fromEntries(Object.entries(references).filter(([slot, ref]) => d.referenceSlots?.includes(slot) &&
+        typeof ref === "string" && REFERENCE_EVIDENCE_ID.test(ref))) : {};
     return {
       draft: d,
       ownerKey,
@@ -43,6 +53,7 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
         /^[A-Za-z0-9_-]{16,128}$/.test(intent.key) ? {
           fingerprint: intent.fingerprint, key: intent.key,
           ...(intent.confirmationPending === true ? { confirmationPending: true } : {}),
+          ...(ownerKey !== null && Object.keys(uploadedReferences).length > 0 ? { uploadedReferences } : {}),
         } : null,
     };
   } catch {
@@ -51,7 +62,7 @@ export function readRequestDraft(storage = draftStorage()): SavedRequestDraft | 
 }
 
 export function hasRequestDraftContent(draft: OrderDraft): boolean {
-  return Boolean(draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1);
+  return Boolean(draft.query.trim() || draft.notes.trim() || draft.sourceUrl.trim() || draft.quantity !== 1 || draft.referenceSlots?.length);
 }
 
 export function saveRequestDraft(draft: OrderDraft, intent: SavedRequestIntent | null, storage = draftStorage(), ownerKey: string | null = null) {

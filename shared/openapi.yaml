@@ -1068,7 +1068,9 @@ paths:
         "423": { $ref: "#/components/responses/Error" }
   # Step 3.3. Private evidence. The same routes sit under the owner,
   # customer and agent groups; each group's credential is required and the
-  # caller sees only its own evidence (the owner sees all).
+  # caller sees only its own general evidence. Customer inquiry photos are
+  # a separate private purpose and currently available only to an isolated
+  # test-loopback with explicit synthetic retention policy.
   /api/v1/{group}/evidence:
     post:
       operationId: uploadEvidence
@@ -1079,7 +1081,17 @@ paths:
         - name: kind
           in: query
           required: true
-          schema: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+          schema: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document, custom_reference_photo] }
+        - name: intent
+          in: query
+          required: false
+          description: Required for custom_reference_photo; exact customer inquiry intent that can use this image.
+          schema: { type: string, minLength: 8, maxLength: 128 }
+        - name: X-Shop-Expected-Customer
+          in: header
+          required: false
+          description: Required for custom_reference_photo as a session-race guard, never as authentication.
+          schema: { type: string }
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
@@ -2272,7 +2284,7 @@ components:
       required: [id, kind, content_type, byte_size, sha256, created_at]
       properties:
         id: { type: string, pattern: "^ev_[A-Za-z0-9_-]{22}$" }
-        kind: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document] }
+        kind: { type: string, enum: [payment_receipt, listing_capture, delivery_proof, supplier_document, custom_reference_photo] }
         content_type: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf] }
         byte_size: { type: integer, minimum: 1, maximum: 10485760 }
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }

@@ -693,7 +693,7 @@ export async function saveCheckpoint(db: D1Database, principal: Principal, input
     const evidence = [...new Set(outputs.flatMap((o) => (o.evidenceId === undefined ? [] : [o.evidenceId])))];
     if (evidence.length > 0) {
       const found = await db
-        .prepare(`SELECT id, owner_kind, owner_ref FROM evidence_objects WHERE id IN (${evidence.map(() => "?").join(", ")})`)
+        .prepare(`SELECT id, owner_kind, owner_ref FROM evidence_objects WHERE custom_reference_intent_key IS NULL AND id IN (${evidence.map(() => "?").join(", ")})`)
         .bind(...evidence)
         .all<{ id: string; owner_kind: string; owner_ref: string }>();
       const rows = found.results;

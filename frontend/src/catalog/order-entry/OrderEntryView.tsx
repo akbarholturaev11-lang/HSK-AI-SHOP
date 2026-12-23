@@ -18,7 +18,7 @@ import {
   type OrderDraft,
 } from "../../ui";
 import { toProductCardItem } from "../home";
-import { CustomRequestDraftView } from "./CustomRequestDraftView";
+import { CustomRequestDraftView, type ReferencePhotoControls } from "./CustomRequestDraftView";
 import type { OrderEntryState } from "./state";
 
 const ORDER_ENTRY_COPY = {
@@ -74,6 +74,7 @@ export interface OrderEntryViewProps {
   onRetrySession?: () => void;
   onConfigureChannel?: () => void;
   channelVerified?: boolean;
+  references?: ReferencePhotoControls;
   onRequireAuthForDraft?: (draft: OrderDraft) => void;
   onRetryRecommendations: () => void;
   onOpenProduct: (productId: string) => void;
@@ -107,6 +108,8 @@ export function OrderEntryView({
   onRetrySession,
   onConfigureChannel,
   channelVerified,
+  references,
+
   onRequireAuthForDraft,
   onRetryRecommendations,
   onOpenProduct,
@@ -132,6 +135,7 @@ export function OrderEntryView({
         {...(onRetrySession ? { onRetrySession } : {})}
         {...(onConfigureChannel ? { onConfigureChannel } : {})}
         {...(channelVerified ? { channelVerified } : {})}
+        {...(references ? { references } : {})}
         {...(onSubmitDraft ? { onSubmitDraft } : {})}
         {...(onRequireAuthForDraft ? { onRequireAuth: onRequireAuthForDraft } : {})}
       />

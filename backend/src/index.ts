@@ -14,6 +14,7 @@ import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
 import { agentCatalog } from "./routes/agent-catalog";
 import { evidence } from "./routes/evidence";
+import { pruneExpiredFixtureReferencePhotos } from "./evidence/store";
 import { jobs } from "./routes/jobs";
 import { ownerLinks, publicLinks } from "./links";
 import { ownerAnalytics } from "./analytics";
@@ -194,8 +195,11 @@ app.onError((err, c) => {
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
+    const now = new Date();
+    if (config.customReferenceFixtureTtlSeconds !== null) {
+      await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
+    }
     if (config.telegram?.noticesFrom) {
-      const now = new Date();
       if (now.toISOString() < config.telegram.noticesFrom) return;
       await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
       await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });

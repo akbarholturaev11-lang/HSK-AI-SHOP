@@ -59,6 +59,7 @@ interface EvidenceRow {
   sha256: string;
   object_key: string;
   created_at: string;
+  custom_reference_intent_key?: string | null;
 }
 
 export function toRecord(r: EvidenceRow): EvidenceRecord {
@@ -72,21 +73,45 @@ export function toRecord(r: EvidenceRow): EvidenceRecord {
   };
 }
 
-export async function loadEvidence(db: D1Database, id: string): Promise<EvidenceRow | null> {
+// Normal business uses never receive a reference photo as a legacy image capture.
+export async function loadEvidence(db: D1Database, id: string, includeReference = false): Promise<EvidenceRow | null> {
   if (!isEvidenceId(id)) return null;
   return db
     .prepare(
       // Step 3.8: evidence whose object a restore found missing or changed
       // stays out of use until it is recovered.
-      `SELECT id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at FROM evidence_objects
-       WHERE id = ? AND NOT ${quarantinedSql("evidence", "evidence_objects.id")}`,
+      `SELECT id, CASE WHEN custom_reference_intent_key IS NOT NULL THEN 'custom_reference_photo' ELSE kind END AS kind,
+         owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at, custom_reference_intent_key
+       FROM evidence_objects WHERE id = ? AND NOT ${quarantinedSql("evidence", "evidence_objects.id")}
+         AND (custom_reference_intent_key IS NULL OR (? = 1 AND custom_reference_expires_at >
+           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
     )
-    .bind(id)
+    .bind(id, includeReference ? 1 : 0)
     .first<EvidenceRow>();
 }
 
 export function visibleTo(row: EvidenceRow, p: Principal): boolean {
   return p.kind === "owner" || (row.owner_kind === p.kind && row.owner_ref === p.ref);
+}
+
+// References become visible to the owner only after this precise intent
+// committed an order which actually contains the photo. A held/draft/uploaded
+// image is not agent input. The current manual sourcing job is service-run.
+export async function canReadEvidence(db: D1Database, row: EvidenceRow, p: Principal): Promise<boolean> {
+  if (row.kind !== "custom_reference_photo") return visibleTo(row, p);
+  if (p.kind !== "customer" && p.kind !== "owner") return false;
+  if (p.kind === "customer") {
+    if (p.ref !== row.owner_ref) return false;
+    return (await db.prepare("SELECT 1 FROM customers WHERE id = ? AND status = 'active'")
+      .bind(p.ref).first()) !== null;
+  }
+  if (p.via === "bridge") return false;
+  return (await db.prepare(`SELECT 1 FROM orders o
+    JOIN order_items i ON i.order_id=o.id AND i.customer_id=o.customer_id AND i.item_kind='custom_inquiry'
+    JOIN json_each(i.attachment_evidence_ids) j ON j.value=?
+    WHERE o.customer_id=? AND o.intent_key=? AND o.order_kind='custom_inquiry'
+      AND o.order_status IN ('inquiry_submitted','quote_pending') LIMIT 1`)
+    .bind(row.id, row.owner_ref, row.custom_reference_intent_key ?? "").first()) !== null;
 }
 
 // For later steps that attach evidence to an order, offer or delivery: the
@@ -108,32 +133,40 @@ export async function auditDenied(db: D1Database, p: Principal, action: "evidenc
 
 export type UploadResult =
   | { outcome: "applied" | "replayed"; record: EvidenceRecord }
-  | { outcome: "revoked" | "paused" | "key_reused" };
+  | { outcome: "revoked" | "paused" | "key_reused" | "reference_unavailable" };
 
 // `bytes` must already have passed inspectEvidence (sniff.ts).
 export async function uploadEvidence(
   db: D1Database,
   media: R2Bucket,
   p: Principal,
-  input: { kind: EvidenceKind; type: EvidenceType; bytes: Uint8Array; operationKey: string },
+  input: { kind: EvidenceKind; type: EvidenceType; bytes: Uint8Array; operationKey: string;
+    customReference?: { intentKey: string; expiresAt: string } },
 ): Promise<UploadResult> {
+  const reference = input.customReference;
+  if ((input.kind === "custom_reference_photo") !== (reference !== undefined) ||
+      (reference && (p.kind !== "customer" || !input.type.startsWith("image/")))) {
+    return { outcome: "reference_unavailable" };
+  }
   const sha256 = await sha256Hex(input.bytes);
   const operation = {
     key: input.operationKey,
     actor: actorLabel(p),
     action: "evidence.upload",
-    payloadHash: await digestToken(JSON.stringify(["evidence.upload", input.kind, input.type, sha256])),
+    payloadHash: await digestToken(JSON.stringify(["evidence.upload", input.kind, input.type, sha256,
+      ...(reference ? [reference.intentKey] : [])])),
   };
   // A repeat returns the stored first result without storing the bytes again.
-  const replayed = (r: { result?: string }): UploadResult => {
+  const replayed = async (r: { result?: string }): Promise<UploadResult> => {
     const record = storedResult(r, (v) => evidenceRecordSchema.parse(v));
     if (record === null) throw new Error("evidence upload stored no result");
+    if (reference && await loadEvidence(db, record.id, true) === null) return { outcome: "reference_unavailable" };
     return { outcome: "replayed", record };
   };
   const prior = await priorCreate(db, TABLE, operation);
   if (prior?.outcome === "replayed") return replayed(prior);
   if (prior?.outcome === "key_reused") return prior;
-  const pauses = pauseScopesFor(POLICY["evidence.upload"], p);
+  const pauses = reference ? ["new_orders"] : pauseScopesFor(POLICY["evidence.upload"], p);
   if (await pauseActive(db, pauses)) return { outcome: "paused" };
 
   const id = `ev_${random(16)}`;
@@ -156,7 +189,8 @@ export async function uploadEvidence(
       credentialId: p.credentialId,
       pauseScopes: pauses,
       values: {
-        kind: input.kind,
+        kind: reference ? "listing_capture" : input.kind,
+        ...(reference ? { custom_reference_intent_key: reference.intentKey, custom_reference_expires_at: reference.expiresAt } : {}),
         owner_kind: p.kind,
         owner_ref: p.ref,
         content_type: input.type,
@@ -175,6 +209,14 @@ export async function uploadEvidence(
     }
     if (result.outcome === "replayed") return replayed(result);
     return result;
+  } catch (err) {
+    if (reference) {
+      if (err instanceof Error && err.message.includes("custom_reference_not_open")) return { outcome: "reference_unavailable" };
+      // An unknown D1 result may already have committed. Keep its bytes and
+      // let the existing orphan reconciler handle a truly unreferenced object.
+      kept = true;
+    }
+    throw err;
   } finally {
     // The object is ours only if this call created the row. Otherwise remove
     // it; a failed delete leaves an orphan for the 3.8 reconciliation.
@@ -225,6 +267,7 @@ export async function redeemTicket(
   p: Principal,
   token: string,
   now: Date = new Date(),
+  includeReference = false,
 ): Promise<{ row: EvidenceRow; object: R2ObjectBody } | null> {
   if (!isTicketToken(token)) return null;
   const claimed = await db
@@ -234,8 +277,8 @@ export async function redeemTicket(
     .bind(now.toISOString(), await digestToken(token), p.credentialId, now.toISOString())
     .first<{ evidence_id: string }>();
   if (claimed === null) return null;
-  const row = await loadEvidence(db, claimed.evidence_id);
-  if (row === null || !visibleTo(row, p)) return null;
+  const row = await loadEvidence(db, claimed.evidence_id, includeReference);
+  if (row === null || !(await canReadEvidence(db, row, p))) return null;
   const object = await media.get(row.object_key);
   if (object === null) return null;
   await recordAudit(db, {
@@ -246,4 +289,24 @@ export async function redeemTicket(
     outcome: "read",
   });
   return { row, object };
+}
+
+// Bounded cleanup using the existing Worker schedule in isolated fixture
+// mode. An expired photo cannot be served even before cleanup runs. Never
+// delete another evidence purpose or modify order/payment history.
+export async function pruneExpiredFixtureReferencePhotos(db: D1Database, media: R2Bucket, now: Date): Promise<void> {
+  const expired = await db.prepare(`SELECT id, object_key FROM evidence_objects
+    WHERE custom_reference_intent_key IS NOT NULL AND custom_reference_expires_at <= ?
+    ORDER BY custom_reference_expires_at, id LIMIT 16`).bind(now.toISOString()).all<{ id: string; object_key: string }>();
+  for (const row of expired.results) {
+    // Guard the row before deleting its private, unique object. An R2 retry
+    // can finish cleanup while the expired DB metadata remains addressable.
+    await media.delete(row.object_key);
+    const expiredFence = "id=? AND object_key=? AND custom_reference_intent_key IS NOT NULL AND custom_reference_expires_at <= ?";
+    await db.batch([
+      db.prepare(`DELETE FROM evidence_tickets WHERE evidence_id IN (SELECT id FROM evidence_objects WHERE ${expiredFence})`)
+        .bind(row.id, row.object_key, now.toISOString()),
+      db.prepare(`DELETE FROM evidence_objects WHERE ${expiredFence}`).bind(row.id, row.object_key, now.toISOString()),
+    ]);
+  }
 }

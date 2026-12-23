@@ -263,8 +263,9 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
   router.get("/session", async (c) => {
     const token = customerTokenFromRequest(c);
     const session = await lookupCustomerSession(c.env.SHOP_DB, token);
+    const fixture = c.get("config").customReferenceFixtureTtlSeconds !== null;
     if (session === null) {
-      return c.json({ authenticated: false }, 200);
+      return c.json({ authenticated: false, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
     }
     return c.json(
       {
@@ -273,6 +274,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         status: session.status,
         acknowledgements_accepted: session.acknowledgementsAccepted,
         expires_at: session.expiresAt,
+        ...(fixture && session.status === "active" ? { custom_reference_photos: true } : {}),
         // The verified row has independent random metadata. Scope that
         // metadata for a browser draft only; never expose its ID or derive
         // this from the bearer or token_digest. It confers no authorization.

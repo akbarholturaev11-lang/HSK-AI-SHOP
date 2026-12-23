@@ -221,7 +221,7 @@ export async function prepareOrRevalidateSource(
   if (!task) return { outcome: "not_found" };
 
   const ev = await db
-    .prepare("SELECT id FROM evidence_objects WHERE id = ?")
+    .prepare("SELECT id FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL")
     .bind(input.evidenceRef)
     .first<{ id: string }>();
   if (!ev) return { outcome: "evidence_missing" };
@@ -494,7 +494,7 @@ export async function confirmActualPurchase(
   }
 
   const ev = await db
-    .prepare("SELECT id FROM evidence_objects WHERE id = ?")
+    .prepare("SELECT id FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL")
     .bind(input.evidenceRef)
     .first<{ id: string }>();
   if (!ev) return { outcome: "evidence_missing" };

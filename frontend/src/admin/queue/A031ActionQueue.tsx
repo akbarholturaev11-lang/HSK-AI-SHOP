@@ -1,6 +1,7 @@
 // Step 14.3. A03.1 Single owner actionable queue UI (PLAN S11.03a, S07.03a).
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
-import type { OwnerCustomRequestQueue } from "@hsk-ai-shop/shared";
+import { evidenceTicketSchema, type OwnerCustomRequestQueue } from "@hsk-ai-shop/shared";
 import { BlockMessage } from "../../ui/Card";
 import { QUEUE_COPY, type QueueLang } from "./copy";
 
@@ -16,6 +17,7 @@ export interface QueueCardItem {
 
 const REQUEST_COPY = {
   tj: {
+    photo: "Акси мол", photoUnavailable: "Акс дастрас нест.",
     title: "Дархостҳои ҷустуҷӯи мол", noMatch: "Дар дархостҳои боршуда натиҷа нест.",
     empty: "Дархостҳои кушода ҳоло нестанд.", quantity: "Миқдор", received: "Дархост қабул шуд",
     quotePending: "Пешниҳод ҳоло омода нест", prepare: "Омода кардани вазифаи ҷустуҷӯ",
@@ -24,6 +26,7 @@ const REQUEST_COPY = {
     retry: "Такрор", recheck: "Санҷидани ҳолат", limited: "50 дархости аввалини кушода нишон дода шудааст.",
   },
   ru: {
+    photo: "Фото товара", photoUnavailable: "Фото недоступно.",
     title: "Запросы на подбор", noMatch: "В загруженных запросах совпадений нет.",
     empty: "Открытых запросов пока нет.", quantity: "Количество", received: "Запрос получен",
     quotePending: "Предложение ещё не выдано", prepare: "Подготовить задачу поиска",
@@ -32,6 +35,7 @@ const REQUEST_COPY = {
     retry: "Повторить", recheck: "Проверить статус", limited: "Показаны 50 самых ранних открытых запросов.",
   },
   uz: {
+    photo: "Товар расми", photoUnavailable: "Расмни очиб бўлмади.",
     title: "Товар қидириш сўровлари", noMatch: "Юкланган сўровлардан топилмади.",
     empty: "Ҳозир очиқ сўровлар йўқ.", quantity: "Миқдор", received: "Сўров қабул қилинган",
     quotePending: "Таклиф ҳали берилмаган", prepare: "Қидирув вазифасини тайёрлаш",
@@ -121,6 +125,10 @@ export function A031ActionQueue({ lang, uzbek = false, items, onExecute, customQ
                 {request.status === "inquiry_submitted" ? t.received : t.quotePending}
                 {" · "}<time dateTime={request.created_at}>{request.created_at}</time>
               </p>
+              {request.reference_photos?.length ? <div className="my-2 grid gap-2">
+                {request.reference_photos.map((id, index) => <PrivateReferencePhoto key={id} id={id}
+                  label={`${t.photo} ${index + 1}`} unavailable={t.photoUnavailable} />)}
+              </div> : null}
               {request.sourcing !== "pending" && <p className="text-sm text-ink-secondary" role="status">
                 {request.sourcing === "prepared" ? t.prepared : t.unavailable}
               </p>}
@@ -139,4 +147,47 @@ export function A031ActionQueue({ lang, uzbek = false, items, onExecute, customQ
       </section>}
     </section>
   );
+}
+
+
+function PrivateReferencePhoto({ id, label, unavailable }: { id: string; label: string; unavailable: string }) {
+  const [url, setUrl] = useState<string>();
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const request = useRef<AbortController | null>(null);
+  const blobUrl = useRef<string | null>(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    if (blobUrl.current) URL.revokeObjectURL(blobUrl.current);
+  }, []);
+  async function open() {
+    if (request.current || url) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    const init = { signal: controller.signal, cache: "no-store", credentials: "same-origin" } as const;
+    setState("loading");
+    try {
+      const ticket = await fetch(`/api/v1/owner/evidence/${encodeURIComponent(id)}/ticket`, { ...init, method: "POST" });
+      if (!ticket.ok) throw new Error("ticket_unavailable");
+      const { token } = evidenceTicketSchema.parse(await ticket.json());
+      const response = await fetch(`/api/v1/owner/evidence/content/${encodeURIComponent(token)}`, init);
+      const type = response.headers.get("Content-Type")?.split(";", 1)[0] ?? "";
+      if (!response.ok || !["image/png", "image/jpeg", "image/webp"].includes(type)) throw new Error("photo_unavailable");
+      const blob = await response.blob();
+      if (controller.signal.aborted || blob.size === 0 || blob.size > 10 * 1024 * 1024) throw new Error("photo_unavailable");
+      blobUrl.current = URL.createObjectURL(blob);
+      setUrl(blobUrl.current);
+      setState("idle");
+    } catch {
+      if (request.current === controller) setState("failed");
+    } finally {
+      clearTimeout(timer);
+      if (request.current === controller) request.current = null;
+    }
+  }
+  return <div>
+    {url ? <img src={url} alt={label} className="max-h-48 max-w-full rounded-md object-contain" /> :
+      <Button type="button" pending={state === "loading"} onClick={() => { void open(); }}>{label}</Button>}
+    {state === "failed" ? <p role="status" className="text-sm text-ink-secondary">{unavailable}</p> : null}
+  </div>;
 }

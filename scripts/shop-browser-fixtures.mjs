@@ -33,7 +33,7 @@ async function run(browser, size, ru) {
  const page=await context.newPage();
  page.setDefaultTimeout(12000);
  let paid=true, guest=false, channelReady=false, directoryOffline=false, directoryTruncated=false, postKeys=[], postDrafts=[], errs=[];
- let inquiryReceipt="matching";
+ let inquiryReceipt="matching", referenceMode=false, referenceUploads=[];
  let inquirySessionUnavailable=false;
  let inquirySwitchAtCommit=null, inquiryOwnerMismatch=0;
  const initialCheckoutScope="a".repeat(64);
@@ -230,12 +230,27 @@ async function run(browser, size, ru) {
     {public_ref:OTH,text:"Second Custom fixture",quantity:1,created_at:DATE,status:"inquiry_submitted",sourcing:"pending"},
    ],has_more:false});
   }
+  if (x.endsWith("/customer/evidence") && req.method()==="POST") {
+   assert.ok(referenceMode && !guest && u.searchParams.get("kind")==="custom_reference_photo");
+   const key=req.headers()["idempotency-key"];
+   assert.ok(key.startsWith(`ref:${u.searchParams.get("intent")}:`));
+   assert.equal(req.headers()["x-shop-expected-customer"],fixtureCustomer);
+   assert.equal(req.headers()["content-type"],"image/png");
+   // Chromium can omit blob request bytes in the interception protocol.
+   // Actual bytes go through the mounted Worker test; assert them here when exposed.
+   if (req.postDataBuffer()) assert.deepEqual(req.postDataBuffer(),Buffer.from("synthetic-photo"));
+   referenceUploads.push({key,intent:u.searchParams.get("intent")});
+   return send({id:"ev_"+"a".repeat(22),kind:"custom_reference_photo",content_type:"image/png",byte_size:15,
+     sha256:"a".repeat(64),created_at:DATE});
+  }
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) {
    if(inquirySessionUnavailable) return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
    watchCheckoutAuth?.push("session");
-   return send(guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",acknowledgements_accepted:true,expires_at:UNTIL,checkout_draft_scope:fixtureCheckoutScope});
+   return send({...guest?{authenticated:false}:{authenticated:true,customer_id:fixtureCustomer,status:"active",
+     acknowledgements_accepted:true,expires_at:UNTIL,checkout_draft_scope:fixtureCheckoutScope},
+     ...(referenceMode?{custom_reference_photos:true}:{})});
   }
   if(x.endsWith("/owner/me")) return guest?unauthorized():send({display_name:"Fixture Operator",session_expires_at:UNTIL});
   if(x.endsWith("/owner/pauses"))return send({pauses:[]});
@@ -662,6 +677,46 @@ async function run(browser, size, ru) {
    assert.equal(postDrafts[before]?.request_quantity,1);
    assert.equal(await page.locator('[data-c052-description]').textContent(),text);
   } finally {guest=false; channelReady=initialChannel;}
+ });
+ await verify("C05.1 reference photo / guest stays private, missing file restored, one exact retry",async()=>{
+  const initialChannel=channelReady, before=postKeys.length, text="Reference photo fixture";
+  referenceMode=true; referenceUploads=[]; guest=true; channelReady=true;
+  const photo={name:"local-private-name.png",mimeType:"image/png",buffer:Buffer.from("synthetic-photo")};
+  try {
+   await goto("/order"); await get("order-open-custom-cta").click();
+   await get("custom-draft-query").fill(text);
+   await get("custom-draft-photo").setInputFiles(photo);
+   assert.equal(await get("custom-draft-photo-slot").count(),1);
+   assert.equal(referenceUploads.length,0);
+   assert.equal(postKeys.length,before);
+   assert.ok(!(await page.evaluate(()=>globalThis.sessionStorage.getItem("hsk_shop_custom_draft_v1"))).includes(photo.name));
+   await byText("Ворид шудан","Войти").click(); await page.waitForURL(/\/auth(?:[/?]|$)/);
+   guest=false;
+   await goto("/order");
+   await get("custom-draft-photo-slot").waitFor();
+   assert.equal(await get("custom-draft-query").inputValue(),text);
+   assert.equal(await get("custom-draft-submit").isDisabled(),true);
+   assert.equal(referenceUploads.length,0,"auth callback does not upload");
+   assert.equal(postKeys.length,before);
+   await get("custom-draft-photo-slot").locator("input[type=file]").setInputFiles(photo);
+   inquiryReceipt="mismatched";
+   await get("custom-draft-submit").click();
+   await page.getByRole("alert").filter({hasText:/Отправка не подтверждена|Фиристодан тасдиқ нашуд/}).waitFor();
+   assert.equal(referenceUploads.length,1);
+   assert.equal(postKeys.length,before+1);
+   assert.equal(referenceUploads[0].intent,postKeys[before]);
+   assert.deepEqual(postDrafts[before].request_media_refs,["ev_"+"a".repeat(22)]);
+   await page.reload(); await get("custom-request-draft-screen").waitFor();
+   assert.equal(referenceUploads.length,1,"reload does not upload");
+   assert.equal(postKeys.length,before+1,"reload does not submit");
+   inquiryReceipt="matching";
+   await get("custom-draft-submit").click();
+   await page.locator('[data-c052-action="open-requests"]').waitFor();
+   assert.equal(referenceUploads.length,1,"same private receipt reused");
+   assert.equal(postKeys.length,before+2);
+   assert.equal(postKeys[before],postKeys[before+1]);
+   assert.deepEqual(postDrafts[before],postDrafts[before+1]);
+  } finally {referenceMode=false;guest=false;channelReady=initialChannel;inquiryReceipt="matching";}
  });
  for(const mode of ["signed-in author","verified guest handoff","unavailable session","unclaimed without handoff","abandoned handoff"]) await verify(`C05.1 ownership / ${mode}`,async()=>{
   const startOwner=fixtureCustomer, startGuest=guest, postedBefore=postKeys.length;

@@ -52,20 +52,32 @@ ownerRead.get("/queue/custom-requests", async (c) => {
   if (principal?.kind !== "owner") return fail(c, "forbidden");
   const decision = authorize(principal, { action: "order.read", resource: { type: "order" } });
   if (!decision.allow) return fail(c, decision.code);
-  // These are already recorded, open requests; nothing is enqueued, priced,
-  // sent or accepted by viewing them. No customer IDs or private media refs.
+  // Reference photo IDs are visible only on an open, local synthetic
+  // sourcing request, to the standalone owner. Actual bytes need a ticket.
+  const referencePhotos = c.get("config").customReferenceFixtureTtlSeconds !== null && principal.via !== "bridge"
+    ? `, (SELECT json_group_array(a.id) FROM (
+      SELECT DISTINCT e.id FROM json_each(i.attachment_evidence_ids) j JOIN evidence_objects e ON j.value=e.id
+      WHERE e.owner_kind='customer' AND e.owner_ref=o.customer_id AND e.custom_reference_intent_key=o.intent_key
+        AND e.custom_reference_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND NOT ${quarantinedSql("evidence","e.id")}
+      ORDER BY e.id LIMIT 8) a) AS reference_photo_ids` : "";
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref AS public_ref, i.inquiry_description AS text, i.quantity,
             o.created_at, o.order_status AS status,
             CASE WHEN e.planned_at IS NOT NULL THEN 'prepared'
-                 WHEN e.id IS NOT NULL THEN 'pending' ELSE 'not_available' END AS sourcing
+                 WHEN e.id IS NOT NULL THEN 'pending' ELSE 'not_available' END AS sourcing ${referencePhotos}
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id
      LEFT JOIN outbox_events e ON e.resource_id = o.id AND e.resource_type = 'order' AND e.event_type = ?
      WHERE o.order_kind = 'custom_inquiry' AND o.order_status IN ('inquiry_submitted', 'quote_pending')
        AND i.item_kind = 'custom_inquiry' AND i.line_no = 1 AND i.inquiry_description IS NOT NULL
      ORDER BY o.created_at ASC, o.id ASC LIMIT 51`,
-  ).bind(CUSTOM_SOURCING_EVENT).all<OwnerCustomRequestQueue["requests"][number]>();
-  const result: OwnerCustomRequestQueue = { requests: rows.results.slice(0, 50), has_more: rows.results.length > 50 };
+  ).bind(CUSTOM_SOURCING_EVENT).all<OwnerCustomRequestQueue["requests"][number] & { reference_photo_ids?: string }>();
+  const result: OwnerCustomRequestQueue = {
+    requests: rows.results.slice(0, 50).map(({ reference_photo_ids, ...row }) => {
+      const refs = reference_photo_ids ? z.array(z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/)).max(8)
+        .safeParse(JSON.parse(reference_photo_ids)) : null;
+      return { ...row, ...(refs?.success && refs.data.length ? { reference_photos: refs.data } : {}) };
+    }), has_more: rows.results.length > 50,
+  };
   return c.json(result, 200);
 });
 
@@ -182,7 +194,7 @@ ownerRead.get("/finance/shop-ledger",async(c)=>{
   const r=await c.env.SHOP_DB.prepare(`WITH entries AS (
     SELECT l.id,l.category,l.entry_kind,l.accounting_effect,l.effective_at,l.signed_amount_minor,
       CASE WHEN l.is_cash_movement=1 AND l.entry_kind='original' THEN 1 ELSE 0 END AS cash_movement,
-      CASE WHEN EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND NOT ${quarantinedSql("evidence","e.id")})
+      CASE WHEN EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND e.custom_reference_intent_key IS NULL AND NOT ${quarantinedSql("evidence","e.id")})
         THEN 1 ELSE 0 END AS proof_available
     FROM ledger_entries l WHERE l.direction IN ('custom_agency','china_catalog','shared_unallocated') AND l.currency=?
       AND julianday(l.effective_at)>=julianday(?) AND julianday(l.effective_at)<=julianday(?)

@@ -201,7 +201,7 @@ function validOptionalDays(v: number | null | undefined): boolean {
 }
 
 async function evidenceExists(db: D1Database, ref: string): Promise<boolean> {
-  const row = await db.prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ?").bind(ref).first();
+  const row = await db.prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL").bind(ref).first();
   return row !== null;
 }
 

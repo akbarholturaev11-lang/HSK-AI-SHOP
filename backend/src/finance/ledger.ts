@@ -213,7 +213,7 @@ function makeLedgerId(hashHex: string): string {
 
 async function evidenceExists(db: D1Database, evidenceRef: string): Promise<boolean> {
   const row = await db
-    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ?")
+    .prepare("SELECT 1 AS ok FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL")
     .bind(evidenceRef)
     .first<{ ok: number }>();
   return row !== null;
@@ -749,7 +749,7 @@ export async function summarizeLedger(
   const evidenceCheck = asOf === undefined ? "" : `,
     CASE WHEN l.category IN ('cash','customer_advance_liability','agency_principal_liability','refund_liability')
       AND NOT (COALESCE(julianday(l.effective_at) <= julianday(?), 0)
-        AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND NOT ${quarantinedSql("evidence", "e.id")}))
+        AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id=l.evidence_ref AND e.custom_reference_intent_key IS NULL AND NOT ${quarantinedSql("evidence", "e.id")}))
       THEN 1 ELSE 0 END AS unusable_capacity_evidence`;
   const rows = (
     await db

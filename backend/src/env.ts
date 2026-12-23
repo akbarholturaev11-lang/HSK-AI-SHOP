@@ -28,6 +28,9 @@ export interface Env {
   SHOP_TELEGRAM_BOT_USERNAME?: string;
   SHOP_TELEGRAM_NOTICES_FROM?: string;
   SHOP_REFUND_DESTINATION_HMAC_KEY?: string;
+  // Synthetic reference-photo retention fixture, only on a test loopback.
+  // No legal retention duration or real-data activation is configured here.
+  SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
 }
@@ -50,6 +53,7 @@ export interface ValidatedEnv {
   releaseFlags: Readonly<Record<string, boolean>>;
   // Not an ambient flag: only Shop public catalog GETs consume it.
   guestShopLaklak: boolean;
+  customReferenceFixtureTtlSeconds: number | null;
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -109,6 +113,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     record["RELEASE_FLAGS"],
     envName === "production" ? "production_guest" : loopbackLaklakFixture ? "loopback_fixture" : false,
   );
+  const rawReferenceFixtureTtl = record.SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS;
+  const customReferenceFixtureTtlSeconds = loopbackLaklakFixture &&
+    typeof rawReferenceFixtureTtl === "string" && /^[1-9][0-9]{0,3}$/.test(rawReferenceFixtureTtl) &&
+    Number(rawReferenceFixtureTtl) <= 3600 ? Number(rawReferenceFixtureTtl) : null;
   const telegram = readTelegram(record, envName as ShopEnvName);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
@@ -118,10 +126,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...release, origin, rpId, bridge: null, telegram };
+    return { env: raw as Env, envName, ...release, customReferenceFixtureTtlSeconds, origin, rpId, bridge: null, telegram };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...release, origin, rpId, bridge, telegram };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...release, customReferenceFixtureTtlSeconds, origin, rpId, bridge, telegram };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {

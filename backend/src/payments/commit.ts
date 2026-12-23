@@ -297,7 +297,7 @@ async function commitMatchedReceiptInternal(
   }
 
   const ev = await db
-    .prepare("SELECT id, kind, owner_kind, owner_ref FROM evidence_objects WHERE id = ?")
+    .prepare("SELECT id, kind, owner_kind, owner_ref FROM evidence_objects WHERE id = ? AND custom_reference_intent_key IS NULL")
     .bind(input.evidenceRef)
     .first<{ id: string; kind: string; owner_kind: string; owner_ref: string }>();
   if (!ev) return { outcome: "evidence_missing" };

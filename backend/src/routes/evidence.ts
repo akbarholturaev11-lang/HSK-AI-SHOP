@@ -6,19 +6,19 @@
 //   POST /:id/ticket            60-second single-use ticket
 //   GET  /content/:token        the bytes, served inert
 import { Hono } from "hono";
-import { evidenceKindSchema, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
+import { evidenceKindSchema, EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { authorize, type Principal } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
 import { inspectEvidence, MAX_EVIDENCE_BYTES } from "../evidence/sniff";
 import {
   auditDenied,
+  canReadEvidence,
   issueTicket,
   loadEvidence,
   redeemTicket,
   toRecord,
   UPLOAD_KINDS,
   uploadEvidence,
-  visibleTo,
 } from "../evidence/store";
 
 export const evidence = new Hono<AppEnv>();
@@ -70,19 +70,30 @@ evidence.post("/", async (c) => {
     operationKey: key.data,
   });
   if (!decision.allow) return fail(c, decision.code);
-  if (!UPLOAD_KINDS[principal.kind].includes(kind.data)) return fail(c, "forbidden");
+  const isReference = kind.data === "custom_reference_photo";
+  const fixtureTtl = c.get("config").customReferenceFixtureTtlSeconds;
+  const intent = operationKeySchema.safeParse(c.req.query("intent"));
+  let customReference: { intentKey: string; expiresAt: string } | undefined;
+  if (isReference) {
+    if (principal.kind !== "customer" || fixtureTtl === null) return fail(c, "forbidden");
+    const expectedOwner = c.req.header(EXPECTED_INQUIRY_OWNER_HEADER);
+    if (!intent.success || !expectedOwner) return fail(c, "invalid_request");
+    if (expectedOwner !== principal.ref) return fail(c, "state_conflict");
+    customReference = { intentKey: intent.data, expiresAt: new Date(Date.now() + fixtureTtl * 1_000).toISOString() };
+  } else if (!UPLOAD_KINDS[principal.kind].includes(kind.data)) return fail(c, "forbidden");
 
   const declared = (c.req.header("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const bytes = await readCapped(c, MAX_EVIDENCE_BYTES);
   if (bytes === "too_large") return fail(c, "payload_too_large");
   const checked = inspectEvidence(bytes, declared);
-  if (!checked.ok) return fail(c, "unsupported_media_type");
+  if (!checked.ok || (isReference && !checked.type.startsWith("image/"))) return fail(c, "unsupported_media_type");
 
   const result = await uploadEvidence(c.env.SHOP_DB, c.env.SHOP_MEDIA, principal, {
     kind: kind.data,
     type: checked.type,
     bytes: checked.bytes,
     operationKey: key.data,
+    ...(customReference ? { customReference } : {}),
   });
   switch (result.outcome) {
     case "applied":
@@ -95,6 +106,8 @@ evidence.post("/", async (c) => {
       return fail(c, "unauthorized");
     case "paused":
       return fail(c, "paused");
+    case "reference_unavailable":
+      return fail(c, "state_conflict");
   }
 });
 
@@ -103,19 +116,20 @@ evidence.post("/", async (c) => {
 // (or the caller is the owner). Every refusal answers not_found and leaves a
 // denied audit row.
 async function visibleRow(c: AppContext, principal: Principal, id: string, action: "evidence.read" | "evidence.ticket") {
-  const row = await loadEvidence(c.env.SHOP_DB, id);
+  const row = await loadEvidence(c.env.SHOP_DB, id, c.get("config").customReferenceFixtureTtlSeconds !== null);
   const decision = authorize(principal, {
     action: "evidence.read",
     resource: { type: "evidence", ownerRef: row?.owner_kind === "customer" ? row.owner_ref : null },
   });
-  if (decision.allow && row !== null && visibleTo(row, principal)) return { row };
+  if (decision.allow && row !== null && await canReadEvidence(c.env.SHOP_DB, row, principal)) return { row };
   if (!decision.allow && decision.code !== "not_found") return { code: decision.code };
   await auditDenied(c.env.SHOP_DB, principal, action, id);
   return { code: "not_found" as const };
 }
 
 evidence.get("/content/:token", async (c) => {
-  const got = await redeemTicket(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.get("principal"), c.req.param("token"));
+  const got = await redeemTicket(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.get("principal"), c.req.param("token"), new Date(),
+    c.get("config").customReferenceFixtureTtlSeconds !== null);
   if (got === null) return fail(c, "not_found");
   const { row, object } = got;
   const inline = row.content_type.startsWith("image/");

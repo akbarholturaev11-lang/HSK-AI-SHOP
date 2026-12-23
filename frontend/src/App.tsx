@@ -49,7 +49,7 @@ import { C052InquirySubmitted } from "./inquiry";
 import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
-import { sendCustomerRequest, type CustomerRequestReceipt } from "./inquiry/requests-api";
+import { sendCustomerRequest, sendCustomReferencePhoto, validReferencePhoto, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
@@ -467,6 +467,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const activeDraftOwner = useRef(ownerKey);
   activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedOwnedIntent);
+  // File bytes stay in this tab's memory. Persist only opaque slot IDs and
+  // acknowledged private upload refs; a full reload may require only the
+  // missing file. The normal auth callback does not post anything.
+  const referenceFiles = useRef(new Map<string, File>());
   const isSending = useRef(false);
   const resumeDraftChannel = useRef<string | null>(null);
   const [draftChannelVerifiedFor, markDraftChannelVerified] = useState<string | null>(null);
@@ -525,6 +529,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     saveRequestDraft(cleared.draft, null);
     clearRequestDraftResume();
     nextIntent.current = null;
+    referenceFiles.current.clear();
     setConfirmationPending(false);
     bindDraftOwner(null);
     setDraftSuspended(false);
@@ -548,6 +553,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     // the first attempt could already have committed.
     if (wasUnconfirmed && prior.fingerprint !== fingerprint) return;
     let key: string | undefined;
+    let uploadedReferences: Record<string, string> = {};
+    let orderRequestStarted = false;
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
@@ -563,17 +570,37 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         return;
       }
       key = prior?.fingerprint === fingerprint ? prior.key : crypto.randomUUID();
-      nextIntent.current = { fingerprint, key, confirmationPending: true };
+      uploadedReferences = prior?.fingerprint === fingerprint ? { ...prior.uploadedReferences } : {};
       bindDraftOwner(ownerKey);
+      const slots = draft.referenceSlots ?? [];
+      if (slots.length && !read.customReferencePhotos) throw new Error("photo_unavailable");
+      for (const slot of slots) {
+        if (uploadedReferences[slot]) continue;
+        const file = referenceFiles.current.get(slot);
+        if (!file) throw new Error("photo_missing");
+        uploadedReferences[slot] = await sendCustomReferencePhoto(file, slot, key, ownerKey);
+        if (epoch !== inquirySessionEpoch.current || activeDraftOwner.current !== ownerKey ||
+          parseStorefrontRoute(currentPath.current).kind !== "order") return;
+        nextIntent.current = { fingerprint, key, uploadedReferences: { ...uploadedReferences } };
+        saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
+      }
+      nextIntent.current = { fingerprint, key, confirmationPending: true, uploadedReferences };
       // Persist before the POST: a reload during the send can also lose the response.
       saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
-      const receipt = await sendCustomerRequest(draft, key, ownerKey);
+      const photos = slots.map((slot) => {
+        const reference = uploadedReferences[slot];
+        if (!reference) throw new Error("photo_missing");
+        return reference;
+      });
+      orderRequestStarted = true;
+      const receipt = await sendCustomerRequest(draft, key, ownerKey, undefined, photos);
       if (epoch !== inquirySessionEpoch.current || activeDraftOwner.current !== ownerKey) {
         if (nextIntent.current?.key === key) setConfirmationPending(true);
         return;
       }
       setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
+      referenceFiles.current.clear();
       setConfirmationPending(false);
       bindDraftOwner(null);
       setDraftProvenance("current");
@@ -586,8 +613,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         setSubmitError(code);
         if (key === undefined || code === "state_conflict" || code === "unauthorized") revalidateInquirySession();
         if (key === undefined) return;
-        const pending = wasUnconfirmed || code === "submission_timeout" || code === "receipt_unconfirmed";
-        nextIntent.current = { fingerprint, key, ...(pending ? { confirmationPending: true } : {}) };
+        const invalidRef = code === "invalid_attachment";
+        const pending = !invalidRef && (wasUnconfirmed || (orderRequestStarted &&
+          (code === "submission_timeout" || code === "receipt_unconfirmed")));
+        nextIntent.current = invalidRef ? null : { fingerprint, key, uploadedReferences, ...(pending ? { confirmationPending: true } : {}) };
         saveRequestDraft(draft, nextIntent.current, undefined, ownerKey);
         setConfirmationPending(pending);
       }
@@ -1096,6 +1125,37 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onChangeDraft={(patch) => {
             if (draftMatchesOwner && !nextIntent.current?.confirmationPending) setOrderEntryState((prev) => updateCustomDraft(prev, patch));
           }}
+          {...(customerSession.customReferencePhotos && draftMatchesOwner ? { references: {
+            available: true,
+            availableSlots: new Set((orderEntryState.draft.referenceSlots ?? []).filter((slot) =>
+              referenceFiles.current.has(slot) || (nextIntent.current?.fingerprint === customDraftFingerprint(orderEntryState.draft)
+                && Boolean(nextIntent.current.uploadedReferences?.[slot])))),
+            add(files: readonly File[], replace?: string) {
+              if (isSending.current || nextIntent.current?.confirmationPending) return;
+              if (files.length === 0) return;
+              if (files.some((file) => !validReferencePhoto(file))) { setSubmitError("photo_invalid"); return; }
+              const current = orderEntryState.draft.referenceSlots ?? [];
+              if (current.length + files.length - (replace ? 1 : 0) > 8) { setSubmitError("photo_limit"); return; }
+              const added = files.map((file) => {
+                const slot = crypto.randomUUID();
+                referenceFiles.current.set(slot, file);
+                return slot;
+              });
+              if (replace) referenceFiles.current.delete(replace);
+              setSubmitError(undefined);
+              setOrderEntryState((prev) => updateCustomDraft(prev, {
+                referenceSlots: replace ? current.flatMap((slot) => slot === replace ? added : [slot]) : [...current, ...added],
+              }));
+            },
+            remove(slot: string) {
+              if (isSending.current || nextIntent.current?.confirmationPending) return;
+              referenceFiles.current.delete(slot);
+              setSubmitError(undefined);
+              setOrderEntryState((prev) => updateCustomDraft(prev, {
+                referenceSlots: (prev.draft.referenceSlots ?? []).filter(id => id !== slot),
+              }));
+            },
+          } } : {})}
           {...(canSubmitDraft ? { onSubmitDraft: (draft: OrderDraft) => { void submitDraft(draft); } } : {})}
           {...(draftMatchesOwner && guestSignIn && !offline ? { onRequireAuthForDraft: (draft: OrderDraft) => {
             saveRequestDraft(draft, null);
@@ -1119,6 +1179,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           channelVerified={Boolean(ownerKey && ownerKey === draftChannelVerifiedFor)}
           {...(submitError || (draftMatchesOwner && confirmationPending) ? { submissionNotice: submitError === "reachability_required"
             ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
+            : submitError === "photo_invalid"
+              ? (lang === "ru" ? "Выберите JPG, PNG или WebP до 10 МБ." : "JPG, PNG ё WebP то 10 МБ интихоб кунед.")
+            : submitError === "photo_limit"
+              ? (lang === "ru" ? "Можно добавить до 8 фото." : "То 8 акс илова кардан мумкин аст.")
+            : submitError?.startsWith("photo_") || submitError === "invalid_attachment"
+              ? (lang === "ru" ? "Фото не отправилось. Проверьте вложение и повторите." : "Акс фиристода нашуд. Замимаро санҷед ва боз кӯшиш кунед.")
             : confirmationPending
               ? (lang === "ru" ? "Отправка не подтверждена. Проверьте «Мои запросы» или повторите отправку без изменения черновика." : "Фиристодан тасдиқ нашуд. «Дархостҳои ман»-ро санҷед ё пешнависи бетағйирро дубора фиристед.")
               : (lang === "ru" ? "Не удалось отправить запрос. Черновик не изменён." : "Дархост фиристода нашуд. Маълумоти воридшуда тағйир наёфт.") } : {})}
