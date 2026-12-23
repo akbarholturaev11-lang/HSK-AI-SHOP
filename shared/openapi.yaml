@@ -1789,11 +1789,26 @@ paths:
             type: string
       responses:
         "200":
-          description: Parcel evidence and verified custody facts, no raw recipient details or credentials
+          description: Parcel evidence and verified custody facts, no credentials. The explicitly scoped loopback same-carrier fixture can include the minimum necessary destination/contact for that one reviewed parcel and direct owner only.
         "403":
           description: Owner authority required
         "404":
           description: No matching parcel in this batch
+  /api/v1/owner/logistics/batches/{batch}/parcels/{parcel}/delivery:
+    post:
+      operationId: ownerRecordReviewedSameCarrierDelivery
+      summary: Record proof of the same carrier's manual request, exact quote or dispatch outcome
+      description: Explicit loopback fixture only; no provider call. Request submission records immutable evidence before any quoted fee/terms. Dispatch requires current exact customer consent and matching operator evidence, is idempotent, and never moves money.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - { in: path, name: batch, required: true, schema: { type: string } }
+        - { in: path, name: parcel, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Canonical delivery phase and revision after the recorded operation. }
+        "403": { description: Direct Shop owner authority required. }
+        "404": { description: Fixture unavailable or no exact matching parcel. }
+        "409": { description: Stale, competing, missing evidence or reused incompatible operation key. }
   /api/v1/owner/custom-commerce/payments:
     get:
       operationId: ownerReadCustomPaymentEvidence
@@ -1874,6 +1889,21 @@ paths:
           description: Customer session required
         "404":
           description: Record unavailable or not owned
+
+  /api/v1/customer/orders/records/{ref}/handover/delivery:
+    post:
+      operationId: customerReviewedSameCarrierDelivery
+      summary: Request or explicitly consent to an exact same-carrier delivery revision
+      description: Explicit loopback fixture only. Uses the existing order/parcel handover and the owning active customer's exact saved eligible address revision. A direct-to-carrier quote cannot create, alter or settle a Shop payment.
+      security: [{ customerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - { in: path, name: ref, required: true, schema: { type: string, pattern: "^HSK-[A-Z0-9-]{4,28}$" } }
+      responses:
+        "200": { description: Canonical delivery phase and revision after the recorded operation. }
+        "401": { description: Customer session required. }
+        "404": { description: Fixture unavailable or order not owned. }
+        "409": { description: Stale, unsupported, competing, or reused incompatible operation key. }
 
   /api/v1/customer/returns:
     get:

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { customerHandoverSchema, type CustomerHandover, type CustomerOrderRecord } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
 import { Button, IconButton } from "../ui";
+import { useReviewedDeliveryWrite } from "./useReviewedDeliveryWrite";
+import { ReviewedCarrierDeliveryControl } from "./ReviewedCarrierDeliveryControl";
 
 const copy = {
   tj: {
@@ -48,6 +50,8 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
   const [attempt, setAttempt] = useState(0);
+  const deliveryWrite=useReviewedDeliveryWrite(
+    `/api/v1/customer/orders/records/${encodeURIComponent(order.ref)}/handover/delivery`,()=>setAttempt(n=>n+1));
   const [result, setResult] = useState<{ attempt: number; value: Result }>();
   useEffect(() => {
     const controller = new AbortController();
@@ -91,6 +95,11 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
     </section> : (() => {
       const { pickup, delivery, receipt } = current.data;
       if (step === "delivery") {
+        if (current.data.reviewed_delivery) return <div className="mt-5 flex flex-1 flex-col">
+          <ReviewedCarrierDeliveryControl lang={lang} data={current.data.reviewed_delivery}
+            write={deliveryWrite} />
+          <SupportLink href={supportLink}>{t.help}</SupportLink>
+        </div>;
         const needsConsent = delivery?.state === "delivery_quote_pending_consent";
         const quotedFee = delivery?.quoted_fee;
         const showCarrierPayment = delivery?.consented_fee != null && delivery.consented_fee > 0 &&
@@ -148,7 +157,9 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
           {pickup.seller_freight_paid && <p className="mt-3 text-[15px] text-ink-secondary">{t.prepaid}</p>}
         </section>}
         <div className="shop-handover-buttons mt-auto grid gap-6 pt-10">
-          {delivery && (delivery.quoted_fee != null || !["pickup_active", "cancelled_verified"].includes(delivery.state)) && <Button className="min-h-12" variant="secondary" onClick={() => go("delivery")}>{!dispatchUnresolved && delivery.quoted_fee != null ? t.delivery : t.deliveryDetails}</Button>}
+          {(current.data.reviewed_delivery || (delivery && (delivery.quoted_fee != null || !["pickup_active", "cancelled_verified"].includes(delivery.state)))) &&
+            <Button className="min-h-12" variant="secondary" onClick={() => go("delivery")}>{current.data.reviewed_delivery?.phase==="request_option" ||
+              (!dispatchUnresolved && delivery?.quoted_fee != null) ? t.delivery : t.deliveryDetails}</Button>}
           <Button className="min-h-12" variant="primary" onClick={() => go("receipt")}>{t.receipt}</Button>
         </div>
       </div>;

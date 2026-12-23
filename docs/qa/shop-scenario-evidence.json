@@ -402,6 +402,18 @@
           "check": "C09 keeps incomplete draft evidence non-actionable and shows only corroborated receipt facts",
           "scope": "Mismatched current fee hides payable consent; matching timestamped consent remains visible separately from Shop payment.",
           "run": "Mac Node 22 Vitest actual Worker/isolated D1 targeted regression on fced913 (2026-12-20)"
+        },
+        {
+          "path": "backend/test/quote-checkout-agreement.test.ts",
+          "check": "synthetic payment mode exact_carrier_delivery",
+          "scope": "Existing verified Custom paid order and parcel; 23.00 → 31.00 TJS creates immutable quote revision, removes old acceptance, requires the buyer to accept again before dispatch, and never adds a payment or ledger movement. Real carrier, Salam write contract and live operations are not verified.",
+          "run": "Mac Node 22, mounted Worker and isolated D1, 2026-12-23"
+        },
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "S07.01f-g / C09 canonical carrier delivery pending, explicit retry and versioned consent",
+          "scope": "Mounted existing TJ/RU customer surface, explicit synthetic API fixture; no live network, carrier or money.",
+          "run": "Mac Chromium 390/1280 and WebKit 390, 2026-12-23"
         }
       ]
     },
@@ -414,6 +426,18 @@
           "check": "C09 read-side pickup, carrier delivery and receipt",
           "scope": "Dispatch enum without evidence remains unknown and hides the optional fee. Verified dispatch can still show pending receipt; no provider action.",
           "run": "docs/qa/shop-screen-loopback-results.txt SHA256 24697220ee823950b03fde8d7eb22ee51fd34d4508637f32b1516d8241860aca"
+        },
+        {
+          "path": "backend/test/quote-checkout-agreement.test.ts",
+          "check": "synthetic payment mode exact_carrier_delivery",
+          "scope": "One canonical intent; buyer request is pending, owner records one actual manual request proof (synthetic receipt), unknown dispatch keeps fee/pickup hidden and cannot repeat, then explicit matching dispatch and physical handover proof synchronize the release, delivery intent and order. No real carrier call, Telegram confirmation or live operation.",
+          "run": "Mac Node 22, mounted Worker and isolated D1, 2026-12-23"
+        },
+        {
+          "path": "scripts/shop-browser-fixtures.mjs",
+          "check": "S07.01g / C09 canonical unknown and later confirmed carrier dispatch",
+          "scope": "Mounted existing TJ/RU customer surface, explicit synthetic API fixture; no live network, carrier or money.",
+          "run": "Mac Chromium 390/1280 and WebKit 390, 2026-12-23"
         }
       ]
     },

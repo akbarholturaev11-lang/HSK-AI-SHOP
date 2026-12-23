@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { OPERATION_KEY_HEADER, operationKeySchema, ownerLogisticsBatchesSchema, ownerLogisticsBatchDetailSchema, ownerLogisticsHandoverSchema } from "@hsk-ai-shop/shared";
+import { carrierDeliveryOwnerCommand, OPERATION_KEY_HEADER, operationKeySchema, ownerLogisticsBatchesSchema, ownerLogisticsBatchDetailSchema, ownerLogisticsHandoverSchema } from "@hsk-ai-shop/shared";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { loadEvidence } from "../evidence/store";
 import { recordParcelMilestone } from "../logistics/batches";
 import { quarantinedSql } from "../recovery/gates";
 import { confirmPhysicalHandover } from "../logistics/release";
 import { registerReviewedPickup,reviewedPickupBody } from "../logistics/owner-pickup";
+import { readOwnerReviewedDelivery, reviewedDeliveryCommand } from "../logistics/reviewed-delivery";
 
 export const ownerLogistics = new Hono<AppEnv>();
 const batchRef = /^cb_[A-Za-z0-9_-]{22}$/;
@@ -88,7 +89,8 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
                 AND julianday(d.fee_consented_at) <= julianday(d.updated_at) AND d.cancellation_verified_at IS NULL
                 AND d.quoted_fee_tjs_minor = d.consented_fee_tjs_minor
                 AND EXISTS (SELECT 1 FROM evidence_objects dp WHERE dp.id = d.dispatch_evidence_ref
-                  AND dp.kind = 'delivery_proof' AND dp.owner_kind = 'owner' AND NOT ${quarantinedSql("evidence","dp.id")})))
+                  AND dp.kind = 'delivery_proof' AND dp.owner_kind = 'owner' AND NOT ${quarantinedSql("evidence","dp.id")})
+                AND (d.reviewed_delivery_parcel_id IS NULL OR proven.release_id IS NOT NULL)))
         THEN w.revision END AS release_edit_revision,
       CASE WHEN NOT EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m0 WHERE m0.release_id=w.id)
         OR EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases m WHERE m.release_id=w.id)
@@ -96,7 +98,8 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
       w.status AS release_state, NULLIF(trim(w.warehouse_name),'') AS warehouse_name, w.handover_mode,
       w.handed_over_at, (w.status = 'handed_over' AND NULLIF(trim(w.handover_evidence_ref),'') IS NOT NULL) AS release_has_evidence,
       (w.contract_kind = 'salam' AND w.salam_freight_paid_by_seller = 1) AS seller_freight_paid,
-      d.state AS intent_state, d.mode AS intent_mode, d.carrier_covers_destination, d.quoted_fee_tjs_minor, d.consented_fee_tjs_minor, d.fee_consented_at,
+      d.state AS intent_state, d.mode AS intent_mode, d.carrier_covers_destination,
+      d.reviewed_delivery_parcel_id IS NOT NULL AS has_reviewed_intent, proven.fee_tjs_minor AS proven_dispatch_fee, d.quoted_fee_tjs_minor, d.consented_fee_tjs_minor, d.fee_consented_at,
       r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units, r.storage_exception_open
     , CASE WHEN w.id IS NULL AND o.logistics_state='arrived_tj' AND EXISTS (SELECT 1 FROM current_reviewed_pickup_basis basis
         WHERE basis.parcel_id=p.id AND basis.batch_id=b.id) THEN o.revision END AS pickup_order_revision
@@ -106,6 +109,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
     LEFT JOIN order_items i ON i.id = p.item_ref AND i.order_id = o.id AND i.customer_id = o.customer_id
     LEFT JOIN warehouse_releases w ON w.order_ref = o.order_ref AND w.item_ref = i.id AND w.authorized_customer_ref = o.customer_id
     LEFT JOIN handover_intents d ON d.release_id = w.id AND d.carrier_id = b.carrier_id
+    LEFT JOIN reviewed_carrier_dispatch_handover proven ON proven.release_id=w.id AND proven.parcel_id=p.id AND proven.batch_id=b.id
     LEFT JOIN handover_receipts r ON r.release_id = w.id AND r.authorized_customer_ref = o.customer_id
     WHERE p.batch_id = ? AND p.id = ?
   `).bind(id, parcel).first<Record<string, unknown>>();
@@ -116,10 +120,16 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
     ? await loadEvidence(c.env.SHOP_DB, row.direct_evidence_ref) : null;
   const editable = proof?.kind === "delivery_proof" && proof.owner_kind === "owner" && proof.owner_ref === principal.ref;
   const releaseOnHold=row.release_state==="ready_for_pickup"&&row.pickup_currently_supported===0;
-  const confirmed = row.intent_mode === "carrier_delivery" && row.carrier_covers_destination === 1 &&
+  const legacyConfirmed = row.intent_mode === "carrier_delivery" && row.carrier_covers_destination === 1 &&
     Boolean(row.fee_consented_at) && typeof row.quoted_fee_tjs_minor === "number" && row.quoted_fee_tjs_minor === row.consented_fee_tjs_minor &&
     ["delivery_consented", "delivery_dispatched", "completed"].includes(String(row.intent_state));
+  const reviewed = c.get("config").reviewedCarrierDeliveryFixture
+    ? await readOwnerReviewedDelivery(c.env.SHOP_DB,principal,id,parcel) : null;
+  const acceptedFee = row.has_reviewed_intent===1 ?
+    reviewed?.phase==="delivery_consented" ? reviewed.quote?.fee_minor??null : row.proven_dispatch_fee
+    : legacyConfirmed ? row.consented_fee_tjs_minor : null;
   return c.json(ownerLogisticsHandoverSchema.parse({
+    ...(reviewed ? {reviewed_delivery:reviewed} : {}),
     parcel: { code: row.code, tracking_code: row.tracking_code, arrived_at: row.arrived_at, quantity: row.quantity, has_evidence: row.parcel_has_evidence === 1 },
     release: row.release_state === null ? null : {
       state: releaseOnHold?"pending_readiness":row.release_state, warehouse_name: row.warehouse_name, mode: row.handover_mode,
@@ -130,7 +140,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
     ...(principal.via !== "bridge" && row.pickup_order_revision ?
       {pickup_edits:{order_revision:row.pickup_order_revision,parcel_revision:row.parcel_revision}}:{}),
     ...(principal.via !== "bridge" && row.release_edit_revision && !releaseOnHold ? {handover_edits:{release_revision:row.release_edit_revision,parcel_revision:row.parcel_revision}}:{}),
-    delivery: row.intent_state === null ? null : { state: row.intent_state, consent_confirmed: confirmed, accepted_fee_minor: confirmed ? row.consented_fee_tjs_minor : null },
+    delivery: row.intent_state === null ? null : { state: row.intent_state, consent_confirmed: typeof acceptedFee==="number", accepted_fee_minor: typeof acceptedFee==="number"?acceptedFee:null },
     receipt: row.receipt_state === null ? null : {
       status: row.receipt_state, received: row.received_units, total: row.total_units, disputed: row.disputed_units, storage_exception: row.storage_exception_open === 1,
     },
@@ -215,4 +225,15 @@ ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/pickup-ready",asy
   const out=await registerReviewedPickup(c.env.SHOP_DB,c.get("principal"),batch,parcel,key.data,r.data);
   if(out.outcome==="saved")return c.json(out.payload,200,privateRead);
   return fail(c,out.outcome);
+});
+
+
+ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/delivery",async(c)=>{
+  if(!c.get("config").reviewedCarrierDeliveryFixture)return fail(c,"not_found");
+  const p=c.get("principal"),batch=c.req.param("batch"),parcel=c.req.param("parcel");
+  const value=carrierDeliveryOwnerCommand.safeParse(await jsonBody(c,8192));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if(!batchRef.test(batch)||!parcelRef.test(parcel)||!value.success||!key.success)return fail(c,"invalid_request");
+  const result=await reviewedDeliveryCommand(c.env.SHOP_DB,p,{batch,parcel},key.data,value.data);
+  return result.outcome==="saved"?c.json(result.payload,200,privateRead):fail(c,result.outcome);
 });

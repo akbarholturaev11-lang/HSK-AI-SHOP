@@ -24,6 +24,16 @@ describe("2.2 runtime bindings", () => {
     },
   );
 
+  it("opens reviewed same-carrier delivery only for an explicitly opted-in loopback test", () => {
+    const flag = { SHOP_TEST_REVIEWED_CARRIER_DELIVERY: "true" };
+    expect(validateEnv(testEnvBindings()).reviewedCarrierDeliveryFixture).toBe(false);
+    expect(validateEnv(testEnvBindings(flag)).reviewedCarrierDeliveryFixture).toBe(true);
+    expect(validateEnv(testEnvBindings({...flag,SHOP_ENV:"local"})).reviewedCarrierDeliveryFixture).toBe(false);
+    expect(validateEnv(testEnvBindings({...flag,SHOP_ORIGIN:"https://shop.example"})).reviewedCarrierDeliveryFixture).toBe(false);
+    expect(validateEnv(testEnvBindings({SHOP_TEST_REVIEWED_CARRIER_DELIVERY:"TRUE"})).reviewedCarrierDeliveryFixture).toBe(false);
+    expect(() => validateEnv(testEnvBindings({...flag,SHOP_ENV:"production",SHOP_ORIGIN:SHOP_PRODUCTION_ORIGIN})))
+      .toThrow(/unexpected production binding/);
+  });
   it("rejects an injected live token", () => {
     expect(() => validateEnv(testEnvBindings({ TELEGRAM_BOT_TOKEN: "123:abc" }))).toThrow(
       BindingError,

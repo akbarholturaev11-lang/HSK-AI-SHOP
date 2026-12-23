@@ -120,6 +120,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.release_reminder": { status: "enum" },
   "logistics.release_handover": { mode: "enum" },
   // Step 11.4. Single handover intent, optional carrier delivery & direct fee consent (C09.2).
+  "logistics.carrier_request": { state: "enum" },
+  "logistics.carrier_request_sent": { state: "enum" },
+  "logistics.carrier_quote": { state: "enum" },
+  "logistics.carrier_accept": { state: "enum" },
+  "logistics.carrier_dispatch_unknown": { state: "enum" },
+  "logistics.carrier_dispatch_confirmed": { state: "enum" },
   "logistics.intent_open": { mode: "enum", state: "enum", fee_minor: "int" },
   "logistics.intent_consent": { state: "enum", fee_minor: "int" },
   "logistics.intent_dispatch": { state: "enum" },

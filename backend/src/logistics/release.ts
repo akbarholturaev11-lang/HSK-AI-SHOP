@@ -639,7 +639,8 @@ export async function confirmPhysicalHandover(
   }
 
   const reviewed=await db.prepare("SELECT 1 FROM reviewed_warehouse_pickup WHERE release_id=?").bind(row.id).first();
-  if(reviewed&&(!verify||!await db.prepare(`SELECT 1 FROM supported_reviewed_pickup_releases
+  const authority=row.handover_mode==="carrier_delivery"?"reviewed_carrier_dispatch_handover":"supported_reviewed_pickup_releases";
+  if(reviewed&&(!verify||!await db.prepare(`SELECT 1 FROM ${authority}
     WHERE release_id=? AND parcel_id=? AND batch_id=?`).bind(row.id,verify.parcelId,verify.batchId).first())){
     return {outcome:"blocked",reason:"reviewed_pickup_authority_unavailable"};
   }

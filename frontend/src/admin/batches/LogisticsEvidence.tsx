@@ -1,3 +1,5 @@
+import { useReviewedDeliveryWrite } from "../../orders/useReviewedDeliveryWrite";
+import { ReviewedCarrierDeliveryOwnerControl } from "./ReviewedCarrierDeliveryControl";
 import { PickupReadinessControl } from "./PickupReadinessControl";
 import { HandoverEvidenceControl } from "./HandoverEvidenceControl";
 import { TrackingEditor } from "./TrackingEditor";
@@ -176,6 +178,7 @@ function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boole
   const [trackingSaved, setTrackingSaved] = useState(false);
   const path = `${api}/${encodeURIComponent(batch.id)}/parcels/${encodeURIComponent(parcel.id)}`;
   const state = useOwnerRead(path, ownerLogisticsHandoverSchema, 5_000);
+  const deliveryWrite=useReviewedDeliveryWrite(`${path}/delivery`,state.retry);
   const tabs = <div className={uzbek ? "mb-4 flex gap-2 overflow-x-auto" : "mb-6 flex flex-wrap gap-2"} data-admin-no-swipe>
     {t.handoverTabs.map((label, i) => <button key={label} type="button" aria-pressed={tab === i}
       className={`min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold ${tab === i ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink-secondary"}`}
@@ -203,6 +206,8 @@ function HandoverView({ lang, uzbek, batch, parcel }: { lang: Lang; uzbek: boole
         saved={() => { setTrackingSaved(true); state.retry(); }} /></div>}
       {uzbek && tab === 1 && d.pickup_edits && <PickupReadinessControl path={`${path}/pickup-ready`}
         versions={d.pickup_edits} changed={state.retry}/>}
+      {uzbek && tab === 2 && d.reviewed_delivery && <ReviewedCarrierDeliveryOwnerControl key={d.reviewed_delivery.intent_revision}
+        data={d.reviewed_delivery} write={deliveryWrite} />}
       {uzbek && tab === 3 && d.handover_edits && <div className="mt-3"><HandoverEvidenceControl
         key={d.handover_edits.release_revision} path={`${path}/handover`} versions={d.handover_edits} reload={state.retry}/></div>}
       {uzbek && trackingSaved && <p role="status" className="mt-2 text-sm">Кузатув рақами сақланди.</p>}

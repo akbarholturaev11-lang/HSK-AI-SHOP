@@ -17,6 +17,7 @@ export type HandoverIntentState =
   | "cancelled_verified";
 
 export interface HandoverIntentRow {
+  reviewed_delivery_parcel_id?: string | null;
   id: string;
   release_id: string;
   carrier_id: string;
@@ -229,6 +230,7 @@ export async function updateDeliveryFeeOrConsent(
     .bind(input.intentId)
     .first<HandoverIntentRow>();
   if (intent === null) return { outcome: "not_found" };
+  if (intent.reviewed_delivery_parcel_id != null) return { outcome: "blocked", reason: "reviewed_delivery_requires_exact_command" };
   if (intent.mode !== "carrier_delivery") {
     return { outcome: "blocked", reason: "not_carrier_delivery_intent" };
   }
@@ -312,6 +314,7 @@ export async function dispatchCarrierDelivery(
     .bind(input.intentId)
     .first<HandoverIntentRow>();
   if (intent === null) return { outcome: "not_found" };
+  if (intent.reviewed_delivery_parcel_id != null) return { outcome: "blocked", reason: "reviewed_delivery_requires_exact_command" };
 
   if (intent.state === "dispatch_outcome_unknown" || intent.state === "delivery_dispatched") {
     return { outcome: "blocked", reason: "duplicate_dispatch_blocked" };
@@ -453,6 +456,7 @@ export async function switchIntentToPickup(
     .bind(input.intentId)
     .first<HandoverIntentRow>();
   if (intent === null) return { outcome: "not_found" };
+  if (intent.reviewed_delivery_parcel_id != null) return { outcome: "blocked", reason: "reviewed_delivery_requires_exact_command" };
   if (intent.state === "completed") return { outcome: "blocked", reason: "already_completed" };
 
   if (

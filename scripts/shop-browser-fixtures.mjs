@@ -43,6 +43,8 @@ async function run(browser, size, ru) {
  let receivedForRemedy=false, mismatchedRemedyRef=false, paymentStateForRead=null;
  let trackingForRead=null;
  let handoverForRead=null;
+ let reviewedDeliveryWrite=null;
+ let ownerReviewedRead=null, ownerReviewedWrite=null;
  let ownerSourcing=null;
  let ownerPublish=null;
  const ownerProductId="prd_"+"P".repeat(22), ownerSkuId="sku_"+"S".repeat(22), ownerOfferId="ofr_"+"O".repeat(22);
@@ -243,6 +245,10 @@ async function run(browser, size, ru) {
    return send({id:"ev_"+"a".repeat(22),kind:"custom_reference_photo",content_type:"image/png",byte_size:15,
      sha256:"a".repeat(64),created_at:DATE});
   }
+  if(req.method()==="POST" && ownerReviewedWrite && x.endsWith("/"+parcel.id+"/delivery"))
+    return ownerReviewedWrite(route,send);
+  if(req.method()==="POST" && reviewedDeliveryWrite && x.endsWith("/orders/records/"+REF+"/handover/delivery"))
+    return reviewedDeliveryWrite(route,send);
   assert.equal(req.method(),"GET","only the intercepted fixture submissions may POST");
   const unauthorized=()=>route.fulfill({status:401,json:{error:{code:"unauthorized"}}});
   if(x.endsWith("/auth/session")) {
@@ -265,6 +271,7 @@ async function run(browser, size, ru) {
   if(x.endsWith("/owner/return-cases"))return send({items:[{case_ref:returnCase.case_ref,order_ref:REF,quantity:1,reason_code:"other_lawful_remedy",route:"pre_receipt_remedy_review",custody_state:"in_transit",status:"unknown_reconciling",evidence_status:"unavailable_support_fallback",support_assisted:1,contract_kind:"custom_agency",title_ru:order.title_ru,title_tj:order.title_tj,line_no:1,verified_refunded_minor:null,finance_link:0}],next_offset:null});
   if(x.endsWith("/owner/logistics/batches"))return send({items:[batch],next_offset:null});
   if(x.endsWith("/"+batch.id)) return send({batch,tracking_code:null,accepted_at:DATE,dispatched_at:DATE,arrived_at:DATE,released_at:null,cost:null,has_carrier_evidence:true,parcels:[parcel],next_offset:null});
+  if(ownerReviewedRead && x.endsWith("/"+parcel.id))return send(ownerReviewedRead);
   if(x.endsWith("/"+parcel.id)) return send({parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},release:{state:"handed_over",warehouse_name:"Fixture warehouse",mode:"self_pickup",handed_over_at:DATE,has_evidence:true,seller_freight_paid:true},delivery:null,receipt:null});
   if(x.endsWith("/owner/finance/settings")) {
    const settings={version:3,budget_tjs_minor:100000,protected_reserve_tjs_minor:80000,min_margin_bps:2000,target_margin_bps:3000,effective_at:DATE};
@@ -1543,6 +1550,118 @@ async function run(browser, size, ru) {
    assert.equal(await page.getByRole("button",{name:/Ҳолати расонидан|Статус доставки|Расонидан ба хона|Доставка домой/}).count(),0);
    await overflow();
   } finally {handoverForRead=null;}
+ });
+ await verify("S07.01f-g / C09 canonical carrier delivery pending, explicit retry and versioned consent", async()=>{
+  const endpoint=page.getByTestId("reviewed-carrier-delivery");
+  const posts=[];
+  const open=async(pattern)=>{await openHandover();await page.getByRole("button",{name:pattern}).click();await endpoint.waitFor();};
+  handoverForRead={pickup:{status:"ready_for_pickup",...noWarehouse,warehouse_name:"Fixture warehouse",warehouse_address:"Fixture warehouse address"},
+    delivery:null,receipt:null,reviewed_delivery:{phase:"request_option",release_revision:2,order_revision:5,parcel_revision:3,
+      carrier_name:"Fixture Cargo",addresses:[{id:"fixture-address",revision:7,label:"Fixture Dushanbe"}]}};
+  const quote={revision:2,fee_minor:2300,terms_tj:"Шарти карго",terms_ru:"Условия карго",expires_at:UNTIL};
+  const project=(reviewed_delivery,delivery)=>{handoverForRead={receipt:null,
+      pickup:{status:"delivery_requested",...noWarehouse},reviewed_delivery,delivery};};
+  reviewedDeliveryWrite=async(route,send)=>{
+    const request=route.request(),body=request.postDataJSON();
+    posts.push({key:request.headers()["idempotency-key"],body});
+    if(posts.length===1)return route.fulfill({status:503,json:{error:{code:"unavailable"}}});
+    if(body.action==="request"){
+      project({phase:"carrier_pending"},{state:"delivery_quote_pending_consent",quoted_fee:null,consented_fee:null});
+      return send({phase:"carrier_pending",revision:1});
+    }
+    project({phase:"delivery_consented",quote},{state:"delivery_consented",quoted_fee:2300,consented_fee:2300});
+    return send({phase:"delivery_consented",revision:3});
+  };
+  try{
+    await open(/Расонидан ба хона|Доставка домой/);
+    const request=page.getByTestId("reviewed-delivery-request");
+    assert.equal(await request.isDisabled(),true);
+    await endpoint.getByRole("combobox").selectOption("fixture-address");await request.click();
+    await endpoint.getByRole("alert").waitFor();
+    assert.equal(posts.length,1);
+    await endpoint.getByRole("combobox").selectOption("fixture-address");await request.click();
+    await endpoint.getByRole("status").getByText(/Дархост сабт шуд|Запрос принят/).waitFor();
+    assert.deepEqual(posts[0],posts[1]);assert.match(posts[0].key,/^[A-Za-z0-9_-]{8,128}$/);
+    assert.deepEqual(posts[1].body,{action:"request",release_revision:2,order_revision:5,parcel_revision:3,
+      address_id:"fixture-address",address_revision:7});
+    assert.equal(await endpoint.getByText(/TJS/).count(),0);
+    project({phase:"awaiting_consent",carrier_name:"Fixture Cargo",address_label:"Fixture Dushanbe",intent_revision:2,quote},
+      {state:"delivery_quote_pending_consent",quoted_fee:2300,consented_fee:null});
+    await open(/Расонидан ба хона|Доставка домой/);
+    await endpoint.getByText(ru?"Условия карго":"Шарти карго",{exact:true}).waitFor();
+    await endpoint.getByText("23.00 TJS",{exact:true}).waitFor();
+    await page.getByTestId("reviewed-delivery-accept").click();
+    await endpoint.getByRole("status").getByText(/Шартҳо қабул шуданд|Условия приняты/).waitFor();
+    assert.equal(posts.length,3);assert.notEqual(posts[1].key,posts[2].key);
+    assert.deepEqual(posts[2].body,{action:"accept",intent_revision:2,quote_revision:2,accept_direct_carrier_fee_and_terms:true});
+    assert.equal(await endpoint.getByRole("button",{name:/Оплатить|Пардохт кардан/}).count(),0);await overflow();
+  }finally{reviewedDeliveryWrite=null;handoverForRead=null;}
+ });
+ await verify("S07.01g / C09 canonical unknown and later confirmed carrier dispatch",async()=>{
+  const panel=page.getByTestId("reviewed-carrier-delivery");
+  handoverForRead={pickup:{status:"delivery_outcome_unknown",...noWarehouse},receipt:null,
+    reviewed_delivery:{phase:"dispatch_outcome_unknown"},delivery:{state:"dispatch_outcome_unknown",quoted_fee:null,consented_fee:null}};
+  try {
+    const before=postKeys.length;
+    await openHandover();await byText("Ҳолати расонидан","Статус доставки").click();
+    await panel.getByRole("status").getByText(/Не повторяйте запрос|Дархостро такрор накунед/).waitFor();
+    assert.equal(await panel.getByText(/TJS/).count(),0);assert.equal(await panel.getByRole("button").count(),0);
+    handoverForRead={pickup:{status:"delivery_requested",...noWarehouse},receipt:null,
+      reviewed_delivery:{phase:"delivery_dispatched",fee_minor:2300},delivery:{state:"delivery_dispatched",quoted_fee:2300,consented_fee:2300}};
+    await openHandover();await byText("Расонидан ба хона","Доставка домой").click();
+    await panel.getByRole("status").getByText(/Перевозчик подтвердил|Карго ирсоли/).waitFor();
+    await panel.getByText("23.00 TJS",{exact:true}).waitFor();
+    assert.equal(await panel.getByRole("button").count(),0);assert.equal(postKeys.length,before);await overflow();
+  }finally{handoverForRead=null;}
+ });
+ await verify("S07.01g / A04.3 canonical owner records same-parcel carrier evidence",async()=>{
+  const saved=[];
+  const panel=page.getByTestId("owner-reviewed-carrier");
+  ownerReviewedRead={parcel:{code:parcel.code,tracking_code:null,arrived_at:DATE,quantity:2,has_evidence:true},
+    release:{state:"delivery_requested",warehouse_name:"Fixture warehouse",mode:"carrier_delivery",handed_over_at:null,has_evidence:false,seller_freight_paid:false},
+    delivery:{state:"delivery_quote_pending_consent",consent_confirmed:false,accepted_fee_minor:null},receipt:null,
+    reviewed_delivery:{phase:"carrier_pending",intent_revision:1,recipient:{name:"Fixture recipient",phone:"00012345",street:"Fixture street",locality:"Fixture city"},
+      request_proof:null,quote:null}};
+  ownerReviewedWrite=async(route,send)=>{
+    const request=route.request(),body=request.postDataJSON();
+    saved.push({key:request.headers()["idempotency-key"],body});
+    const previous=ownerReviewedRead.reviewed_delivery;
+    if(body.action==="request_sent"){
+      ownerReviewedRead.reviewed_delivery={...previous,phase:"carrier_pending",intent_revision:2,request_proof:body.request_proof};
+      return send({phase:"carrier_pending",revision:2});
+    }
+    ownerReviewedRead.reviewed_delivery={...previous,phase:"awaiting_consent",intent_revision:3,request_proof:body.request_proof,
+      quote:{revision:1,fee_minor:body.fee_minor,terms_tj:body.terms_tj,terms_ru:body.terms_ru,expires_at:body.expires_at}};
+    return send({phase:"awaiting_consent",revision:3});
+  };
+  try{
+    await goto("/admin/batches",true);await page.getByRole("button",{name:/BATCH-FIXTURE/}).click();
+    await page.getByRole("button",{name:/PARCEL-FIXTURE/}).click();
+    await page.getByRole("button",{name:"Етказиш",exact:true}).click();
+    await panel.getByRole("status").getByText("Каргога сўров юборилгани ҳали қайд этилмаган",{exact:true}).waitFor();
+    assert.equal(await panel.getByText("Fixture street",{exact:false}).isVisible(),false);
+    await panel.locator("summary").click();await panel.getByText("Fixture street",{exact:false}).waitFor();
+    const request="ev_"+"R".repeat(22),proof="ev_"+"Q".repeat(22);
+    const button=panel.getByRole("button",{name:"Далилни қайд этиш"});
+    assert.equal(await panel.getByLabel("Карго оладиган нарх (TJS)").count(),0);
+    await panel.getByLabel("Каргога тегишли далил рақами").fill(request);
+    assert.equal(await button.isDisabled(),true);await panel.getByRole("checkbox").check();await button.click();
+    await panel.getByLabel("Карго оладиган нарх (TJS)").fill("23.00");
+    await panel.getByLabel("Тожикча шартлар").fill("Шарти карго");
+    await panel.getByLabel("Русча шартлар").fill("Условия карго");
+    const expiry=new Date(Date.now()+86400000);
+    const local=new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    await panel.getByLabel("Карго таклифи муддати (қурилма вақти)").fill(local);
+    await panel.getByLabel("Каргога тегишли далил рақами").fill(proof);
+    assert.equal(await button.isDisabled(),true);await panel.getByRole("checkbox").check();await button.click();
+    await panel.getByRole("status").getByText("Мижоз розилиги кутилмоқда",{exact:true}).waitFor();
+    assert.equal(saved.length,2);assert.match(saved[0].key,/^[A-Za-z0-9_-]{8,128}$/);
+    assert.notEqual(saved[0].key,saved[1].key);
+    assert.deepEqual(saved[0].body,{action:"request_sent",intent_revision:1,request_proof:request,confirmed_same_carrier_parcel_and_destination:true});
+    assert.deepEqual(saved[1].body,{action:"quote",intent_revision:2,fee_minor:2300,terms_tj:"Шарти карго",terms_ru:"Условия карго",
+      expires_at:new Date(local).toISOString(),request_proof:request,quote_proof:proof,confirmed_same_carrier_parcel_and_destination:true});
+    await overflow();
+  }finally{ownerReviewedRead=null;ownerReviewedWrite=null;}
  });
  await verify("S04.01g / C10.4",async()=>{
   await goto("/orders/"+REF);

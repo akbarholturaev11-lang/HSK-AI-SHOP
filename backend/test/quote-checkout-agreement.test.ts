@@ -57,20 +57,20 @@ async function seedEvidence() {
       VALUES (?,?,'owner',?,'application/pdf',40,?,?,?)`).bind(id, kind, owner, "1".repeat(64), `evidence/${id}`, `fixture-${id}`).run();
   }
 }
-async function approveContracts(collect:boolean) {
+async function approveContracts(collect:boolean, carrierDelivery=false) {
   await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until,entrusted_freight_approved,payment_collection_approved)
     VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',?,?,?,?,?,1,?)`).bind(terms, seller, owner, at(-2), at(100), collect?1:0).run();
   await db.prepare(`INSERT INTO localities (id, code, name_tj, name_ru, region_type, actor_ref, last_operation_key)
     VALUES (?,'fixture-city','Шаҳр','Город','city',?,'locality-fixture-001')`).bind(locality, owner).run();
   await db.prepare(`INSERT INTO carrier_services (id,provider_code,provider_name,service_mode,status,billing_basis,tariff_rate_minor,tariff_currency,
-    eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,evidence_ref,actor_ref,last_operation_key)
-    VALUES (?,'fixture-provider','Private fixture carrier','ordinary','active','flat_parcel',100,'TJS',6,9,'Warehouse #1','Not a real contact',?,?,'carrier-fixture-001')`)
-    .bind(service, carrier, owner).run();
+    eta_min_days,eta_max_days,pickup_warehouse_address,pickup_contact,evidence_ref,actor_ref,last_operation_key,supports_last_mile)
+    VALUES (?,'fixture-provider','Private fixture carrier','ordinary','active','flat_parcel',100,'TJS',6,9,'Warehouse #1','Not a real contact',?,?,'carrier-fixture-001',?)`)
+    .bind(service, carrier, owner,carrierDelivery?1:0).run();
   await db.prepare(`INSERT INTO carrier_service_versions (id,carrier_service_id,version,status,billing_basis,tariff_rate_minor,tariff_currency,
     min_charge_minor,eta_min_days,eta_max_days,pickup_warehouse_address,evidence_ref,actor_ref)
     VALUES ('cvr_synthetic-version',?,1,'active','flat_parcel',100,'TJS',0,6,9,'Warehouse #1',?,?)`).bind(service,carrier,owner).run();
-  await db.prepare(`INSERT INTO carrier_locality_coverage (id,carrier_service_id,locality_id,pickup_point_name,pickup_point_address,actor_ref,last_operation_key)
-    VALUES (?,?,?,'Test Pickup','Warehouse #1',?,'coverage-fixture-001')`).bind(coverage, service, locality, owner).run();
+  await db.prepare(`INSERT INTO carrier_locality_coverage (id,carrier_service_id,locality_id,pickup_point_name,pickup_point_address,actor_ref,last_operation_key,supports_last_mile)
+    VALUES (?,?,?,'Test Pickup','Warehouse #1',?,'coverage-fixture-001',?)`).bind(coverage, service, locality, owner,carrierDelivery?1:0).run();
   await db.prepare(`INSERT INTO custom_checkout_locality_links (delivery_locality_id,carrier_locality_id,evidence_ref,approved_by,enabled,revision)
     VALUES ('loc_dushanbe',?,?,?,1,1)`).bind(locality, link, owner).run();
 }
@@ -105,9 +105,10 @@ async function approveAlternativePickup() {
       ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
 }
 
-it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
+it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
   const pauseDuringPickup = fixtureMode === "exact_pickup_during_new_orders_pause";
-  const mode = pauseDuringPickup ? "exact" : fixtureMode;
+  const carrierDelivery = fixtureMode === "exact_carrier_delivery";
+  const mode = pauseDuringPickup || carrierDelivery ? "exact" : fixtureMode;
   const collect = mode !== "unconfigured";
   const pauseDuringRefund = mode === "refund_during_new_orders_pause";
   const refundMode = mode === "refund" || pauseDuringRefund;
@@ -125,7 +126,8 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   async function call(path: string, token: string, body?: unknown, key?: string, isOwner = true,extra:Record<string,string>={}) {
     const headers: Record<string,string> = { ...(isOwner ? { Cookie: `__Host-hsk_shop_owner=${token}` } : { Authorization: `Bearer ${token}` }) };
     if (body) Object.assign(headers,{ Origin:"http://localhost:5173", "Content-Type":"application/json", "Idempotency-Key":key });
-    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey}));
+    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey,
+      ...(carrierDelivery?{SHOP_TEST_REVIEWED_CARRIER_DELIVERY:"true"}:{})}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
     shipping_estimate_minor:mode==="exact"?0:100,service_fee_minor:mode==="exact"?400:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
@@ -140,7 +142,7 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   const send = {expected_order_revision:1,expected_draft_revision:1,expected_quote_revision:0,source_review:sourceReview,
     policy_version:1,coverage_id:coverage,coverage_revision:1,carrier_version:1,delivery_locality_id:"loc_dushanbe",locality_link_revision:1};
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-owner-policy")).status).toBe(409);
-  await approveContracts(collect);
+  await approveContracts(collect,carrierDelivery);
   if (mode==="exact"){
     const routeProof=evidence("reviewedroute");
     await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
@@ -444,6 +446,81 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
         occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
       expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:ready},"fixture-not-handover-evidence")).status).toBe(409);
+      if (carrierDelivery) {
+        const before=(await ledgerSnapshot()).results;
+        const buyer=currentBuyer;
+        async function currentBuyer(token=customerToken.token){
+          const result=await call(buyerPickup,token,undefined,undefined,false);
+          expect(result.status,await result.clone().text()).toBe(200);
+          return result.json<{reviewed_delivery:{phase:string;release_revision:number;order_revision:number;parcel_revision:number;
+            addresses:{id:string;revision:number;label:string}[];quote?:{fee_minor:number;revision:number}}}>();
+        }
+        const available=await buyer();
+        expect(available.reviewed_delivery).toMatchObject({phase:"request_option",addresses:[{id:"fixture-address",revision:2,label:"Fixture"}]});
+        expect(JSON.stringify(available.reviewed_delivery)).not.toMatch(/PRIVATE STREET|992123456789/);
+        const choice={action:"request",address_id:"fixture-address",address_revision:2,
+          release_revision:available.reviewed_delivery.release_revision,order_revision:available.reviewed_delivery.order_revision,
+          parcel_revision:available.reviewed_delivery.parcel_revision};
+        const buyerWrite=(v:unknown,key:string,token=customerToken.token)=>call(buyerPickup+"/delivery",token,v,key,false);
+        const ownerWrite=(v:unknown,key:string)=>call(details+"/delivery",login.token,v,key);
+        const success=async (r:Response,phase:string,revision:number)=>{
+          expect(r.status,await r.clone().text()).toBe(200);
+          expect(await r.json()).toEqual({phase,revision});
+        };
+        expect((await buyerWrite(choice,"fixture-foreign-carrier-request",strangerToken.token)).status).toBe(404);
+        expect((await buyerWrite({...choice,address_id:"fixture-foreign-address"},"fixture-wrong-carrier-address")).status).toBe(409);
+        await success(await buyerWrite(choice,"fixture-carrier-request"),"carrier_pending",1);
+        await success(await buyerWrite(choice,"fixture-carrier-request"),"carrier_pending",1);
+        expect((await buyerWrite(choice,"fixture-other-request")).status).toBe(409);
+        expect((await buyer()).reviewed_delivery).toEqual({phase:"carrier_pending"});
+        const owned=(await (await call(details,login.token)).json()) as Record<string,unknown>;
+        expect(owned.reviewed_delivery).toMatchObject({phase:"carrier_pending",intent_revision:1,recipient:{street:"PRIVATE STREET"}});
+        const [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof] =
+          ["carrier-request","carrier-quote-1","carrier-quote-2","carrier-unknown","carrier-dispatch"].map(evidence);
+        for(const id of [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof]){
+          await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+            VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"3".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
+        }
+        const terms={action:"quote",intent_revision:2,fee_minor:2300,terms_tj:"Шарти озмоишӣ",terms_ru:"Условия теста",
+          expires_at:at(24),request_proof:requestProof,quote_proof:quoteProofA,confirmed_same_carrier_parcel_and_destination:true};
+        expect((await ownerWrite({...terms,intent_revision:1},"fixture-carrier-quote-before-request")).status).toBe(409);
+        const sent={action:"request_sent",intent_revision:1,request_proof:requestProof,confirmed_same_carrier_parcel_and_destination:true};
+        await success(await ownerWrite(sent,"fixture-owner-carrier-request"),"carrier_pending",2);
+        await success(await ownerWrite(sent,"fixture-owner-carrier-request"),"carrier_pending",2);
+        expect((await ownerWrite({...sent,intent_revision:2},"fixture-duplicate-carrier-send")).status).toBe(409);
+        expect((await buyer()).reviewed_delivery).toEqual({phase:"carrier_pending"});
+        await success(await ownerWrite(terms,"fixture-carrier-quote-1"),"awaiting_consent",3);
+        expect((await buyer()).reviewed_delivery).toMatchObject({phase:"awaiting_consent",quote:{fee_minor:2300,revision:1}});
+        const accept=(intent_revision:number,quote_revision:number)=>({action:"accept",intent_revision,quote_revision,
+          accept_direct_carrier_fee_and_terms:true});
+        await success(await buyerWrite(accept(3,1),"fixture-carrier-consent-1"),"delivery_consented",4);
+        await success(await ownerWrite({...terms,intent_revision:4,fee_minor:3100,terms_ru:"Новые условия теста",
+          quote_proof:quoteProofB},"fixture-carrier-quote-2"),"awaiting_consent",5);
+        expect((await buyer()).reviewed_delivery).toMatchObject({phase:"awaiting_consent",quote:{fee_minor:3100,revision:2}});
+        const dispatched=(intent_revision:number)=>({action:"dispatch_confirmed",intent_revision,dispatch_proof:dispatchProof,confirmed_same_carrier_dispatched:true});
+        expect((await ownerWrite(dispatched(5),"fixture-no-carrier-consent")).status).toBe(409);
+        expect((await buyerWrite(accept(5,1),"fixture-old-carrier-fee")).status).toBe(409);
+        await success(await buyerWrite(accept(5,2),"fixture-carrier-consent-2"),"delivery_consented",6);
+        const uncertain={action:"dispatch_unknown",intent_revision:6,attempt_proof:unknownProof};
+        await success(await ownerWrite(uncertain,"fixture-carrier-dispatch-unknown"),"dispatch_outcome_unknown",7);
+        expect((await buyer()).reviewed_delivery).toEqual({phase:"dispatch_outcome_unknown"});
+        expect((await ownerWrite({...uncertain,intent_revision:7},"fixture-no-carrier-repeat")).status).toBe(409);
+        expect((await call(details+"/handover",login.token,{...handoverRequest,expected_release_revision:3},"fixture-no-handover-while-unknown")).status).toBe(409);
+        await success(await ownerWrite(dispatched(7),"fixture-carrier-dispatch-confirmed"),"delivery_dispatched",8);
+        expect((await buyer()).reviewed_delivery).toEqual({phase:"delivery_dispatched",fee_minor:3100});
+        expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("out_for_delivery");
+        expect(await db.prepare("SELECT optional_last_mile_fee_minor FROM warehouse_releases WHERE order_ref=?").bind(ref).first("optional_last_mile_fee_minor")).toBe(3100);
+        expect(await db.prepare("SELECT count(*) n FROM handover_intents").first("n")).toBe(1);
+        expect(await db.prepare("SELECT count(*) n FROM reviewed_carrier_delivery_quotes").first("n")).toBe(2);
+        const done=await call(details+"/handover",login.token,{...handoverRequest,occurred_at:now(),expected_release_revision:4},"fixture-carrier-final-handover");
+        expect(done.status,await done.clone().text()).toBe(200);
+        expect(await done.json()).toEqual({status:"handed_over",revision:5});
+        expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("received");
+        expect(await db.prepare("SELECT state FROM handover_intents").first("state")).toBe("completed");
+        expect((await ledgerSnapshot()).results).toEqual(before);
+        expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(1);
+        return;
+      }
       if (pauseDuringPickup) {
         const handoverKey="fixture-paid-pickup-confirm-handover";
         const completed=await call(details+"/handover",login.token,handoverRequest,handoverKey);

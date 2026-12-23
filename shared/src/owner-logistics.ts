@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ownerReviewedCarrierDeliverySchema } from "./customer-handover";
 
 const text = z.string().nullable();
 const uint = z.number().int().nonnegative();
@@ -22,6 +23,7 @@ export const ownerLogisticsBatchDetailSchema = z.object({
   })).max(30), next_offset: uint.nullable(),
 });
 export const ownerLogisticsHandoverSchema = z.object({
+  reviewed_delivery: ownerReviewedCarrierDeliverySchema.optional(),
   parcel: z.object({ code: z.string(), tracking_code: text, arrived_at: text, quantity: uint, has_evidence: z.boolean() }),
   release: z.object({
     state: z.enum(["pending_readiness", "held_missing_carrier_id", "ready_for_pickup", "delivery_requested", "delivery_outcome_unknown", "handed_over"]),

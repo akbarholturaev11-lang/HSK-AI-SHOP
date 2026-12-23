@@ -1,9 +1,10 @@
 import { Hono } from "hono";
-import { customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema, customerPaymentResultSchema, type CustomerHandover } from "@hsk-ai-shop/shared";
+import { carrierDeliveryBuyerCommand, OPERATION_KEY_HEADER, operationKeySchema, customerHandoverSchema, customerOrderRecordsSchema, customerOrderTrackingSchema, customerPaymentResultSchema, type CustomerHandover } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
-import { fail, type AppContext, type AppEnv } from "../http";
+import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
 import { hasVerifiedRequiredId } from "../logistics/release";
+import { readBuyerReviewedDelivery, reviewedDeliveryCommand } from "../logistics/reviewed-delivery";
 
 const PAGE_SIZE = 50;
 const REF = /^HSK-[A-Z0-9-]{4,28}$/;
@@ -146,6 +147,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
         THEN 1 ELSE 0 END AS pickup_currently_supported,
       w.handover_evidence_ref, w.handed_over_at, w.salam_freight_paid_by_seller, w.contract_kind,
       d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,
+      d.reviewed_delivery_parcel_id IS NOT NULL AS has_reviewed_intent, proof.fee_tjs_minor AS proven_dispatch_fee,
       d.consented_fee_tjs_minor, d.fee_consented_at, d.dispatch_evidence_ref, d.cancellation_verified_at, d.mode,
       r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units,
       (SELECT COALESCE(SUM(e.quantity_received),0) FROM handover_receipt_events e
@@ -158,6 +160,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
     JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
     LEFT JOIN warehouse_releases w ON w.order_ref = o.order_ref AND w.item_ref = i.id AND w.authorized_customer_ref = o.customer_id
     LEFT JOIN handover_intents d ON d.release_id = w.id
+    LEFT JOIN reviewed_carrier_dispatch_handover proof ON proof.release_id=w.id
     LEFT JOIN handover_receipts r ON r.release_id = w.id AND r.authorized_customer_ref = o.customer_id
     WHERE o.customer_id = ? AND o.order_ref = ?
       AND o.order_status NOT IN ('inquiry_submitted','quote_pending','quote_ready','expired','cancelled')
@@ -194,7 +197,12 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
   }
   if (pickupState === "handed_over" && !handedOver) pickupState = null;
 
-  const rawFee = data.quoted_fee_tjs_minor;
+  const reviewed = c.get("config").reviewedCarrierDeliveryFixture
+    ? await readBuyerReviewedDelivery(c.env.SHOP_DB,customer,ref) : null;
+  const rawFee = data.has_reviewed_intent === 1
+    ? reviewed?.phase==="awaiting_consent" || reviewed?.phase==="delivery_consented" ? reviewed.quote.fee_minor :
+      data.proven_dispatch_fee
+    : data.quoted_fee_tjs_minor;
   const carrierQuote = data.carrier_covers_destination === 1 && data.mode === "carrier_delivery" && nonnegativeUnits(rawFee) ? rawFee : null;
   const currentConsent = carrierQuote !== null && data.consented_fee_tjs_minor === carrierQuote && hasTimestamp(data.fee_consented_at);
   const confirmedDispatch = currentConsent && hasDispatchRef;
@@ -212,6 +220,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
     ? quoted : null;
   c.header("Cache-Control", "private, no-store");
   return c.json(customerHandoverSchema.parse({
+    ...(reviewed ? {reviewed_delivery:reviewed} : {}),
     pickup: !pickupState ? null : {
       status: pickupState,
       warehouse_name: canShowPickup ? data.warehouse_name : null,
@@ -225,4 +234,16 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
     delivery: !deliveryState ? null : { state: deliveryState, quoted_fee: quoted, consented_fee: consented },
     receipt,
   }), 200);
+});
+
+
+customerOrderRecords.post("/records/:ref/handover/delivery", async (c)=>{
+  if(!c.get("config").reviewedCarrierDeliveryFixture)return fail(c,"not_found");
+  const p=c.get("principal"),ref=c.req.param("ref");
+  if(!REF.test(ref)||!(await isAllowed(c)))return fail(c,"not_found");
+  const value=carrierDeliveryBuyerCommand.safeParse(await jsonBody(c,2048));
+  const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if(!value.success||!key.success)return fail(c,"invalid_request");
+  const result=await reviewedDeliveryCommand(c.env.SHOP_DB,p,{customer:p.ref,orderRef:ref},key.data,value.data);
+  return result.outcome==="saved"?c.json(result.payload,200,{"Cache-Control":"private, no-store"}):fail(c,result.outcome);
 });
