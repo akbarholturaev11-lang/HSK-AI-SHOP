@@ -125,6 +125,8 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "logistics.carrier_quote": { state: "enum" },
   "logistics.carrier_accept": { state: "enum" },
   "logistics.carrier_dispatch_unknown": { state: "enum" },
+  "logistics.carrier_dispatch_not_sent": { state: "enum" },
+  "logistics.carrier_choose_pickup": { state: "enum" },
   "logistics.carrier_dispatch_confirmed": { state: "enum" },
   "logistics.intent_open": { mode: "enum", state: "enum", fee_minor: "int" },
   "logistics.intent_consent": { state: "enum", fee_minor: "int" },

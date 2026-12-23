@@ -15,7 +15,7 @@ export function useReviewedDeliveryWrite(path: string, reload: () => void) {
     operation.current=null;
   },[path]);
   async function save(value:unknown){
-    if(active.current)return;
+    if(active.current)return false;
     const payload=JSON.stringify(value);
     if(operation.current?.payload!==payload)operation.current={payload,key:crypto.randomUUID()};
     const controller=new AbortController();active.current=controller;
@@ -28,8 +28,10 @@ export function useReviewedDeliveryWrite(path: string, reload: () => void) {
         throw new Error("delivery_write_unconfirmed");
       operation.current=null;
       setState("idle");
+      return true;
     }catch{
       if(active.current===controller)setState("unconfirmed");
+      return false;
     }finally{
       clearTimeout(timer);
       if(active.current===controller){active.current=null;reload();}

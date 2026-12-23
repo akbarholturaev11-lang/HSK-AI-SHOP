@@ -31,21 +31,38 @@ interface Basis {
   carrier_id: string; order_id: string; order_revision: number; order_ref: string; customer_id: string;
   logistics_state: string; carrier_version: number; carrier_name: string;
   intent_id?: string | null; intent_revision?: number | null; intent_state?: string | null;
-  address_id?: string | null; address_revision?: number | null;
+  address_id?: string | null; address_revision?: number | null; destination_snapshot?:string|null;
   request_proof?: string | null; quote_revision?: number | null; consent_revision?: number | null; dispatch_proof?: string | null;
 }
 interface Address {
   address_id: string; address_revision: number; label: string;
   recipient_name: string; contact_phone: string; street_details: string; label_ru: string;
-  coverage_id: string; coverage_revision: number;
+  coverage_id: string; coverage_revision: number; destination_snapshot:string;
 }
 interface Quote {
   quote_revision: number; fee_tjs_minor: number; terms_tj: string; terms_ru: string; expires_at: string;
   request_proof: string; quote_proof: string; carrier_version: number; coverage_id: string; coverage_revision: number;
 }
+
+interface Attempt {
+  intent_id:string; intent_revision:number; release_id:string; release_revision:number;
+  order_id:string; order_revision:number; order_ref:string; customer_id:string; parcel_id:string; parcel_revision:number;
+  batch_id:string; intent_state:"dispatch_outcome_unknown"|"cancelled_verified"; attempt_proof:string;
+  parcel_proof:string; batch_proof:string|null; readiness_proof:string; request_proof:string; quote_proof:string;
+  no_dispatch_proof:string|null; quote_revision:number; fee_tjs_minor:number; reviewed_delivery_destination:string;
+}
+const attemptTable="reviewed_carrier_attempt_basis";
+const returnTable="reviewed_delivery_pickup_return_basis";
+async function attempt(db:D1Database,ref:Ref,pickup=false){
+  return db.prepare(`SELECT * FROM ${pickup?returnTable:attemptTable} WHERE ${"customer" in ref?
+    "customer_id=? AND order_ref=?":"batch_id=? AND parcel_id=?"}`)
+    .bind(...("customer" in ref?[ref.customer,ref.orderRef]:[ref.batch,ref.parcel])).first<Attempt>();
+}
+const frozenRecipient=z.object({name:z.string(),phone:z.string(),street:z.string(),locality:z.string()});
 async function basis(db: D1Database, ref: Ref) {
   return db.prepare(`SELECT b.*,d.id AS intent_id,d.revision AS intent_revision,d.state AS intent_state,
     d.reviewed_delivery_address_id AS address_id,d.reviewed_delivery_address_revision AS address_revision,
+    d.reviewed_delivery_destination AS destination_snapshot,
     d.reviewed_delivery_request_proof AS request_proof,d.reviewed_delivery_quote_revision AS quote_revision,d.reviewed_delivery_consent_revision AS consent_revision,
     d.dispatch_evidence_ref AS dispatch_proof
     FROM reviewed_last_mile_parcel_basis b LEFT JOIN handover_intents d ON d.release_id=b.release_id
@@ -72,8 +89,16 @@ const quoteView = (q: Quote) => ({revision:q.quote_revision,fee_minor:q.fee_tjs_
 
 export async function readBuyerReviewedDelivery(db: D1Database, p: Principal, orderRef: string): Promise<ReviewedCarrierDelivery | null> {
   if (p.kind !== "customer") return null;
-  const b = await basis(db,{customer:p.ref,orderRef});
+  const ref={customer:p.ref,orderRef};
+  const history=await attempt(db,ref);
+  if(history?.intent_state==="dispatch_outcome_unknown")return {phase:"dispatch_outcome_unknown"};
+  if(history?.intent_state==="cancelled_verified"){
+    const available=await attempt(db,ref,true);
+    return available?{phase:"pickup_option",intent_revision:available.intent_revision}:{phase:"delivery_unavailable"};
+  }
+  const b = await basis(db,ref);
   if (!b) return null;
+  if(b.intent_state==="cancelled_verified")return null;
   if (!b.intent_id && b.release_status==="ready_for_pickup" && b.logistics_state==="ready_for_collection") {
     const choices = (await db.prepare(`SELECT address_id AS id,address_revision AS revision,label
       FROM ${addressTable} WHERE release_id=? ORDER BY address_id LIMIT 20`)
@@ -89,7 +114,7 @@ export async function readBuyerReviewedDelivery(db: D1Database, p: Principal, or
     return dispatch?{phase:"delivery_dispatched",fee_minor:dispatch.fee_tjs_minor}:{phase:"dispatch_outcome_unknown"};
   }
   const a=await address(db,b.release_id,b.address_id,b.address_revision);
-  if (!a) return {phase:"review_required"};
+  if (!a||a.destination_snapshot!==b.destination_snapshot) return {phase:"review_required"};
   if (!b.quote_revision) return {phase:"carrier_pending"};
   const q=await quote(db,b,a,new Date().toISOString());
   if (!q) return {phase:"review_required"};
@@ -99,9 +124,19 @@ export async function readBuyerReviewedDelivery(db: D1Database, p: Principal, or
 }
 export async function readOwnerReviewedDelivery(db: D1Database, p: Principal, batch: string, parcel: string): Promise<OwnerReviewedCarrierDelivery | null> {
   if(p.kind!=="owner" || p.via==="bridge")return null;
-  const b=await basis(db,{batch,parcel});
-  if(!b?.intent_id || !b.address_id || b.intent_revision==null)return null;
-  const a=await address(db,b.release_id,b.address_id,b.address_revision);
+  const ref={batch,parcel};
+  const history=await attempt(db,ref);
+  if(history){
+    const unknown=history.intent_state==="dispatch_outcome_unknown";
+    const recipient=unknown?frozenRecipient.safeParse(JSON.parse(history.reviewed_delivery_destination)):null;
+    return {phase:unknown?"dispatch_outcome_unknown":"delivery_unavailable",intent_revision:history.intent_revision,
+      recipient:recipient?.success?recipient.data:null,request_proof:history.request_proof,
+      ...(unknown?{attempt_proof:history.attempt_proof}:{}),quote:null};
+  }
+  const b=await basis(db,ref);
+  if(!b?.intent_id || !b.address_id || b.intent_revision==null || b.intent_state==="cancelled_verified")return null;
+  const latest=await address(db,b.release_id,b.address_id,b.address_revision);
+  const a=latest?.destination_snapshot===b.destination_snapshot?latest:null;
   const q=a?await quote(db,b,a,new Date().toISOString()):null;
   const request=b.request_proof?await loadEvidence(db,b.request_proof):null;
   const dispatch=b.intent_state==="delivery_dispatched"?
@@ -118,7 +153,7 @@ export async function readOwnerReviewedDelivery(db: D1Database, p: Principal, ba
 }
 
 export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,key:string,v:Buyer|Owner):Promise<Outcome>{
-  const buyer=v.action==="request" || v.action==="accept";
+  const buyer=v.action==="request" || v.action==="accept" || v.action==="choose_pickup";
   if (p.credentialId===null || (buyer ? p.kind!=="customer" || !("customer" in ref) || ref.customer!==p.ref
     : p.kind!=="owner" || p.via==="bridge" || !("batch" in ref))) return {outcome:"forbidden"};
   const action=`logistics.carrier_${v.action}`, actor=actorLabel(p);
@@ -131,17 +166,17 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
     return parsed.success?{outcome:"saved",payload:parsed.data}:{outcome:"state_conflict"};
   };
   const prior=await replay();if(prior)return prior;
-  const b=await basis(db,ref);
-  if(!b)return {outcome:"not_found"};
   const at=new Date().toISOString();
   const op={key,actor,action,payloadHash:hash};
   const conflict={outcome:"state_conflict"} as const;
-  const rows=(phase:ActionResult["phase"], proof?:string):DependentInsert[]=>[{table:"order_material_events",values:{
-    id:prefixedHexId("ome",12),order_id:b.order_id,event_type:`carrier_${v.action}`,actor_type:p.kind,actor_id:p.ref,
+  const rows=(subject:{order_id:string},phase:ActionResult["phase"], proof?:string):DependentInsert[]=>[{table:"order_material_events",values:{
+    id:prefixedHexId("ome",12),order_id:subject.order_id,event_type:`carrier_${v.action}`,actor_type:p.kind,actor_id:p.ref,
     after_json:JSON.stringify({phase}), evidence_ref:proof??null, operation_key:key,created_at:at,
   }}];
-  const proofOf=async (id:string)=>{const e=await loadEvidence(db,id);
-    return e?.kind==="delivery_proof"&&e.owner_kind==="owner"&&e.owner_ref===p.ref&&id!==b.parcel_proof&&id!==b.batch_proof;};
+  const proofOf=async (target:{parcel_proof:string;batch_proof:string|null},id:string)=>{
+    const e=await loadEvidence(db,id);
+    return e?.kind==="delivery_proof"&&e.owner_kind==="owner"&&e.owner_ref===p.ref&&id!==target.parcel_proof&&id!==target.batch_proof;
+  };
   const answer=(r:{outcome:string},payload:ActionResult):Outcome=>{
     if(r.outcome==="applied"||r.outcome==="replayed")return {outcome:"saved",payload};
     if(r.outcome==="key_reused")return {outcome:"operation_key_reused"};
@@ -151,29 +186,78 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
   };
   const scope={table:TABLE, resourceType:"logistics", credentialId:p.credentialId, operation:op};
   try{
+
+    if(v.action==="choose_pickup"||v.action==="dispatch_not_sent"||
+      (v.action==="dispatch_confirmed"&&v.expected_attempt_proof)){
+      const pickup=v.action==="choose_pickup";
+      const h=await attempt(db,ref,pickup);
+      if(!h||h.intent_revision!==v.intent_revision)return conflict;
+      const requireExisting=[{table:pickup?returnTable:attemptTable,where:[
+        eq("intent_id",h.intent_id),eq("intent_revision",h.intent_revision),eq("release_id",h.release_id),
+        eq("release_revision",h.release_revision),eq("order_id",h.order_id),eq("order_revision",h.order_revision),
+        eq("parcel_revision",h.parcel_revision),eq("attempt_proof",h.attempt_proof),eq("quote_revision",h.quote_revision),
+      ]}];
+      const requireAbsent:{table:string;where:Condition[]}[]=[];
+      const conditions=[eq("state",h.intent_state),eq("dispatch_evidence_ref",h.attempt_proof)];
+      const actorFields={actor_ref:p.ref,updated_at:at};
+      const args={...scope,id:h.intent_id,expectedRevision:h.intent_revision,requireExisting,requireAbsent,conditions};
+      if(pickup){
+        requireExisting.push({table:"customers",where:[eq("id",p.ref),eq("status","active"),{column:"acknowledged_at",op:"not_null"}]});
+        const payload={phase:"pickup_selected",revision:h.intent_revision+1} as const;
+        const result=await runUpdate(db,{...args,set:{...actorFields,mode:"self_pickup"},
+          updates:[
+            {table:"warehouse_releases",where:[eq("id",h.release_id),eq("revision",h.release_revision)],
+              set:{handover_mode:"self_pickup",status:"ready_for_pickup",revision:h.release_revision+1,updated_at:at,last_operation_key:key}},
+            {table:"orders",where:[eq("id",h.order_id),eq("revision",h.order_revision)],
+              set:{logistics_state:"ready_for_collection",revision:h.order_revision+1,updated_at:at,last_operation_key:key}},
+          ],audit:{state:payload.phase},rows:rows(h,payload.phase,h.no_dispatch_proof??undefined),result:payload});
+        return answer(result,payload);
+      }
+      if(h.intent_state!=="dispatch_outcome_unknown"||v.expected_attempt_proof!==h.attempt_proof)return conflict;
+      const negative=v.action==="dispatch_not_sent";
+      const proof=negative?v.cancellation_proof:v.dispatch_proof;
+      if([h.attempt_proof,h.request_proof,h.quote_proof,h.readiness_proof].includes(proof)||!(await proofOf(h,proof)))return conflict;
+      requireExisting.push({table:"evidence_objects",where:[eq("id",proof),eq("kind","delivery_proof"),eq("owner_kind","owner"),eq("owner_ref",p.ref)]});
+      requireAbsent.push({table:"recovery_quarantine",where:[eq("ref_type","evidence"),eq("ref_id",proof),eq("state","OPEN")]});
+      const payload={phase:negative?"delivery_unavailable":"delivery_dispatched",revision:h.intent_revision+1} as const;
+      const result=await runUpdate(db,{...args,set:negative?{...actorFields,state:"cancelled_verified",
+          cancellation_verified_at:at,reviewed_delivery_not_dispatched_proof:proof}
+        :{...actorFields,state:"delivery_dispatched",dispatch_evidence_ref:proof},
+        ...(negative?{}:{updates:[
+          {table:"warehouse_releases",where:[eq("id",h.release_id),eq("revision",h.release_revision)],
+            set:{status:"delivery_requested",optional_last_mile_fee_minor:h.fee_tjs_minor,revision:h.release_revision+1,updated_at:at,last_operation_key:key}},
+          {table:"orders",where:[eq("id",h.order_id),eq("revision",h.order_revision)],
+            set:{logistics_state:"out_for_delivery",revision:h.order_revision+1,updated_at:at,last_operation_key:key}},
+        ]}),audit:{state:payload.phase},rows:rows(h,payload.phase,proof),result:payload});
+      return answer(result,payload);
+    }
+    const b=await basis(db,ref);
+    if(!b)return {outcome:"not_found"};
     if(v.action==="request"){
+      const selected=await address(db,b.release_id,v.address_id,v.address_revision);
       if(b.intent_id||b.release_revision!==v.release_revision||b.order_revision!==v.order_revision||
-        b.parcel_revision!==v.parcel_revision||b.logistics_state!=="ready_for_collection"||
-        !(await address(db,b.release_id,v.address_id,v.address_revision)))return conflict;
+        b.parcel_revision!==v.parcel_revision||b.logistics_state!=="ready_for_collection"||!selected)return conflict;
       const id=`hi_${(await digestToken(`hi:${b.release_id}`)).slice(0,22)}`;
       const payload={phase:"carrier_pending",revision:1} as const;
       const result=await runCreate(db,{...scope,id,values:{
         release_id:b.release_id, carrier_id:b.carrier_id, mode:"carrier_delivery", state:"delivery_quote_pending_consent",
         actor_ref:p.ref, reviewed_delivery_parcel_id:b.parcel_id, reviewed_delivery_address_id:v.address_id,
-        reviewed_delivery_address_revision:v.address_revision,reviewed_delivery_base_order_revision:b.order_revision,
+        reviewed_delivery_address_revision:v.address_revision,reviewed_delivery_destination:selected.destination_snapshot,
+        reviewed_delivery_base_order_revision:b.order_revision,
         reviewed_delivery_base_release_revision:b.release_revision,reviewed_delivery_base_parcel_revision:b.parcel_revision,created_at:at,updated_at:at,
-      },audit:{state:payload.phase}, rows:rows(payload.phase),result:payload});
+      },audit:{state:payload.phase}, rows:rows(b,payload.phase),result:payload});
       return answer(result,payload);
     }
     if(!b.intent_id||!b.address_id||b.intent_revision==null||b.intent_revision!==v.intent_revision||
       (b.logistics_state!=="delivery_requested"&&b.intent_state!=="dispatch_outcome_unknown"))return conflict;
     const a=await address(db,b.release_id,b.address_id,b.address_revision);
-    if(!a)return conflict;
+    if(!a||a.destination_snapshot!==b.destination_snapshot)return conflict;
     const requireExisting=[
       {table:businessTable,where:[eq("release_id",b.release_id),eq("release_revision",b.release_revision),
         eq("order_revision",b.order_revision),eq("parcel_revision",b.parcel_revision),eq("carrier_version",b.carrier_version)]},
       {table:addressTable,where:[eq("release_id",b.release_id),eq("address_id",a.address_id),
-        eq("address_revision",a.address_revision),eq("coverage_id",a.coverage_id),eq("coverage_revision",a.coverage_revision)]},
+        eq("address_revision",a.address_revision),eq("coverage_id",a.coverage_id),eq("coverage_revision",a.coverage_revision),
+        eq("destination_snapshot",a.destination_snapshot)]},
     ];
     const requireAbsent:{table:string;where:Condition[]}[]=[];
     const proofFence=(id:string)=>{
@@ -185,17 +269,17 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
     const actorFields={actor_ref:p.ref,updated_at:at};
     if(v.action==="request_sent"){
       if(b.intent_state!=="delivery_quote_pending_consent"||b.request_proof||b.quote_revision||
-        !(await proofOf(v.request_proof)))return conflict;
+        !(await proofOf(b,v.request_proof)))return conflict;
       proofFence(v.request_proof);
       const payload={phase:"carrier_pending",revision:b.intent_revision+1} as const;
       const result=await runUpdate(db,{...common,set:{...actorFields,reviewed_delivery_request_proof:v.request_proof},
-        audit:{state:payload.phase},rows:rows(payload.phase,v.request_proof),result:payload});
+        audit:{state:payload.phase},rows:rows(b,payload.phase,v.request_proof),result:payload});
       return answer(result,payload);
     }
     if(v.action==="quote"){
       if(!["delivery_quote_pending_consent","delivery_consented"].includes(b.intent_state??"")||
         Date.parse(v.expires_at)<=Date.parse(at)||b.request_proof!==v.request_proof||v.request_proof===v.quote_proof||
-        !(await proofOf(v.quote_proof)))return conflict;
+        !(await proofOf(b,v.quote_proof)))return conflict;
       const sent=await loadEvidence(db,v.request_proof);
       if(sent?.kind!=="delivery_proof"||sent.owner_kind!=="owner")return conflict;
       if(b.quote_revision){
@@ -212,7 +296,7 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
         rows:[{table:quoteTable,values:{intent_id:b.intent_id,quote_revision:revision,coverage_id:a.coverage_id,
           coverage_revision:a.coverage_revision,carrier_version:b.carrier_version,request_proof:v.request_proof,quote_proof:v.quote_proof,
           fee_tjs_minor:v.fee_minor,terms_tj:v.terms_tj,terms_ru:v.terms_ru,expires_at:v.expires_at,
-          reviewed_by:p.ref,recorded_at:at}},...rows(payload.phase,v.quote_proof)],result:payload});
+          reviewed_by:p.ref,recorded_at:at}},...rows(b,payload.phase,v.quote_proof)],result:payload});
       return answer(result,payload);
     }
     const q=await quote(db,b,a,at);
@@ -225,15 +309,13 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
       const payload={phase:"delivery_consented",revision:b.intent_revision+1} as const;
       const result=await runUpdate(db,{...common,set:{...actorFields,state:payload.phase,
         reviewed_delivery_consent_revision:q.quote_revision,consented_fee_tjs_minor:q.fee_tjs_minor,fee_consented_at:at},
-        audit:{state:payload.phase},rows:rows(payload.phase,q.quote_proof),result:payload});
+        audit:{state:payload.phase},rows:rows(b,payload.phase,q.quote_proof),result:payload});
       return answer(result,payload);
     }
-    if(b.consent_revision!==q.quote_revision||
-      (v.action==="dispatch_unknown"?b.intent_state!=="delivery_consented":
-        !["delivery_consented","dispatch_outcome_unknown"].includes(b.intent_state??"")))return conflict;
+    if(b.consent_revision!==q.quote_revision||b.intent_state!=="delivery_consented")return conflict;
     const unknown=v.action==="dispatch_unknown";
     const proof=unknown?v.attempt_proof:v.dispatch_proof;
-    if(proof===q.request_proof||proof===q.quote_proof||proof===b.dispatch_proof||!(await proofOf(proof)))return conflict;
+    if(proof===q.request_proof||proof===q.quote_proof||proof===b.dispatch_proof||!(await proofOf(b,proof)))return conflict;
     proofFence(proof);
     const phase=unknown?"dispatch_outcome_unknown":"delivery_dispatched";
     const payload={phase,revision:b.intent_revision+1} as const;
@@ -244,8 +326,9 @@ export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,
       {table:"orders",where:[eq("id",b.order_id),eq("revision",b.order_revision)],set:{
         logistics_state:unknown?"delivery_requested":"out_for_delivery",revision:b.order_revision+1,last_operation_key:key,updated_at:at}},
     ];
-    const result=await runUpdate(db,{...common,set:{...actorFields,state:phase,dispatch_evidence_ref:proof} as Record<string,SqlValue>,
-      updates,audit:{state:phase},rows:rows(phase,proof),result:payload});
+    const result=await runUpdate(db,{...common,set:{...actorFields,state:phase,dispatch_evidence_ref:proof,
+      ...(unknown?{reviewed_delivery_attempted_at:at}:{})},
+      updates,audit:{state:phase},rows:rows(b,phase,proof),result:payload});
     return answer(result,payload);
   }catch(e){
     if(e instanceof Error && /reviewed_carrier_request_|UNIQUE constraint failed|guarded create lost/.test(e.message))return (await replay())??conflict;

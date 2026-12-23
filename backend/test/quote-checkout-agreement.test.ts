@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { customerInboxSchema } from "@hsk-ai-shop/shared";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
@@ -9,6 +9,7 @@ import { createReceivingMethod } from "../src/payments/instructions";
 import { FakePasskey } from "./fake-authenticator";
 import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
 import { app } from "../src/index";
+import { updateSavedAddress } from "../src/profile/addresses";
 import { submitCustomInquiry } from "../src/inquiry";
 import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
 import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
@@ -105,9 +106,11 @@ async function approveAlternativePickup() {
       ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
 }
 
-it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
+it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery","exact_carrier_delivery_expiry","exact_carrier_delivery_pickup"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
   const pauseDuringPickup = fixtureMode === "exact_pickup_during_new_orders_pause";
-  const carrierDelivery = fixtureMode === "exact_carrier_delivery";
+  const carrierDelivery = fixtureMode.startsWith("exact_carrier_delivery");
+  const expiryCarrier = fixtureMode === "exact_carrier_delivery_expiry";
+  const noDispatchCarrier = fixtureMode === "exact_carrier_delivery_pickup";
   const mode = pauseDuringPickup || carrierDelivery ? "exact" : fixtureMode;
   const collect = mode !== "unconfigured";
   const pauseDuringRefund = mode === "refund_during_new_orders_pause";
@@ -475,9 +478,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
         expect((await buyer()).reviewed_delivery).toEqual({phase:"carrier_pending"});
         const owned=(await (await call(details,login.token)).json()) as Record<string,unknown>;
         expect(owned.reviewed_delivery).toMatchObject({phase:"carrier_pending",intent_revision:1,recipient:{street:"PRIVATE STREET"}});
-        const [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof] =
-          ["carrier-request","carrier-quote-1","carrier-quote-2","carrier-unknown","carrier-dispatch"].map(evidence);
-        for(const id of [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof]){
+        const [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof,negativeProof] =
+          ["carrier-request","carrier-quote-1","carrier-quote-2","carrier-unknown","carrier-dispatch","carrier-not-sent"].map(evidence);
+        for(const id of [requestProof,quoteProofA,quoteProofB,unknownProof,dispatchProof,negativeProof]){
           await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
             VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"3".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
         }
@@ -495,9 +498,10 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
           accept_direct_carrier_fee_and_terms:true});
         await success(await buyerWrite(accept(3,1),"fixture-carrier-consent-1"),"delivery_consented",4);
         await success(await ownerWrite({...terms,intent_revision:4,fee_minor:3100,terms_ru:"Новые условия теста",
-          quote_proof:quoteProofB},"fixture-carrier-quote-2"),"awaiting_consent",5);
+          quote_proof:quoteProofB,expires_at:expiryCarrier?at(2/60):at(24)},"fixture-carrier-quote-2"),"awaiting_consent",5);
         expect((await buyer()).reviewed_delivery).toMatchObject({phase:"awaiting_consent",quote:{fee_minor:3100,revision:2}});
-        const dispatched=(intent_revision:number)=>({action:"dispatch_confirmed",intent_revision,dispatch_proof:dispatchProof,confirmed_same_carrier_dispatched:true});
+        const dispatched=(intent_revision:number,attemptProof?:string)=>({action:"dispatch_confirmed",intent_revision,
+          dispatch_proof:dispatchProof,expected_attempt_proof:attemptProof,confirmed_same_carrier_dispatched:true});
         expect((await ownerWrite(dispatched(5),"fixture-no-carrier-consent")).status).toBe(409);
         expect((await buyerWrite(accept(5,1),"fixture-old-carrier-fee")).status).toBe(409);
         await success(await buyerWrite(accept(5,2),"fixture-carrier-consent-2"),"delivery_consented",6);
@@ -506,7 +510,53 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
         expect((await buyer()).reviewed_delivery).toEqual({phase:"dispatch_outcome_unknown"});
         expect((await ownerWrite({...uncertain,intent_revision:7},"fixture-no-carrier-repeat")).status).toBe(409);
         expect((await call(details+"/handover",login.token,{...handoverRequest,expected_release_revision:3},"fixture-no-handover-while-unknown")).status).toBe(409);
-        await success(await ownerWrite(dispatched(7),"fixture-carrier-dispatch-confirmed"),"delivery_dispatched",8);
+        const pick={action:"choose_pickup",intent_revision:7,confirmed_warehouse_pickup:true};
+        expect((await buyerWrite(pick,"fixture-no-competing-pickup")).status).toBe(409);
+        expect((await ownerWrite(dispatched(7),"fixture-unknown-needs-matching-attempt")).status).toBe(409);
+        expect((await ownerWrite(dispatched(7,requestProof),"fixture-carrier-wrong-attempt")).status).toBe(409);
+        if(!expiryCarrier){
+          const amended=await updateSavedAddress(db,customer,"fixture-address",{streetDetails:"NEW PROFILE STREET"});
+          expect(amended?.revision).toBe(3);
+        }
+        const frozen=await (await call(details,login.token)).json() as Record<string,unknown>;
+        expect(frozen.reviewed_delivery).toMatchObject({phase:"dispatch_outcome_unknown",intent_revision:7,
+          attempt_proof:unknownProof,recipient:{street:"PRIVATE STREET"}});
+        expect(JSON.stringify((await buyer()).reviewed_delivery)).not.toMatch(/PRIVATE STREET|NEW PROFILE STREET/);
+        if(noDispatchCarrier){
+          const negative={action:"dispatch_not_sent",intent_revision:7,expected_attempt_proof:unknownProof,
+            cancellation_proof:negativeProof,confirmed_no_competing_delivery:true};
+          expect((await ownerWrite({...negative,cancellation_proof:unknownProof},"fixture-same-unknown-not-negative")).status).toBe(409);
+          await success(await ownerWrite(negative,"fixture-carrier-verified-no-dispatch"),"delivery_unavailable",8);
+          await success(await ownerWrite(negative,"fixture-carrier-verified-no-dispatch"),"delivery_unavailable",8);
+          expect((await buyer()).reviewed_delivery).toEqual({phase:"pickup_option",intent_revision:8});
+          const stillPending=await db.prepare("SELECT status FROM warehouse_releases WHERE order_ref=?").bind(ref).first("status");
+          expect(stillPending).toBe("delivery_outcome_unknown");
+          expect((await buyerWrite({...pick,intent_revision:8},"fixture-stranger-pickup",strangerToken.token)).status).toBe(404);
+          await success(await buyerWrite({...pick,intent_revision:8},"fixture-buyer-chooses-pickup"),"pickup_selected",9);
+          expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({pickup:{status:"ready_for_pickup",warehouse_name:"Test Pickup"}});
+          expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("ready_for_collection");
+          expect(await db.prepare("SELECT state FROM handover_intents").first("state")).toBe("cancelled_verified");
+          expect((await ownerWrite(dispatched(9,unknownProof),"fixture-no-new-dispatch-after-cancel")).status).toBe(409);
+          await db.prepare(`INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at)
+            VALUES ('rq_carrier_negative_custody','rcv_c07_fixture','missing_media','evidence',?,'2026-12-20')`).bind(negativeProof).run();
+          expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json()).toMatchObject({
+            pickup:{status:"delivery_outcome_unknown",warehouse_name:null,warehouse_address:null,recipient_phone:null}});
+          expect((await call(details+"/handover",login.token,{...handoverRequest,expected_release_revision:4},
+            "fixture-negative-proof-now-quarantined")).status).toBe(409);
+          expect((await ledgerSnapshot()).results).toEqual(before);
+          return;
+        }
+        if(expiryCarrier){
+          vi.useFakeTimers({toFake:["Date"]});
+          try{
+            vi.setSystemTime(new Date(at(3/60)));
+            await success(await ownerWrite(dispatched(7,unknownProof),"fixture-carrier-dispatch-confirmed-after-expiry"),"delivery_dispatched",8);
+            expect((await buyer()).reviewed_delivery).toEqual({phase:"delivery_dispatched",fee_minor:3100});
+            expect((await ledgerSnapshot()).results).toEqual(before);
+          }finally{vi.useRealTimers();}
+          return;
+        }
+        await success(await ownerWrite(dispatched(7,unknownProof),"fixture-carrier-dispatch-confirmed"),"delivery_dispatched",8);
         expect((await buyer()).reviewed_delivery).toEqual({phase:"delivery_dispatched",fee_minor:3100});
         expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("out_for_delivery");
         expect(await db.prepare("SELECT optional_last_mile_fee_minor FROM warehouse_releases WHERE order_ref=?").bind(ref).first("optional_last_mile_fee_minor")).toBe(3100);

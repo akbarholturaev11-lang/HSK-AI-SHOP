@@ -1798,7 +1798,7 @@ paths:
     post:
       operationId: ownerRecordReviewedSameCarrierDelivery
       summary: Record proof of the same carrier's manual request, exact quote or dispatch outcome
-      description: Explicit loopback fixture only; no provider call. Request submission records immutable evidence before any quoted fee/terms. Dispatch requires current exact customer consent and matching operator evidence, is idempotent, and never moves money.
+      description: Explicit loopback fixture only; no provider call. Request submission records immutable evidence before any quoted fee/terms. Dispatch requires current exact customer consent and matching operator evidence. Reconciliation records only the exact historical attempted delivery, even after an address edit or expiry, with separate verified positive or negative evidence. Operations are idempotent and never move money.
       security: [{ ownerSession: [] }]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1893,7 +1893,7 @@ paths:
   /api/v1/customer/orders/records/{ref}/handover/delivery:
     post:
       operationId: customerReviewedSameCarrierDelivery
-      summary: Request or explicitly consent to an exact same-carrier delivery revision
+      summary: Request or consent to same-carrier delivery, or explicitly choose verified pickup after no dispatch
       description: Explicit loopback fixture only. Uses the existing order/parcel handover and the owning active customer's exact saved eligible address revision. A direct-to-carrier quote cannot create, alter or settle a Shop payment.
       security: [{ customerSession: [] }]
       parameters:

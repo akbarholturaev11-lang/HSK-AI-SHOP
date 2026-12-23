@@ -1614,6 +1614,29 @@ async function run(browser, size, ru) {
     assert.equal(await panel.getByRole("button").count(),0);assert.equal(postKeys.length,before);await overflow();
   }finally{handoverForRead=null;}
  });
+ await verify("S07.01g / C09 verified no dispatch preserves buyer pickup choice",async()=>{
+  const panel=page.getByTestId("reviewed-carrier-delivery");
+  const saved=[];
+  handoverForRead={pickup:{status:"delivery_outcome_unknown",...noWarehouse},receipt:null,
+    reviewed_delivery:{phase:"pickup_option",intent_revision:8},delivery:{state:"cancelled_verified",quoted_fee:null,consented_fee:null}};
+  reviewedDeliveryWrite=async(route,send)=>{
+    saved.push(route.request().postDataJSON());
+    handoverForRead={delivery:{state:"cancelled_verified",quoted_fee:null,consented_fee:null},receipt:null,
+      pickup:{status:"ready_for_pickup",...noWarehouse,warehouse_name:"Fixture verified pickup",warehouse_address:"Fixture pickup address"}};
+    return send({phase:"pickup_selected",revision:9});
+  };
+  try{
+    await openHandover();
+    assert.equal(await page.getByText("Fixture verified pickup",{exact:true}).count(),0);
+    await byText("Ҳолати расонидан","Статус доставки").click();
+    await panel.getByRole("status").getByText(/бор барои расонидан ирсол нашудааст|посылка не отправлена на доставку/).waitFor();
+    assert.equal(await panel.getByText(/TJS/).count(),0);
+    assert.equal(saved.length,0);
+    await panel.getByRole("button",{name:/Худгириро интихоб мекунам|Выбрать самовывоз/}).click();
+    await page.getByText("Fixture verified pickup",{exact:true}).waitFor();
+    assert.deepEqual(saved,[{action:"choose_pickup",intent_revision:8,confirmed_warehouse_pickup:true}]);await overflow();
+  }finally{handoverForRead=null;reviewedDeliveryWrite=null;}
+ });
  await verify("S07.01g / A04.3 canonical owner records same-parcel carrier evidence",async()=>{
   const saved=[];
   const panel=page.getByTestId("owner-reviewed-carrier");

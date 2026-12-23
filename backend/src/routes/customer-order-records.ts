@@ -148,6 +148,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
       w.handover_evidence_ref, w.handed_over_at, w.salam_freight_paid_by_seller, w.contract_kind,
       d.state AS delivery_state, d.carrier_covers_destination, d.quoted_fee_tjs_minor,
       d.reviewed_delivery_parcel_id IS NOT NULL AS has_reviewed_intent, proof.fee_tjs_minor AS proven_dispatch_fee,
+      EXISTS(SELECT 1 FROM reviewed_carrier_no_dispatch_evidence e WHERE e.release_id=w.id) AS proven_no_dispatch,
       d.consented_fee_tjs_minor, d.fee_consented_at, d.dispatch_evidence_ref, d.cancellation_verified_at, d.mode,
       r.status AS receipt_state, r.total_units, r.received_units, r.disputed_units,
       (SELECT COALESCE(SUM(e.quantity_received),0) FROM handover_receipt_events e
@@ -183,7 +184,8 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
   // Use the raw intent for the competing-pickup fence. Downgrading the
   // customer-facing state must never reopen pickup after a possible dispatch.
   const rawDeliveryState = data.delivery_state;
-  const verifiedCancellation = hasTimestamp(data.cancellation_verified_at);
+  const verifiedCancellation = hasTimestamp(data.cancellation_verified_at) &&
+    (data.has_reviewed_intent!==1 || data.proven_no_dispatch===1);
   const hasDispatchRef = hasEvidence(data.dispatch_evidence_ref, 4);
   const competingDispatch = hasDispatchRef && !verifiedCancellation;
   const canUsePickup = rawDeliveryState == null || (rawDeliveryState === "cancelled_verified" && verifiedCancellation) ||
@@ -241,6 +243,8 @@ customerOrderRecords.post("/records/:ref/handover/delivery", async (c)=>{
   if(!c.get("config").reviewedCarrierDeliveryFixture)return fail(c,"not_found");
   const p=c.get("principal"),ref=c.req.param("ref");
   if(!REF.test(ref)||!(await isAllowed(c)))return fail(c,"not_found");
+  const owned=await c.env.SHOP_DB.prepare("SELECT 1 FROM orders WHERE order_ref=? AND customer_id=?").bind(ref,p.ref).first();
+  if(!owned)return fail(c,"not_found");
   const value=carrierDeliveryBuyerCommand.safeParse(await jsonBody(c,2048));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if(!value.success||!key.success)return fail(c,"invalid_request");

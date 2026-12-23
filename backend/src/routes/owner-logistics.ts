@@ -82,7 +82,8 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
         AND (r.id IS NULL OR (r.disputed_units = 0 AND r.storage_exception_open = 0))
         AND ((w.handover_mode = 'self_pickup' AND w.status = 'ready_for_pickup' AND o.logistics_state = 'ready_for_collection'
                 AND (d.id IS NULL OR (d.state = 'pickup_active' AND d.mode = 'self_pickup' AND d.dispatch_evidence_ref IS NULL)
-                  OR (d.state = 'cancelled_verified' AND d.cancellation_verified_at IS NOT NULL)))
+                  OR (d.state = 'cancelled_verified' AND d.cancellation_verified_at IS NOT NULL
+                    AND (d.reviewed_delivery_parcel_id IS NULL OR EXISTS(SELECT 1 FROM reviewed_carrier_no_dispatch_evidence e WHERE e.release_id=w.id)))))
           OR (w.handover_mode = 'carrier_delivery' AND w.status IN ('delivery_requested','delivery_outcome_unknown')
                 AND o.logistics_state = 'out_for_delivery' AND d.state = 'delivery_dispatched' AND d.carrier_covers_destination = 1
                 AND d.mode = 'carrier_delivery' AND d.direct_to_carrier_only = 1 AND d.fee_consented_at IS NOT NULL

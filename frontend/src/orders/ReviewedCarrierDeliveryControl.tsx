@@ -11,6 +11,7 @@ const message={
     carrier_pending:"Дархост сабт шуд. Ҷавоб ва нархи карго ҳанӯз тасдиқ нашудаанд.",
     awaiting_consent:"Шартҳои тасдиқшудаи карго", delivery_consented:"Шартҳо қабул шуданд. Ирсол ҳанӯз тасдиқ нашудааст.",
     delivery_dispatched:"Карго ирсоли ҳамин борро тасдиқ кард.", dispatch_outcome_unknown:"Натиҷаи ирсол ҳанӯз номаълум аст. Дархостро такрор накунед.",
+    pickup_option:"Карго тасдиқ кард, ки бор барои расонидан ирсол нашудааст.", delivery_unavailable:"Расонидан дастрас нест. Барои роҳи гирифтани бор бо дастгирӣ тамос гиред.", pickup:"Худгириро интихоб мекунам",
     review_required:"Шартҳои ҷорӣ бояд дубора санҷида шаванд.", accept:"Ҳақ ва шартҳои расониданро қабул мекунам",
     direct:"Пардохт бевосита ба карго ҳангоми гирифтани бор аст. Shop ин маблағро намегирад.",
     free:"Барои расонидан пардохт нест.",
@@ -22,6 +23,7 @@ const message={
     carrier_pending:"Запрос принят. Ответ перевозчика и стоимость пока не подтверждены.",
     awaiting_consent:"Подтверждённые условия перевозчика", delivery_consented:"Условия приняты. Отправка пока не подтверждена.",
     delivery_dispatched:"Перевозчик подтвердил отправку этой посылки.", dispatch_outcome_unknown:"Результат отправки ещё не подтверждён. Не повторяйте запрос.",
+    pickup_option:"Перевозчик подтвердил, что посылка не отправлена на доставку.", delivery_unavailable:"Доставка недоступна. Уточните получение в поддержке.", pickup:"Выбрать самовывоз",
     review_required:"Действующие условия нужно проверить заново.", accept:"Принять стоимость и условия доставки",
     direct:"Оплатите доставку перевозчику при получении. Shop не получает эту сумму.",
     free:"Платы за доставку нет.",
@@ -29,8 +31,8 @@ const message={
   },
 } as const;
 
-export function ReviewedCarrierDeliveryControl({ lang,data,write }: {
-  lang:Lang; data:ReviewedCarrierDelivery; write:ReturnType<typeof useReviewedDeliveryWrite>;
+export function ReviewedCarrierDeliveryControl({ lang,data,write,onPickup }: {
+  lang:Lang; data:ReviewedCarrierDelivery; write:ReturnType<typeof useReviewedDeliveryWrite>; onPickup:()=>void;
 }){
   const t=message[lang];
   const [selected,setSelected]=useState("");
@@ -60,6 +62,12 @@ export function ReviewedCarrierDeliveryControl({ lang,data,write }: {
       <Button type="button" data-testid="reviewed-delivery-accept" pending={state==="busy"} onClick={()=>{
         void save({action:"accept",intent_revision:data.intent_revision, quote_revision:data.quote.revision,accept_direct_carrier_fee_and_terms:true});
       }}>{t.accept}</Button>
+    </>:data.phase==="pickup_option"?<>
+      <p role="status">{t.pickup_option}</p>
+      <Button type="button" pending={state==="busy"} onClick={()=>{
+        void save({action:"choose_pickup",intent_revision:data.intent_revision,confirmed_warehouse_pickup:true})
+          .then(saved=>{if(saved)onPickup();});
+      }}>{t.pickup}</Button>
     </>:<>
       <p role="status">{t[data.phase]}</p>
       {(data.phase==="delivery_consented"||data.phase==="delivery_dispatched")&&<>

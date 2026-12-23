@@ -97,7 +97,7 @@ export function OrderHandoverPanel({ lang, order, onBack }: { lang: Lang; order:
       if (step === "delivery") {
         if (current.data.reviewed_delivery) return <div className="mt-5 flex flex-1 flex-col">
           <ReviewedCarrierDeliveryControl lang={lang} data={current.data.reviewed_delivery}
-            write={deliveryWrite} />
+            write={deliveryWrite} onPickup={()=>go("pickup")} />
           <SupportLink href={supportLink}>{t.help}</SupportLink>
         </div>;
         const needsConsent = delivery?.state === "delivery_quote_pending_consent";

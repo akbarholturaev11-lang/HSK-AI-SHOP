@@ -3,6 +3,9 @@
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_parcel_id TEXT REFERENCES cargo_parcels(id);
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_address_id TEXT;
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_address_revision INTEGER;
+ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_destination TEXT CHECK (reviewed_delivery_destination IS NULL OR json_valid(reviewed_delivery_destination));
+ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_attempted_at TEXT;
+ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_not_dispatched_proof TEXT REFERENCES evidence_objects(id);
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_request_proof TEXT REFERENCES evidence_objects(id);
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_quote_revision INTEGER;
 ALTER TABLE handover_intents ADD COLUMN reviewed_delivery_consent_revision INTEGER;
@@ -25,7 +28,7 @@ CREATE TABLE reviewed_carrier_delivery_quotes (
   CHECK (request_proof <> quote_proof AND julianday(expires_at) > julianday(recorded_at))
 );
 CREATE UNIQUE INDEX uq_reviewed_carrier_workflow_proof ON order_material_events(evidence_ref)
-WHERE evidence_ref IS NOT NULL AND event_type IN ('carrier_request_sent','carrier_quote','carrier_dispatch_unknown','carrier_dispatch_confirmed');
+WHERE evidence_ref IS NOT NULL AND event_type IN ('carrier_request_sent','carrier_quote','carrier_dispatch_unknown','carrier_dispatch_confirmed','carrier_dispatch_not_sent');
 CREATE TRIGGER reviewed_carrier_quote_no_update BEFORE UPDATE ON reviewed_carrier_delivery_quotes
 BEGIN SELECT RAISE(ABORT,'reviewed_carrier_quote_immutable'); END;
 CREATE TRIGGER reviewed_carrier_quote_no_delete BEFORE DELETE ON reviewed_carrier_delivery_quotes
@@ -65,7 +68,9 @@ WHERE NOT EXISTS(SELECT 1 FROM cargo_parcels other WHERE other.order_ref=p.order
 CREATE VIEW reviewed_last_mile_customer_addresses AS
 SELECT b.release_id,a.id AS address_id,a.revision AS address_revision,a.label,a.recipient_name,a.contact_phone,
   a.street_details,a.locality_id,locality.label_tj,locality.label_ru,
-  coverage.coverage_id,cv.revision AS coverage_revision
+  coverage.coverage_id,cv.revision AS coverage_revision,
+  json_object('name',a.recipient_name,'phone',a.contact_phone,'street',a.street_details,
+    'locality',locality.label_ru,'locality_id',a.locality_id) AS destination_snapshot
 FROM reviewed_last_mile_parcel_basis b
 JOIN customer_addresses a ON a.customer_id=b.customer_id AND length(trim(a.street_details)) >= 3
 JOIN delivery_localities locality ON locality.id=a.locality_id AND locality.status='ACTIVE'
@@ -92,12 +97,22 @@ WHERE d.mode='carrier_delivery' AND d.state IN ('delivery_dispatched','completed
   AND NOT EXISTS (SELECT 1 FROM recovery_quarantine bad WHERE bad.state='OPEN' AND bad.ref_type='evidence'
     AND bad.ref_id IN (proof.id,req.id,ev.id));
 
+CREATE VIEW reviewed_carrier_no_dispatch_evidence AS
+SELECT d.release_id
+FROM handover_intents d
+JOIN evidence_objects e ON e.id=d.reviewed_delivery_not_dispatched_proof AND e.kind='delivery_proof' AND e.owner_kind='owner'
+WHERE d.reviewed_delivery_parcel_id IS NOT NULL AND d.state='cancelled_verified'
+  AND julianday(d.cancellation_verified_at) IS NOT NULL
+  AND NOT EXISTS(SELECT 1 FROM recovery_quarantine q WHERE q.ref_type='evidence' AND q.ref_id=e.id AND q.state='OPEN');
+
 DROP TRIGGER reviewed_pickup_handover_guard;
 CREATE TRIGGER reviewed_pickup_handover_guard BEFORE UPDATE OF status ON warehouse_releases
 WHEN NEW.status='handed_over' AND OLD.status<>'handed_over'
   AND EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m WHERE m.release_id=OLD.id)
   AND NOT (
-    (OLD.handover_mode='self_pickup' AND EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases v WHERE v.release_id=OLD.id))
+    (OLD.handover_mode='self_pickup' AND EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases v WHERE v.release_id=OLD.id)
+      AND (NOT EXISTS(SELECT 1 FROM handover_intents d WHERE d.release_id=OLD.id AND d.reviewed_delivery_parcel_id IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM reviewed_carrier_no_dispatch_evidence e WHERE e.release_id=OLD.id)))
     OR (OLD.handover_mode='carrier_delivery' AND EXISTS(SELECT 1 FROM reviewed_carrier_dispatch_handover d WHERE d.release_id=OLD.id))
   )
 BEGIN SELECT RAISE(ABORT,'reviewed_pickup_handover_guard'); END;
@@ -108,7 +123,9 @@ WHEN EXISTS(SELECT 1 FROM reviewed_warehouse_pickup m WHERE m.release_id=NEW.rel
   AND NOT EXISTS (
     SELECT 1 FROM warehouse_releases w WHERE w.id=NEW.release_id AND (
       (w.handover_mode='self_pickup' AND EXISTS(SELECT 1 FROM supported_reviewed_pickup_releases v WHERE v.release_id=NEW.release_id
-        AND v.parcel_id=NEW.parcel_id AND v.batch_id=NEW.batch_id AND v.evidence_ref<>NEW.evidence_ref))
+        AND v.parcel_id=NEW.parcel_id AND v.batch_id=NEW.batch_id AND v.evidence_ref<>NEW.evidence_ref)
+        AND (NOT EXISTS(SELECT 1 FROM handover_intents d WHERE d.release_id=NEW.release_id AND d.reviewed_delivery_parcel_id IS NOT NULL)
+          OR EXISTS(SELECT 1 FROM reviewed_carrier_no_dispatch_evidence e WHERE e.release_id=NEW.release_id)))
       OR (w.handover_mode='carrier_delivery' AND EXISTS(SELECT 1 FROM reviewed_carrier_dispatch_handover d WHERE d.release_id=NEW.release_id
         AND d.parcel_id=NEW.parcel_id AND d.batch_id=NEW.batch_id AND NEW.evidence_ref NOT IN (d.quote_proof,d.request_proof,d.dispatch_evidence_ref)))
     )
@@ -130,6 +147,7 @@ WHEN NEW.reviewed_delivery_parcel_id IS NOT NULL AND NOT EXISTS(
     AND b.release_revision=NEW.reviewed_delivery_base_release_revision
     AND b.order_revision=NEW.reviewed_delivery_base_order_revision
     AND b.parcel_revision=NEW.reviewed_delivery_base_parcel_revision
+    AND NEW.reviewed_delivery_destination=a.destination_snapshot
     AND b.release_status='ready_for_pickup' AND b.logistics_state='ready_for_collection'
     AND NEW.mode='carrier_delivery' AND NEW.state='delivery_quote_pending_consent'
     AND NEW.carrier_covers_destination=0 AND NEW.quoted_fee_tjs_minor IS NULL AND NEW.dispatch_evidence_ref IS NULL
@@ -166,3 +184,70 @@ BEGIN
     AND logistics_state='out_for_delivery';
   SELECT RAISE(ABORT,'reviewed_pickup_handover_guard') WHERE changes()<>1;
 END;
+
+
+-- This customer-authorized minimum destination is immutable. Never use a
+-- mutable profile address to re-interpret a request already sent to a carrier.
+CREATE TRIGGER reviewed_carrier_destination_immutable BEFORE UPDATE ON handover_intents
+WHEN OLD.reviewed_delivery_parcel_id IS NOT NULL AND
+  (NEW.reviewed_delivery_destination IS NOT OLD.reviewed_delivery_destination
+    OR NEW.reviewed_delivery_address_id IS NOT OLD.reviewed_delivery_address_id
+    OR NEW.reviewed_delivery_address_revision IS NOT OLD.reviewed_delivery_address_revision
+    OR NEW.reviewed_delivery_parcel_id IS NOT OLD.reviewed_delivery_parcel_id
+    OR NEW.carrier_id IS NOT OLD.carrier_id
+    OR (OLD.reviewed_delivery_attempted_at IS NOT NULL AND NEW.reviewed_delivery_attempted_at IS NOT OLD.reviewed_delivery_attempted_at)
+    OR (OLD.reviewed_delivery_not_dispatched_proof IS NOT NULL AND NEW.reviewed_delivery_not_dispatched_proof IS NOT OLD.reviewed_delivery_not_dispatched_proof))
+BEGIN SELECT RAISE(ABORT,'reviewed_carrier_destination_immutable'); END;
+
+-- Reconciliation is not a new dispatch. Work against the exact recorded
+-- historical attempt, not the currently edited/expired commercial offer.
+CREATE VIEW reviewed_carrier_attempt_basis AS
+SELECT d.id AS intent_id,d.revision AS intent_revision,d.release_id,w.revision AS release_revision,
+  d.state AS intent_state,d.dispatch_evidence_ref AS attempt_proof,d.carrier_id,d.reviewed_delivery_destination,
+  d.reviewed_delivery_not_dispatched_proof AS no_dispatch_proof,
+  w.status AS release_status,w.handover_mode AS release_mode,p.id AS parcel_id,p.revision AS parcel_revision,
+  b.id AS batch_id,p.evidence_ref AS parcel_proof,b.evidence_ref AS batch_proof,
+  h.evidence_ref AS readiness_proof,
+  o.id AS order_id,o.logistics_state,o.order_ref,o.customer_id,o.revision AS order_revision,
+  q.quote_revision,q.fee_tjs_minor,q.request_proof,q.quote_proof
+FROM handover_intents d
+JOIN warehouse_releases w ON w.id=d.release_id AND w.status='delivery_outcome_unknown' AND w.handover_mode='carrier_delivery'
+JOIN reviewed_warehouse_pickup h ON h.release_id=w.id AND h.parcel_id=d.reviewed_delivery_parcel_id
+JOIN cargo_parcels p ON p.id=h.parcel_id AND p.order_ref=w.order_ref AND p.item_ref=w.item_ref AND p.revision=h.parcel_revision
+  AND p.custody_state='released_to_warehouse'
+JOIN cargo_batches b ON b.id=p.batch_id AND b.carrier_id=d.carrier_id AND b.status='released'
+JOIN orders o ON o.order_ref=w.order_ref AND o.customer_id=w.authorized_customer_ref AND o.logistics_state='delivery_requested'
+JOIN reviewed_carrier_delivery_quotes q ON q.intent_id=d.id AND q.quote_revision=d.reviewed_delivery_quote_revision
+  AND q.quote_revision=d.reviewed_delivery_consent_revision AND q.fee_tjs_minor=d.consented_fee_tjs_minor
+  AND q.fee_tjs_minor=d.quoted_fee_tjs_minor AND q.request_proof=d.reviewed_delivery_request_proof
+JOIN evidence_objects sent ON sent.id=q.request_proof AND sent.kind='delivery_proof' AND sent.owner_kind='owner'
+JOIN evidence_objects quoted ON quoted.id=q.quote_proof AND quoted.kind='delivery_proof' AND quoted.owner_kind='owner'
+JOIN evidence_objects attempted ON attempted.id=d.dispatch_evidence_ref AND attempted.kind='delivery_proof' AND attempted.owner_kind='owner'
+WHERE d.mode='carrier_delivery' AND d.reviewed_delivery_destination IS NOT NULL
+  AND d.state IN ('dispatch_outcome_unknown','cancelled_verified')
+  AND julianday(q.recorded_at)<=julianday(d.fee_consented_at)
+  AND julianday(d.fee_consented_at)<=julianday(d.reviewed_delivery_attempted_at)
+  AND julianday(d.reviewed_delivery_attempted_at)<julianday(q.expires_at)
+  AND NOT EXISTS(SELECT 1 FROM recovery_quarantine held WHERE held.state='OPEN' AND held.ref_type='evidence'
+    AND held.ref_id IN (sent.id,quoted.id,attempted.id));
+
+-- Negative proof resolves uncertainty but only an explicit buyer choice can
+-- restore the old warehouse option, and only while original pickup is valid.
+CREATE VIEW reviewed_delivery_pickup_return_basis AS
+SELECT a.* FROM reviewed_carrier_attempt_basis a
+JOIN evidence_objects cancelled ON cancelled.id=a.no_dispatch_proof AND cancelled.kind='delivery_proof' AND cancelled.owner_kind='owner'
+JOIN custom_quote_checkout_bindings original ON original.order_id=a.order_id AND original.carrier_id=a.carrier_id
+JOIN custom_quote_checkout_acceptances accepted ON accepted.order_id=a.order_id AND accepted.quote_id=original.quote_id
+JOIN current_carrier_coverage_authority coverage ON coverage.coverage_id=original.coverage_id
+  AND coverage.carrier_version=original.carrier_version AND coverage.delivery_locality_id=original.delivery_locality_id
+JOIN carrier_locality_coverage verified ON verified.id=coverage.coverage_id AND verified.revision=original.coverage_revision
+JOIN evidence_objects pickup ON pickup.id=a.readiness_proof AND pickup.kind='delivery_proof' AND pickup.owner_kind='owner'
+JOIN orders o ON o.id=a.order_id AND o.active_quote_revision=original.quote_revision AND o.order_status='active'
+  AND o.payment_state='verified_paid' AND o.procurement_state='purchased'
+JOIN cargo_parcels p ON p.id=a.parcel_id
+JOIN order_items i ON i.id=p.item_ref AND i.order_id=o.id AND i.customer_id=o.customer_id AND i.quantity=p.affected_qty
+WHERE a.intent_state='cancelled_verified'
+  AND NOT EXISTS(SELECT 1 FROM cargo_parcels other WHERE other.order_ref=p.order_ref AND other.item_ref=p.item_ref AND other.id<>p.id)
+  AND NOT EXISTS(SELECT 1 FROM handover_receipts r WHERE r.release_id=a.release_id AND (r.disputed_units>0 OR r.storage_exception_open=1))
+  AND NOT EXISTS(SELECT 1 FROM recovery_quarantine held WHERE held.state='OPEN' AND held.ref_type='evidence'
+    AND held.ref_id IN (cancelled.id,pickup.id,p.evidence_ref));
