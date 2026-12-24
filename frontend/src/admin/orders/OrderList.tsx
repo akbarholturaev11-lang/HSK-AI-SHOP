@@ -44,7 +44,7 @@ export function OrderRows({ orders, navigate }: { orders: readonly OwnerOrder[];
       <span className="min-w-0 flex-1 basis-52"><strong className="line-clamp-2 [overflow-wrap:anywhere]">{order.label ?? order.order_ref}</strong>
         <span className="mt-0.5 block text-xs text-ink-secondary">{order.order_ref} · {order.quantity} дона · {day.format(new Date(order.created_at))}</span></span>
       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${waiting.includes(stage) ? "bg-gold-soft text-gold-ink" : "bg-card-surface text-ink-secondary"}`}>{STAGES[stage]}</span>
-      <span className="w-24 text-right text-sm font-semibold tabular-nums">{order.total_tjs_minor === null ? "—" : formatTjs(order.total_tjs_minor)}</span>
+      <span className={`ml-auto text-right text-sm font-semibold tabular-nums sm:ml-0 sm:w-24 ${order.total_tjs_minor === null ? "hidden sm:block" : ""}`}>{order.total_tjs_minor === null ? "—" : formatTjs(order.total_tjs_minor)}</span>
     </a></li>;
   })}</ul>;
 }
