@@ -62,7 +62,7 @@ describe("exact parent customer token exchange (synthetic)", () => {
     await expect(exchange(send)({ ...request, state: "different_original_state" })).resolves.toBeNull();
     const first = send.mock.calls[0];
     expect(first?.[0].href).toBe(issuer + "/oauth/token");
-    expect(first?.[1]).toMatchObject({ method: "POST", redirect: "error" });
+    expect(first?.[1]).toMatchObject({ method: "POST", redirect: "manual" });
     expect(new Headers(first?.[1].headers).get("authorization")).toBe(`Basic ${btoa(`${config.clientId}:${clientCredential}`)}`);
     const body = first?.[1].body;
     expect(body instanceof URLSearchParams ? Object.fromEntries(body) : body).toEqual({
@@ -105,6 +105,6 @@ describe("exact parent customer token exchange (synthetic)", () => {
     const deps = { clientCredential, trustedJwks: { keys: [jwk] }, send };
     expect(() => createParentCodeExchange({ ...config, tokenEndpoint: "https://another.example/oauth/token" }, deps)).toThrow();
     expect(() => createParentCodeExchange({ ...config, activeKeys: config.activeKeys.map((key) => ({ ...key, status: "retired" })) }, deps)).toThrow();
-    expect(send).toHaveBeenCalledExactlyOnceWith(new URL(config.tokenEndpoint), expect.objectContaining({ redirect: "error" }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(new URL(config.tokenEndpoint), expect.objectContaining({ redirect: "manual" }));
   });
 });

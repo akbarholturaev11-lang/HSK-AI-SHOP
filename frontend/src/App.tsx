@@ -53,7 +53,7 @@ import { sendCustomerRequest, sendCustomReferencePhoto, validReferencePhoto, typ
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
-  parseShopAccountPath, readShopCustomerSession, ShopAccountView, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
+  parseShopAccountPath, readShopCustomerSession, ShopAccountView, signInNotice, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
 } from "./account/shop-customer";
 import {
   buildCategorySeo,
@@ -1269,6 +1269,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "checkout", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
+          authNotice={accountPath === "/auth" ? signInNotice(routeQuery.get("auth")) : undefined}
           payments={accountPath === "/payments" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
             <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
               onOpenOrder={openOrderRecord} onOpenReturns={() => navigateAccount("/returns")}

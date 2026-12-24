@@ -97,6 +97,16 @@ export async function startCustomerAuth(
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + AUTH_TX_TTL_SECONDS * 1000).toISOString();
 
+  // Transactions are short-lived by contract. Each start clears a bounded
+  // number of day-old ones, so abandoned sign-ins never pile up.
+  await db
+    .prepare(
+      `DELETE FROM customer_auth_transactions WHERE state IN (
+         SELECT state FROM customer_auth_transactions WHERE expires_at < ? ORDER BY expires_at LIMIT 50)`,
+    )
+    .bind(new Date(now.getTime() - 24 * 3600 * 1000).toISOString())
+    .run();
+
   await db
     .prepare(
       `INSERT INTO customer_auth_transactions (

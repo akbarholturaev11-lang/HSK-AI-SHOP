@@ -20,6 +20,7 @@ import {
   validateReturnPath,
   type CodeExchangeAdapter,
 } from "../auth/exchange";
+import { createParentCodeExchange } from "../auth/parent-code-exchange";
 import {
   CURRENT_LEGAL_DOCS,
   recordCustomerAcknowledgements,
@@ -101,8 +102,30 @@ export interface CustomerAuthRouteOptions {
   currentLegalDocs?: CurrentLegalDocs;
 }
 
+// A failed browser sign-in returns to the sign-in page with a reason only,
+// never with the code, the state or anything about the account.
+type SignInNotice = "failed" | "documents" | "switch";
+function browserSignInPage(savedPath: string | null, notice: SignInNotice): string {
+  const ru = savedPath === "/ru" || savedPath?.startsWith("/ru/") === true;
+  return `${ru ? "/ru" : ""}/auth?auth=${notice}`;
+}
+
 export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {}): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
+  const legalDocs = options.currentLegalDocs ?? CURRENT_LEGAL_DOCS;
+
+  // Explicit options win. Without them sign-in opens only from the validated
+  // environment, that is the customer.signin switch with all its settings.
+  const issuerOf = (c: AppContext) => options.issuerConfig ?? c.get("config").customerSignIn?.issuer ?? null;
+  const exchangeOf = (c: AppContext): CodeExchangeAdapter | undefined => {
+    if (options.exchangeCode) return options.exchangeCode;
+    const settings = c.get("config").customerSignIn;
+    return settings ? createParentCodeExchange(settings.issuer, {
+      clientCredential: settings.clientCredential,
+      trustedJwks: settings.trustedJwks,
+      send: (url, init) => fetch(url, init),
+    }) : undefined;
+  };
 
   router.use("*", async (c, next) => {
     await next();
@@ -135,12 +158,17 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
   // POST /api/v1/auth/start
   router.post("/start", async (c) => {
     if (!sameOriginWrite(c)) return fail(c, "forbidden");
-    const issuerConfig = options.issuerConfig ?? null;
+    const issuerConfig = issuerOf(c);
     if (issuerConfig === null) return fail(c, "forbidden");
 
     const rawBody = await jsonBody(c);
     const parsed = startBodySchema.safeParse(rawBody ?? {});
     if (!parsed.success) return fail(c, "invalid_request");
+    // PLAN §3A: the server checks the document versions before a membership can exist.
+    if (parsed.data.acknowledgements_accepted === true &&
+        (parsed.data.terms_version !== legalDocs.termsVersion || parsed.data.privacy_version !== legalDocs.privacyVersion)) {
+      return fail(c, "state_conflict");
+    }
 
     const activeToken = customerTokenFromRequest(c);
     const activeSession = await lookupCustomerSession(c.env.SHOP_DB, activeToken);
@@ -180,8 +208,8 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
 
   // GET /api/v1/auth/callback
   router.get("/callback", async (c) => {
-    const issuerConfig = options.issuerConfig ?? null;
-    const exchangeCode = options.exchangeCode;
+    const issuerConfig = issuerOf(c);
+    const exchangeCode = exchangeOf(c);
     if (issuerConfig === null || exchangeCode === undefined) return fail(c, "forbidden");
 
     const state = c.req.query("state");
@@ -189,12 +217,12 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     const browser = acceptsBrowserDocument(c.req.header("Accept") ?? "", c.req.header("Sec-Fetch-Mode"));
     const confirmSwitch = !browser && c.req.query("confirm_switch") === "1";
     if (!state || !code || state.length > 256 || code.length > 512) {
-      return fail(c, "invalid_request");
+      return browser ? c.redirect(browserSignInPage(null, "failed"), 303) : fail(c, "invalid_request");
     }
 
     const browserToken = getCookie(c, AUTH_TX_COOKIE) ?? null;
     const activeSessionToken = customerTokenFromRequest(c);
-    const callbackUri = options.callbackUri ?? new URL(c.req.url).origin + "/api/v1/auth/callback";
+    const callbackUri = options.callbackUri ?? c.get("config").origin + "/api/v1/auth/callback";
 
     const result = await completeCustomerAuthCallback(c.env.SHOP_DB, issuerConfig, {
       state,
@@ -209,6 +237,11 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     deleteCookie(c, AUTH_TX_COOKIE, { path: "/", secure: true });
 
     if (!result.accepted) {
+      if (browser) {
+        return c.redirect(browserSignInPage(result.returnPath,
+          result.outcome === "require_acknowledgements" ? "documents"
+            : result.outcome === "require_switch_confirmation" ? "switch" : "failed"), 303);
+      }
       if (result.outcome === "require_switch_confirmation") {
         return c.json(
           {
@@ -264,8 +297,12 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     const token = customerTokenFromRequest(c);
     const session = await lookupCustomerSession(c.env.SHOP_DB, token);
     const fixture = c.get("config").customReferenceFixtureTtlSeconds !== null;
+    // Present only while sign-in is open, with the documents it asks to accept.
+    const signIn = issuerOf(c) === null ? {} : {
+      sign_in: { terms_version: legalDocs.termsVersion, privacy_version: legalDocs.privacyVersion },
+    };
     if (session === null) {
-      return c.json({ authenticated: false, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
+      return c.json({ authenticated: false, ...signIn, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
     }
     return c.json(
       {
@@ -274,6 +311,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         status: session.status,
         acknowledgements_accepted: session.acknowledgementsAccepted,
         expires_at: session.expiresAt,
+        ...signIn,
         ...(fixture && session.status === "active" ? { custom_reference_photos: true } : {}),
         // The verified row has independent random metadata. Scope that
         // metadata for a browser draft only; never expose its ID or derive
@@ -328,7 +366,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         termsVersion: parsed.data.terms_version,
         privacyVersion: parsed.data.privacy_version,
       },
-      options.currentLegalDocs ?? CURRENT_LEGAL_DOCS,
+      legalDocs,
     );
 
     if (!result.accepted) {

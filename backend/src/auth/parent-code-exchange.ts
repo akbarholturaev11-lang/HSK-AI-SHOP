@@ -1,6 +1,6 @@
-// Isolated Shop RP adapter for the exact parent token contract. No production
-// binding or default fetch: a reviewed caller must explicitly supply trusted
-// keys, a credential, and a transport independently of any token/header.
+// Shop RP adapter for the exact parent token contract. No default fetch: the
+// caller explicitly supplies trusted keys, a credential, and a transport
+// independently of any token/header.
 import {
   issuerAssertionSchema,
   pinnedIssuerConfigSchema,
@@ -86,7 +86,9 @@ export function createParentCodeExchange(
     try {
       const response = await deps.send(new URL(endpoint), {
         method: "POST",
-        redirect: "error",
+        // The Workers runtime refuses "error". A redirect stays unfollowed
+        // and is not an ok answer, so readToken drops it.
+        redirect: "manual",
         headers: { Authorization: authorization, Accept: "application/json",
           "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({

@@ -738,12 +738,14 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
 
     const env = makeEnv();
 
-    // 1. Guest session lookup returns authenticated: false
+    // 1. Guest session lookup returns authenticated: false and, while sign-in
+    // is open, the document versions it asks to accept.
+    const signIn = { terms_version: "2026-12-17", privacy_version: "2026-12-17" };
     const guestRes = await testApp.fetch(new Request("http://localhost:5173/api/v1/auth/session"), env);
     expect(guestRes.status).toBe(200);
     expect(guestRes.headers.get("Cache-Control")).toBe("no-store");
     expect(guestRes.headers.get("Referrer-Policy")).toBe("no-referrer");
-    expect(await guestRes.json()).toEqual({ authenticated: false });
+    expect(await guestRes.json()).toEqual({ authenticated: false, sign_in: signIn });
 
     // 2. Start from foreign origin is blocked by CSRF guard
     const badOrigin = await testApp.fetch(
@@ -838,7 +840,7 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
       }),
       env,
     );
-    expect(await afterLogout.json()).toEqual({ authenticated: false });
+    expect(await afterLogout.json()).toEqual({ authenticated: false, sign_in: signIn });
   });
 });
 

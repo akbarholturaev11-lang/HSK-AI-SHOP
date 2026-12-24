@@ -209,7 +209,7 @@ describe("Shop Edge SEO & GEO", () => {
     expect(offHtml).not.toContain("https://schema.org/InStock");
 
     // With LakLak channel enabled in projection: truthful InStock + TJS price, zero AggregateRating
-    const onResolved = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/p/hsk-3-textbook");
+    const onResolved = await resolveSeoPage(db, ORIGIN, { flags: { "catalog.laklak": true } }, "/p/hsk-3-textbook");
     expect(onResolved.status).toBe(200);
     const html = renderSeoDocument(onResolved.head, onResolved.noscriptHtml);
     expect(html).toContain('property="og:type" content="product"');
@@ -218,6 +218,32 @@ describe("Shop Edge SEO & GEO", () => {
     expect(html).toContain('"availability":"https://schema.org/InStock"');
     expect(html).not.toContain("AggregateRating");
     expect(html).not.toContain("aggregateRating");
+  });
+
+  // Production opens LakLak for guests without an ambient flag. The pages a
+  // search engine reads must follow the same rule as the storefront.
+  it("production pages show the LakLak offers a guest sees, and only those with a direct LakLak link", async () => {
+    const page = async (path: string) => {
+      const res = await app.request(ORIGIN + path, {}, testEnvBindings({
+        SHOP_ENV: "production", SHOP_ORIGIN: ORIGIN, SHOP_DB: db, RELEASE_FLAGS: '{"catalog.laklak":true}',
+        SHOP_MEDIA: { get: () => Promise.resolve(null) }, ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) },
+      }));
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    const link = (url: string) => db.prepare("UPDATE offers SET destination_ref = ? WHERE id = 'ofr_hsk3_laklak'").bind(url).run();
+    expect(await page("/p/hsk-3-textbook")).not.toContain("https://schema.org/InStock");
+    await link("https://laklak.tj/tg/products/123");
+    try {
+      const html = await page("/p/hsk-3-textbook");
+      expect(html).toContain('property="product:price:amount" content="125.00"');
+      expect(html).toContain('"availability":"https://schema.org/InStock"');
+      expect(await (await req("/p/hsk-3-textbook")).text()).not.toContain("https://schema.org/InStock");
+    } finally { await link(`${ORIGIN}/p/hsk-3-textbook`); }
+    // Nothing closed is promised to an AI assistant.
+    const llms = await page("/llms.txt");
+    expect(llms).toContain("LakLak local stock");
+    expect(llms).not.toMatch(/China catalog preorder|Custom China order/);
   });
 
   it("S02.02: the mounted product page suppresses stale offer claims but still shows a verified zero", async () => {
@@ -338,7 +364,7 @@ describe("Shop Edge SEO & GEO", () => {
     expect(htmlTj).toContain('hreflang="ru"');
 
     // When LakLak channel flag is enabled, matching HSK 3 products populate the ItemList
-    const enabledHsk3 = await resolveSeoPage(db, ORIGIN, { "catalog.laklak": true }, "/hsk/3");
+    const enabledHsk3 = await resolveSeoPage(db, ORIGIN, { flags: { "catalog.laklak": true } }, "/hsk/3");
     expect(enabledHsk3.status).toBe(200);
     expect(renderSeoDocument(enabledHsk3.head, enabledHsk3.noscriptHtml)).toContain("hsk-3-textbook");
 

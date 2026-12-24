@@ -1,5 +1,6 @@
 // Step 2.2. Binding types and fail-closed validation (PLAN S02.01a).
 // Validation runs before any I/O: a wrong or missing binding stops the request.
+import { pinnedIssuerConfigSchema, type PinnedIssuerConfig } from "@hsk-ai-shop/shared";
 import { CATALOG_FLAGS } from "./catalog/offers";
 import type { ParentSnapshotSettings } from "./parent/snapshot";
 
@@ -8,6 +9,8 @@ export type ShopEnvName = "local" | "test" | "production";
 export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
 // PLAN S12.04g, S14.03a. Sends the signed catalog to HSK AI. Off by default.
 export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
+// PLAN §3A. Customer sign-in with the shared HSK AI account. Off by default.
+export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
 
 export interface Env {
   SHOP_DB: D1Database;
@@ -36,6 +39,16 @@ export interface Env {
   // Missing or damaged settings only stop the sending.
   SHOP_P7_PARENT_ORIGIN?: string;
   SHOP_P7_SIGNING_KEY?: string;
+  // HSK AI as the customer issuer, all six from its SHOP_CUSTOMER_* settings:
+  // origin, client, audience, the client credential (a Worker secret), and the
+  // key id with the raw Ed25519 public key, 32 bytes base64url.
+  // Missing or damaged settings only keep sign-in closed.
+  SHOP_CUSTOMER_ISSUER?: string;
+  SHOP_CUSTOMER_CLIENT_ID?: string;
+  SHOP_CUSTOMER_AUDIENCE?: string;
+  SHOP_CUSTOMER_CLIENT_CREDENTIAL?: string;
+  SHOP_CUSTOMER_SIGNING_KID?: string;
+  SHOP_CUSTOMER_SIGNING_PUBLIC_KEY?: string;
   // Synthetic reference-photo retention fixture, only on a test loopback.
   // No legal retention duration or real-data activation is configured here.
   SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS?: string;
@@ -51,8 +64,13 @@ const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
 const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME", "SHOP_TELEGRAM_NOTICES_FROM"] as const;
 const SNAPSHOT_KEYS = ["SHOP_P7_PARENT_ORIGIN", "SHOP_P7_SIGNING_KEY"] as const;
-const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY"];
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|SIGNING_KEY)/i;
+const SIGN_IN_KEYS = [
+  "SHOP_CUSTOMER_ISSUER", "SHOP_CUSTOMER_CLIENT_ID", "SHOP_CUSTOMER_AUDIENCE",
+  "SHOP_CUSTOMER_CLIENT_CREDENTIAL", "SHOP_CUSTOMER_SIGNING_KID", "SHOP_CUSTOMER_SIGNING_PUBLIC_KEY",
+] as const;
+const BRIDGE_KEYS = ["PARENT_ADMIN_ORIGIN", "PARENT_BRIDGE_PUBLIC_KEY"] as const;
+const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY", "SHOP_CUSTOMER_CLIENT_CREDENTIAL"];
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|SIGNING_KEY|CREDENTIAL)/i;
 
 export class BindingError extends Error {
   override name = "BindingError";
@@ -74,6 +92,51 @@ export interface ValidatedEnv {
   telegram: TelegramSettings | null;
   // null unless the parent.snapshot switch is on and both settings are valid.
   parentSnapshot: ParentSnapshotSettings | null;
+  // null unless the customer.signin switch is on and all its settings are valid.
+  customerSignIn: CustomerSignInSettings | null;
+}
+
+export interface CustomerSignInSettings {
+  issuer: PinnedIssuerConfig;
+  clientCredential: string;
+  trustedJwks: { keys: { kid: string; kty: "OKP"; crv: "Ed25519"; alg: "EdDSA"; use: "sig"; x: string }[] };
+}
+
+function readCustomerSignIn(record: Record<string, unknown>, envName: ShopEnvName, shopOrigin: string): CustomerSignInSettings | null {
+  const { SHOP_CUSTOMER_CLIENT_CREDENTIAL: clientCredential, SHOP_CUSTOMER_SIGNING_KID: kid, SHOP_CUSTOMER_SIGNING_PUBLIC_KEY: x } = record;
+  if (envName === "local" || typeof clientCredential !== "string" || !/^[!-~]{32,256}$/.test(clientCredential) ||
+      typeof kid !== "string" || typeof x !== "string" || !BASE64URL_32.test(x)) return null;
+  try {
+    const issuer = parseOrigin(record.SHOP_CUSTOMER_ISSUER).origin;
+    if (issuer === shopOrigin) return null;
+    // HTTPS on both sides is part of the shared contract schema.
+    const pinned = pinnedIssuerConfigSchema.safeParse({
+      issuer, clientId: record.SHOP_CUSTOMER_CLIENT_ID, audience: record.SHOP_CUSTOMER_AUDIENCE,
+      tokenEndpoint: `${issuer}/oauth/token`, jwksUri: `${issuer}/.well-known/jwks.json`,
+      registeredCallbacks: [`${shopOrigin}/api/v1/auth/callback`], allowedAlgorithms: ["EdDSA"],
+      activeKeys: [{ kid, alg: "EdDSA", kty: "OKP", crv: "Ed25519", use: "sig", status: "active" }],
+      maxClockSkewSeconds: 30, maxCodeAgeSeconds: 300,
+    });
+    // The same shape HSK AI and the code exchange accept, or nothing opens.
+    if (!pinned.success || !/^[A-Za-z0-9._-]{4,128}$/.test(pinned.data.clientId)) return null;
+    return {
+      issuer: pinned.data, clientCredential,
+      trustedJwks: { keys: [{ kid, kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", x }] },
+    };
+  } catch {
+    return null;
+  }
+}
+
+// In production a missing or damaged bridge setting closes the bridge only,
+// never the storefront.
+function readProductionBridge(record: Record<string, unknown>, shopOrigin: string): BridgeSettings | null {
+  try {
+    const bridge = parseBridge(record.PARENT_ADMIN_ORIGIN, record.PARENT_BRIDGE_PUBLIC_KEY, shopOrigin);
+    return bridge?.parentOrigin.startsWith("https:") ? bridge : null;
+  } catch {
+    return null;
+  }
 }
 
 function readParentSnapshot(record: Record<string, unknown>, envName: ShopEnvName, shopOrigin: string): ParentSnapshotSettings | null {
@@ -145,20 +208,21 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     Number(rawReferenceFixtureTtl) <= 3600 ? Number(rawReferenceFixtureTtl) : null;
   const reviewedCarrierDeliveryFixture = loopbackLaklakFixture && record.SHOP_TEST_REVIEWED_CARRIER_DELIVERY === "true";
   const telegram = readTelegram(record, envName as ShopEnvName);
-  const { snapshotOn, ...flags } = release;
-  const parentSnapshot = snapshotOn ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
+  const { switches, ...flags } = release;
+  const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
+  const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
-    // Only these resources are currently reviewed for production. Issuer,
-    // bridge and provider credentials are separate releases, not env overrides.
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
+    // Only these resources are currently reviewed for production. Provider
+    // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: null, telegram, parentSnapshot };
+    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -218,7 +282,7 @@ export function parseOrigin(value: unknown): { origin: string; rpId: string } {
 function parseReleaseFlags(
   value: unknown,
   laklakMode: false | "loopback_fixture" | "production_guest" = false,
-): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> & { snapshotOn: boolean } {
+): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> & { switches: ReadonlySet<string> } {
   if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
   let parsed: unknown;
   try {
@@ -231,13 +295,13 @@ function parseReleaseFlags(
   }
   const ambient: [string, boolean][] = [];
   let guestShopLaklak = false;
-  let snapshotOn = false;
+  const switches = new Set<string>();
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
-    } else if (flag === PARENT_SNAPSHOT_FLAG && on === true && laklakMode) {
-      // Read only by the scheduled sender; it opens no route and no channel.
-      snapshotOn = true;
+    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG) && on === true && laklakMode) {
+      // Not ambient: each is read only by its own part, together with its settings.
+      switches.add(flag);
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {
       // The isolated #13 loopback fixture keeps its existing test-only
       // ambient flag. Production cannot activate any ambient feature.
@@ -247,7 +311,7 @@ function parseReleaseFlags(
       throw new BindingError(`release flag ${flag} must stay off`);
     }
   }
-  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak, snapshotOn };
+  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak, switches };
 }
 
 // Static check of the Worker configuration, run in tests and CI before any

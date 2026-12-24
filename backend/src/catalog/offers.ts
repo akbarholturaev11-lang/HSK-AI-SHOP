@@ -45,10 +45,12 @@ export function enabledChannels(flags: Readonly<Record<string, boolean>>, surfac
 
 // The channels open to a guest outside the ambient flags: production opens
 // LakLak alone, and only as a direct link to the official product page.
-export function publicChannels(config: { releaseFlags: Readonly<Record<string, boolean>>; guestShopLaklak: boolean }): {
+export interface PublicChannels {
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
-} {
+}
+
+export function publicChannels(config: { releaseFlags: Readonly<Record<string, boolean>>; guestShopLaklak: boolean }): PublicChannels {
   return config.guestShopLaklak
     ? { flags: { [CATALOG_FLAGS.laklak]: true }, laklakLinks: "direct_product_only" }
     : { flags: config.releaseFlags };

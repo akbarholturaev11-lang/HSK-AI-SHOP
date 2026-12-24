@@ -4,10 +4,13 @@ import { CustomerHelpPanel } from "../../support/customer-help";
 import type { Lang } from "../../locales";
 import { ShopAboutGuide, ShopIosGuide } from "./AccountGuides";
 import { accountVectors, type AccountIconName } from "./vectors";
+import type { SignInNotice } from "./notice";
 import type { AccountNavigation, AccountReturnPath, ShopAccountPath } from "./routes";
 import { signOutShopCustomer, type ShopCustomerSession } from "./session";
 import { AccountChannelDetails, AccountSettingsDetails, ShopSettingsSnapshot, settingsChannelLabel, useSettingsPreview } from "./settingsPreview";
 
+const ShopSignIn = lazy(() => import("./SignIn").then((module) => ({ default: module.ShopSignIn })));
+const LegalDocument = lazy(() => import("./LegalDocument").then((module) => ({ default: module.LegalDocument })));
 const DeletionStatus = lazy(() => import("./DeletionStatus").then((module) => ({ default: module.DeletionStatus })));
 
 const COPY = {
@@ -24,7 +27,7 @@ const COPY = {
     providers: "Як ҳисоб барои ҳар ду", signInIntro: "Бо ҳисоби HSK AI ворид шавед. Баъд ба саҳифаи пешина бармегардед.",
     google: "Бо Google ворид шудан", telegram: "Бо Telegram ворид шудан", shop: "Бозгашт ба мағоза",
     noSubmit: "Воридшавӣ дархостро намефиристад.", language: "Забон", promo: "Паёмҳои рекламавӣ",
-    privacy: "Махфият", terms: "Шартҳои харид", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
+    privacy: "Махфият", terms: "Шартҳои харид", useTerms: "Шартҳои истифода", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
     all: "Ҳама", china: "Аз Чин", active: "Фаъол", history: "Таърих", payment: "Пардохт", refund: "Бозпас",
     offers: "Пешниҳодҳо", readAll: "Ҳамаро хондам", addAddress: "Илова кардани суроға", addressEdit: "Таҳрири суроға",
     deleteNote: "Танҳо ҳисоби SHOP. Ҳисоби омӯзишии HSK AI ва натиҷаҳои дарсҳоятон боқӣ мемонанд.",
@@ -43,7 +46,7 @@ const COPY = {
     providers: "Один аккаунт для обоих", signInIntro: "Войдите с аккаунтом HSK AI. Затем вернитесь на предыдущую страницу.",
     google: "Войти через Google", telegram: "Войти через Telegram", shop: "Вернуться в магазин",
     noSubmit: "Вход не отправляет запрос.", language: "Язык", promo: "Рекламные сообщения",
-    privacy: "Конфиденциальность", terms: "Условия покупки", logout: "Выйти", notConfigured: "Пока недоступно",
+    privacy: "Конфиденциальность", terms: "Условия покупки", useTerms: "Условия использования", logout: "Выйти", notConfigured: "Пока недоступно",
     all: "Все", china: "Из Китая", active: "Активные", history: "История", payment: "Оплата", refund: "Возврат",
     offers: "Предложения", readAll: "Отметить всё прочитанным", addAddress: "Добавить адрес", addressEdit: "Редактировать адрес",
     deleteNote: "Только аккаунт SHOP. Учебный аккаунт HSK AI и результаты уроков сохранятся.",
@@ -59,6 +62,7 @@ const tiles = [
 const parentByPath: Partial<Record<ShopAccountPath, ShopAccountPath>> = {
   "/addresses/new": "/addresses", "/settings/account": "/settings", "/settings/about": "/settings",
   "/settings/delete": "/settings", "/settings/notifications": "/settings", "/settings/install": "/settings/notifications",
+  "/legal/terms": "/settings", "/legal/privacy": "/settings",
 };
 
 export interface ShopAccountViewProps {
@@ -77,6 +81,8 @@ export interface ShopAccountViewProps {
   /** Only pass a verified official Shop bot deep link. No production default. */
   telegramContactHref?: string;
   offline?: boolean;
+  /** Why the last sign-in came back without a session. */
+  authNotice?: SignInNotice | undefined;
 }
 
 function Icon({ name, className }: { name: AccountIconName; className?: string }) {
@@ -89,6 +95,8 @@ function Icon({ name, className }: { name: AccountIconName; className?: string }
 function stateTitle(path: ShopAccountPath, t: Copy): string {
   switch (path) {
     case "/auth": return t.auth;
+    case "/legal/terms": return t.useTerms;
+    case "/legal/privacy": return t.privacy;
     case "/favorites": return t.favorites;
     case "/returns": return t.returns;
     case "/payments": return t.payments;
@@ -146,7 +154,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, offline, recommendations, resume, back, inbox, returnHistory, payments,
+  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, offline, recommendations, resume, back, inbox, returnHistory, payments, authNotice,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -165,6 +173,12 @@ export function ShopAccountView({
   const future = (target: ShopAccountPath | "/orders") => navigate(target);
   const byPath = () => { if (back) back(resume ?? "/profile"); else navigate(resume ?? "/profile"); };
   const signIn = () => navigate("/auth", path === "/auth" ? "/profile" : path);
+  const signInDocuments = session.kind === "guest" || session.kind === "customer" ? session.signIn : undefined;
+  const lazyPage = (page: ReactNode) => <RouteLoadBoundary
+    loading={<div role="status" aria-busy="true" className="min-h-40 rounded-md bg-card-surface p-4 motion-safe:animate-pulse"><span className="sr-only">{t.loading}</span></div>}
+    failed={<div role="alert" className="min-h-28 rounded-md bg-card-surface p-4">
+      <p>{t.unavailable}</p><button type="button" onClick={() => window.location.reload()} className="min-h-11 text-cinnabar-dark">{t.retry}</button>
+    </div>}>{page}</RouteLoadBoundary>;
   const status = <StatusPanel session={session} t={t} onSignIn={signIn} onRetry={refreshSession} />;
   let content: ReactNode;
   switch (path) {
@@ -181,8 +195,23 @@ export function ShopAccountView({
           </button>)}
         </div>
       </>; break;
+    case "/legal/terms": case "/legal/privacy": {
+      const terms = path === "/legal/terms";
+      content = session.kind === "loading" || session.kind === "idle" ? status : lazyPage(<LegalDocument lang={lang} document={terms ? "terms" : "privacy"}
+        requiredVersion={terms ? signInDocuments?.termsVersion : signInDocuments?.privacyVersion}
+        onBack={() => back ? back("/settings") : navigate("/settings")} />);
+      break;
+    }
     case "/auth":
-      content = <section className="mx-auto max-w-md pt-6 text-center">
+      content = signInDocuments && !(session.kind === "customer" && session.documentsAccepted) ? lazyPage(<ShopSignIn
+        key={`${session.kind}:${signInDocuments.termsVersion}:${signInDocuments.privacyVersion}`} lang={lang}
+        documents={signInDocuments} knownOwner={session.kind === "customer"} notice={authNotice}
+        returnPath={(lang === "ru" ? "/ru" : "") + (resume ?? "/profile")} onBack={byPath} refreshSession={refreshSession} />)
+        : session.kind === "loading" || session.kind === "idle" ? status
+        : customer ? <section className="mx-auto max-w-md pt-6 text-center">
+          <p role="status" className="text-lg font-semibold">{session.status === "active" ? t.verified : t.restricted}</p>
+          <button type="button" onClick={byPath} className="mt-3 min-h-11 text-cinnabar-dark">{t.shop}</button>
+        </section> : <section className="mx-auto max-w-md pt-6 text-center">
         <div className="text-xl font-semibold">HSK AI</div><h2 className="mt-3 text-[22px] font-semibold">{t.providers}</h2>
         <p className="mx-3 mt-3 text-sm text-ink-secondary">{t.signInIntro}</p>
         <div className="mt-6 grid gap-3">
@@ -212,8 +241,8 @@ export function ShopAccountView({
           <ShopSettingsSnapshot lang={lang} state={settings.state} retry={settings.retry} />
         </div>
         <div className="border-b border-divider py-2">
-          <ActionRow icon="check" label={t.privacy} run={() => future("/settings/about")} />
-          <ActionRow icon="card" label={t.terms} run={() => future("/settings/about")} />
+          <ActionRow icon="check" label={t.privacy} run={() => future(signInDocuments ? "/legal/privacy" : "/settings/about")} />
+          <ActionRow icon="card" label={signInDocuments ? t.useTerms : t.terms} run={() => future(signInDocuments ? "/legal/terms" : "/settings/about")} />
           <ActionRow icon="help" label={t.about} run={() => future("/settings/about")} />
         </div>
         <ActionRow icon="undo" label={t.logout} {...(customer && logout !== "pending" && !offline ? {

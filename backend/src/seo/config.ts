@@ -29,6 +29,7 @@ export const PRIVATE_NOINDEX_PREFIXES: readonly string[] = [
   "/settings",
   "/notifications",
   "/auth",
+  "/legal",
   "/api/",
 ];
 

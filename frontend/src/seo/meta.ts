@@ -38,6 +38,7 @@ export const PRIVATE_ROUTES: readonly string[] = [
   "/settings",
   "/notifications",
   "/auth",
+  "/legal",
 ];
 
 function cleanOrigin(origin: string): string {
