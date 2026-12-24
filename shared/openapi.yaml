@@ -572,6 +572,39 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: ownerEditProductText
+      summary: Replace a product's names, descriptions and category; the slug and public address never change.
+      description: Direct owner session only. A published product must still pass the text rules it was published under.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, title_tj, title_ru, description_tj, description_ru, categories]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                title_tj: { type: string, minLength: 1, maxLength: 160 }
+                title_ru: { type: string, minLength: 1, maxLength: 160 }
+                description_tj: { type: [string, "null"], minLength: 1, maxLength: 4000 }
+                description_ru: { type: [string, "null"], minLength: 1, maxLength: 4000 }
+                categories: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 48 } }
+      responses:
+        "200": { description: The product id and its new revision. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/products/{id}/variants:
     post:
       operationId: resolveOwnerProductVariant
@@ -892,7 +925,8 @@ paths:
   /api/v1/owner/media/{id}/review:
     post:
       operationId: reviewSkuMedia
-      summary: Review rights and accuracy; generates square 1:1 WebP only when approved, blocks unlicensed or mismatched images without losing original evidence.
+      summary: Review rights and accuracy; an approval publishes the owner's square 1:1 WebP, a block keeps the original evidence.
+      description: The public picture is `square_evidence_id`, the owner's own uploaded square WebP (480 to 2048 px, up to 1.5 MB) drawn from the bound photo, or the bound photo itself when it already is one. Without either, an approval is refused.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       parameters:
         - name: id
@@ -1504,9 +1538,10 @@ paths:
                   preferences:
                     type: object
                     additionalProperties: false
-                    required: [source, locale, order_notifications_enabled, promotional_notifications_enabled]
+                    required: [source, revision, locale, order_notifications_enabled, promotional_notifications_enabled]
                     properties:
                       source: {type: string, enum: [defaults, saved]}
+                      revision: {type: integer, minimum: 1}
                       locale: {type: string, enum: [tj, ru]}
                       order_notifications_enabled: {type: boolean}
                       promotional_notifications_enabled: {type: boolean}
@@ -1529,6 +1564,91 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: saveShopCustomerSettings
+      summary: Save own language and promotional choice. Order obligations are never switched off here.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: {type: integer, minimum: 1}
+                locale: {type: string, enum: [tj, ru]}
+                promotional_notifications_enabled: {type: boolean}
+      responses:
+        "200": { description: "Saved revision" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/settings/deletion:
+    post:
+      operationId: requestShopAccountDeletion
+      summary: Request deletion of the own Shop account once, after explicit confirmation.
+      description: The account is restricted first. It is deleted at once, or stays restricted until open orders, returns and refunds end. The HSK AI account is never touched.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmed]
+              properties:
+                confirmed: {type: boolean, const: true}
+      responses:
+        "200": { description: "status is completed or pending; no obligation is named" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/support:
+    get:
+      operationId: listOwnSupportCases
+      summary: Read own 50 latest support questions and the shop's answers.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": { description: "Own cases only; also readable by a restricted account" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createSupportCase
+      summary: Send one question to the shop, optionally about an own order.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message: {type: string, minLength: 2, maxLength: 2000}
+                order_ref: {type: string, pattern: '^HSK-[A-Z0-9-]{4,28}$'}
+      responses:
+        "201": { description: "Saved case" }
+        "200": { description: "The same operation key was already saved" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/customer/inbox:
     get:
       operationId: readCustomerInbox
@@ -1593,11 +1713,48 @@ paths:
                 required: [destination]
                 additionalProperties: false
                 properties:
-                  destination: {type: string, pattern: '^(?:/|/orders(?:/HSK-[A-Z0-9-]{4,28}(?:/checkout)?)?)(?![\s\S])'}
+                  destination: {type: string, pattern: '^(?:/|/support|/orders(?:/HSK-[A-Z0-9-]{4,28}(?:/checkout)?)?)(?![\s\S])'}
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox/{id}/read:
+    put:
+      operationId: markCustomerInboxNoticeRead
+      summary: Mark one own notice as read. Repeating it changes nothing.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+      responses:
+        "200": { description: "Remaining unread_count" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/inbox/read:
+    put:
+      operationId: markCustomerInboxRead
+      summary: Mark own notices up to and including one shown notice as read. Later notices stay unread.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [through]
+              properties:
+                through: {type: string, pattern: '^inb_[A-Za-z0-9_-]{6,60}$'}
+                filter: {type: string, enum: [all, orders, offers], default: all}
+      responses:
+        "200": { description: "Remaining unread_count" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/customer/orders/custom-requests:
     get:
       operationId: listCustomerCustomRequests
@@ -1825,6 +1982,34 @@ paths:
           description: No owner session
         "403":
           description: Owner authority required
+    post:
+      operationId: ownerSaveFinanceSettings
+      summary: Save the next version of the owner's budget, reserve and margin limits; moves no money and opens no payment.
+      description: Direct owner session only, with a one-use passkey receipt bound to this exact body and Idempotency-Key. Earlier versions are never changed.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: X-Step-Up-Receipt, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_version, budget_tjs_minor, protected_reserve_tjs_minor, min_margin_bps, target_margin_bps]
+              properties:
+                expected_version: {type: integer, minimum: 0, description: The version being replaced; 0 when none is saved.}
+                budget_tjs_minor: {type: [integer, "null"], minimum: 0}
+                protected_reserve_tjs_minor: {type: [integer, "null"], minimum: 0}
+                min_margin_bps: {type: integer, minimum: 0, maximum: 9999}
+                target_margin_bps: {type: integer, minimum: 0, maximum: 9999, description: Not lower than min_margin_bps.}
+      responses:
+        "200": {description: The saved version number.}
+        "400": {description: Invalid amounts, margins or idempotency key.}
+        "401": {description: No live owner session.}
+        "403": {description: A bridge session, or no matching passkey receipt.}
+        "409": {description: Another version was saved first, or the key belongs to another request.}
   /api/v1/owner/operations/history:
     get:
       summary: Read stored operator alerts, report metadata, or latest quota measurements
@@ -1972,6 +2157,64 @@ paths:
         "200": {description: Redacted instruction amount and expiry, same-currency bank match total and latest received timestamp, null when not verified; no receiving credentials or original receipts.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/orders:
+    get:
+      operationId: listOwnerOrders
+      summary: Read up to 100 orders with their current states, without customer identity or contact.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [active, history], default: active }
+      responses:
+        "200": { description: items and has_more; active orders come oldest first }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/support:
+    get:
+      operationId: listSupportCases
+      summary: Read up to 50 buyers' messages, unanswered and oldest first, without customer identifiers.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [open, resolved], default: open }
+      responses:
+        "200": { description: "cases, has_more and open_count" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/support/{id}:
+    post:
+      operationId: answerSupportCase
+      summary: Answer a buyer and set the case status. A new answer writes one website Inbox notice without its text.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^sup_[A-Za-z0-9_-]{6,60}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, status]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                status: { type: string, enum: [open, in_progress, resolved] }
+                reply: { type: string, minLength: 2, maxLength: 2000 }
+      responses:
+        "200": { description: The saved case. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/return-cases:
     get:
       summary: Read recorded Shop return cases separately from refund movement
@@ -2116,6 +2359,132 @@ paths:
           description: Customer session required
         "404":
           description: Directory unavailable for this account
+    post:
+      operationId: saveCustomerAddress
+      summary: Save one address in an active locality. At most 50 per customer.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [label, recipient_name, contact_phone, locality_id]
+              properties:
+                label: {type: string, minLength: 1, maxLength: 64}
+                recipient_name: {type: string, minLength: 1, maxLength: 120}
+                contact_phone: {type: string, maxLength: 32}
+                locality_id: {type: string, pattern: '^loc_[A-Za-z0-9_-]{1,60}$'}
+                street: {type: [string, 'null'], maxLength: 240}
+                delivery_note: {type: [string, 'null'], maxLength: 240}
+      responses:
+        "201": { description: "Saved address id" }
+        "200": { description: "The same operation key was already saved" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/addresses/{id}:
+    put:
+      operationId: editCustomerAddress
+      summary: Change one own address. Accepted orders keep their own copy.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^adr_[A-Za-z0-9_-]{6,60}$'}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, label, recipient_name, contact_phone, locality_id]
+              properties:
+                expected_revision: {type: integer, minimum: 1}
+                label: {type: string, minLength: 1, maxLength: 64}
+                recipient_name: {type: string, minLength: 1, maxLength: 120}
+                contact_phone: {type: string, maxLength: 32}
+                locality_id: {type: string, pattern: '^loc_[A-Za-z0-9_-]{1,60}$'}
+                street: {type: [string, 'null'], maxLength: 240}
+                delivery_note: {type: [string, 'null'], maxLength: 240}
+      responses:
+        "200": { description: "Changed address id" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeCustomerAddress
+      summary: Remove one own address at the shown revision. Repeating a finished removal succeeds.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^adr_[A-Za-z0-9_-]{6,60}$'}
+        - name: revision
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": { description: "removed tells whether this request removed it" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/addresses/{id}/default:
+    post:
+      operationId: makeCustomerAddressDefault
+      summary: Make one own address the default.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^adr_[A-Za-z0-9_-]{6,60}$'}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision]
+              properties:
+                expected_revision: {type: integer, minimum: 1}
+      responses:
+        "200": { description: "Default address id" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/customer/addresses/{id}/contact:
+    get:
+      operationId: readCustomerAddressContact
+      summary: Read the full phone and note of one own address, only to edit it.
+      security: [{ customerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^adr_[A-Za-z0-9_-]{6,60}$'}
+      responses:
+        "200": { description: "contact_phone and delivery_note" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/customer/favorites:
     get:
       summary: Read this customer's saved products

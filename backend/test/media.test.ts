@@ -20,7 +20,8 @@ import { attachSource } from "../src/catalog/sources";
 import { loadEvidence } from "../src/evidence/store";
 import { listPublicSkuMedia } from "../src/media";
 import { exportFixture, resolveQuarantine, restoreFixture } from "../src/recovery";
-import { inspectWebpSquare } from "../src/media/webp";
+import { readWebpSize } from "../src/media/webp";
+import { encodeSquareVp8lWebp, inspectWebpSquare } from "./webp-fixture";
 import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
 
 const ORIGIN = "http://localhost:5173";
@@ -145,7 +146,7 @@ async function seedSkuWithSource() {
     packQty: 1,
   });
   if (sku.outcome !== "created") throw new Error("expected sku");
-  const srcEv = await uploadFile(await solidRgbPng(200, 62, 43), "image/png", "listing_capture");
+  const srcEv = await uploadFile(encodeSquareVp8lWebp(512, { r: 200, g: 62, b: 43 }), "image/webp", "listing_capture");
   const src = await attachSource(db, owner, {
     key: key("src"),
     skuId: sku.skuId,
@@ -316,7 +317,7 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect(approved.public_renderable).toBe(true);
     expect(approved.webp_width).toBe(512);
     expect(approved.webp_height).toBe(512);
-    expect(approved.preserved_rgb).toBe("#c83e2b");
+    expect(approved.preserved_rgb).toBeNull();
     expect(approved.webp_sha256).not.toBeNull();
 
     // Verify served WebP bytes are square 1:1 and preserve exact RGB (200, 62, 43).
@@ -336,6 +337,41 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect(pubItem.width).toBe(512);
     expect(pubItem.height).toBe(512);
     expect("evidence_id" in pubItem).toBe(false);
+  });
+
+  it("publishes the owner's square picture of the bound photo, never a made-up one", async () => {
+    const { skuId } = await seedSkuWithSource();
+    const photo = await uploadFile(await solidRgbPng(10, 120, 60), "image/png", "listing_capture");
+    const bound = skuMediaSchema.parse(((await (await ownerReq("POST", "/media", {
+      sku_id: skuId, evidence_id: photo.id, rights_state: "VERIFIED_OWNED",
+    }, key("photo_bind"))).json()) as { media: unknown }).media);
+    const approve = (square?: string, tag = "photo_approve") => ownerReq("POST", `/media/${bound.id}/review`, {
+      expected_revision: bound.revision, rights_state: "VERIFIED_OWNED", accuracy_state: "APPROVED", accuracy_blocker: null,
+      alt_tj: "Дафтар", alt_ru: "Тетрадь", ...(square === undefined ? {} : { square_evidence_id: square }),
+    }, key(tag));
+    // A plain photo alone has no square picture, so there is nothing to publish.
+    expect((await approve()).status).toBe(400);
+    const small = await uploadFile(encodeSquareVp8lWebp(100, { r: 1, g: 2, b: 3 }), "image/webp", "listing_capture");
+    const document = await uploadFile(encodeSquareVp8lWebp(600, { r: 1, g: 2, b: 3 }), "image/webp", "supplier_document");
+    for (const wrong of [small.id, document.id, photo.id, "ev_AAAAAAAAAAAAAAAAAAAAAA"]) expect((await approve(wrong)).status).toBe(400);
+    expect((await media.list({ prefix: "media/" })).objects).toHaveLength(0);
+
+    const picture = encodeSquareVp8lWebp(1080, { r: 11, g: 121, b: 61 });
+    const square = await uploadFile(picture, "image/webp", "listing_capture");
+    expect((await approve(square.id)).status).toBe(200);
+    const served = await ownerReq("GET", `/media/${bound.id}/webp`);
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(picture);
+    expect(await listPublicSkuMedia(db, skuId)).toMatchObject([{ width: 1080, height: 1080 }]);
+  });
+
+  it("reads the size of every still WebP form", () => {
+    const file = (form: string, data: number[]) => new Uint8Array([
+      ...new TextEncoder().encode("RIFF"), 0, 0, 0, 0, ...new TextEncoder().encode("WEBP" + form), data.length, 0, 0, 0, ...data,
+    ]);
+    expect(readWebpSize(file("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, 0x38, 0x04, 0x38, 0x04, 0]))).toEqual({ width: 1080, height: 1080 });
+    expect(readWebpSize(file("VP8X", [0, 0, 0, 0, 0x37, 0x04, 0, 0xcf, 0x02, 0]))).toEqual({ width: 1080, height: 720 });
+    expect(readWebpSize(file("VP8X", [0x02, 0, 0, 0, 0x37, 0x04, 0, 0x37, 0x04, 0]))).toBeNull();
+    expect(readWebpSize(encodeSquareVp8lWebp(1080, { r: 0, g: 0, b: 0 }))).toEqual({ width: 1080, height: 1080 });
   });
 
   it("retains the approved image when the D1 review commits but its response is lost", async () => {
@@ -576,7 +612,7 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     expect(r2Original).not.toBeNull();
 
     // Unlicensed (DENIED / UNKNOWN) second image is also blocked without losing original evidence.
-    const ev2 = await uploadFile(await solidRgbPng(30, 90, 160), "image/png", "listing_capture");
+    const ev2 = await uploadFile(encodeSquareVp8lWebp(512, { r: 30, g: 90, b: 160 }), "image/webp", "listing_capture");
     const bind2 = skuMediaSchema.parse(
       ((await (await ownerReq("POST", "/media", { sku_id: skuId, evidence_id: ev2.id }, key("bind2"))).json()) as {
         media: unknown;

@@ -16,7 +16,9 @@ export function createTelegramClient(token: string, request: typeof fetch = (...
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        redirect: "error",
+        // The Workers runtime throws on "error", so nothing would ever be sent.
+        // An unfollowed redirect is not a Telegram answer and stays "unknown".
+        redirect: "manual",
         signal,
       });
       const data = await response.json() as {

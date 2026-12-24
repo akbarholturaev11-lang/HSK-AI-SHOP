@@ -5,6 +5,7 @@ import {
   HSK_LEVELS,
   localizedUrl,
   PRIVATE_NOINDEX_PREFIXES,
+  type OpenChannels,
   SHOP_BRAND,
 } from "./config";
 
@@ -203,7 +204,12 @@ export async function buildSitemapXml(db: D1Database, origin: string): Promise<s
 }
 
 // Generative Engine Optimization (GEO): /llms.txt structured overview for AI assistants & search engines.
-export async function buildLlmsTxt(db: D1Database, origin: string): Promise<string> {
+// Names only the ways to buy that are open now.
+export async function buildLlmsTxt(
+  db: D1Database,
+  origin: string,
+  open: OpenChannels,
+): Promise<string> {
   const cleanOrigin = origin.replace(/\/+$/, "");
 
   const categories = (
@@ -231,8 +237,12 @@ export async function buildLlmsTxt(db: D1Database, origin: string): Promise<stri
     "",
     "## Channels & Fulfillment",
     "- **LakLak local stock**: Verified in-stock educational items in Tajikistan; checkout and delivery are handled on LakLak.",
-    "- **China catalog preorder**: Fixed delivered TJS price to agreed pickup warehouse in Tajikistan (typical standard cargo estimate 25-35 days).",
-    "- **Custom China order**: Individual sourcing request for eligible educational or non-educational goods with transparent quote before payment.",
+    ...(open.china
+      ? ["- **China catalog preorder**: Fixed delivered TJS price to agreed pickup warehouse in Tajikistan (typical standard cargo estimate 25-35 days)."]
+      : []),
+    ...(open.custom
+      ? ["- **Custom China order**: Individual sourcing request for eligible educational or non-educational goods with transparent quote before payment."]
+      : []),
     "",
     "## Key Public Pages",
     `- [Home (TJ)](${localizedUrl(cleanOrigin, "/", "tg")}) / [Home (RU)](${localizedUrl(cleanOrigin, "/", "ru")})`,

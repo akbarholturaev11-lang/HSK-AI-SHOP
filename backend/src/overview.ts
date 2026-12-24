@@ -1,11 +1,9 @@
 // Step 4.5. A01.1 overview: the read model behind the Shop section of the
 // single admin panel (S11.01a four sections, S11.03a one owner queue).
 //
-// Every count comes from a canonical table read in this request. A section
-// whose records do not exist yet (orders, finance, demand) is reported as
-// unavailable with every count null, so the panel shows "unknown" and never
-// a zero it did not read. Each section is filled in by its own task as its
-// module lands.
+// Every count comes from a canonical table read in this request. A count
+// without canonical records is null (the whole demand section still is), so
+// the panel shows "unknown" and never a zero it did not read.
 //
 // The single owner queue reads held work and current finance obligations from
 // existing canonical records. It does not write, approve, or execute anything.
@@ -35,13 +33,35 @@ function unavailable(section: AdminSection, keys: readonly string[]): AdminSecti
   return { section, available: false, counts: Object.fromEntries(keys.map((k) => [k, null])), as_of: null };
 }
 
-// Counts each later section will fill in. Listed so the panel lays out the
-// same slots before and after the module exists.
-export const PENDING_COUNTS = {
-  orders: ["needs_action", "open", "batches_open"],
-  finance: ["payments_to_confirm", "refunds_due", "payouts_pending"],
-  demand: ["requests_open", "unmet_searches"],
-} as const;
+// Listed so the panel lays out the same slots before the module exists.
+const PENDING_DEMAND = ["requests_open", "unmet_searches"] as const;
+
+interface OrderCounts {
+  open: number;
+  to_quote: number;
+  to_purchase: number;
+  in_transit: number;
+  at_warehouse: number;
+  batches_open: number;
+  support_open: number;
+}
+
+async function orderCounts(db: D1Database): Promise<OrderCounts> {
+  const row = await db.prepare(
+    `SELECT
+       (SELECT count(*) FROM orders WHERE order_status NOT IN ('completed', 'cancelled', 'expired')) AS open,
+       (SELECT count(*) FROM orders WHERE order_status IN ('inquiry_submitted', 'quote_pending')) AS to_quote,
+       (SELECT count(*) FROM orders WHERE order_status = 'active' AND payment_state = 'verified_paid'
+          AND procurement_state NOT IN ('purchased', 'exception')) AS to_purchase,
+       (SELECT count(*) FROM orders WHERE order_status = 'active' AND logistics_state IN ('cargo_accepted', 'in_transit')) AS in_transit,
+       (SELECT count(*) FROM orders WHERE order_status = 'active'
+          AND logistics_state IN ('arrived_tj', 'ready_for_collection', 'delivery_requested')) AS at_warehouse,
+       (SELECT count(*) FROM cargo_batches WHERE status <> 'released') AS batches_open,
+       (SELECT count(*) FROM support_cases WHERE status <> 'resolved') AS support_open`,
+  ).first<OrderCounts>();
+  if (row === null) throw new Error("count query returned no row");
+  return row;
+}
 
 interface ProductCounts {
   products_draft: number;
@@ -114,9 +134,9 @@ function queueItem(r: QueueRow, nowMs: number): AdminQueueItem {
   };
 }
 
-async function ownerQueue(db: D1Database, nowMs: number): Promise<AdminOverview["queue"]> {
-  const rows = await db.prepare(
-    `WITH obligations AS (
+// Exact finance work that waits for the owner. The queue and the finance counts
+// read the same rows, so the two can never disagree.
+const OBLIGATIONS = `
        -- One review per instruction, not one per attached image. In particular a
        -- legitimate late receipt can coexist with an expired instruction.
        SELECT 'receipt' AS source, p.id, 'payment_receipt_review' AS kind, 'payment' AS target_kind,
@@ -143,7 +163,18 @@ async function ownerQueue(db: D1Database, nowMs: number): Promise<AdminOverview[
        JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = r.customer_id
        WHERE r.contract_kind = 'custom_agency' AND r.entitlement_source = 'agency_12_3'
          AND k.contract_kind = 'custom_agency' AND o.order_kind = 'custom_inquiry'
-         AND r.status IN ('approved_pending', 'unknown_reconciling')
+         AND r.status IN ('approved_pending', 'unknown_reconciling')`;
+
+async function financeCounts(db: D1Database): Promise<{ payments_to_confirm: number; refunds_due: number }> {
+  const row = await db.prepare(`WITH obligations AS (${OBLIGATIONS}) SELECT count(*) FILTER (WHERE source = 'receipt') AS payments_to_confirm,
+    count(*) FILTER (WHERE source = 'refund') AS refunds_due FROM obligations`).first<{ payments_to_confirm: number; refunds_due: number }>();
+  if (row === null) throw new Error("count query returned no row");
+  return row;
+}
+
+async function ownerQueue(db: D1Database, nowMs: number): Promise<AdminOverview["queue"]> {
+  const rows = await db.prepare(
+    `WITH obligations AS (${OBLIGATIONS}
      ), actions AS (
        SELECT * FROM obligations
        UNION ALL
@@ -183,14 +214,15 @@ async function pauses(db: D1Database): Promise<PauseState[]> {
 
 export async function readOverview(db: D1Database, now: Date = new Date()): Promise<AdminOverview> {
   const at = now.toISOString();
-  const [products, queue, pauseStates] = await Promise.all([productCounts(db, at), ownerQueue(db, now.getTime()), pauses(db)]);
+  const [products, orders, finance, queue, pauseStates] = await Promise.all([
+    productCounts(db, at), orderCounts(db), financeCounts(db), ownerQueue(db, now.getTime()), pauses(db)]);
   return {
     generated_at: at,
     sections: [
       { section: "products", available: true, counts: { ...products }, as_of: at },
-      unavailable("orders", PENDING_COUNTS.orders),
-      unavailable("finance", PENDING_COUNTS.finance),
-      unavailable("demand", PENDING_COUNTS.demand),
+      { section: "orders", available: true, counts: { ...orders }, as_of: at },
+      { section: "finance", available: true, counts: { ...finance }, as_of: at },
+      unavailable("demand", PENDING_DEMAND),
     ],
     queue,
     pauses: pauseStates,

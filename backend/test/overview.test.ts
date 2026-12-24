@@ -85,10 +85,10 @@ afterEach(async () => {
 });
 
 describe("sections", () => {
-  it("has exactly the four approved sections; unbuilt sections report unknown, never zero", async () => {
+  it("has exactly the four approved sections; an unbuilt section reports unknown, never zero", async () => {
     const o = adminOverviewSchema.parse(await readOverview(db, NOW));
     expect(o.sections.map((s) => s.section)).toEqual([...ADMIN_SECTIONS]);
-    for (const s of o.sections.slice(1)) {
+    for (const s of o.sections.slice(3)) {
       expect(s.available).toBe(false);
       expect(s.as_of).toBeNull();
       expect(Object.values(s.counts).length).toBeGreaterThan(0);
@@ -97,10 +97,12 @@ describe("sections", () => {
     expect(JSON.stringify(o)).not.toMatch(/carrier|qr/i);
   });
 
-  it("an empty catalog reads true zeros with a read time", async () => {
-    const products = (await readOverview(db, NOW)).sections[0];
-    expect(products).toMatchObject({ section: "products", available: true, as_of: NOW.toISOString() });
-    expect(Object.values(products?.counts ?? {}).every((v) => v === 0)).toBe(true);
+  it("an empty shop reads true zeros with a read time", async () => {
+    for (const [index, section] of ["products", "orders", "finance"].entries()) {
+      const read = (await readOverview(db, NOW)).sections[index];
+      expect(read).toMatchObject({ section, available: true, as_of: NOW.toISOString() });
+      expect(Object.values(read?.counts ?? {}).every((v) => v === 0)).toBe(true);
+    }
   });
 
   it("counts products by status, stale published offers and sources that need a check", async () => {
@@ -254,7 +256,9 @@ it("reads exactly the canonical Custom refund requested by the authenticated own
       order_ref: "HSK-QUEUE-QA", case_ref: "queue_case", reason: "refund_pending" },
     { action_id: "job:job_queue_product", target_ref: product.productId },
   ] });
-  expect(overview.sections.find((section) => section.section === "finance")?.counts.refunds_due).toBeNull();
+  expect(overview.sections.find((section) => section.section === "finance")?.counts).toEqual({
+    payments_to_confirm: overview.queue.items.filter((row) => row.kind === "payment_receipt_review").length,
+    refunds_due: overview.queue.items.filter((row) => row.kind === "refund_review").length });
   // If an old explicit same-kind job points to this exact intent, don't
   // duplicate it. Preserve independent or different canonical actions.
   await job({ id: "job_queue_refund", kind: "refund_review", targetKind: "refund", targetRef: "queue_refund_a",

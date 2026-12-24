@@ -30,6 +30,7 @@ import { getCurrentFinanceSettings } from "../finance/capacity";
 import { selectVerifiedSourceCost } from "../pricing/source";
 import type { CatalogDenial, Channel } from "./index";
 import { hasFreshOfferObservation, isDirectLaklakProductUrl } from "./offers";
+import { listingTextProblems } from "./listing-text";
 
 const OFFER_ID = /^ofr_[A-Za-z0-9_-]{22}$/;
 
@@ -85,42 +86,6 @@ export function createD1PricePolicy(db: D1Database): PricePolicyChecker {
     }
     return { ok: true, policyRevision: settings.version, contributionMarginBps: null };
   };
-}
-
-// ------------------------------------------------------------------ deterministic claim & halal checks
-
-// Prohibited / non-halal / unlawful categories (S01.03). Screened across
-// localized titles, descriptions and tags.
-const PROHIBITED_GOODS_PATTERNS: readonly RegExp[] = [
-  /\b(alcohol|vodka|whisky|whiskey|wine|beer|liquor)\b/i,
-  /(алкогол|водк|виск|вино|пиво|спиртн|шароб|арақ)/iu,
-  /\b(pork|bacon|ham|lard)\b/i,
-  /(свинин|бекон|сало|гӯшти хук)/iu,
-  /\b(tobacco|cigarette|vape|nicotine|hookah)\b/i,
-  /(табак|сигарет|вейп|никотин|кальян|тамоку|сигор)/iu,
-  /\b(gambling|casino|lottery|betting)\b/i,
-  /(казино|азартн|лотере|қимор)/iu,
-  /\b(weapon|firearm|ammunition|knife\s+combat)\b/i,
-  /(оружи|боеприпас|силоҳ)/iu,
-  /\b(counterfeit|replica|fake\s+brand|pirated)\b/i,
-  /(подделк|реплик|контрафакт|қалбакӣ)/iu,
-];
-
-// Unsupported outcome promises, fabricated urgency, fake discounts, or
-// unauthorized free-PRO entitlement claims (S01.03, S06.03b).
-const UNSUPPORTED_CLAIM_PATTERNS: readonly RegExp[] = [
-  /(100%\s*(guarantee|pass|result)|guaranteed\s+hsk)/i,
-  /(гарантия\s+(сдачи|100%|результата)|100%\s*гарант)/iu,
-  /(кафолати\s*100%|100%\s*кафолат|ҳатман\s+месупоред)/iu,
-  /(free\s+pro|бесплатн\w*\s+pro|pro\s+ройгон|ройгон\s+pro)/iu,
-  /(only\s+today|last\s+chance|только\s+сегодня|танҳо\s+имрӯз)/iu,
-  /(fake\s+discount|фиктивн\w*\s+скидк)/iu,
-];
-
-function containsAny(texts: readonly (string | null | undefined)[], patterns: readonly RegExp[]): boolean {
-  const joined = texts.filter((t): t is string => typeof t === "string" && t.trim().length > 0).join("\n");
-  if (joined.length === 0) return false;
-  return patterns.some((re) => re.test(joined));
 }
 
 // ------------------------------------------------------------------ evaluation
@@ -230,32 +195,11 @@ export async function evaluateWebsitePublication(
   if (activeCat === null) blockers.add("no_active_category");
 
   // 2. Lawful/halal goods and localized TJ/RU copy & claims (S01.03, S06.03a, S06.03b).
-  const tags = JSON.parse(row.product_tags) as string[];
-  const allTexts = [
-    row.product_title_tj,
-    row.product_title_ru,
-    row.product_description_tj,
-    row.product_description_ru,
-    input.enhancer?.title_tj,
-    input.enhancer?.title_ru,
-    ...tags,
-  ];
-  if (containsAny(allTexts, PROHIBITED_GOODS_PATTERNS)) {
-    blockers.add("prohibited_or_unlawful_goods");
-  }
-  if (
-    row.product_title_tj.trim().length === 0 ||
-    row.product_title_ru.trim().length === 0 ||
-    row.product_description_tj === null ||
-    row.product_description_tj.trim().length === 0 ||
-    row.product_description_ru === null ||
-    row.product_description_ru.trim().length === 0
-  ) {
-    blockers.add("missing_localized_copy");
-  }
-  if (containsAny(allTexts, UNSUPPORTED_CLAIM_PATTERNS)) {
-    blockers.add("unsupported_claim");
-  }
+  for (const problem of listingTextProblems({
+    titleTj: row.product_title_tj, titleRu: row.product_title_ru,
+    descriptionTj: row.product_description_tj, descriptionRu: row.product_description_ru,
+    extra: [input.enhancer?.title_tj, input.enhancer?.title_ru, ...(JSON.parse(row.product_tags) as string[])],
+  })) blockers.add(problem);
 
   // 3. SKU active & channel constraints.
   if (row.sku_status !== "ACTIVE") blockers.add("sku_retired");

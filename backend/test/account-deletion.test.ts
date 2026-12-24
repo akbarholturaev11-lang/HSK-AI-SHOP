@@ -26,8 +26,9 @@ import {
   registerFreshCustomerAfterDeletion,
   requestAccountDeletion,
   resolveAccountObligationAndFinalizeDeletion,
-  updateCustomerSettings,
 } from "../src/account";
+import { saveSettings } from "../src/account/writes";
+import { resolveCredential } from "../src/auth/credentials";
 
 const T0 = new Date("2026-12-19T10:00:00.000Z");
 const T1 = new Date("2026-12-19T11:00:00.000Z");
@@ -129,19 +130,13 @@ describe("8.2 Account settings & obligation-aware deletion lifecycle", () => {
     expect(defaults.promotionalNotificationsEnabled).toBe(false);
     expect(defaults.orderNotificationsEnabled).toBe(true);
 
-    const updated = await updateCustomerSettings(
-      db,
-      {
-        customerId,
-        locale: "ru",
-        promotionalNotificationsEnabled: true,
-        orderNotificationsEnabled: true,
-      },
-      T0,
-    );
-    expect(updated.ok).toBe(true);
-    expect(updated.settings?.locale).toBe("ru");
-    expect(updated.settings?.promotionalNotificationsEnabled).toBe(true);
+    const session = await issueCredential(db, { kind: "customer", ref: customerId, ttlSeconds: 3600 });
+    const buyer = await resolveCredential(db, session.token);
+    if (buyer === null) throw new Error("session missing");
+    const updated = await saveSettings(db, buyer, { key: "settings-save-0001", body: {
+      expected_revision: 1, locale: "ru", promotional_notifications_enabled: true } });
+    expect(updated).toEqual({ outcome: "applied", revision: 2 });
+    expect(await getCustomerSettings(db, customerId)).toMatchObject({ locale: "ru", promotionalNotificationsEnabled: true });
 
     await registerAccountObligation(
       db,
@@ -155,13 +150,8 @@ describe("8.2 Account settings & obligation-aware deletion lifecycle", () => {
     expect(afterReq.promotionalNotificationsEnabled).toBe(false);
 
     // Restricted account cannot mutate settings or start new activity.
-    const blocked = await updateCustomerSettings(
-      db,
-      { customerId, promotionalNotificationsEnabled: true },
-      T1,
-    );
-    expect(blocked.ok).toBe(false);
-    expect(blocked.errorCode).toBe("account_deletion_pending");
+    expect((await assertCustomerCanStartNewActivity(db, customerId)).reason).toBe("account_deletion_pending");
+    expect((await getCustomerSettings(db, customerId)).promotionalNotificationsEnabled).toBe(false);
   });
 
   it("keeps minimal restricted access on pending refund, auto-completes when refund clears, revokes bindings, and isolates fresh re-registration", async () => {

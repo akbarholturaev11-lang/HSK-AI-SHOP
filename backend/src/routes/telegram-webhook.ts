@@ -1,10 +1,13 @@
 // POST /api/v1/webhooks/telegram: one authenticated, dedicated Shop bot endpoint.
 import { Hono } from "hono";
 import { z } from "zod";
-import { buildB011StartMenu, handleBotCallbackUpdate, recordWebhookUpdateOnce, type BotLocale } from "../bot/menu";
+import {
+  buildB011StartMenu, handleBotCallbackUpdate, recordWebhookUpdateOnce, resolveVerifiedTelegramCallerCustomerId, type BotLocale,
+} from "../bot/menu";
 import { handleBotPairUpdate } from "../bot/pair";
 import { createTelegramClient } from "../bot/telegram";
 import { fail, jsonBody, type AppEnv } from "../http";
+import { createPairedChatCase } from "../support/cases";
 
 export const TELEGRAM_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
 const privateId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -30,6 +33,9 @@ const COPY = {
     recovery: "Пайваст нашуд. Лутфан аз танзимоти SHOP боз кӯшиш кунед.",
     open: "Дар мағоза кушодан",
     openPrivate: "Тафсилотро дар ҳисоби худ кушоед.",
+    saved: "Паёми шумо сабт шуд. Ҷавоб дар бахши «Кумак»-и мағоза пайдо мешавад.",
+    writeOnSite: "Барои он ки паём ба мо расад, ба мағоза ворид шавед ва онро дар бахши «Кумак» нависед.",
+    support: "Кумакро кушодан",
   },
   ru: {
     consent: "Получать уведомления о заказах в этом личном чате?",
@@ -39,6 +45,9 @@ const COPY = {
     recovery: "Подключение не выполнено. Начните заново из настроек SHOP.",
     open: "Открыть в магазине",
     openPrivate: "Откройте подробности в своём аккаунте.",
+    saved: "Ваше сообщение сохранено. Ответ появится в разделе «Поддержка» магазина.",
+    writeOnSite: "Чтобы сообщение дошло до нас, войдите в магазин и напишите его в разделе «Поддержка».",
+    support: "Открыть поддержку",
   },
 } as const;
 
@@ -109,11 +118,28 @@ telegramWebhooks.post("/telegram", async (c) => {
     return done();
   }
   if (message?.chat.type !== "private" || message.from?.id !== message.chat.id) return done();
-  const start = START.exec(message.text?.trim() ?? "");
-  if (!start || (start[1] && start[1].toLowerCase() !== telegram.username.toLowerCase())) return done();
+  const text = message.text?.trim() ?? "";
+  const start = START.exec(text);
+  if (start?.[1] && start[1].toLowerCase() !== telegram.username.toLowerCase()) return done();
+  if (!start && !text.startsWith("/")) {
+    // S04.01k: a question must never vanish. From a paired chat it becomes a
+    // support case; from any other chat the bot says where to write.
+    const chatId = String(message.chat.id);
+    const t = COPY[locale(message.from.language_code)];
+    const customerId = await resolveVerifiedTelegramCallerCustomerId(db, chatId);
+    const saved = customerId !== null && text.length >= 2 && text.length <= 2000
+      ? await createPairedChatCase(db, { customerId, updateId, message: text }) : null;
+    // The case is saved first and keyed by this update, so a retry after a
+    // failure still stores it; only the reply is sent once.
+    if ((await recordWebhookUpdateOnce(db, { updateId, kind: "message" })).duplicate) return done();
+    const kept = saved !== null && (saved.outcome === "applied" || saved.outcome === "replayed");
+    await sender.sendMessage(chatId, kept ? t.saved : t.writeOnSite, [[{ text: t.support,
+      url: `${origin}${locale(message.from.language_code) === "ru" ? "/ru" : ""}/support` }]]);
+    return done();
+  }
   if ((await recordWebhookUpdateOnce(db, { updateId, kind: "start" })).duplicate) return done();
   const lang = locale(message.from.language_code);
-  const payload = start[2] ?? "";
+  const payload = start?.[2] ?? "";
   if (PAIR_PAYLOAD.test(payload)) {
     await sender.sendMessage(String(message.chat.id), COPY[lang].consent, [[{ text: COPY[lang].confirm,
       callback_data: PAIR_CONFIRM + payload,

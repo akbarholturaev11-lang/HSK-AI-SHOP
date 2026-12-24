@@ -9,7 +9,7 @@ import { resolveOrCreateLocalOwner, CUSTOMER_SESSION_COOKIE } from "../src/auth/
 import { computeTelegramWebAppHash } from "../src/bot/launch";
 import { dispatchShopBotNotifications } from "../src/bot/notification-sender";
 import { emitCommittedCustomerNotification, getUnreadBellCount } from "../src/notifications/events";
-import { checkNotificationReadiness } from "../src/notifications/channels";
+import { checkNotificationReadiness, hashNotificationDestination } from "../src/notifications/channels";
 import { TELEGRAM_SECRET_HEADER } from "../src/routes/telegram-webhook";
 import { applyMigrations, localD1, testEnvBindings } from "./helpers";
 
@@ -312,5 +312,29 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(await launched.json()).toEqual({ authenticated: true, destination: "/orders" });
     own.sort();
     expect((await browser(path, owner.token, { init_data: own.toString() })).status).toBe(401);
+  });
+
+  it("keeps a paired buyer's question as a support case and tells anyone else where to write", async () => {
+    const paired = await customer("support_chat", 7001);
+    await db.batch([
+      db.prepare(`INSERT INTO customer_notification_bindings (id,customer_id,channel,destination_key,evidence_kind,evidence_ref,evidence_hash,status,verified_at,binding_revision)
+        VALUES ('nb_support_chat_1',?1,'telegram',?2,'telegram_private_chat','fixture','fixture_hash_123456789','active',?3,1)`)
+        .bind(paired.id, await hashNotificationDestination("telegram", "7001"), new Date().toISOString()),
+    ]);
+    const cases = () => db.prepare("SELECT customer_id, channel, message FROM support_cases").all().then((r) => r.results);
+    expect((await webhook(startBody(901, 7001, "Мол кай мерасад?"))).status).toBe(200);
+    expect(calls.at(-1)?.body.text).toContain("Паёми шумо сабт шуд");
+    expect((await webhook(startBody(901, 7001, "Мол кай мерасад?"))).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(await cases()).toEqual([{ customer_id: paired.id, channel: "telegram", message: "Мол кай мерасад?" }]);
+    expect((await webhook(startBody(902, 7002, "Здравствуйте", "ru"))).status).toBe(200);
+    expect(calls.at(-1)?.body.text).toContain("войдите в магазин");
+    expect(calls.at(-1)?.body.reply_markup?.inline_keyboard[0]?.[0]?.url).toBe(`${ORIGIN}/ru/support`);
+    // Group chats stay silent, and an unknown command opens the menu.
+    await webhook(startBody(903, -7003, "Салом", "tg", "group"));
+    expect(calls).toHaveLength(2);
+    expect(await cases()).toHaveLength(1);
+    const session = await browser("/api/v1/auth/session", "");
+    expect(await session.json()).toMatchObject({ telegram_contact: `https://t.me/${USERNAME}` });
   });
 });

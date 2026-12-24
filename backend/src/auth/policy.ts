@@ -32,7 +32,7 @@ export interface Principal {
   via?: "bridge";
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox" | "support" | "account";
 
 export interface Resource {
   type: ResourceType;
@@ -127,6 +127,63 @@ export const POLICY = {
     write: false,
     ownership: true,
   },
+  // S04.01k. Support, address, settings and deletion belong to the account the
+  // buyer already has, so an owner pause on new orders never stops them.
+  "support.create": {
+    resource: "support",
+    actors: ["customer"],
+    fields: ["message", "order_ref"],
+    write: "create",
+    ownership: true,
+    obligation: true,
+  },
+  "support.answer": {
+    resource: "support",
+    actors: ["owner"],
+    fields: ["status", "reply"],
+    write: "update",
+    obligation: true,
+  },
+  "account.save_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["label", "recipient_name", "contact_phone", "locality_id", "street", "delivery_note"],
+    write: "create",
+    ownership: true,
+    obligation: true,
+  },
+  "account.edit_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["label", "recipient_name", "contact_phone", "locality_id", "street", "delivery_note"],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.default_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: [],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.edit_settings": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["locale", "promotional_notifications_enabled"],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.request_deletion": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["confirmed"],
+    write: "create",
+    ownership: true,
+    obligation: true,
+  },
   "order.read": {
     resource: "order",
     actors: ["owner", "customer"],
@@ -176,6 +233,15 @@ export const POLICY = {
   },
   "receiving.deactivate_method": {
     resource: "payment", actors: ["owner"], write: "update", obligation: true,
+  },
+  // S08.05a: limits only. Saving them moves no money and opens no payment.
+  "finance.settings_update": {
+    resource: "payment",
+    actors: ["owner"],
+    fields: ["expected_version", "budget_tjs_minor", "protected_reserve_tjs_minor", "min_margin_bps", "target_margin_bps"],
+    write: "update",
+    money: true,
+    stepUp: true,
   },
   "payment.reconcile_bank": {
     resource: "payment", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true,
@@ -313,6 +379,12 @@ export const POLICY = {
     fields: ["categories"],
     write: "update",
   },
+  "product.edit_text": {
+    resource: "product",
+    actors: ["owner"],
+    fields: ["title_tj", "title_ru", "description_tj", "description_ru", "categories"],
+    write: "update",
+  },
   "product.publish": {
     resource: "product",
     actors: ["owner"],
@@ -444,7 +516,8 @@ export const POLICY = {
   "media.review": {
     resource: "media",
     actors: ["owner"],
-    fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order"],
+    fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order",
+      "square_evidence_id"],
     write: "update",
   },
   // PLAN S12.04g. Product video: only the owner uploads, approves or retires.

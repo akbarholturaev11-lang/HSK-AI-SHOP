@@ -150,7 +150,8 @@ describe("guest LakLak-only release seam", () => {
       expect((await get("/p/does-not-exist")).status).toBe(404);
       const favorites = await get("/api/v1/customer/favorites", ON, { Cookie: `${CUSTOMER_SESSION_COOKIE}=${token}` });
       expect(favorites.status).toBe(200);
-      expect(await favorites.json()).toMatchObject({ total: 1, items: [{ offers: [] }] });
+      // A signed-in buyer sees the same public offer as a guest, and no other channel.
+      expect(await favorites.json()).toMatchObject({ total: 1, items: [{ offers: [{ channel: "laklak", price_minor: 3900 }] }] });
       expect((await get("/api/v1/customer/payment-history")).status).toBe(401);
       expect((await get("/api/v1/owner-bridge")).status).toBe(404);
     } finally {

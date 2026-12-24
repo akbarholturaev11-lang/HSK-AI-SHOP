@@ -3,7 +3,7 @@ import { z } from "zod";
 import { OPERATION_KEY_HEADER, type CustomerCustomCheckout } from "@hsk-ai-shop/shared";
 import { withCustomerReadDeadline } from "../account/customerRead";
 import type { Lang } from "../locales";
-import { formatDushanbeTime } from "../locales/dushanbe-time";
+import { customerNumberFormat, formatDushanbeTime } from "../locales/dushanbe-time";
 import { CheckoutFrame } from "./CheckoutFrame";
 import { ReviewedCustomerPayment } from "../payments/ReviewedCustomerPayment";
 import { Button } from "../ui/Button";
@@ -88,7 +88,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   refresh:()=>void; done:()=>void; checkoutDraftScope?: string | undefined;
 }) {
   const t = agreementCopy[lang];
-  const number = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg",{maximumFractionDigits:6});
+  const number = customerNumberFormat({maximumFractionDigits:6});
   const amount = (minor:number,currency:string) => `${number.format(minor / 100)} ${currency}`;
   const fx = (currency:string,value:number) => `${t.rate}: 1 ${currency} = ${number.format(value/1_000_000)} TJS`;
   const [showTerms,setShowTerms] = useState(false);

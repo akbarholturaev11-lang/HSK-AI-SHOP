@@ -43,7 +43,7 @@ authorization to open the storefront or turn on a feature.
    before checking public HTTPS health and the rendered store shell. No
    Worker route, DNS, Cron, D1/R2 data or preview is changed by the release
    workflow; `shop.hskai.app` remains Cloudflare-managed and
-   `workers.dev`/previews must remain off. `RELEASE_FLAGS` is `{}`;
+   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on only `catalog.laklak` and `parent.snapshot`;
    parent SSO or other integrations do not activate through this workflow.
 6. A smoke failure after deployment means the Worker might already be
    running the candidate. Disable the repository switch, inspect the exact
@@ -51,27 +51,89 @@ authorization to open the storefront or turn on a feature.
    Do not blindly roll back the database or replay financial effects. Keep
    payments/dispatch closed if evidence or recovered data are uncertain.
 
-### Catalog snapshot to HSK AI (PLAN S12.04g)
+### Connections with HSK AI
 
-The code ships closed. Opening it takes the owner's permission for each step,
-in this order, after the HSK AI version that knows `offers[].video` is live:
+There are three, and each is closed until all of its settings are valid. A
+missing or damaged setting closes that connection only; the store keeps
+working. Save every setting below as a Worker **secret**, public values too: a
+plain variable set in the dashboard is dropped by the next deploy. Never put a
+private key or a credential into source, chat or a pull request. Use a separate
+Ed25519 pair for each connection. Keys marked "raw" are the 32 bytes in
+base64url, 43 characters.
 
-1. Review migration `0095_product_videos.sql`, apply it by step 4 above and
-   replace the manifest pin.
-2. Create an Ed25519 pair for this purpose only; never reuse the admin bridge
-   key. Both halves are 32 raw bytes in base64url. Store the private half as
-   the Worker secret `SHOP_P7_SIGNING_KEY` and give HSK AI the public half as
-   `SHOP_P7_SHOP_PUBLIC_KEY`. Neither goes into source, chat or a pull request.
-3. Set the Worker secret `SHOP_P7_PARENT_ORIGIN` to the exact HSK AI origin,
-   https and without a trailing slash. HSK AI must hold the same value in
-   `SHOP_P7_PARENT_ORIGIN`.
-4. Before any Cron: the same schedule also runs planned customer Telegram
-   notices when `SHOP_TELEGRAM_NOTICES_FROM` is set. Decide that first.
-5. Turn on `parent.snapshot` in `RELEASE_FLAGS` and an hourly Cron. The product
-   card in the admin shows when the last snapshot went and how it was answered.
+A pair can be made on the owner's computer; it prints the private and the
+public half in both forms HSK AI and the Shop ask for:
 
-A missing or damaged setting only stops the sending. To stop it on purpose,
-turn the flag off.
+```sh
+node -e 'const k=require("crypto").generateKeyPairSync("ed25519"),j=k.privateKey.export({format:"jwk"});console.log("private raw:",j.d,"\npublic raw: ",j.x,"\n"+k.privateKey.export({type:"pkcs8",format:"pem"}))'
+```
+
+#### 1. Owner bridge (HSK AI admin panel opens the Shop, step 4.5)
+
+| Shop secret | HSK AI setting |
+|---|---|
+| `PARENT_ADMIN_ORIGIN`: the exact https origin of the HSK AI admin panel | `ADMIN_PWA_PUBLIC_ORIGIN` |
+| `PARENT_BRIDGE_PUBLIC_KEY`: public raw | `ADMIN_PWA_SHOP_BRIDGE_PRIVATE_KEY`: private raw |
+| | `ADMIN_PWA_SHOP_API_ORIGIN=https://shop.hskai.app`, `ADMIN_PWA_SHOP_BRIDGE_ENABLED=true` |
+
+The Shop answers only an owner it knows. On the owner's own computer, with the
+owner's `users.id` from the HSK AI database (not the Telegram id) in place of `0`:
+
+```sh
+npm run -w backend operator:grant -- --print-sql --name "Эгаси" --parent-subject admin:0
+```
+
+The command connects to nothing. It prints the SQL to run once in the D1 console of
+the production database, after a backup, and a link valid for 15 minutes. The link
+adds the owner's passkey: open it on the owner's own device and share it with nobody.
+
+A passkey is needed even with the bridge. Entry from HSK AI can look, but creating
+products, saving photos and the margin rule, and anything about money ask for a
+Shop sign-in with the passkey. For one more device, run the command again with
+`--operator <id>` instead of `--name`.
+
+To take the access back, set that operator's `status` to `disabled`.
+
+#### 2. Customer sign-in (PLAN §3A)
+
+| Shop secret | HSK AI setting |
+|---|---|
+| `SHOP_CUSTOMER_ISSUER`: the exact HSK AI https origin | `SHOP_CUSTOMER_ISSUER` |
+| `SHOP_CUSTOMER_CLIENT_ID` | `SHOP_CUSTOMER_CLIENT_ID` |
+| `SHOP_CUSTOMER_AUDIENCE` | `SHOP_CUSTOMER_AUDIENCE` |
+| `SHOP_CUSTOMER_CLIENT_CREDENTIAL`: 32 to 256 random characters | `SHOP_CUSTOMER_CLIENT_CREDENTIAL` |
+| `SHOP_CUSTOMER_SIGNING_KID`: any short id | `SHOP_CUSTOMER_SIGNING_KID` |
+| `SHOP_CUSTOMER_SIGNING_PUBLIC_KEY`: public raw | `SHOP_CUSTOMER_SIGNING_KEY`: private PEM |
+| | `SHOP_CUSTOMER_REDIRECTS=["https://shop.hskai.app/api/v1/auth/callback"]`, `SHOP_CUSTOMER_AUTH_ENABLED=true` |
+
+Follow `docs/SHOP_SHARED_AUTH.md` in HSK AI first: its account backfill has a
+dry run of its own. Google must know the callback
+`<issuer>/oauth/google/callback`. The Shop switch `customer.signin` stays off
+until the owner approves the terms and privacy texts in
+`frontend/src/account/shop-customer/LegalDocument.tsx`; then set it to `true`
+in `RELEASE_FLAGS`.
+
+#### 3. Catalog snapshot (PLAN S12.04g)
+
+| Shop secret | HSK AI setting |
+|---|---|
+| `SHOP_P7_PARENT_ORIGIN`: the exact HSK AI https origin | `SHOP_P7_PARENT_ORIGIN` |
+| `SHOP_P7_SIGNING_KEY`: private raw | `SHOP_P7_SHOP_PUBLIC_KEY`: public raw |
+
+1. The HSK AI version that knows `offers[].video` must be live. The older
+   receiver refuses the whole catalog.
+2. Review migrations `0095_product_videos.sql` and
+   `0096_customer_guarded_writes.sql`, apply them in that order by step 4 above
+   and replace the manifest pin once. The Shop code of this release needs both.
+3. Before any Cron: the same schedule also runs planned customer Telegram
+   notices when `SHOP_TELEGRAM_NOTICES_FROM` is set. Decide that first. It also
+   finishes account deletions that waited for an open order, return or refund;
+   without a Cron those accounts stay restricted until the buyer asks again.
+4. Add the two secrets and an hourly Cron. The switch `parent.snapshot` is
+   already on and does nothing without them. The product card in the admin
+   shows when the last snapshot went and how it was answered.
+
+To stop any of the three on purpose, delete its key or turn its switch off.
 
 References: [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
 [Cloudflare Worker Editor scope](https://developers.cloudflare.com/workers/authorization/workers/),

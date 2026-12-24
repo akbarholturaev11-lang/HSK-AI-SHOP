@@ -165,6 +165,14 @@ Owner's words after the plan and the admin mockup: «Ҳа, код ёз». The ru
 | 6 | After any refusal the next hourly turn sends a fresh snapshot; nothing is repeated inside a turn. | Sending recovers by itself once a setting is corrected on either side. |
 | 7 | Cron is not configured. Its approval is a separate step. | The same schedule would also start planned customer Telegram notices if their settings are present. |
 
+### Owner decision — connect HSK AI and the Shop, 2026-12-24
+
+Owner's words: «HSK AI Tomonlari xamasi tayor bulgan ularni ulash qolgan birdan ulabxam qoy». It covers the owner bridge (step 4.5), customer sign-in (PLAN §3A) and the catalog snapshot (S12.04g). The code reads the settings of all three in production; a missing or damaged setting closes that connection only.
+
+- `parent.snapshot` is on in the production configuration. It sends nothing without its key, address and Cron, which the owner adds.
+- `customer.signin` stays off. PLAN §3A asks for final terms and privacy texts before release; the TJ and RU drafts wait for the owner's approval.
+- Unchanged: migrations, secrets, Cron and settings are the owner's steps, and no payment, China or learner data opens with any of this.
+
 ### Implementation defaults — tasks 3.1 and 3.2, 2026-12-18
 
 Decided by default by the agent under the owner's instruction of 2026-12-18 04:54Z to pick logical defaults instead of asking. Each line can be reversed by the owner. Evidence (tests, SHA, environment, result) is in PR #2.
@@ -235,7 +243,7 @@ Decided by default under the owner instruction of 2026-12-18. Each line can be r
 | Facts are fresh only between `observed_at` and `expires_at`. A stale LakLak offer shows `unknown` with its action off and triggers no routing. | Unknown and stale are not zero (S11.02a); stale stock disables its action only (6.2). |
 | Fresh LakLak stock with a price and a link is primary. Verified LakLak zero (out of stock, or in stock with quantity 0) turns its action off and makes the same SKU's China offer primary with reason `local_stockout`; a fresh restock makes LakLak primary again. Another SKU is never used. | S01.03 and S11.02a stockout fallback; same SKU only. |
 | A China offer shows only when published, its channel is on, new orders are not paused, its supplier availability is fresh and verified in stock, and it has a price and an ETA. Otherwise it is left out entirely. | No disabled China offer and no fabricated offer. |
-| Channel switches are release flags `catalog.laklak` and `catalog.china`; the parent HSK AI app also needs `parent.china` for China. All are off, so nothing is purchasable until an authorized release. | Release flags stay false; parent China gated independently (S01.03). |
+| Channel switches are release flags `catalog.laklak` and `catalog.china`; the parent HSK AI app also needs `parent.china` for China. Production has only `catalog.laklak` on, for guests and direct LakLak links; China is off, so nothing is purchasable in the Shop itself until an authorized release. | Other channel flags stay false; parent China gated independently (S01.03). |
 | Migration 0012 adds `offers.destination_ref`: an https link, LakLak offers only. The exact LakLak host list stays OPEN for G1. | The Shop links out to LakLak and never recreates its checkout. |
 | Offer facts are seeded directly in tests; the operations that write them come with the editor (4.6) and LakLak intake (13.3). No public route yet. | Keeps 4.4 to the projection the plan names. |
 

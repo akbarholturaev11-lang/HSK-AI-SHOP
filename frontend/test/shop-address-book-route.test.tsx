@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { firstAddressProblem } from "../src/account/address-book/AddressForm";
 import { ShopAddressBookRoute } from "../src/account/address-book/ShopAddressBookRoute";
 const noop = () => {};
 
@@ -28,8 +29,19 @@ describe("C13 shop address route", () => {
       lang="ru" editId="adr_example" session={{ status: "loading" }} onBack={noop} onOpenAddress={noop}
       recommendations={<span>list recommendations</span>} navigation={<nav>list navigation</nav>}
     />);
-    expect(markup).toContain("Сохранённый адрес");
+    expect(markup).toContain(">Адрес<");
     expect(markup).not.toContain("list recommendations");
     expect(markup).not.toContain("list navigation");
+  });
+
+  it("opens an empty form at /addresses/new and names the first field to correct", () => {
+    expect(renderToStaticMarkup(<ShopAddressBookRoute lang="tj" editId="new" session={{ status: "loading" }} onBack={noop} onOpenAddress={noop} />))
+      .toContain(">Илова кардани суроға<");
+    const good = { label: "Хона", recipient_name: "Фарид", contact_phone: "+992 90 123 45 67", locality_id: "loc_dushanbe", street: "", delivery_note: "" };
+    expect(firstAddressProblem(good)).toBeNull();
+    expect(firstAddressProblem({ ...good, label: " " })).toBe("label");
+    // The prefilled country code alone is not a phone number.
+    expect(firstAddressProblem({ ...good, contact_phone: "+992 " })).toBe("contact_phone");
+    expect(firstAddressProblem({ ...good, locality_id: "" })).toBe("locality_id");
   });
 });

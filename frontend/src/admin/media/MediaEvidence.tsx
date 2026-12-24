@@ -5,6 +5,7 @@ import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import type { Lang } from "../access/copy";
 import { Button } from "../../ui/Button";
 import { MediaDraftForm } from "./MediaDraftForm";
+import { MediaReviewForm } from "./MediaReviewForm";
 import { ownerSkuId } from "../queue-record";
 
 const schema = z.object({ media: z.array(skuMediaSchema) }).strict();
@@ -20,15 +21,17 @@ const reasons = {
 function ExactMediaEvidence({ lang, sku }: { lang: Lang; sku: string }) {
   const state = useOwnerRead(`/api/v1/owner/skus/${encodeURIComponent(sku)}/media`, schema);
   const [draft, setDraft] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [saved, setSaved] = useState<"bound" | "approved" | "blocked" | null>(null);
   if (state.status !== "ready") return <OwnerReadMessage lang={lang} state={state} uzbek />;
   if (state.data.media.some((item) => item.sku_id !== sku)) return <p role="status">Бу товар турининг расм далили тасдиқланмади.</p>;
   return <>
     <div className="mb-4">
       {draft ? <MediaDraftForm sku={sku} close={() => setDraft(false)} saved={() => {
-        setDraft(false); setSaved(true); state.retry();
-      }} /> : <Button onClick={() => { setSaved(false); setDraft(true); }}>Расм далилини қўшиш</Button>}
-      {saved && <p role="status" className="mt-3 text-sm">Расм далили бириктирилди. Оммавий кўриниш ёпиқ.</p>}
+        setDraft(false); setSaved("bound"); state.retry();
+      }} /> : <Button onClick={() => { setSaved(null); setDraft(true); }}>Расм далилини қўшиш</Button>}
+      {saved && <p role="status" className="mt-3 text-sm">{saved === "bound" ? "Расм далили бириктирилди. Энди уни кўриб, тасдиқланг."
+        : saved === "approved" ? "Расм тасдиқланди." : "Расм ёпилди. Мижозга кўринмайди."}</p>}
     </div>
     {!state.data.media.length && <p role="status">Бу товар турига расм далили бириктирилмаган.</p>}
     <ul className="grid gap-3 lg:grid-cols-2" data-private-evidence>
@@ -47,6 +50,10 @@ function ExactMediaEvidence({ lang, sku }: { lang: Lang; sku: string }) {
           ].map(([key,value]) => <div key={key} className="flex flex-wrap items-center justify-between gap-2 py-2"><dt>{key}</dt><dd className="font-semibold">{value}</dd></div>)}
         </dl>
         {permitted && <a className="mt-2 inline-flex min-h-11 items-center font-semibold text-cinnabar-dark" href={`/api/v1/owner/media/${encodeURIComponent(item.id)}/webp`} target="_blank" rel="noopener noreferrer">Тасдиқланган расмни очиш</a>}
+        {reviewing === `${item.id}:${item.revision}` ? <MediaReviewForm item={item} close={() => setReviewing(null)} done={(approved) => {
+          setReviewing(null); setSaved(approved ? "approved" : "blocked"); state.retry();
+        }} /> : <Button className="mt-2" onClick={() => { setSaved(null); setReviewing(`${item.id}:${item.revision}`); }}>
+          {item.status === "PENDING" ? "Кўриб, тасдиқлаш" : "Қайта кўриб чиқиш"}</Button>}
       </li>;
     })}
     </ul>
@@ -65,7 +72,7 @@ export function MediaEvidence({ lang, recordRef, navigate }: { lang: Lang; recor
     </header>
     <div className="rounded-2xl bg-paper-raised p-5">
       {sku ? <ExactMediaEvidence key={sku} lang={lang} sku={sku} /> : <p>Расмларни кўриш учун «Товарлар»дан товар турини танланг.</p>}
-      {sku && <p className="mt-3 text-sm text-ink-secondary">Расмни бириктириш фойдаланиш ҳуқуқини тасдиқламайди.</p>}
+      {sku && <p className="mt-3 text-sm text-ink-secondary">Мижоз фақат тасдиқланган расмни кўради.</p>}
     </div>
   </section>;
 }

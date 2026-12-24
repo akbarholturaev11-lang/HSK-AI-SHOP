@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { expect, it } from "vitest";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
-import { validateEnv, type Env, type ValidatedEnv } from "../src/env";
+import { SHOP_PRODUCTION_ORIGIN, validateEnv, type Env, type ValidatedEnv } from "../src/env";
 import { type AppEnv } from "../src/http";
 import { customerFavorites } from "../src/routes/customer-favorites";
 import { applyMigrations, localD1 } from "./helpers";
@@ -88,6 +88,13 @@ it("lists only the owning account, paginates and applies the canonical freshness
     simulatedCatalogEnabled = false;
     const disabled = await harness.request(url, { headers: session }, env);
     expect((await disabled.json() as { items: Array<{ offers: unknown[] }> }).items[0]?.offers).toEqual([]);
+    // Production: LakLak is open to guests only, for direct LakLak links only.
+    const live = { ...env, SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, RELEASE_FLAGS: '{"catalog.laklak":true}',
+      SHOP_MEDIA: { get: () => Promise.resolve(null) }, ASSETS: { fetch: () => Promise.resolve(new Response()) } } as unknown as Env;
+    const liveOffers = async () => ((await (await harness.request(url, { headers: session }, live)).json()) as { items: { offers: { channel: string }[] }[] }).items[0]?.offers;
+    expect(await liveOffers()).toEqual([]);
+    await db.prepare("UPDATE offers SET destination_ref = 'https://laklak.tj/tg/products/123' WHERE id = 'ofr_laklak_fixture_00'").run();
+    expect(await liveOffers()).toMatchObject([{ channel: "laklak", price_minor: 3999 }]);
     expect((await harness.request(url, { method: "DELETE", headers: session }, env)).status).toBe(404);
   } finally {
     await mf.dispose();

@@ -12,6 +12,14 @@ export type AuditOutcome = "applied" | "read" | "denied";
 const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "credential.grant_catalog": {},
   "credential.revoke": {},
+  // S04.01k–m, S15.03a. The buyer's own account. Never a name, phone or text.
+  "support.create": { channel: "enum" },
+  "support.answer": { status: "enum", replied: "int" },
+  "account.save_address": {},
+  "account.edit_address": {},
+  "account.default_address": {},
+  "account.edit_settings": { changed: "int" },
+  "account.request_deletion": {},
   "evidence.upload": { kind: "enum", content_type: "enum", byte_size: "int" },
   "evidence.ticket": {},
   "evidence.read": {},
@@ -38,6 +46,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 4.1. Canonical catalog.
   "product.create": { scope: "enum" },
   "product.set_categories": { count: "int" },
+  "product.edit_text": { changed: "int" },
   "product.publish": {},
   "product.unpublish": {},
   "sku.resolve": { pack_qty: "int" },

@@ -74,7 +74,7 @@ it("reads only the active authenticated account's masked C13 addresses and verif
     const bounded = customerLocalityDirectorySchema.parse(await (await app.request(directoryPath, { headers: session }, env)).json());
     expect(bounded.localities).toHaveLength(500);
     expect(bounded.has_more).toBe(true);
-    expect((await app.request(url, { method: "POST", headers: session }, env)).status).toBe(404);
+    expect((await app.request(url, { method: "POST", headers: session }, env)).status).toBe(400);
     expect(await db.prepare("SELECT COUNT(*) AS n FROM customer_addresses").first("n")).toBe(1);
   } finally {
     await mf.dispose();

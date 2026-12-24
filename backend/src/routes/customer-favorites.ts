@@ -1,7 +1,7 @@
 // C12: bounded own read and explicit desired-state gestures only. Never use listFavorites' unverified price hint.
 import { Hono } from "hono";
 import { assertCustomerCanStartNewActivity, canAccessRestrictedService } from "../account/deletion";
-import { enabledChannels, projectSku, type PublicOffer } from "../catalog/offers";
+import { enabledChannels, projectSku, publicChannels, type PublicOffer } from "../catalog/offers";
 import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import { removeFavorite, saveFavorite } from "../profile/favorites";
 import { fail, sameOriginWrite, type AppContext, type AppEnv } from "../http";
@@ -28,7 +28,8 @@ customerFavorites.get("/", async (c) => {
   const db = c.env.SHOP_DB;
   const account = await canAccessRestrictedService(db, principal.ref);
   if (!account.allowed || account.minimalRecoveryOnly) return fail(c, "not_found");
-  const channels = enabledChannels(c.get("config").releaseFlags, "shop");
+  const { flags, laklakLinks } = publicChannels(c.get("config"));
+  const channels = enabledChannels(flags, "shop");
   const [page, count, pause] = await db.batch([
     db.prepare(`
       SELECT f.id AS favorite_id, f.product_id, p.slug, p.title_tj, p.title_ru,
@@ -77,7 +78,7 @@ customerFavorites.get("/", async (c) => {
   for (const row of rows) {
     const byChannel: { laklak?: FreshOffer; china?: FreshOffer } = {};
     for (const [skuId, offers] of offerMap.get(row.product_id) ?? []) {
-      for (const offer of projectSku(offers, channels, paused, now).offers) {
+      for (const offer of projectSku(offers, channels, paused, now, laklakLinks).offers) {
         const expiry = Date.parse(offer.stale_after ?? "");
         const validForMs = expiry - referenceTime.getTime();
         if (!offer.action || !offer.fresh || offer.price_tjs_minor === null || !Number.isSafeInteger(validForMs) || validForMs <= 0) continue;

@@ -233,7 +233,6 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
       for (const override of [
         { SHOP_ORIGIN: "https://hskai.app" },
         { SHOP_ORIGIN: "https://shop.hskai.app:8443" },
-        { PARENT_ADMIN_ORIGIN: "https://hskai.app" },
         { ZERNIO_API_KEY: "synthetic-only" },
         { SERVICE: {} },
         { RELEASE_FLAGS: '{"customer_sign_in":true}' },

@@ -590,58 +590,25 @@ export async function listInboxNotifications(
   };
 }
 
-export async function markInboxNotificationRead(
+export async function markInboxNotificationsRead(
   db: D1Database,
-  input: { customerId: string; notificationId: string },
+  input: { customerId: string } & ({ only: string } | { through: string; filter?: InboxFilter }),
   now: Date = new Date(),
-): Promise<{ ok: boolean; updated: boolean; unreadCount: number }> {
-  const res = await db
-    .prepare(
-      `UPDATE customer_inbox_notifications
-       SET read_at = COALESCE(read_at, ?)
-       WHERE id = ? AND customer_id = ?`,
-    )
-    .bind(now.toISOString(), input.notificationId, input.customerId)
-    .run();
-
-  const updated = (res.meta.changes ?? 0) > 0;
-  const unreadCount = await getUnreadBellCount(db, input.customerId);
-  return { ok: true, updated, unreadCount };
-}
-
-export async function markAllInboxNotificationsRead(
-  db: D1Database,
-  input: { customerId: string; filter?: InboxFilter },
-  now: Date = new Date(),
-): Promise<{ ok: boolean; markedCount: number; unreadCount: number }> {
-  const filter = input.filter ?? "all";
-  const nowIso = now.toISOString();
-
-  const res =
-    filter === "all"
-      ? await db
-          .prepare(
-            `UPDATE customer_inbox_notifications
-             SET read_at = ?
-             WHERE customer_id = ? AND read_at IS NULL`,
-          )
-          .bind(nowIso, input.customerId)
-          .run()
-      : await db
-          .prepare(
-            `UPDATE customer_inbox_notifications
-             SET read_at = ?
-             WHERE customer_id = ? AND category = ? AND read_at IS NULL`,
-          )
-          .bind(nowIso, input.customerId, filter)
-          .run();
-
-  const unreadCount = await getUnreadBellCount(db, input.customerId);
-  return {
-    ok: true,
-    markedCount: res.meta.changes ?? 0,
-    unreadCount,
-  };
+): Promise<number | null> {
+  const id = "only" in input ? input.only : input.through;
+  const seen = await db.prepare("SELECT created_at FROM customer_inbox_notifications WHERE id = ? AND customer_id = ?")
+    .bind(id, input.customerId).first<{ created_at: string }>();
+  if (seen === null) return null;
+  if ("only" in input) {
+    await db.prepare("UPDATE customer_inbox_notifications SET read_at = ? WHERE id = ? AND customer_id = ? AND read_at IS NULL")
+      .bind(now.toISOString(), id, input.customerId).run();
+  } else {
+    // Same order as the list: what arrived after the newest seen row stays unread.
+    await db.prepare(`UPDATE customer_inbox_notifications SET read_at = ?1 WHERE customer_id = ?2 AND read_at IS NULL
+        AND (created_at < ?3 OR (created_at = ?3 AND id <= ?4)) AND (?5 = 'all' OR category = ?5)`)
+      .bind(now.toISOString(), input.customerId, seen.created_at, id, input.filter ?? "all").run();
+  }
+  return getUnreadBellCount(db, input.customerId);
 }
 
 /**

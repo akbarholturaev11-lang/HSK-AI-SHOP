@@ -31,7 +31,7 @@ it("shows defaults or guarded owner state without provider IDs, activation, pref
     expect(initial.status).toBe(200);
     expect(initial.headers.get("Cache-Control")).toContain("no-store");
     expect(await initial.json()).toEqual({
-      preferences:{source:"defaults",locale:"tj",order_notifications_enabled:true,promotional_notifications_enabled:false},
+      preferences:{source:"defaults",revision:1,locale:"tj",order_notifications_enabled:true,promotional_notifications_enabled:false},
       destination:{status:"not_verified"},
     });
     await db.prepare(`INSERT INTO customer_settings
@@ -47,10 +47,10 @@ it("shows defaults or guarded owner state without provider IDs, activation, pref
     if (!verified.switched) throw new Error("test verification failed");
     const snapshot = await (await read(a.headers)).json();
     expect(snapshot).toEqual({
-      preferences:{source:"saved",locale:"ru",order_notifications_enabled:false,promotional_notifications_enabled:true},
+      preferences:{source:"saved",revision:1,locale:"ru",order_notifications_enabled:false,promotional_notifications_enabled:true},
       destination:{status:"verified_destination",channel:"telegram",verified_at:date},
     });
-    expect(JSON.stringify(snapshot)).not.toMatch(/PRIVATE|customer_id|revision|binding_id/);
+    expect(JSON.stringify(snapshot)).not.toMatch(/PRIVATE|customer_id|binding_/);
     const bRead = await (await read(b.headers)).json() as {destination:unknown};
     expect(bRead.destination).toEqual({status:"not_verified"});
     expect((await app.request(path,{method:"POST",headers:{...a.headers,Origin:origin}},env)).status).toBe(405);

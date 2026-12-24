@@ -220,6 +220,17 @@ describe("Shop Edge SEO & GEO", () => {
     expect(html).not.toContain("aggregateRating");
   });
 
+  it("production promises no closed way to buy in llms.txt", async () => {
+    const res = await app.request(`${ORIGIN}/llms.txt`, {}, testEnvBindings({
+      SHOP_ENV: "production", SHOP_ORIGIN: ORIGIN, SHOP_DB: db, RELEASE_FLAGS: '{"catalog.laklak":true}',
+      SHOP_MEDIA: { get: () => Promise.resolve(null) }, ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) },
+    }));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain("LakLak local stock");
+    expect(text).not.toMatch(/China catalog preorder|Custom China order/);
+  });
+
   it("S02.02: the mounted product page suppresses stale offer claims but still shows a verified zero", async () => {
     const env = testEnvBindings({ SHOP_DB: db, RELEASE_FLAGS: '{"catalog.laklak":true}' });
     const read = async (path: string) => {
@@ -269,10 +280,16 @@ describe("Shop Edge SEO & GEO", () => {
     }
   });
 
-  it("renders FAQPage structured data on /order and /support in TJ and RU", async () => {
-    const orderRes = await req("/order");
-    expect(orderRes.status).toBe(200);
-    expect(await orderRes.text()).toContain('"@type":"FAQPage"');
+  it("answers search questions only about ways to buy that are open", async () => {
+    const data = async (path: string, flags: Record<string, boolean>, custom: boolean) =>
+      JSON.stringify((await resolveSeoPage(db, ORIGIN, flags, path, undefined, custom)).head.jsonLd);
+    const closed = await data("/ru/support", { "catalog.laklak": true }, false);
+    expect(closed).toContain("LakLak");
+    expect(closed).not.toMatch(/[Пп]редзаказ[а-я]* из Китая (оформляется|в Таджикистан)|25–35/);
+    expect(await data("/ru/support", { "catalog.china": true }, false)).toContain("25–35");
+    expect(await data("/ru/support", {}, true)).toContain("которого нет в каталоге");
+    expect(await data("/order", {}, false)).not.toMatch(/FAQPage|HowTo/);
+    expect(await data("/order", {}, true)).toContain('"@type":"FAQPage"');
 
     const supportRu = await req("/ru/support");
     expect(supportRu.status).toBe(200);
@@ -331,6 +348,11 @@ describe("Shop Edge SEO & GEO", () => {
     const resTj = await req("/hsk/3");
     expect(resTj.status).toBe(200);
     expect(resTj.headers.get("CDN-Cache-Control")).toContain("s-maxage=300");
+    // S15.01a: a page runs only the Shop's own files and cannot be framed.
+    const policy = resTj.headers.get("Content-Security-Policy") ?? "";
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(/script-src [^;]*/.exec(policy)?.[0]).not.toMatch(/unsafe-inline|'unsafe-eval'|https?:|\*/);
     const htmlTj = await resTj.text();
     expect(htmlTj).toContain('<html lang="tg">');
     expect(htmlTj).toContain("HSK 3");
@@ -354,13 +376,10 @@ describe("Shop Edge SEO & GEO", () => {
     expect(resBad.headers.get("CDN-Cache-Control")).toBe("no-store");
   });
 
-  it("includes HowTo JSON-LD on /order and HSK 1-6 entries in sitemap.xml & llms.txt", async () => {
-    const orderRes = await req("/order");
-    expect(orderRes.status).toBe(200);
-    const orderHtml = await orderRes.text();
-    expect(orderHtml).toContain('"@type":"HowTo"');
-    expect(orderHtml).toContain('"@type":"HowToStep"');
-    expect(orderHtml).toContain('"@type":"FAQPage"');
+  it("includes HowTo JSON-LD on an open /order and HSK 1-6 entries in sitemap.xml & llms.txt", async () => {
+    const order = JSON.stringify((await resolveSeoPage(db, ORIGIN, {}, "/order", undefined, true)).head.jsonLd);
+    expect(order).toContain('"@type":"HowTo"');
+    expect(order).toContain('"@type":"HowToStep"');
 
     const smRes = await req("/sitemap.xml");
     expect(smRes.headers.get("CDN-Cache-Control")).toContain("stale-while-revalidate");

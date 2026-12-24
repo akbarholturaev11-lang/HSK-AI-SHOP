@@ -1,7 +1,7 @@
 import { renderToString } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { InboxRouteContent, loadCustomerInbox } from "../src/inbox";
-import { resolveCustomerInboxDestination } from "../src/inbox/InboxRoutePanel";
+import { markCustomerInboxRead, resolveCustomerInboxDestination } from "../src/inbox/InboxRoutePanel";
 import type { CustomerInbox } from "@hsk-ai-shop/shared";
 
 const today = new Date("2026-12-20T10:00:00Z");
@@ -16,7 +16,7 @@ const offer: CustomerInbox["items"][number] = {
 };
 const projection: CustomerInbox = { scope: "complete", unread_count: 1, has_more: false, items: [notice, offer] };
 const draw = (props: Partial<Parameters<typeof InboxRouteContent>[0]>) => renderToString(
-  <InboxRouteContent lang="tj" filter="all" onFilter={noop} state={{ kind: "ready", data: projection }} open={noop} onRetry={noop} now={today} {...props} />,
+  <InboxRouteContent lang="tj" filter="all" onFilter={noop} state={{ kind: "ready", data: projection }} open={noop} onRetry={noop} onMarkAll={noop} now={today} {...props} />,
 );
 
 it("shows native board filter labels, meaningful date grouping and exact website unread state", () => {
@@ -25,7 +25,10 @@ it("shows native board filter labels, meaningful date grouping and exact website
   expect(tj).toContain("Дархост қабул шуд");
   expect(tj.match(/Хонда нашудааст/g)).toHaveLength(1);
   expect(tj).toContain("2026-12-17T09:00:00Z");
-  expect(tj).toMatch(/disabled=""[^>]*>Ҳамаро хондам/);
+  expect(tj).toMatch(/<button type="button" class[^>]*>Ҳамаро хондам/);
+  // Nothing unread leaves nothing to mark, and a failed mark says so.
+  expect(draw({ state: { kind: "ready", data: { ...projection, items: [offer] } } })).not.toContain("Ҳамаро хондам");
+  expect(draw({ marking: "failed" })).toContain("Қайд нашуд");
   expect(draw({ lang: "ru" })).toContain("Запрос принят");
   expect(draw({ restricted: true, state: { kind: "loading" } })).not.toContain("Пешниҳодҳо");
 });
@@ -64,4 +67,14 @@ it("aborts a pending destination lookup when the view changes instead of opening
   caller.abort();
   await rejection;
   expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});
+it("marks one opened notice, or only what was on screen, through the owner-scoped routes", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ unread_count: 0 }));
+  expect(await markCustomerInboxRead({ only: notice.id }, fetcher, true)).toBe(0);
+  expect(await markCustomerInboxRead({ through: notice.id, filter: "orders" }, fetcher)).toBe(0);
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+    [`/api/v1/customer/inbox/${notice.id}/read`, "PUT", undefined],
+    ["/api/v1/customer/inbox/read", "PUT", JSON.stringify({ through: notice.id, filter: "orders" })],
+  ]);
+  await expect(markCustomerInboxRead({ only: notice.id }, vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 500 })))).rejects.toThrow();
 });

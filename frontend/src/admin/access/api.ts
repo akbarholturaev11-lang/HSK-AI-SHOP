@@ -65,6 +65,7 @@ export function newOperationKey(): string {
 export function createClient(deps: ClientDeps) {
   let pendingReceiving: { signature: string; key: string; receipt: string } | undefined;
   let pendingReceivingChange: { signature: string; key: string; receipt?: string } | undefined;
+  let pendingFinance: { signature: string; key: string; receipt: string } | undefined;
   let pendingRefundCheck: {signature:string;key:string;receipt:string}|undefined;
   let pendingBankCheck: { signature: string; key: string; receipt:string } | undefined;
   async function call<T>(
@@ -145,6 +146,7 @@ export function createClient(deps: ClientDeps) {
     async signOut(): Promise<void> {
       pendingReceiving = undefined;
       pendingReceivingChange = undefined;
+      pendingFinance = undefined;
       pendingBankCheck = undefined;
       pendingRefundCheck = undefined;
       await call("/operator-auth/logout", { method: "POST" }, z.object({ signed_out: z.literal(true) }));
@@ -201,6 +203,33 @@ export function createClient(deps: ClientDeps) {
         pendingReceiving = undefined;
       } catch (error) {
         if (error instanceof ApiError && !["network", "bad_response"].includes(error.code) && error.status < 500) pendingReceiving = undefined;
+        throw error;
+      }
+    },
+
+    async saveFinanceSettings(body: { expected_version: number; budget_tjs_minor: number | null;
+      protected_reserve_tjs_minor: number | null; min_margin_bps: number; target_margin_bps: number }): Promise<void> {
+      const signature = JSON.stringify(body);
+      if (!pendingFinance || pendingFinance.signature !== signature) {
+        pendingFinance = undefined;
+        const key = deps.newKey();
+        const { public_key } = await call("/owner/step-up/options", { method: "POST", body: {
+          action: "finance.settings_update", resource_id: "shop-finance-settings",
+          body: { purpose: "guarded_create", operation_key: key, body },
+        } }, optionsEnvelope);
+        const response = await ceremony(() =>
+          deps.ceremonies.authenticate(public_key as unknown as PublicKeyCredentialRequestOptionsJSON));
+        const receipt = await call("/owner/step-up/verify", { method: "POST", body: { response } }, receiptSchema);
+        pendingFinance = { signature, key, receipt: receipt.receipt_id };
+      }
+      try {
+        await call("/owner/finance/settings", { method: "POST", body,
+          headers: { [OPERATION_KEY_HEADER]: pendingFinance.key, [STEP_UP_HEADER]: pendingFinance.receipt } },
+        z.object({ version: z.literal(body.expected_version + 1) }).strict());
+        pendingFinance = undefined;
+      } catch (error) {
+        // Keep the approved operation only when its outcome is unknown.
+        if (error instanceof ApiError && !["network", "bad_response"].includes(error.code) && error.status < 500) pendingFinance = undefined;
         throw error;
       }
     },

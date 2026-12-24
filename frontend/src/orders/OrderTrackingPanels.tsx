@@ -1,6 +1,7 @@
 import { customerOrderRecordsSchema, customerOrderTrackingSchema, type CustomerOrderRecord } from "@hsk-ai-shop/shared";
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Lang } from "../locales";
+import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
 import { withCustomerReadDeadline } from "../account/customerRead";
 import { ReturnHeading, ReturnSkeleton } from "../account/return-history/ReturnHistoryFrame";
@@ -94,10 +95,7 @@ export function useCustomerOrderRecords(ownerKey: string | null, tab: ShopOrders
 }
 
 function localizedDate(iso: string | null, lang: Lang): string | null {
-  if (!iso) return null;
-  const epoch = Date.parse(iso);
-  if (!Number.isFinite(epoch)) return null;
-  return new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "tg-TJ", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Dushanbe" }).format(epoch);
+  return iso && Number.isFinite(Date.parse(iso)) ? formatDushanbeTime(iso, lang) : null;
 }
 
 export function OrderRecordPanel({ lang, state, onRetry, onOpen }: {
@@ -193,7 +191,7 @@ export function OrderTrackingView({ lang, reference, ownerKey, sessionState, onB
         <span className="hidden lg:inline" aria-hidden="true">{t.back}</span>
       </IconButton>
       <h1 className="min-w-0 break-words text-[22px] font-bold leading-8">{t.title} {record ? record.ref : ""}</h1>
-      {sessionState === "signed-in" && <a className="ml-auto grid min-h-11 min-w-11 shrink-0 place-items-center font-semibold text-cinnabar-dark" href={`${lang === "ru" ? "/ru" : ""}/support`} aria-label={t.support} title={t.support}><svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}><circle cx="12" cy="12" r="9"/><path strokeLinecap="round" d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3h.01"/></svg></a>}
+      {sessionState === "signed-in" && <a className="ml-auto grid min-h-11 min-w-11 shrink-0 place-items-center font-semibold text-cinnabar-dark" href={`${lang === "ru" ? "/ru" : ""}/support?order=${encodeURIComponent(reference)}`} aria-label={t.support} title={t.support}><svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}><circle cx="12" cy="12" r="9"/><path strokeLinecap="round" d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3h.01"/></svg></a>}
     </header>
     {sessionState === "guest" ? <Button onClick={onSignIn}>{lang === "ru" ? "Войти" : "Ворид шудан"}</Button>
       : sessionState === "error" ? <Button onClick={onRetrySession}>{t.retry}</Button>

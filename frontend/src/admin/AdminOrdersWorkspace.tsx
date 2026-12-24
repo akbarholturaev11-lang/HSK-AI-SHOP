@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { adminOverviewSchema, type AdminQueueItem, type AdminSection } from "@hsk-ai-shop/shared";
 import type { Lang } from "./access/copy";
 import { LiveCustomRequestQueue, OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
+import { OrderList } from "./orders/OrderList";
 
 const COPY = {
   tj: {
@@ -18,7 +19,6 @@ const COPY = {
     unavailable: "Маълумот дастрас нест", empty: "Ҳоло вазифаи навбатӣ нест.",
     noMatch: "Дар вазифаҳои боршуда натиҷа нест.", details: "Кушодани бахш", announced: "Боргирӣ…",
     showing: "Вазифаҳои боршуда", noSource: "Барои ин бахш манбаи тасдиқшуда ҳоло пайваст нест.",
-    filters: ["Манбаъ", "Давра"],
   },
   ru: {
     title: "Заказы и грузы", carriers: "Справочник карго",
@@ -33,7 +33,6 @@ const COPY = {
     unavailable: "Данные недоступны", empty: "Открытых задач сейчас нет.",
     noMatch: "Среди загруженных задач совпадений нет.", details: "Открыть раздел", announced: "Загрузка…",
     showing: "Загруженные задачи", noSource: "Подтверждённый источник для этого раздела ещё не подключён.",
-    filters: ["Источник", "Период"],
   },
 } as const;
 const UZ = {
@@ -49,7 +48,6 @@ const UZ = {
   unavailable: "Маълумот йўқ", empty: "Ҳозир навбатда вазифа йўқ.",
   noMatch: "Юкланган вазифалардан топилмади.", details: "Бўлимни очиш", announced: "Юкланяпти…",
   showing: "Юкланган вазифалар", noSource: "Бу бўлим учун тасдиқланган манба ҳали уланмаган.",
-  filters: ["Манба", "Давр"],
 } as const;
 
 const sectionPaths: Record<AdminSection, string> = {
@@ -103,9 +101,11 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
   const update = onView ?? setLocal;
   const data = state.status === "ready" ? state.data : undefined;
   const finance = data?.sections.find((s) => s.section === "finance");
-  const counts = [finance?.available ? finance.counts.payments_to_confirm ?? null : null, null, null, null];
+  const orders = data?.sections.find((s) => s.section === "orders");
+  const counts = [finance?.available ? finance.counts.payments_to_confirm ?? null : null,
+    ...(["to_purchase", "in_transit", "at_warehouse"] as const).map((key) => orders?.available ? orders.counts[key] ?? null : null)];
   const jobs = data?.queue.items.filter((item) => matchesOwnerJob(item, query)) ?? [];
-  const operable = tab === "queue" || tab === "requests";
+  const operable = uzbek || tab === "queue" || tab === "requests";
   return <div data-testid="admin-orders-workspace" className="text-ink">
     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-[29px] font-bold leading-[42px]">{t.title}</h1>
@@ -115,7 +115,6 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
     <div className="mt-7 flex flex-wrap items-center gap-2.5">
       {tabs.map((view, i) => <button key={view} type="button" aria-pressed={tab === view} onClick={() => update({ ...selection, tab: view })} className={`min-h-11 rounded-[10px] px-4 text-sm ${tab === view ? "bg-ink text-paper-raised" : "bg-paper-raised text-ink"}`}>{t.tabs[i]}</button>)}
       <input type="search" aria-label={t.search} title={t.searchScope} disabled={!operable} value={query} onChange={(event) => update({ ...selection, query: event.target.value })} placeholder={t.search} className="min-h-11 w-full rounded-[10px] bg-paper-raised px-3 text-base sm:w-60" />
-      {t.filters.map((label) => <button key={label} type="button" disabled title={t.noSource} className="min-h-11 rounded-[10px] bg-paper-raised px-4 text-sm text-ink-secondary">{label}</button>)}
     </div>
     <div className="mt-6 grid grid-cols-2 gap-3.5 xl:grid-cols-4">
       {t.metrics.map((label, index) => <Jump key={label} path={metricPaths[index] ?? "/admin/queue"} navigate={navigate} className="min-h-[114px] rounded-2xl bg-paper-raised p-[18px] text-sm text-ink-secondary">
@@ -148,7 +147,8 @@ export function AdminOrdersWorkspace({ lang, navigate, uzbek = false, view, onVi
             {state.data.queue.total > state.data.queue.items.length && <p className="mt-3 text-sm text-ink-secondary">{t.showing}: {state.data.queue.items.length} / {state.data.queue.total}</p>}
           </>}
         </div>
-      </> : tab === "requests" ? <LiveCustomRequestQueue lang={lang} query={query} uzbek={uzbek} /> : <p className="px-2 py-4 text-sm text-ink-secondary">{t.noSource}</p>}
+      </> : tab === "requests" ? <LiveCustomRequestQueue lang={lang} query={query} uzbek={uzbek} /> : uzbek ? <OrderList view={tab} query={query} lang={lang} navigate={navigate} />
+        : <p className="px-2 py-4 text-sm text-ink-secondary">{t.noSource}</p>}
     </section>
   </div>;
 }

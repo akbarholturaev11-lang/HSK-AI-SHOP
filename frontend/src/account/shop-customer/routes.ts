@@ -2,6 +2,7 @@ export const SHOP_ACCOUNT_PATHS = [
   "/profile", "/auth", "/favorites", "/returns", "/payments", "/addresses",
   "/addresses/new", "/settings", "/settings/account", "/settings/about",
   "/settings/delete", "/settings/notifications", "/settings/install", "/notifications", "/support",
+  "/legal/terms", "/legal/privacy",
 ] as const;
 
 export type ShopAccountPath = typeof SHOP_ACCOUNT_PATHS[number];

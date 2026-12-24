@@ -244,3 +244,15 @@ it("creates only a canonical product via the existing authenticated owner catalo
   }, body: input })));
   await expect(client.createDraft(input, key)).rejects.toMatchObject({ code: "bad_response" });
 });
+
+it("saves corrected product text against the exact revision, and trusts only the matching reply", async () => {
+  const f = fakeFetch([
+    { status: 200, json: { product_id: summary.id, revision: 5 } },
+    { status: 200, json: { product_id: summary.id, revision: 9 } },
+  ]);
+  const client = createProductsClient({ fetch: f.fn });
+  const body = { expected_revision: 4, title_tj: "Дафтар", title_ru: "Тетрадь", description_tj: "Дафтар, 60 варақ", description_ru: null, categories: ["writing"] };
+  await client.editText(summary.id, body, "owner_text_key_0000001");
+  expect(f.calls[0]).toMatchObject({ url: `/api/v1/owner/products/${summary.id}`, method: "POST", body });
+  await expect(client.editText(summary.id, body, "owner_text_key_0000002")).rejects.toMatchObject({ code: "bad_response" });
+});

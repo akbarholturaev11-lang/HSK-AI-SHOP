@@ -166,6 +166,26 @@ describe("3.3 upload checks", () => {
     expect(text).toContain("JFIF");
   });
 
+  it("keeps a sideways phone photo's rotation and nothing else from its EXIF", () => {
+    const tiff = (little: boolean, value: number) => {
+      const b = new Uint8Array(8 + 2 + 24 + 4), v = new DataView(b.buffer);
+      v.setUint16(0, little ? 0x4949 : 0x4d4d); v.setUint16(2, 42, little); v.setUint32(4, 8, little); v.setUint16(8, 2, little);
+      v.setUint16(10, 0x8825, little); v.setUint16(12, 4, little); v.setUint32(14, 1, little); // GPS pointer
+      v.setUint16(22, 0x0112, little); v.setUint16(24, 3, little); v.setUint32(26, 1, little); v.setUint16(30, value, little);
+      return b;
+    };
+    for (const little of [true, false]) for (const [value, kept] of [[6, true], [1, false], [9, false]] as const) {
+      const body = cat(enc("Exif\0\0"), tiff(little, value), enc(INJECTED));
+      const file = cat([0xff, 0xd8, 0xff, 0xe1, (body.length + 2) >> 8, (body.length + 2) & 255], body, JPEG.slice(2));
+      const out = inspectEvidence(file, "image/jpeg");
+      if (!out.ok) throw new Error("refused");
+      expect(dec(out.bytes)).not.toContain(INJECTED);
+      expect(dec(out.bytes).includes("Exif")).toBe(kept);
+      if (kept) expect([...out.bytes.slice(2, 38)].slice(-8)).toEqual([0, value, 0, 0, 0, 0, 0, 0]);
+      expect(inspectEvidence(out.bytes, "image/jpeg")).toEqual(out);
+    }
+  });
+
   it("strips WebP EXIF and clears its flags", () => {
     const out = inspectEvidence(webp(), "image/webp");
     expect(out.ok).toBe(true);

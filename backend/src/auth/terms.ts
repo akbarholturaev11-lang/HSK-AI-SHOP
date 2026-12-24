@@ -5,6 +5,7 @@
 // - Never bundles purchase, marketing, contacts, or notification permissions.
 // - Missing or stale versions block new private actions while preserving
 //   existing service/orders/Inbox access.
+import { LEGAL_DOCUMENT_VERSION } from "@hsk-ai-shop/shared";
 import { resolveCredential } from "./credentials";
 
 export interface CurrentLegalDocs {
@@ -13,8 +14,8 @@ export interface CurrentLegalDocs {
 }
 
 export const CURRENT_LEGAL_DOCS: CurrentLegalDocs = {
-  termsVersion: "2026-12-17",
-  privacyVersion: "2026-12-17",
+  termsVersion: LEGAL_DOCUMENT_VERSION,
+  privacyVersion: LEGAL_DOCUMENT_VERSION,
 };
 
 export type AcknowledgementBlockReason =

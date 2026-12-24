@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AdminQueueItem } from "@hsk-ai-shop/shared";
 import { AdminOrdersWorkspace, matchesOwnerJob, UnavailableAdminOperations } from "../src/admin/AdminOrdersWorkspace";
+import { OrderRows, orderStage } from "../src/admin/orders/OrderList";
 import { A031ActionQueue } from "../src/admin/queue/A031ActionQueue";
 
 describe("A03.1 order operations workspace", () => {
@@ -58,4 +59,20 @@ it("links only known typed queue records and preserves exact refs on direct entr
   expect(ownerQueueRecordPath({ target_kind: "order", target_ref: "HSK-UNVERIFIED", job_id: "job_unknown" })).toBeUndefined();
   expect(ownerQueueRecordRef("/admin/refunds?record=x&record=y")).toBeUndefined();
   expect(parseStorefrontRoute("/admin/settings?record=a")).toMatchObject({ path: "/admin/settings" });
+});
+
+it("says what each order waits for and opens the section where that is done", () => {
+  const base = { order_status: "active", payment_state: "verified_paid", procurement_state: "purchased", logistics_state: "not_started" } as const;
+  expect([
+    orderStage({ ...base, order_status: "inquiry_submitted" }), orderStage({ ...base, order_status: "quote_ready" }),
+    orderStage({ ...base, order_status: "awaiting_payment", payment_state: "awaiting_payment" }),
+    orderStage({ ...base, order_status: "awaiting_payment", payment_state: "pending_verification" }),
+    orderStage({ ...base, procurement_state: "ready_to_purchase" }), orderStage(base), orderStage({ ...base, logistics_state: "in_transit" }),
+    orderStage({ ...base, logistics_state: "ready_for_collection" }), orderStage({ ...base, logistics_state: "exception" }),
+    orderStage({ ...base, order_status: "cancelled", payment_state: "refund_pending" }), orderStage({ ...base, order_status: "completed" }),
+  ]).toEqual(["quote", "decision", "payment", "payment_review", "purchase", "cargo", "transit", "handover", "problem", "refund", "completed"]);
+  const html = renderToStaticMarkup(<OrderRows orders={[{ ...base, order_ref: "HSK-LIST-1", label: "Китоб", quantity: 2, total_tjs_minor: 2900, created_at: "2026-12-19T20:00:00Z",
+    order_status: "inquiry_submitted" }]} />);
+  expect(html).toContain('href="/admin/quotes?record=HSK-LIST-1"');
+  expect(html).toContain("29 TJS");
 });

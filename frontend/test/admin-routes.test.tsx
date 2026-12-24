@@ -13,10 +13,10 @@ import { AdminSectionNav, AdminSectionSubNav, AdminSectionWorkspace, ShopAdminHe
 const UZBEK_FORBIDDEN_RE = /[ўЎʻʼ]/;
 
 describe("admin operator routes and section registry", () => {
-  it("registers all 23 operator sections with unique /admin/* paths and TJ/RU labels", () => {
-    expect(ADMIN_SECTIONS).toHaveLength(23);
+  it("registers all 24 operator sections with unique /admin/* paths and TJ/RU labels", () => {
+    expect(ADMIN_SECTIONS).toHaveLength(24);
     const paths = new Set(ADMIN_SECTIONS.map((s) => s.path));
-    expect(paths.size).toBe(23);
+    expect(paths.size).toBe(24);
 
     for (const section of ADMIN_SECTIONS) {
       expect(section.path.startsWith("/admin/")).toBe(true);
@@ -103,7 +103,7 @@ describe("admin operator routes and section registry", () => {
 
   it("renders every wired operator panel cleanly in both tj and ru", () => {
     const panels = ADMIN_SECTIONS.filter((s) => s.id !== "settings" && s.id !== "overview");
-    expect(panels).toHaveLength(21);
+    expect(panels).toHaveLength(22);
 
     for (const section of panels) {
       for (const lang of ["tj", "ru"] as const) {

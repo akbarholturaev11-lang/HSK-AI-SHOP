@@ -285,6 +285,18 @@ export const ownerCreateProductDraftRequestSchema = catalogProductDraftFields.ex
 export type OwnerCreateProductDraftRequest = z.infer<typeof ownerCreateProductDraftRequestSchema>;
 export const ownerCreateProductDraftResponseSchema = z.object({ product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/) }).strict();
 
+// The owner corrects a product's names, descriptions and category. The slug,
+// and so the public address, never changes.
+export const ownerEditProductTextRequestSchema = z.object({
+  expected_revision: z.number().int().min(1),
+  title_tj: catalogProductDraftFields.shape.title_tj,
+  title_ru: catalogProductDraftFields.shape.title_ru,
+  description_tj: z.string().trim().min(1).max(4000).nullable(),
+  description_ru: z.string().trim().min(1).max(4000).nullable(),
+  categories: catalogProductDraftFields.shape.categories,
+}).strict();
+export type OwnerEditProductTextRequest = z.infer<typeof ownerEditProductTextRequestSchema>;
+
 // Keep the existing agent tool's input contract and scope unchanged.
 export const MCP_CATALOG_DRAFT_TOOL = "catalog_create_product_draft";
 export const mcpCatalogDraftArgsSchema = z.object({ operation_key: operationKeySchema, ...catalogProductDraftFields.shape }).strict();
@@ -801,6 +813,8 @@ export const reviewSkuMediaRequestSchema = z
     alt_tj: z.string().trim().min(1).max(240).nullable().optional(),
     alt_ru: z.string().trim().min(1).max(240).nullable().optional(),
     sort_order: z.number().int().min(0).max(100).optional(),
+    // The square WebP made from the original photo; the public picture.
+    square_evidence_id: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/).optional(),
   })
   .strict();
 export type ReviewSkuMediaRequest = z.infer<typeof reviewSkuMediaRequestSchema>;

@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { customerInboxDestinationSchema, customerInboxSchema, type CustomerInbox, type CustomerInboxDestination, type CustomerInboxFilter } from "@hsk-ai-shop/shared";
+import { customerInboxDestinationSchema, customerInboxReadResultSchema, customerInboxSchema, type CustomerInbox, type CustomerInboxDestination, type CustomerInboxFilter } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
+import { DUSHANBE_TZ, formatDushanbeDate } from "../locales/dushanbe-time";
 import { withCustomerReadDeadline } from "../account/customerRead";
 
 const COPY = {
   tj: {
     all: "Ҳама", orders: "Фармоишҳо", offers: "Пешниҳодҳо", today: "Имрӯз", mark: "Ҳамаро хондам",
-    markUnavailable: "Қайд кардани паёмҳо ҳамчун хондашуда ҳоло дастрас нест.",
+    markFailed: "Қайд нашуд. Боз кӯшиш кунед.",
     loading: "Боргирии паёмҳо…", unavailable: "Паёмҳо бор нашуданд.", retry: "Боз кӯшиш кунед",
     empty: "Дар ин бахш ҳоло паём нест.", unread: "Хонда нашудааст",
     limited: "Паёмҳои охирин нишон дода мешаванд.",
   },
   ru: {
     all: "Все", orders: "Заказы", offers: "Предложения", today: "Сегодня", mark: "Прочитать все",
-    markUnavailable: "Отметить сообщения прочитанными пока нельзя.",
+    markFailed: "Не удалось отметить. Попробуйте снова.",
     loading: "Загрузка сообщений…", unavailable: "Не удалось загрузить сообщения.", retry: "Повторить",
     empty: "В этом разделе пока нет сообщений.", unread: "Не прочитано",
     limited: "Показаны последние сообщения.",
@@ -49,6 +50,19 @@ export async function resolveCustomerInboxDestination(item: InboxItem, signal: A
   }
 }
 
+/** Marks one opened notice, or everything up to the newest one shown: a notice
+ * that arrives meanwhile stays unread. */
+export async function markCustomerInboxRead(target: { only: string } | { through: string; filter: CustomerInboxFilter },
+  fetcher: typeof fetch = DEFAULT_FETCH, keepalive = false): Promise<number> {
+  const one = "only" in target;
+  const response = await fetcher(`/api/v1/customer/inbox/${one ? `${encodeURIComponent(target.only)}/` : ""}read`, {
+    method: "PUT", cache: "no-store", credentials: "same-origin", keepalive, signal: AbortSignal.timeout(10_000),
+    ...(one ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(target) }),
+  });
+  if (!response.ok) throw new Error("inbox_mark_unavailable");
+  return customerInboxReadResultSchema.parse(await response.json()).unread_count;
+}
+
 type InboxViewState =
   | { kind: "loading" }
   | { kind: "unavailable" }
@@ -66,7 +80,10 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
   const readMemo = useRef(new Map<CustomerInboxFilter, { data: CustomerInbox; at: number }>());
   const openRequest = useRef<AbortController | null>(null);
   useEffect(() => () => openRequest.current?.abort(), []);
+  const [marking, setMarking] = useState<"idle" | "busy" | "failed">("idle");
   const open = (item: InboxItem) => {
+    // The mark must not delay the page the buyer asked for.
+    if (item.unread) { readMemo.current.clear(); void markCustomerInboxRead({ only: item.id }, fetcher, true).catch(() => undefined); }
     openRequest.current?.abort();
     const request = new AbortController();
     openRequest.current = request;
@@ -103,32 +120,41 @@ export function InboxRoutePanel({ lang, navigate, fetcher = DEFAULT_FETCH }: {
     return () => { alive = false; clearTimeout(start); clearTimeout(timer); controller.abort(); };
   }, [filter, revision, fetcher]);
   const state = result?.filter === filter && result.revision === revision ? result.state : { kind: "loading" as const };
-  return <InboxRouteContent lang={lang} filter={filter} onFilter={(next) => { openRequest.current?.abort(); select(next); }} open={open}
+  const markAll = () => {
+    const newest = state.kind === "ready" ? state.data.items[0] : undefined;
+    if (!newest || marking === "busy") return;
+    setMarking("busy");
+    void markCustomerInboxRead({ through: newest.id, filter }, fetcher).then(() => {
+      readMemo.current.clear();
+      setMarking("idle"); setRevision((value) => value + 1);
+    }, () => setMarking("failed"));
+  };
+  return <InboxRouteContent lang={lang} filter={filter} marking={marking} onMarkAll={markAll} onFilter={(next) => { setMarking("idle"); openRequest.current?.abort(); select(next); }} open={open}
     onRetry={() => setRevision((value) => value + 1)} state={state} restricted={restricted} />;
 }
 
-export function InboxRouteContent({ lang, filter, onFilter, state, open, onRetry, restricted = false, now = new Date() }: {
+export function InboxRouteContent({ lang, filter, onFilter, state, open, onRetry, onMarkAll, marking = "idle", restricted = false, now = new Date() }: {
   lang: Lang;
   filter: CustomerInboxFilter;
   state: InboxViewState;
   onFilter: (filter: CustomerInboxFilter) => void;
   open: (item: InboxItem) => void;
   onRetry: () => void;
+  onMarkAll: () => void;
+  marking?: "idle" | "busy" | "failed";
   restricted?: boolean;
   now?: Date;
 }) {
   const t = COPY[lang];
-  const locale = lang === "ru" ? "ru" : "tg";
-  const dateKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-  const heading = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" });
-  const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const groups = new Map<string, { date: Date; items: CustomerInbox["items"] }>();
+  const dateKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: DUSHANBE_TZ });
+  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: DUSHANBE_TZ });
+  const groups = new Map<string, { items: CustomerInbox["items"] }>();
   if (state.kind === "ready") for (const item of state.data.items) {
     const date = new Date(item.created_at);
     const key = dateKey.format(date);
     const group = groups.get(key);
     if (group) group.items.push(item);
-    else groups.set(key, { date, items: [item] });
+    else groups.set(key, { items: [item] });
   }
   return <section className="pt-1.5" data-inbox-view={state.kind} aria-busy={state.kind === "loading"}>
     <div className="grid grid-cols-[74fr_142fr_128fr] gap-2" role="group">
@@ -140,11 +166,10 @@ export function InboxRouteContent({ lang, filter, onFilter, state, open, onRetry
           : "grid min-h-9 w-full place-items-center break-words rounded-full bg-card-surface px-1 text-sm font-medium text-ink"}>{t[key]}</span>
       </button>)}
     </div>
-    <div className="mt-6 flex min-h-9 justify-end text-right">
-      <div>
-        <button type="button" disabled aria-describedby="inbox-mark-gate" className="text-[13px] text-ink-secondary">{t.mark}</button>
-        <p id="inbox-mark-gate" className="text-[11px] leading-4 text-ink-secondary">{t.markUnavailable}</p>
-      </div>
+    <div className="mt-3 flex min-h-11 flex-wrap items-center justify-end gap-x-3 text-[13px]">
+      {marking === "failed" && <p role="alert" className="text-ink-secondary">{t.markFailed}</p>}
+      {state.kind === "ready" && state.data.items.some((item) => item.unread) && <button type="button" disabled={marking === "busy"} aria-busy={marking === "busy" || undefined}
+        onClick={onMarkAll} className="min-h-11 font-medium text-cinnabar-dark disabled:opacity-60">{t.mark}</button>}
     </div>
     {state.kind === "loading" && <div role="status" className="mt-3 grid gap-4">
       <span className="sr-only">{t.loading}</span>
@@ -155,7 +180,7 @@ export function InboxRouteContent({ lang, filter, onFilter, state, open, onRetry
     {state.kind === "ready" && (groups.size === 0
       ? <p role="status" className="mt-3 rounded-md bg-card-surface p-4 text-sm text-ink-secondary">{t.empty}</p>
       : [...groups].map(([key, group]) => <section key={key} className="mb-5">
-        <h2 className="mb-3 text-[17px] font-semibold">{key === dateKey.format(now) ? t.today : heading.format(group.date)}</h2>
+        <h2 className="mb-3 text-[17px] font-semibold">{key === dateKey.format(now) ? t.today : formatDushanbeDate(group.items[0]?.created_at ?? "", lang)}</h2>
         <ul className="grid gap-4">
           {group.items.map((item) => <li key={item.id}>
             <button type="button" onClick={() => open(item)}

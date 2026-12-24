@@ -20,23 +20,9 @@ export interface CustomerSettings {
   locale: SettingsLocale;
   promotionalNotificationsEnabled: boolean;
   orderNotificationsEnabled: boolean;
+  revision: number;
   updatedAt: string | null;
 }
-
-export interface UpdateCustomerSettingsInput {
-  customerId: string;
-  locale?: SettingsLocale;
-  promotionalNotificationsEnabled?: boolean;
-  orderNotificationsEnabled?: boolean;
-}
-
-export type UpdateCustomerSettingsResult =
-  | { ok: true; settings: CustomerSettings; errorCode: null }
-  | {
-      ok: false;
-      settings: null;
-      errorCode: "customer_not_found" | "account_deletion_pending" | "account_deleted";
-    };
 
 export interface AccountObligationRecord {
   id: string;
@@ -204,6 +190,10 @@ async function purgeNonRetainedCustomerData(
     db.prepare("DELETE FROM customer_addresses WHERE customer_id = ?").bind(customerId),
     db.prepare("DELETE FROM customer_profile_preferences WHERE customer_id = ?").bind(customerId),
     db.prepare("DELETE FROM customer_settings WHERE customer_id = ?").bind(customerId),
+    // Messages and the paired chat belong to the person, not to an order record.
+    db.prepare("DELETE FROM customer_inbox_notifications WHERE customer_id = ?").bind(customerId),
+    db.prepare("DELETE FROM support_cases WHERE customer_id = ? AND order_ref IS NULL").bind(customerId),
+    db.prepare("DELETE FROM shop_bot_pair_challenges WHERE customer_id = ?").bind(customerId),
   ]);
 }
 
@@ -214,7 +204,7 @@ export async function getCustomerSettings(
   const row = await db
     .prepare(
       `SELECT customer_id, locale, promotional_notifications_enabled,
-              order_notifications_enabled, updated_at
+              order_notifications_enabled, revision, updated_at
        FROM customer_settings
        WHERE customer_id = ?`,
     )
@@ -224,6 +214,7 @@ export async function getCustomerSettings(
       locale: SettingsLocale;
       promotional_notifications_enabled: number;
       order_notifications_enabled: number;
+      revision: number;
       updated_at: string;
     }>();
 
@@ -233,6 +224,7 @@ export async function getCustomerSettings(
       locale: "tj",
       promotionalNotificationsEnabled: false,
       orderNotificationsEnabled: true,
+      revision: 1,
       updatedAt: null,
     };
   }
@@ -242,57 +234,8 @@ export async function getCustomerSettings(
     locale: row.locale,
     promotionalNotificationsEnabled: row.promotional_notifications_enabled === 1,
     orderNotificationsEnabled: row.order_notifications_enabled === 1,
+    revision: row.revision,
     updatedAt: row.updated_at,
-  };
-}
-
-export async function updateCustomerSettings(
-  db: D1Database,
-  input: UpdateCustomerSettingsInput,
-  now: Date = new Date(),
-): Promise<UpdateCustomerSettingsResult> {
-  const guard = await assertCustomerCanStartNewActivity(db, input.customerId);
-  if (!guard.allowed) {
-    return {
-      ok: false,
-      settings: null,
-      errorCode: guard.reason,
-    };
-  }
-
-  const current = await getCustomerSettings(db, input.customerId);
-  const nextLocale = input.locale ?? current.locale;
-  const nextPromo =
-    input.promotionalNotificationsEnabled ?? current.promotionalNotificationsEnabled;
-  const nextOrder =
-    input.orderNotificationsEnabled ?? current.orderNotificationsEnabled;
-  const nowIso = now.toISOString();
-
-  await db
-    .prepare(
-      `INSERT INTO customer_settings (
-         customer_id, locale, promotional_notifications_enabled,
-         order_notifications_enabled, updated_at
-       ) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(customer_id) DO UPDATE SET
-         locale = excluded.locale,
-         promotional_notifications_enabled = excluded.promotional_notifications_enabled,
-         order_notifications_enabled = excluded.order_notifications_enabled,
-         updated_at = excluded.updated_at`,
-    )
-    .bind(input.customerId, nextLocale, nextPromo ? 1 : 0, nextOrder ? 1 : 0, nowIso)
-    .run();
-
-  return {
-    ok: true,
-    settings: {
-      customerId: input.customerId,
-      locale: nextLocale,
-      promotionalNotificationsEnabled: nextPromo,
-      orderNotificationsEnabled: nextOrder,
-      updatedAt: nowIso,
-    },
-    errorCode: null,
   };
 }
 
@@ -894,4 +837,71 @@ export async function listRetainedOrderSnapshotsForCustomer(
     recipientName: r.recipient_name,
     capturedAt: r.captured_at,
   }));
+}
+
+// An inquiry or quote that nobody paid binds no one: it is closed with the
+// account instead of holding the request (S15.03a A11).
+const UNPAID_INQUIRY = `order_status IN ('inquiry_submitted', 'quote_pending', 'quote_ready') AND payment_state = 'not_started'
+  AND procurement_state IN ('not_started', 'sourcing', 'quote_ready', 'quote_expired') AND logistics_state = 'not_started'`;
+
+/** What the shop still owes or holds for this buyer, read from the records
+ *  themselves. Anything unclear counts as open. */
+async function currentObligations(db: D1Database, customerId: string) {
+  const rows = await db.prepare(`
+    SELECT 'active_order' AS kind, order_ref AS ref_id FROM orders WHERE customer_id = ?1
+      AND order_status NOT IN ('completed', 'cancelled', 'expired')
+    UNION SELECT 'pending_refund', order_ref FROM orders WHERE customer_id = ?1 AND (
+      payment_state IN ('pending_verification', 'partially_paid', 'refund_pending', 'exception')
+      OR (payment_state = 'verified_paid' AND order_status IN ('cancelled', 'expired')))
+    UNION SELECT 'open_dispute', id FROM return_cases WHERE authorized_customer_ref = ?1 AND status = 'active'
+    UNION SELECT 'pending_refund', id FROM refund_intents WHERE customer_id = ?1 AND status <> 'verified_refund'
+    UNION SELECT 'open_dispute', id FROM support_cases WHERE customer_id = ?1 AND status <> 'resolved' AND order_ref IS NOT NULL
+  `).bind(customerId).all<{ kind: AccountObligationKind; ref_id: string }>();
+  return rows.results;
+}
+
+/**
+ * Moves one stored deletion request forward: restricts the account, closes
+ * unpaid inquiries, refreshes the open obligations and finishes the deletion
+ * once none is left. Safe to repeat after any interruption.
+ */
+export async function reconcileAccountDeletion(db: D1Database, customerId: string, now: Date = new Date()): Promise<"pending" | "completed"> {
+  const nowIso = now.toISOString();
+  const request = await db.prepare("SELECT status FROM account_deletion_requests WHERE customer_id = ?")
+    .bind(customerId).first<{ status: "pending_obligations" | "completed" }>();
+  if (request === null) throw new Error("account deletion request missing");
+  if (request.status === "completed") return "completed";
+  const [restricted] = await db.batch([
+    db.prepare("UPDATE customers SET status = 'restricted', updated_at = ? WHERE id = ? AND status = 'active'").bind(nowIso, customerId),
+    db.prepare(`UPDATE orders SET order_status = 'cancelled', revision = revision + 1, updated_at = ?, last_operation_key = 'account-deletion-' || id
+      WHERE customer_id = ? AND ${UNPAID_INQUIRY}`).bind(nowIso, customerId),
+  ]);
+  const current = await currentObligations(db, customerId);
+  const key = (row: { kind: string; ref_id: string }) => `${row.kind}:${row.ref_id}`;
+  const open = new Set(current.map(key));
+  for (const row of current) await registerAccountObligation(db, { customerId, kind: row.kind, refId: row.ref_id }, now);
+  for (const row of await listOpenAccountObligations(db, customerId)) {
+    if (open.has(key({ kind: row.kind, ref_id: row.refId }))) continue;
+    await db.prepare("UPDATE account_obligations SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(nowIso, row.id).run();
+  }
+  if (current.length === 0 || (restricted?.meta.changes ?? 0) > 0) {
+    return (await requestAccountDeletion(db, { customerId }, now)).status === "completed" ? "completed" : "pending";
+  }
+  await db.prepare("UPDATE account_deletion_requests SET last_checked_at = ? WHERE customer_id = ?").bind(nowIso, customerId).run();
+  return "pending";
+}
+
+/** Upkeep: finishes waiting requests once their last obligation is settled.
+ *  One request that fails moves to the back and never holds the others. */
+export async function continueAccountDeletions(db: D1Database, now: Date = new Date(), limit = 10): Promise<void> {
+  const waiting = await db.prepare(`SELECT customer_id FROM account_deletion_requests WHERE status = 'pending_obligations'
+    ORDER BY last_checked_at ASC, id ASC LIMIT ?`).bind(limit).all<{ customer_id: string }>();
+  for (const { customer_id } of waiting.results) {
+    try {
+      await reconcileAccountDeletion(db, customer_id, now);
+    } catch {
+      console.error("account deletion step failed");
+      await db.prepare("UPDATE account_deletion_requests SET last_checked_at = ? WHERE customer_id = ?").bind(now.toISOString(), customer_id).run();
+    }
+  }
 }

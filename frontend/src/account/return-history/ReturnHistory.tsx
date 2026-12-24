@@ -3,6 +3,7 @@ import { withCustomerReadDeadline } from "../customerRead";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { customerReturnsSchema, type CustomerReturn, type CustomerReturns } from "@hsk-ai-shop/shared";
 import { formatTjs, type Lang } from "../../locales";
+import { formatDushanbeTime } from "../../locales/dushanbe-time";
 import { Button } from "../../ui";
 import { ReturnHeading, ReturnSkeleton } from "./ReturnHistoryFrame";
 
@@ -200,8 +201,5 @@ function ReturnDetail({ item, lang, t, onSupport }: { item: CustomerReturn; lang
 }
 
 function displayDate(value: string, lang: Lang) {
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "tg-TJ", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Dushanbe" }).format(timestamp)
-    : null;
+  return Number.isFinite(Date.parse(value)) ? formatDushanbeTime(value, lang) : null;
 }
