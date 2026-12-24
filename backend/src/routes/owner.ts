@@ -43,6 +43,7 @@ import {
   readApprovedMediaWebp,
   reviewSkuMedia,
 } from "../media";
+import { ownerVideo } from "./owner-video";
 import { catalogError, intakeError, mediaError } from "./errors";
 import { ownerAgentAccess } from "./owner-agent-access";
 import { ownerRead } from "./owner-read";
@@ -73,6 +74,7 @@ owner.route("/", ownerCarrierDirectory);
 owner.route("/", ownerLogistics);
 owner.route("/", ownerCatalogJobs);
 owner.route("/", ownerCommerce);
+owner.route("/", ownerVideo);
 
 function rp(c: AppContext) {
   const { origin, rpId } = c.get("config");

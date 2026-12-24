@@ -362,7 +362,8 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
     if (raced !== null) return raced;
     throw err;
   }
-  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", id: w.id, ...withResult(w.result ?? null) };
+  // The guarded row changed, plus any rows its own triggers changed with it.
+  if ((results[0]?.meta.changes ?? 0) >= 1) return { outcome: "applied", id: w.id, ...withResult(w.result ?? null) };
   const after = await readPrior();
   if (after !== null) return after;
   if (w.credentialId !== null && !(await credentialLive(db, w.credentialId, receiptId !== undefined))) {
@@ -498,7 +499,8 @@ export async function guardedWrite(db: D1Database, w: GuardedWrite): Promise<Gua
     if (!isJournalKeyConflict(err)) throw err;
     return (await priorResult(db, w)) ?? { outcome: "conflict" };
   }
-  if ((results[0]?.meta.changes ?? 0) === 1) return { outcome: "applied", revision: next, ...withResult(w.result ?? null) };
+  // The guarded row changed, plus any rows its own triggers changed with it.
+  if ((results[0]?.meta.changes ?? 0) >= 1) return { outcome: "applied", revision: next, ...withResult(w.result ?? null) };
   // Lost the guard. If the same key won concurrently, return its result.
   const after = await priorResult(db, w);
   if (after !== null) return after;

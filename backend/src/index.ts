@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { projectCommittedShopOrderNotices } from "./notifications/order-projector";
 import { dispatchShopBotNotifications } from "./bot/notification-sender";
-import { BindingError, validateEnv, type Env } from "./env";
+import { BindingError, validateEnv, type Env, type ValidatedEnv } from "./env";
 import { health } from "./health";
 import { resolveCredential, tokenKind } from "./auth/credentials";
 import type { PrincipalKind } from "./auth/policy";
@@ -25,6 +25,8 @@ import { ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
+import { publicChannels } from "./catalog/offers";
+import { sendParentSnapshot } from "./parent/snapshot";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
 import { customerPaymentHistory } from "./routes/customer-payment-history";
@@ -45,7 +47,9 @@ app.use("*", async (c, next) => {
   // Fail closed before any route touches a binding.
   c.set("config", validateEnv(c.env));
   await next();
-  for (const [name, value] of Object.entries(responseHeaders(c))) c.header(name, value);
+  for (const [name, value] of Object.entries(responseHeaders(c))) {
+    if (name !== "Cache-Control" || c.get("sharedCache") !== true) c.header(name, value);
+  }
 });
 
 // Step 4.5. Cross-origin access for the single admin panel: only the parent
@@ -190,19 +194,41 @@ app.onError((err, c) => {
   return fail(c, "internal_error", responseHeaders(c));
 });
 
+// Existing upkeep: test reference photos and already-planned Telegram notices.
+async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+  if (config.customReferenceFixtureTtlSeconds !== null) {
+    await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
+  }
+  if (config.telegram?.noticesFrom) {
+    if (now.toISOString() < config.telegram.noticesFrom) return;
+    await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
+    await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });
+  }
+}
+
+// PLAN S14.03a. The catalog snapshot for HSK AI. Its failure stays here: the
+// log line carries no address, token or catalog.
+async function snapshotTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+  try {
+    await sendParentSnapshot(env.SHOP_DB, config.parentSnapshot, {
+      shopOrigin: config.origin, now, ...publicChannels(config),
+    });
+  } catch {
+    console.error("parent snapshot turn failed");
+  }
+}
+
 // No Cron is configured by this patch. A separately approved trigger can
-// drain only already-planned customer Telegram deliveries, never commerce.
+// drain only already-planned customer Telegram deliveries and, when its own
+// switch is on, send the catalog snapshot to HSK AI, never commerce.
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
     const now = new Date();
-    if (config.customReferenceFixtureTtlSeconds !== null) {
-      await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
-    }
-    if (config.telegram?.noticesFrom) {
-      if (now.toISOString() < config.telegram.noticesFrom) return;
-      await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
-      await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });
+    try {
+      await customerTurn(env, config, now);
+    } finally {
+      await snapshotTurn(env, config, now);
     }
   },
 });

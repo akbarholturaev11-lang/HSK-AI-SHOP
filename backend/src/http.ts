@@ -7,7 +7,8 @@ import type { Principal } from "./auth/policy";
 
 export type AppEnv = {
   Bindings: Env;
-  Variables: { requestId: string; principal: Principal; config: ValidatedEnv };
+  // sharedCache: this response names its own Cache-Control for public caches.
+  Variables: { requestId: string; principal: Principal; config: ValidatedEnv; sharedCache?: true };
 };
 export type AppContext = Context<AppEnv>;
 

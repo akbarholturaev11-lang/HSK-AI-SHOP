@@ -151,6 +151,20 @@ Still unchanged by this decision: all release flags stay `false`; no live creden
 - Pending before C07 activation: approved exact customer agreement and buyer flow for route/terms consent and revision recovery, actual verified merchant/bank matching evidence plus bound owner passkey approval, private receipt storage/retention, G0 readiness and G1/G5 authorization. Reissuing a renewed quote after a historical instruction, resolving combined or held payments, and lifting procurement preparation to spend are not implemented by this first-payment correction.
 - This is code-level local behavior, not approval or closure of G1, G2, G5 or G0 commercial/provider evidence. The selected release remains disabled pending the corresponding gates.
 
+### Owner decision — product video for the HSK AI limit window, 2026-12-24
+
+Owner's words after the plan and the admin mockup: «Ҳа, код ёз». The rule is PLAN S12.04g. This opens only that part of P7 for code (Shop side of 18.2); P7 as a whole stays DEFERRED (G5) and everything new is closed by default.
+
+| # | Default | Why |
+|---|---|---|
+| 1 | Only the owner uploads a video. An agent cannot. | Accepted with the plan; agent upload can be added later. |
+| 2 | Limits are 20 MB and 5–120 seconds. | Accepted with the plan. 120 seconds is also what HSK AI accepts. |
+| 3 | A clip with no sound track is accepted; a sound track that exists must be AAC. | A silent clip plays everywhere. |
+| 4 | Production sends LakLak only, by the same rule as the storefront (official product links). China stays off. | Production opens LakLak only for guests, so the plain parent switch would send an empty catalog. |
+| 5 | The browser names the file's SHA-256 and storage checks it. | A cut upload is refused and the Worker never holds the file in memory. |
+| 6 | After any refusal the next hourly turn sends a fresh snapshot; nothing is repeated inside a turn. | Sending recovers by itself once a setting is corrected on either side. |
+| 7 | Cron is not configured. Its approval is a separate step. | The same schedule would also start planned customer Telegram notices if their settings are present. |
+
 ### Implementation defaults — tasks 3.1 and 3.2, 2026-12-18
 
 Decided by default by the agent under the owner's instruction of 2026-12-18 04:54Z to pick logical defaults instead of asking. Each line can be reversed by the owner. Evidence (tests, SHA, environment, result) is in PR #2.

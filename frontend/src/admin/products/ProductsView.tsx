@@ -25,6 +25,7 @@ import { requestAdminLeave, useAdminLeaveGuard } from "../navigation/leave";
 import { productDraftSlug } from "./draftSlug";
 import { ownerProductCodesPath, ownerSkuMediaPath } from "../queue-record";
 import { StockEvidence } from "./StockEvidence";
+import { ProductVideoBlock } from "./ProductVideo";
 import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
@@ -633,6 +634,8 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
         <Button className="mt-3" onClick={() => { if (requestAdminLeave()) onReload(); }}>{copy.reload}</Button>
       </aside>
     </div>
+    {uzbek && !preview && tab === "product" && product.scope === "educational" &&
+      <ProductVideoBlock productId={product.id} published={product.status === "PUBLISHED"} onTagsChanged={onReload} />}
   </section>;
 }
 
