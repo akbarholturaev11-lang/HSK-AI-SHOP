@@ -447,6 +447,31 @@ export const POLICY = {
     fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order"],
     write: "update",
   },
+  // PLAN S12.04g. Product video: only the owner uploads, approves or retires.
+  "video.read": {
+    resource: "media",
+    actors: ["owner"],
+    fields: [],
+    write: false,
+  },
+  "video.upload": {
+    resource: "media",
+    actors: ["owner"],
+    fields: ["product_id"],
+    write: "create",
+  },
+  "video.review": {
+    resource: "media",
+    actors: ["owner"],
+    fields: ["rights_state", "languages", "learning_tags"],
+    write: "update",
+  },
+  "video.retire": {
+    resource: "media",
+    actors: ["owner"],
+    fields: [],
+    write: "update",
+  },
   // Step 4.3. Kit composition, kept by the owner or a catalog agent.
   "bundle.set_composition": {
     resource: "sku",

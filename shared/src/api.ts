@@ -707,6 +707,74 @@ export const publicSkuMediaSchema = z
   .strict();
 export type PublicSkuMedia = z.infer<typeof publicSkuMediaSchema>;
 
+// PLAN S12.04g. One short product video for the HSK AI limit window.
+export const videoLanguageSchema = z.enum(["tj", "ru", "uz"]);
+export type VideoLanguage = z.infer<typeof videoLanguageSchema>;
+// The only tags HSK AI matches with a learner's level and recent mistakes.
+export const learningTagSchema = z.enum([
+  "hsk1", "hsk2", "hsk3", "hsk4", "hsk5", "hsk6",
+  "vocabulary", "characters", "writing", "grammar", "pronunciation", "listening",
+]);
+export type LearningTag = z.infer<typeof learningTagSchema>;
+export const MAX_LEARNING_TAGS = 8;
+export const videoRejectionSchema = z.enum([
+  "not_mp4", "not_faststart", "video_codec", "audio_codec", "too_short", "too_long",
+]);
+export type VideoRejection = z.infer<typeof videoRejectionSchema>;
+// RFC 9530: the client names the SHA-256 of the file, storage verifies it.
+export const CONTENT_DIGEST_HEADER = "Content-Digest" as const;
+
+const videoIdSchema = z.string().regex(/^vid_[A-Za-z0-9_-]{22}$/);
+const distinct = (values: readonly string[]) => new Set(values).size === values.length;
+export const productVideoSchema = z
+  .object({
+    id: videoIdSchema,
+    product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
+    status: mediaStatusSchema,
+    rights_state: mediaRightsStateSchema,
+    languages: z.array(videoLanguageSchema).max(3),
+    duration_seconds: z.number().int().min(5).max(120),
+    byte_size: z.number().int().min(1),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    revision: z.number().int().min(1),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .strict();
+export type ProductVideo = z.infer<typeof productVideoSchema>;
+
+export const parentSnapshotOutcomeSchema = z.enum(["accepted", "stale", "expired", "rejected", "unavailable"]);
+export type ParentSnapshotOutcome = z.infer<typeof parentSnapshotOutcomeSchema>;
+export const adminProductVideoSchema = z
+  .object({
+    // The video learners may see now, and a newer one waiting for the owner.
+    approved: productVideoSchema.nullable(),
+    waiting: productVideoSchema.nullable(),
+    product_revision: z.number().int().min(1),
+    learning_tags: z.array(learningTagSchema),
+    last_sent: z.object({ at: z.string(), outcome: parentSnapshotOutcomeSchema }).strict().nullable(),
+  })
+  .strict();
+export type AdminProductVideo = z.infer<typeof adminProductVideoSchema>;
+
+export const videoUploadResponseSchema = z.union([
+  z.object({ video: productVideoSchema }).strict(),
+  z.object({ rejected: videoRejectionSchema }).strict(),
+]);
+export type VideoUploadResponse = z.infer<typeof videoUploadResponseSchema>;
+
+export const reviewProductVideoRequestSchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
+    expected_product_revision: z.number().int().min(1),
+    rights_state: mediaRightsStateSchema,
+    languages: z.array(videoLanguageSchema).min(1).max(3).refine(distinct),
+    learning_tags: z.array(learningTagSchema).max(MAX_LEARNING_TAGS).refine(distinct),
+  })
+  .strict();
+export type ReviewProductVideoRequest = z.infer<typeof reviewProductVideoRequestSchema>;
+export const retireProductVideoRequestSchema = z.object({ expected_revision: z.number().int().min(1) }).strict();
+
 export const bindSkuMediaRequestSchema = z
   .object({
     sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),

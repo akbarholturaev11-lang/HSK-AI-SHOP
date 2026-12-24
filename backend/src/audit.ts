@@ -51,6 +51,12 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 5.2. SKU media provenance and review.
   "media.bind": { rights: "enum" },
   "media.review": { status: "enum", rights: "enum", accuracy: "enum" },
+  // PLAN S12.04g. Product video and the catalog snapshot sent to HSK AI.
+  "product.set_learning_tags": { count: "int" },
+  "video.upload": { duration: "int", byte_size: "int" },
+  "video.review": { status: "enum", rights: "enum", languages: "int" },
+  "video.retire": {},
+  "parent.send_snapshot": { outcome: "enum", offers: "int" },
   // Step 5.3. Periodic source monitoring cadence.
   "source.configure_monitor": { interval_hours: "int" },
   // Step 5.4. Scoped autonomous website publication.

@@ -3,11 +3,13 @@
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
 import { getPublicCatalogMedia, getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
-import { CATALOG_FLAGS, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
+import { publicChannels, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
+import { publicVideoFile, videoResponse } from "../media/video";
 import { fail, type AppContext, type AppEnv } from "../http";
 
 const CATEGORY_SLUG = /^[a-z][a-z0-9-]{1,47}$/;
 const PRODUCT_SLUG = /^[a-z0-9][a-z0-9-]{1,79}$/;
+const VIDEO_FILE = /^(vid_[A-Za-z0-9_-]{22})\.mp4$/;
 const MEDIA_FILE = /^(med_[A-Za-z0-9_-]{22})\.webp$/;
 const SORTS: readonly PublicSearchSort[] = ["relevance", "price_asc", "price_desc"];
 
@@ -27,10 +29,10 @@ function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
 } {
-  const { releaseFlags, guestShopLaklak } = c.get("config");
-  return guestShopLaklak && surface === "shop" && allowGuestLaklak
-    ? { surface, flags: { [CATALOG_FLAGS.laklak]: true }, laklakLinks: "direct_product_only" }
-    : { surface, flags: releaseFlags };
+  const config = c.get("config");
+  return surface === "shop" && allowGuestLaklak
+    ? { surface, ...publicChannels(config) }
+    : { surface, flags: config.releaseFlags };
 }
 
 export const publicCatalog = new Hono<AppEnv>();
@@ -131,3 +133,20 @@ publicCatalog.get("/media/:file", async (c) => {
 });
 
 publicCatalog.all("/media/:file", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+// PLAN S12.04g. The approved product video, played by HSK AI on its own origin
+// straight from here. Another file has another id, so a copy may be cached.
+publicCatalog.get("/video/:file", async (c) => {
+  const id = VIDEO_FILE.exec(c.req.param("file"))?.[1];
+  if (id === undefined) return fail(c, "not_found");
+  const file = await publicVideoFile(c.env.SHOP_DB, id, catalogOptions(c, "shop"));
+  const response = file === null ? null : await videoResponse(c.env.SHOP_MEDIA, file, c.req.raw, {
+    "Cache-Control": "public, max-age=3600",
+    "Cross-Origin-Resource-Policy": "cross-origin",
+  });
+  if (response === null) return fail(c, "not_found");
+  c.set("sharedCache", true);
+  return response;
+});
+
+publicCatalog.all("/video/:file", (c) => fail(c, "method_not_allowed", { Allow: "GET, HEAD" }));

@@ -1,10 +1,13 @@
 // Step 2.2. Binding types and fail-closed validation (PLAN S02.01a).
 // Validation runs before any I/O: a wrong or missing binding stops the request.
 import { CATALOG_FLAGS } from "./catalog/offers";
+import type { ParentSnapshotSettings } from "./parent/snapshot";
 
 export type ShopEnvName = "local" | "test" | "production";
 
 export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
+// PLAN S12.04g, S14.03a. Sends the signed catalog to HSK AI. Off by default.
+export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 
 export interface Env {
   SHOP_DB: D1Database;
@@ -28,6 +31,11 @@ export interface Env {
   SHOP_TELEGRAM_BOT_USERNAME?: string;
   SHOP_TELEGRAM_NOTICES_FROM?: string;
   SHOP_REFUND_DESTINATION_HMAC_KEY?: string;
+  // Catalog snapshots to HSK AI: its origin and the Shop's own Ed25519 private
+  // key, 32 bytes base64url, a Worker secret. Never the admin bridge key.
+  // Missing or damaged settings only stop the sending.
+  SHOP_P7_PARENT_ORIGIN?: string;
+  SHOP_P7_SIGNING_KEY?: string;
   // Synthetic reference-photo retention fixture, only on a test loopback.
   // No legal retention duration or real-data activation is configured here.
   SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS?: string;
@@ -42,7 +50,9 @@ export const PARENT_RESOURCES: readonly string[] = ["hsk-ai-releases", "hsk-ai-s
 const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
 const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME", "SHOP_TELEGRAM_NOTICES_FROM"] as const;
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY)/i;
+const SNAPSHOT_KEYS = ["SHOP_P7_PARENT_ORIGIN", "SHOP_P7_SIGNING_KEY"] as const;
+const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY"];
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|SIGNING_KEY)/i;
 
 export class BindingError extends Error {
   override name = "BindingError";
@@ -62,6 +72,20 @@ export interface ValidatedEnv {
   // Step 4.5. null while the owner bridge is off.
   bridge: BridgeSettings | null;
   telegram: TelegramSettings | null;
+  // null unless the parent.snapshot switch is on and both settings are valid.
+  parentSnapshot: ParentSnapshotSettings | null;
+}
+
+function readParentSnapshot(record: Record<string, unknown>, envName: ShopEnvName, shopOrigin: string): ParentSnapshotSettings | null {
+  const key = record.SHOP_P7_SIGNING_KEY;
+  if (envName === "local" || typeof key !== "string" || !BASE64URL_32.test(key)) return null;
+  try {
+    const parentOrigin = parseOrigin(record.SHOP_P7_PARENT_ORIGIN).origin;
+    if (parentOrigin === shopOrigin || (envName === "production" && !parentOrigin.startsWith("https:"))) return null;
+    return { parentOrigin, signingKey: decodeKey(key) };
+  } catch {
+    return null;
+  }
 }
 
 export interface TelegramSettings {
@@ -103,7 +127,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   }
   for (const name of Object.keys(record)) {
     // No live credential may be injected into a local or test Worker.
-    if (SECRET_NAME.test(name) && !(TELEGRAM_KEYS as readonly string[]).includes(name)) throw new BindingError(`unexpected credential binding ${name}`);
+    if (SECRET_NAME.test(name) && !KNOWN_SECRETS.includes(name)) throw new BindingError(`unexpected credential binding ${name}`);
   }
   const envName = record["SHOP_ENV"];
   if (typeof envName !== "string" || !ALLOWED_ENVS.includes(envName as ShopEnvName)) {
@@ -121,18 +145,20 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     Number(rawReferenceFixtureTtl) <= 3600 ? Number(rawReferenceFixtureTtl) : null;
   const reviewedCarrierDeliveryFixture = loopbackLaklakFixture && record.SHOP_TEST_REVIEWED_CARRIER_DELIVERY === "true";
   const telegram = readTelegram(record, envName as ShopEnvName);
+  const { snapshotOn, ...flags } = release;
+  const parentSnapshot = snapshotOn ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
     // Only these resources are currently reviewed for production. Issuer,
     // bridge and provider credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...release, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: null, telegram };
+    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: null, telegram, parentSnapshot };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...release, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -150,6 +176,12 @@ function requireMethod(value: unknown, method: string, binding: string): void {
 
 const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
 
+function decodeKey(key: string): Uint8Array {
+  const bytes = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/") + "="), (ch) => ch.charCodeAt(0));
+  if (bytes.length !== 32) throw new BindingError("a key must be 32 bytes base64url");
+  return bytes;
+}
+
 export function parseBridge(origin: unknown, key: unknown, shopOrigin: string): BridgeSettings | null {
   if (origin === undefined && key === undefined) return null;
   if (typeof origin !== "string" || typeof key !== "string") {
@@ -163,10 +195,7 @@ export function parseBridge(origin: unknown, key: unknown, shopOrigin: string): 
   }
   if (parentOrigin === shopOrigin) throw new BindingError("PARENT_ADMIN_ORIGIN must differ from SHOP_ORIGIN");
   if (!BASE64URL_32.test(key)) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
-  const bin = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=");
-  const publicKey = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
-  if (publicKey.length !== 32) throw new BindingError("PARENT_BRIDGE_PUBLIC_KEY must be 32 bytes base64url");
-  return { parentOrigin, publicKey };
+  return { parentOrigin, publicKey: decodeKey(key) };
 }
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
@@ -189,7 +218,7 @@ export function parseOrigin(value: unknown): { origin: string; rpId: string } {
 function parseReleaseFlags(
   value: unknown,
   laklakMode: false | "loopback_fixture" | "production_guest" = false,
-): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> {
+): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> & { snapshotOn: boolean } {
   if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
   let parsed: unknown;
   try {
@@ -202,9 +231,13 @@ function parseReleaseFlags(
   }
   const ambient: [string, boolean][] = [];
   let guestShopLaklak = false;
+  let snapshotOn = false;
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
+    } else if (flag === PARENT_SNAPSHOT_FLAG && on === true && laklakMode) {
+      // Read only by the scheduled sender; it opens no route and no channel.
+      snapshotOn = true;
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {
       // The isolated #13 loopback fixture keeps its existing test-only
       // ambient flag. Production cannot activate any ambient feature.
@@ -214,7 +247,7 @@ function parseReleaseFlags(
       throw new BindingError(`release flag ${flag} must stay off`);
     }
   }
-  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak };
+  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak, snapshotOn };
 }
 
 // Static check of the Worker configuration, run in tests and CI before any

@@ -137,6 +137,32 @@ paths:
               schema: { type: string, format: binary }
         "404": { $ref: "#/components/responses/Error" }
         "405": { $ref: "#/components/responses/Error" }
+  /api/v1/catalog/video/{file}:
+    get:
+      operationId: getPublicProductVideo
+      summary: Approved product video of a published product with a visible offer (PLAN S12.04g). HEAD answers the same headers.
+      security: []
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string, pattern: '^vid_[A-Za-z0-9_-]{22}\.mp4$' }
+        - name: Range
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "206":
+          description: The requested byte range, with Content-Range.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
+        "416": { description: The range is not inside the file. Empty body, with Content-Range. }
   # Step 3.2. Operator passkey ceremonies. POST only; Origin must equal
   # SHOP_ORIGIN or the request gets 403.
   /api/v1/operator-auth/login/options:
@@ -913,6 +939,126 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  # PLAN S12.04g. Product video for the HSK AI limit window. Owner session only.
+  /api/v1/owner/products/{id}/video:
+    get:
+      operationId: getProductVideo
+      summary: The approved and the waiting video, the product's learning tags and the last catalog snapshot sent to HSK AI.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200": { description: Current video state. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: uploadProductVideo
+      summary: Streams one MP4 to storage, checks it against Content-Digest and reads its format and length. An unsuitable file answers 200 with rejected.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: Content-Digest
+          in: header
+          required: true
+          schema: { type: string, pattern: "^sha-256=:[A-Za-z0-9+/]{43}=:$" }
+      requestBody:
+        required: true
+        content:
+          video/mp4:
+            schema: { type: string, format: binary, maxLength: 20971520 }
+      responses:
+        "200": { description: Replayed upload, or rejected with a reason. }
+        "201": { description: Stored and waiting for approval. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/videos/{id}/review:
+    post:
+      operationId: reviewProductVideo
+      summary: Sets rights, languages and the product's learning tags. Verified rights approve the video and retire the one it replaces.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^vid_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: The video record after the change. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/videos/{id}/retire:
+    post:
+      operationId: retireProductVideo
+      summary: Takes the video off. The record and the file stay.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^vid_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: The video record after the change. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/owner/videos/{id}/file:
+    get:
+      operationId: getOwnerProductVideo
+      summary: The owner's preview of a current video, approved or not.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^vid_[A-Za-z0-9_-]{22}$" }
+        - name: Range
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "206":
+          description: The requested byte range, with Content-Range.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
+        "416": { description: The range is not inside the file. Empty body, with Content-Range. }
+        "401": { $ref: "#/components/responses/Error" }
   # Step 5.3. Verified non-discounted source costing and 12/24h monitoring (S06.04a, S01.04).
   /api/v1/owner/skus/{skuId}/cost:
     get:

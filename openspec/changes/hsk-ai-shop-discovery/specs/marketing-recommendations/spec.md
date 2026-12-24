@@ -75,7 +75,7 @@ Agent MUST distinguish observed search/purchase behavior, voluntarily reported m
 - **THEN** label limitations and test proportionately; do not infer causation or automatically change price/budget.
 
 ### Requirement: S12.04a Learning-first recommendation
-Parent MUST use existing concrete recurring learning-difficulty evidence, correction/free learning first, optional nonblocking relevant offer and NO_SHOW on weak/unknown/resolved evidence, dismissal or ineligible offer. TJ only; independent LakLak/China flags, China OFF, master OFF; configurable account cap 48/72/168h, default open.
+Parent MUST use existing concrete recurring learning-difficulty evidence, correction/free learning first, optional nonblocking relevant offer and NO_SHOW on weak/unknown/resolved evidence, dismissal or ineligible offer. TJ only; independent LakLak/China flags, China OFF, master OFF; configurable account cap 48/72/168h, default open. The product video a learner chooses in the HSK AI limit window follows PLAN S12.04g and is outside this cap.
 
 #### Scenario: S12.04a Learning-first recommendation acceptance
 - **WHEN** Voice confidence low or both channels disabled

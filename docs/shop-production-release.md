@@ -51,6 +51,28 @@ authorization to open the storefront or turn on a feature.
    Do not blindly roll back the database or replay financial effects. Keep
    payments/dispatch closed if evidence or recovered data are uncertain.
 
+### Catalog snapshot to HSK AI (PLAN S12.04g)
+
+The code ships closed. Opening it takes the owner's permission for each step,
+in this order, after the HSK AI version that knows `offers[].video` is live:
+
+1. Review migration `0095_product_videos.sql`, apply it by step 4 above and
+   replace the manifest pin.
+2. Create an Ed25519 pair for this purpose only; never reuse the admin bridge
+   key. Both halves are 32 raw bytes in base64url. Store the private half as
+   the Worker secret `SHOP_P7_SIGNING_KEY` and give HSK AI the public half as
+   `SHOP_P7_SHOP_PUBLIC_KEY`. Neither goes into source, chat or a pull request.
+3. Set the Worker secret `SHOP_P7_PARENT_ORIGIN` to the exact HSK AI origin,
+   https and without a trailing slash. HSK AI must hold the same value in
+   `SHOP_P7_PARENT_ORIGIN`.
+4. Before any Cron: the same schedule also runs planned customer Telegram
+   notices when `SHOP_TELEGRAM_NOTICES_FROM` is set. Decide that first.
+5. Turn on `parent.snapshot` in `RELEASE_FLAGS` and an hourly Cron. The product
+   card in the admin shows when the last snapshot went and how it was answered.
+
+A missing or damaged setting only stops the sending. To stop it on purpose,
+turn the flag off.
+
 References: [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
 [Cloudflare Worker Editor scope](https://developers.cloudflare.com/workers/authorization/workers/),
 [Cloudflare Worker versions and deployments](https://developers.cloudflare.com/workers/versions-and-deployments/).

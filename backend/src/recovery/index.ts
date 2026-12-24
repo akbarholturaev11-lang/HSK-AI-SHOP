@@ -73,6 +73,8 @@ export const FIXTURE_TABLES = [
   "bridge_assertions",
   // Step 5.2. SKU media provenance, rights and approved square WebP derivatives.
   "sku_media",
+  // PLAN S12.04g. Product videos; the file itself stays in R2.
+  "product_videos",
 ] as const;
 export type FixtureTable = (typeof FIXTURE_TABLES)[number];
 
@@ -100,6 +102,7 @@ const ORDER_BY: Record<FixtureTable, string> = {
   bundle_components: "bundle_sku_id, composition_version, component_sku_id",
   bridge_assertions: "jti",
   sku_media: "id",
+  product_videos: "id",
 };
 
 export const RECOVERY_DEFAULTS = {
@@ -569,9 +572,9 @@ export async function reconcileOrphans(
     for (const object of page.objects) {
       const referenced = await db
         .prepare(
-          "SELECT 1 AS x FROM evidence_objects WHERE object_key = ? UNION ALL SELECT 1 AS x FROM sku_media WHERE webp_object_key = ? LIMIT 1",
+          "SELECT 1 AS x FROM evidence_objects WHERE object_key = ? UNION ALL SELECT 1 AS x FROM sku_media WHERE webp_object_key = ? UNION ALL SELECT 1 AS x FROM product_videos WHERE object_key = ? LIMIT 1",
         )
-        .bind(object.key, object.key)
+        .bind(object.key, object.key, object.key)
         .first();
       if (referenced !== null) continue;
       if (locked) report.kept.push({ key: object.key, reason: "restore_locked" });
