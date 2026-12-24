@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { OwnerMe, PauseScope, PauseState } from "@hsk-ai-shop/shared";
 import { Button } from "../../ui/Button";
 import { BlockMessage } from "../../ui/Card";
+import { Logo } from "../../ui/Logo";
 import type { Copy } from "./copy";
 
 function Notice({ text, tone }: { text: string; tone: "info" | "error" }) {
@@ -19,15 +20,26 @@ function Notice({ text, tone }: { text: string; tone: "info" | "error" }) {
   );
 }
 
-// Sign-in and enrollment share one centred single-task column (max 560 px).
+// Sign-in and enrollment share one centred single-task column, like the buyer sign-in.
 function SingleTask({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
-    <main className="mx-auto flex w-full max-w-[560px] flex-col gap-4 px-4 py-12 sm:px-6">
-      <h1 className="text-2xl font-semibold text-ink">{title}</h1>
-      <p className="text-sm text-ink-secondary">{lead}</p>
+    <main className="mx-auto flex min-h-[calc(100dvh-8rem)] w-full max-w-[392px] flex-col justify-center gap-4 px-4 py-12">
+      <div className="mb-4 text-center">
+        <span className="inline-block overflow-hidden rounded-[18px]"><Logo size={64} /></span>
+        <h1 className="mt-5 text-[26px] font-semibold leading-8 tracking-tight text-ink">{title}</h1>
+        <p className="mt-2 text-[15px] leading-[22px] text-ink-secondary">{lead}</p>
+      </div>
       {children}
     </main>
   );
+}
+
+function PasskeyLabel({ text }: { text: string }) {
+  return <span className="inline-flex items-center gap-2.5">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-[22px] shrink-0">
+      <path d="M14 8.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 20.5v-1a5 5 0 0 1 5-5h3 M20.5 14.5a2.5 2.5 0 1 0-3.6 2.2V21l1.2 1.2L19.6 21l-1-1.1 1-1.1v-2.1a2.5 2.5 0 0 0 .9-2.2 M18 14.4v.01" />
+    </svg>{text}
+  </span>;
 }
 
 export type SignInNotice = "session_ended" | "failed" | "enrolled" | null;
@@ -51,8 +63,8 @@ export function SignInView({
       {notice === "enrolled" && <Notice tone="info" text={copy.enrollDone} />}
       {notice === "failed" && <Notice tone="error" text={copy.signInFailed} />}
       {!supported && <Notice tone="error" text={copy.unsupported} />}
-      <Button variant="primary" pending={pending} disabled={!supported} onClick={onSignIn} className="w-full">
-        {copy.signInAction}
+      <Button variant="primary" pending={pending} disabled={!supported} onClick={onSignIn} className="min-h-14 w-full rounded-[16px] text-[16px]">
+        <PasskeyLabel text={copy.signInAction} />
       </Button>
     </SingleTask>
   );
@@ -82,9 +94,9 @@ export function EnrollView({
           pending={state === "pending"}
           disabled={!supported}
           onClick={onEnroll}
-          className="w-full"
+          className="min-h-14 w-full rounded-[16px] text-[16px]"
         >
-          {copy.enrollAction}
+          <PasskeyLabel text={copy.enrollAction} />
         </Button>
       )}
     </SingleTask>

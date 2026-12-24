@@ -45,7 +45,7 @@ describe("Shop Penpot account routes", () => {
     expect(logged).toContain("Ин бахш ҳоло дастрас нест");
     expect(logged).not.toContain("Мадина");
     expect(logged).not.toContain("29 TJS");
-    expect(render("/auth", { kind: "guest" })).toMatch(/disabled=""[^>]*>Бо Google ворид шудан/);
+    expect(render("/auth", { kind: "guest" })).toMatch(/<button[^>]*disabled=""[^>]*data-c11-provider="google"/);
     expect(render("/support", { kind: "guest" })).toContain("Фармоишам куҷост?");
     expect(render("/support", { kind: "guest" })).not.toContain("https://t.me/");
   });

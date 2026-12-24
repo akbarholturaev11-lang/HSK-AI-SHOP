@@ -46,18 +46,24 @@ describe("7.8 C11.2 entry sheet modes and copy", () => {
     const ruHtml = renderToString(
       <C11EntrySheet locale="ru" state={state} shopOrigin={SHOP_ORIGIN} />,
     );
+    const words = (html: string) => html.replace(/<[^>]*>/g, "");
+    // The refused press names what is missing, next to the two empty boxes.
+    const refused = renderToString(<C11EntrySheet locale="tj" state={blocked} shopOrigin={SHOP_ORIGIN} />);
+    expect(refused).toContain("Аввал ҳар ду бандро қайд кунед.");
+    expect(refused.match(/aria-invalid="true"/g)).toHaveLength(2);
+    expect(tjHtml).not.toContain("aria-invalid");
 
     expect(tjHtml).toContain("Бо Google");
     expect(tjHtml).toContain("Бо Telegram");
-    expect(tjHtml).toContain("Шартҳои истифодаро қабул мекунам.");
-    expect(tjHtml).toContain("Бо сиёсати махфият шинос шудам.");
+    expect(words(tjHtml)).toContain("Шартҳои истифодаро қабул мекунам.");
+    expect(words(tjHtml)).toContain("Бо сиёсати махфият шинос шудам.");
     expect(tjHtml).not.toContain('checked=""');
     expect(tjHtml).not.toMatch(/[ўЎʻʼ]/);
 
-    expect(ruHtml).toContain("Через Google");
-    expect(ruHtml).toContain("Через Telegram");
-    expect(ruHtml).toContain("Принимаю условия использования.");
-    expect(ruHtml).toContain("С политикой конфиденциальности ознакомлен(а).");
+    expect(ruHtml).toContain("Продолжить с Google");
+    expect(ruHtml).toContain("Продолжить с Telegram");
+    expect(words(ruHtml)).toContain("Принимаю условия использования.");
+    expect(words(ruHtml)).toContain("С политикой конфиденциальности ознакомлен(а).");
     expect(ruHtml).not.toMatch(/[ўЎʻʼ]/);
   });
 
@@ -124,7 +130,7 @@ describe("7.8 C11.2 entry sheet modes and copy", () => {
       <C11EntrySheet locale="ru" state={igState} shopOrigin={SHOP_ORIGIN} />,
     );
     expect(html).toContain('data-c11-sheet="instagram_open_in_browser"');
-    expect(html).toContain("Вернитесь на страницу покупки.");
+    expect(html).toContain("Выбранный товар сохранится.");
     expect(html).toContain("https://shop.hskai.example/p/hsk-writing-set?sku=sku_blue_a4&amp;qty=2");
   });
 

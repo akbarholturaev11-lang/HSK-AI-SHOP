@@ -2,6 +2,8 @@ import { lazy, useState, type ReactNode } from "react";
 import { RouteLoadBoundary } from "../../ui/RouteLoadBoundary";
 import { CustomerHelpPanel } from "../../support/customer-help";
 import type { Lang } from "../../locales";
+import { Logo } from "../../ui/Logo";
+import { EntryLayout, ProviderButton } from "../entry/EntryLayout";
 import { ShopAboutGuide, ShopIosGuide } from "./AccountGuides";
 import { accountVectors, type AccountIconName } from "./vectors";
 import type { SignInNotice } from "./notice";
@@ -24,9 +26,8 @@ const COPY = {
     authUnavailable: "Воридшавӣ ба мағоза ҳоло дастрас нест.", unavailable: "Ин бахш ҳоло дастрас нест.",
     profileUnavailable: "Ҳолати ҳисобро санҷида натавонистем.", verified: "HSK AI  ·  Ҳисоби тасдиқшуда",
     restricted: "Танҳо хизматрасонии фармоишҳои қаблӣ дастрас аст.",
-    providers: "Як ҳисоб барои ҳар ду", signInIntro: "Бо ҳисоби HSK AI ворид шавед. Баъд ба саҳифаи пешина бармегардед.",
-    google: "Бо Google ворид шудан", telegram: "Бо Telegram ворид шудан", shop: "Бозгашт ба мағоза",
-    noSubmit: "Воридшавӣ дархостро намефиристад.", language: "Забон", promo: "Паёмҳои рекламавӣ",
+    signInTitle: "Ворид шудан", google: "Бо Google идома додан", telegram: "Бо Telegram идома додан", shop: "Бозгашт ба мағоза",
+    language: "Забон", promo: "Паёмҳои рекламавӣ",
     privacy: "Махфият", terms: "Шартҳои харид", useTerms: "Шартҳои истифода", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
     all: "Ҳама", china: "Аз Чин", active: "Фаъол", history: "Таърих", payment: "Пардохт", refund: "Бозпас",
     offers: "Пешниҳодҳо", readAll: "Ҳамаро хондам", addAddress: "Илова кардани суроға", addressEdit: "Таҳрири суроға",
@@ -43,9 +44,8 @@ const COPY = {
     authUnavailable: "Вход в магазин пока недоступен.", unavailable: "Этот раздел пока недоступен.",
     profileUnavailable: "Не удалось проверить состояние аккаунта.", verified: "HSK AI  ·  Подтверждённый аккаунт",
     restricted: "Доступно только обслуживание существующих заказов.",
-    providers: "Один аккаунт для обоих", signInIntro: "Войдите с аккаунтом HSK AI. Затем вернитесь на предыдущую страницу.",
-    google: "Войти через Google", telegram: "Войти через Telegram", shop: "Вернуться в магазин",
-    noSubmit: "Вход не отправляет запрос.", language: "Язык", promo: "Рекламные сообщения",
+    signInTitle: "Вход", google: "Продолжить с Google", telegram: "Продолжить с Telegram", shop: "Вернуться в магазин",
+    language: "Язык", promo: "Рекламные сообщения",
     privacy: "Конфиденциальность", terms: "Условия покупки", useTerms: "Условия использования", logout: "Выйти", notConfigured: "Пока недоступно",
     all: "Все", china: "Из Китая", active: "Активные", history: "История", payment: "Оплата", refund: "Возврат",
     offers: "Предложения", readAll: "Отметить всё прочитанным", addAddress: "Добавить адрес", addressEdit: "Редактировать адрес",
@@ -124,10 +124,15 @@ function StatusPanel({ session, t, onSignIn, onRetry }: {
       <div aria-hidden="true" className="h-[72px] rounded-md bg-card-surface" />
     </div>
   );
+  if (session.kind === "guest") return <div role="status" data-account-status="guest"
+    className="flex flex-wrap items-center gap-3 rounded-[16px] border border-divider p-4">
+    <span className="shrink-0 overflow-hidden rounded-[10px]"><Logo size={40} /></span>
+    <p className="min-w-[150px] flex-1 text-[14px] leading-5 text-ink-secondary">{t.guest}</p>
+    <button type="button" onClick={onSignIn} className="min-h-11 grow rounded-full bg-cinnabar-dark px-5 text-[15px] font-medium text-paper-raised sm:grow-0">{t.signInTitle}</button>
+  </div>;
   return <div role="status" data-account-status={session.kind} className="rounded-md border border-divider bg-card-surface p-4 text-[14px] leading-5 text-ink-secondary">
-    {session.kind === "guest" ? t.guest : session.kind === "unavailable" ? t.profileUnavailable :
+    {session.kind === "unavailable" ? t.profileUnavailable :
       session.kind === "customer" && session.status === "restricted" ? t.restricted : t.unavailable}
-    {session.kind === "guest" && <button className="block min-h-11 text-cinnabar-dark" type="button" onClick={onSignIn}>{t.auth}</button>}
     {session.kind === "unavailable" && <button className="block min-h-11 text-cinnabar-dark" type="button" onClick={onRetry}>{t.retry}</button>}
   </div>;
 }
@@ -206,21 +211,17 @@ export function ShopAccountView({
       content = signInDocuments && !(session.kind === "customer" && session.documentsAccepted) ? lazyPage(<ShopSignIn
         key={`${session.kind}:${signInDocuments.termsVersion}:${signInDocuments.privacyVersion}`} lang={lang}
         documents={signInDocuments} knownOwner={session.kind === "customer"} notice={authNotice}
-        returnPath={(lang === "ru" ? "/ru" : "") + (resume ?? "/profile")} onBack={byPath} refreshSession={refreshSession} />)
+        returnPath={(lang === "ru" ? "/ru" : "") + (resume ?? "/profile")} refreshSession={refreshSession} />)
         : session.kind === "loading" || session.kind === "idle" ? status
         : customer ? <section className="mx-auto max-w-md pt-6 text-center">
           <p role="status" className="text-lg font-semibold">{session.status === "active" ? t.verified : t.restricted}</p>
           <button type="button" onClick={byPath} className="mt-3 min-h-11 text-cinnabar-dark">{t.shop}</button>
-        </section> : <section className="mx-auto max-w-md pt-6 text-center">
-        <div className="text-xl font-semibold">HSK AI</div><h2 className="mt-3 text-[22px] font-semibold">{t.providers}</h2>
-        <p className="mx-3 mt-3 text-sm text-ink-secondary">{t.signInIntro}</p>
-        <div className="mt-6 grid gap-3">
-          {[t.google, t.telegram].map((label) => <button key={label} type="button" disabled className="min-h-12 rounded-md border border-divider bg-card-surface text-ink-secondary">{label}</button>)}
-        </div>
-        <p role="status" className="mt-3 text-sm text-ink-secondary">{t.authUnavailable}</p>
-        <p className="mt-3 text-sm text-ink-secondary">{t.noSubmit}</p>
-        <button type="button" onClick={byPath} className="mt-3 min-h-11 text-cinnabar-dark">{t.shop}</button>
-      </section>; break;
+        </section> : <EntryLayout title={t.signInTitle} note={t.authUnavailable}>
+          <div className="grid gap-3">
+            <ProviderButton provider="google" label={t.google} disabled /><ProviderButton provider="telegram" label={t.telegram} disabled />
+          </div>
+          <button type="button" onClick={byPath} className="mt-5 min-h-11 w-full text-[15px] font-medium text-cinnabar-dark">{t.shop}</button>
+        </EntryLayout>; break;
     case "/settings":
       content = <div className="pt-2">
         {offline && <p role="status" className="mb-3 rounded-md bg-card-surface p-3 text-sm text-ink-secondary">{lang === "ru" ? "Нет интернета. Состояние уведомлений неизвестно." : "Интернет нест. Ҳолати огоҳиномаҳо номаълум аст."}</p>}
@@ -291,7 +292,7 @@ export function ShopAccountView({
       {!(path === "/returns" && returnHistory) && <header className={profile ? "flex h-[70px] items-center justify-between" : "shop-buyer-detail-heading flex h-[70px] items-center gap-[6px]"}>
         {!profile && <button type="button" aria-label={t.back} className="shop-buyer-back -ml-2 grid size-11 shrink-0 place-items-center rounded-sm"
           onClick={path === "/auth" ? byPath : () => { const parent = parentByPath[path] ?? "/profile"; if (back) back(parent as AccountReturnPath); else navigate(parent); }}><Icon name="back" /><span aria-hidden="true" className="hidden lg:inline">{t.back}</span></button>}
-        <h1 className={profile ? "min-w-0 break-words text-[26px] font-semibold leading-[33px]" : "min-w-0 break-words text-[25px] font-semibold leading-8"}>{stateTitle(path, t)}</h1>
+        <h1 className={path === "/auth" ? "sr-only" : profile ? "min-w-0 break-words text-[26px] font-semibold leading-[33px]" : "min-w-0 break-words text-[25px] font-semibold leading-8"}>{stateTitle(path, t)}</h1>
         {profile && <button type="button" aria-label={t.settings} className="-mr-2 grid size-12 place-items-center rounded-sm" onClick={() => future("/settings")}><Icon name="gear" /></button>}
       </header>}
       {path === "/payments" && <p className="shop-desktop-payments-intro mb-5 hidden text-sm leading-6 text-ink-secondary lg:block">{lang === "ru" ? "История платежей и возвратов по вашим заказам." : "Таърихи пардохтҳо ва бозпасдиҳӣ барои фармоишҳои шумо."}</p>}

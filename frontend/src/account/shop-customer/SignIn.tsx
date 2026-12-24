@@ -29,14 +29,13 @@ const copy = {
 
 const inAppBrowser = () => typeof navigator !== "undefined" && /Instagram|FBAN|FBAV|FB_IAB/i.test(navigator.userAgent);
 
-export function ShopSignIn({ lang, documents, knownOwner, returnPath, notice, onBack, refreshSession, leave }: {
+export function ShopSignIn({ lang, documents, knownOwner, returnPath, notice, refreshSession, leave }: {
   lang: Lang;
   documents: ShopSignInDocuments;
   /** Already signed in, only the documents are missing. */
   knownOwner: boolean;
   returnPath: string;
   notice?: SignInNotice | undefined;
-  onBack: () => void;
   refreshSession: () => void;
   leave?: (url: string) => void;
 }) {
@@ -81,14 +80,14 @@ export function ShopSignIn({ lang, documents, knownOwner, returnPath, notice, on
   if (reading) return <LegalDocument lang={lang} document={reading} onBack={() => read(undefined)}
     requiredVersion={reading === "terms" ? documents.termsVersion : documents.privacyVersion} />;
   const prefix = lang === "ru" ? "/ru" : "";
-  return <div className="mx-auto max-w-md pt-4" data-shop-sign-in>
-    {message && <p role="alert" className="mb-4 rounded-md bg-card-surface p-3 text-sm leading-5">{copy[lang][message]}</p>}
+  return <div data-shop-sign-in>
+    {message && <p role="alert" className="mx-auto max-w-[360px] rounded-md bg-cinnabar-soft px-4 py-3 text-center text-[14px] leading-5 text-cinnabar-dark">{copy[lang][message]}</p>}
     <C11EntrySheet locale={lang} state={state} busy={busy}
       shopOrigin={typeof window === "undefined" ? "https://shop.hskai.app" : window.location.origin}
       termsHref={`${prefix}/legal/terms`} privacyHref={`${prefix}/legal/privacy`} onOpenDocument={read}
       onToggleTerms={(checked) => setState((s) => setC11TermsChecked(s, checked))}
       onTogglePrivacy={(checked) => setState((s) => setC11PrivacyChecked(s, checked))}
       onSelectProvider={(method) => void choose(method)} onConfirmDocsOnly={() => void accept()}
-      onBack={state.mode === "instagram_open_in_browser" ? () => setState(fresh()) : onBack} />
+      {...(state.mode === "instagram_open_in_browser" ? { onBack: () => setState(fresh()) } : {})} />
   </div>;
 }

@@ -12,7 +12,7 @@ const documents = { termsVersion: LEGAL_DOCUMENT_VERSION, privacyVersion: LEGAL_
 const wire = { terms_version: LEGAL_DOCUMENT_VERSION, privacy_version: LEGAL_DOCUMENT_VERSION };
 const reply = (body: unknown, status = 200) => vi.fn<typeof fetch>().mockResolvedValue(Response.json(body, { status }));
 const sheet = (props: Partial<Parameters<typeof ShopSignIn>[0]> = {}) => renderToString(<ShopSignIn lang="tj" documents={documents}
-  knownOwner={false} returnPath="/orders" onBack={noop} refreshSession={noop} {...props} />);
+  knownOwner={false} returnPath="/orders" refreshSession={noop} {...props} />);
 const customer: ShopCustomerSession = {
   kind: "customer", status: "active", documentsAccepted: true, expiresAt: "2030-01-01T00:00:00Z", signIn: documents,
 };
@@ -37,12 +37,12 @@ describe("sign-in is open only when the server says so", () => {
 });
 
 describe("the sign-in page", () => {
-  it("starts with two empty boxes and closed buttons, in TJ and RU", () => {
+  it("starts with two empty boxes and both ways in, in TJ and RU", () => {
     for (const lang of ["tj", "ru"] as const) {
       const html = sheet({ lang });
       expect(html.match(/type="checkbox"/g)).toHaveLength(2);
       expect(html).not.toContain('checked=""');
-      expect(html.match(/<button[^>]*disabled=""[^>]*data-c11-provider="(google|telegram)"|<button[^>]*data-c11-provider="(google|telegram)"[^>]*disabled=""/g)).toHaveLength(2);
+      expect(html.match(/data-c11-provider="(google|telegram)"/g)).toHaveLength(2);
       expect(html).toContain(`href="${lang === "ru" ? "/ru" : ""}/legal/terms?v=${LEGAL_DOCUMENT_VERSION}"`);
       expect(html).not.toMatch(/[ўЎʻʼ]/);
     }
