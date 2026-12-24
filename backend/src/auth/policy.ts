@@ -177,6 +177,15 @@ export const POLICY = {
   "receiving.deactivate_method": {
     resource: "payment", actors: ["owner"], write: "update", obligation: true,
   },
+  // S08.05a: limits only. Saving them moves no money and opens no payment.
+  "finance.settings_update": {
+    resource: "payment",
+    actors: ["owner"],
+    fields: ["expected_version", "budget_tjs_minor", "protected_reserve_tjs_minor", "min_margin_bps", "target_margin_bps"],
+    write: "update",
+    money: true,
+    stepUp: true,
+  },
   "payment.reconcile_bank": {
     resource: "payment", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true,
   },
@@ -313,6 +322,12 @@ export const POLICY = {
     fields: ["categories"],
     write: "update",
   },
+  "product.edit_text": {
+    resource: "product",
+    actors: ["owner"],
+    fields: ["title_tj", "title_ru", "description_tj", "description_ru", "categories"],
+    write: "update",
+  },
   "product.publish": {
     resource: "product",
     actors: ["owner"],
@@ -444,7 +459,8 @@ export const POLICY = {
   "media.review": {
     resource: "media",
     actors: ["owner"],
-    fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order"],
+    fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order",
+      "square_evidence_id"],
     write: "update",
   },
   // PLAN S12.04g. Product video: only the owner uploads, approves or retires.

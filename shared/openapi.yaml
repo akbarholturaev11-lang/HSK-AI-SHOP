@@ -572,6 +572,39 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: ownerEditProductText
+      summary: Replace a product's names, descriptions and category; the slug and public address never change.
+      description: Direct owner session only. A published product must still pass the text rules it was published under.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^prd_[A-Za-z0-9_-]{22}$" }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, title_tj, title_ru, description_tj, description_ru, categories]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                title_tj: { type: string, minLength: 1, maxLength: 160 }
+                title_ru: { type: string, minLength: 1, maxLength: 160 }
+                description_tj: { type: [string, "null"], minLength: 1, maxLength: 4000 }
+                description_ru: { type: [string, "null"], minLength: 1, maxLength: 4000 }
+                categories: { type: array, minItems: 1, maxItems: 8, items: { type: string, maxLength: 48 } }
+      responses:
+        "200": { description: The product id and its new revision. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/products/{id}/variants:
     post:
       operationId: resolveOwnerProductVariant
@@ -892,7 +925,8 @@ paths:
   /api/v1/owner/media/{id}/review:
     post:
       operationId: reviewSkuMedia
-      summary: Review rights and accuracy; generates square 1:1 WebP only when approved, blocks unlicensed or mismatched images without losing original evidence.
+      summary: Review rights and accuracy; an approval publishes the owner's square 1:1 WebP, a block keeps the original evidence.
+      description: The public picture is `square_evidence_id`, the owner's own uploaded square WebP (480 to 2048 px, up to 1.5 MB) drawn from the bound photo, or the bound photo itself when it already is one. Without either, an approval is refused.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       parameters:
         - name: id
@@ -1825,6 +1859,34 @@ paths:
           description: No owner session
         "403":
           description: Owner authority required
+    post:
+      operationId: ownerSaveFinanceSettings
+      summary: Save the next version of the owner's budget, reserve and margin limits; moves no money and opens no payment.
+      description: Direct owner session only, with a one-use passkey receipt bound to this exact body and Idempotency-Key. Earlier versions are never changed.
+      security: [{ ownerSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: X-Step-Up-Receipt, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_version, budget_tjs_minor, protected_reserve_tjs_minor, min_margin_bps, target_margin_bps]
+              properties:
+                expected_version: {type: integer, minimum: 0, description: The version being replaced; 0 when none is saved.}
+                budget_tjs_minor: {type: [integer, "null"], minimum: 0}
+                protected_reserve_tjs_minor: {type: [integer, "null"], minimum: 0}
+                min_margin_bps: {type: integer, minimum: 0, maximum: 9999}
+                target_margin_bps: {type: integer, minimum: 0, maximum: 9999, description: Not lower than min_margin_bps.}
+      responses:
+        "200": {description: The saved version number.}
+        "400": {description: Invalid amounts, margins or idempotency key.}
+        "401": {description: No live owner session.}
+        "403": {description: A bridge session, or no matching passkey receipt.}
+        "409": {description: Another version was saved first, or the key belongs to another request.}
   /api/v1/owner/operations/history:
     get:
       summary: Read stored operator alerts, report metadata, or latest quota measurements

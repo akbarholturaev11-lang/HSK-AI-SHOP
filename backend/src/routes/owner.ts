@@ -13,6 +13,7 @@ import {
   OPERATION_KEY_HEADER,
   operationKeySchema,
   ownerCreateProductDraftRequestSchema,
+  ownerEditProductTextRequestSchema,
   ownerResolveVariantRequestSchema,
   pauseScopeSchema,
   pauseStateSchema,
@@ -27,7 +28,7 @@ import {
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
-import { createOffer, createProduct, resolveSku } from "../catalog";
+import { createOffer, createProduct, editProductText, resolveSku } from "../catalog";
 import { editOffer, getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import {
@@ -62,6 +63,7 @@ import { loadEvidence } from "../evidence/store";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { createReceivingMethod } from "../payments/instructions";
+import { updateFinanceSettings } from "../finance/capacity";
 import { readOverview } from "../overview";
 import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
@@ -293,6 +295,21 @@ owner.get("/products/:id", async (c) => {
   return c.json({ product: r.product }, 200);
 });
 
+owner.post("/products/:id", async (c) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const input = ownerEditProductTextRequestSchema.safeParse(await jsonBody(c, 36_864));
+  if (!key.success || !input.success) return fail(c, "invalid_request");
+  const d = input.data;
+  const r = await editProductText(c.env.SHOP_DB, principal, {
+    key: key.data, productId: c.req.param("id"), expectedRevision: d.expected_revision, titleTj: d.title_tj, titleRu: d.title_ru,
+    descriptionTj: d.description_tj, descriptionRu: d.description_ru, categories: d.categories,
+  });
+  if (r.outcome !== "applied" && r.outcome !== "replayed") return catalogError(c, r.outcome);
+  return c.json({ product_id: c.req.param("id"), revision: r.revision }, 200);
+});
+
 // Exact SKU identity only: no offer, stock, cost, rights or publication.
 owner.post("/products/:id/variants", async (c) => {
   const principal = c.get("principal");
@@ -482,6 +499,43 @@ owner.post("/receiving-methods/drafts", async (c) => {
   return fail(c, r.outcome);
 });
 
+// S08.05a / A06.5: the owner's budget, reserve and margin limits. Publishing a
+// product needs a saved margin rule, so this is the one place that writes it.
+const amount = z.number().int().nonnegative().max(1_000_000_000_000).nullable();
+const marginBps = z.number().int().nonnegative().max(9_999);
+const financeSettingsSchema = z.object({
+  expected_version: z.number().int().nonnegative(),
+  budget_tjs_minor: amount, protected_reserve_tjs_minor: amount,
+  min_margin_bps: marginBps, target_margin_bps: marginBps,
+}).strict().refine((v) => v.min_margin_bps <= v.target_margin_bps);
+
+owner.post("/finance/settings", async (c) => {
+  const principal = c.get("principal");
+  if (principal.via === "bridge") return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = financeSettingsSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const receipt = c.req.header(STEP_UP_HEADER);
+  if (!receipt) return fail(c, "step_up_required");
+  const auth = authorize(principal, { action: "finance.settings_update", resource: { type: "payment" },
+    fields: Object.keys(body.data), operationKey: key.data, expectedRevision: body.data.expected_version });
+  if (!auth.allow) return fail(c, auth.code);
+  const r = await updateFinanceSettings(c.env.SHOP_DB, principal, {
+    key: key.data, expectedVersion: body.data.expected_version,
+    budgetTjsMinor: body.data.budget_tjs_minor, protectedReserveTjsMinor: body.data.protected_reserve_tjs_minor,
+    minMarginBps: body.data.min_margin_bps, targetMarginBps: body.data.target_margin_bps,
+    effectiveAt: new Date().toISOString(), ownerApproval: { receipt, body: body.data },
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") {
+    return c.json({ version: r.settings.version }, 200, { "Cache-Control": "private, no-store" });
+  }
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  return fail(c, r.outcome);
+});
+
 owner.get("/receiving-methods/activation-policy", async (c) => {
   if (c.get("principal").via === "bridge") return fail(c, "forbidden");
   return c.json({ policy: await readReceivingPolicy(c.env.SHOP_DB) }, 200, { "Cache-Control": "private, no-store" });
@@ -645,6 +699,7 @@ owner.post("/media/:id/review", async (c) => {
     altTj: d.alt_tj,
     altRu: d.alt_ru,
     sortOrder: d.sort_order,
+    squareEvidenceId: d.square_evidence_id,
   });
   if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ media: r.media }, 200);
   return mediaError(c, r.outcome);

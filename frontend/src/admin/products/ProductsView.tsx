@@ -12,7 +12,7 @@ import type {
   OwnerResolveVariantResponse,
 } from "@hsk-ai-shop/shared";
 import { z } from "zod";
-import { adminProductSummarySchema, adminProductDetailSchema, ownerCreateProductDraftRequestSchema, publicCategorySchema } from "@hsk-ai-shop/shared";
+import { adminProductSummarySchema, adminProductDetailSchema, ownerCreateProductDraftRequestSchema, ownerEditProductTextRequestSchema, publicCategorySchema } from "@hsk-ai-shop/shared";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { Button } from "../../ui/Button";
 import { ApiError } from "../access/api";
@@ -164,7 +164,8 @@ export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false,
         <h4 className="font-semibold">{isLaklak ? copy.channelLaklak : copy.channelChina}</h4>
         <span className="text-xs text-muted">Версия {offer.revision}</span>
       </div>
-      <p className="mt-2 text-sm text-ink-secondary">Нашрдаги таклиф фақат кўриш учун. Нарх, қолдиқ ва ҳаволани ўзгартириш ҳали очилмаган.</p>
+      <p className="mt-2 text-sm text-ink-secondary">Нарх, қолдиқ ёки ҳаволани ўзгартириш учун таклифни сотувдан олинг. Кейин янги маълумотни сақлаб, қайта нашр қиласиз.</p>
+      {!offer.fresh && isLaklak && <p role="status" className="mt-2 text-sm font-semibold text-cinnabar-dark">Текширув муддати тугаган. Мижозга нарх ва ҳавола кўринмаяпти.</p>}
       {notice === "published" && <p role="status" className="text-sm text-ink">{copy.publishedLaklak}</p>}
       {notice === "conflict" && <p role="alert" className="text-sm text-cinnabar-dark">{copy.conflict}</p>}
       <ProductFacts fields={[
@@ -175,6 +176,10 @@ export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false,
           [copy.etaMin, offer.eta_min_days ?? "—"], [copy.etaMax, offer.eta_max_days ?? "—"],
         ] as const),
       ]} />
+      {notice === "error" && <p role="alert" className="text-sm text-cinnabar-dark">{copy.error}</p>}
+      <Button className="mt-3" pending={busy} disabled={publishing} onClick={() => {
+        if (window.confirm("Таклиф мижозларга кўринмай қолади. Сотувдан оласизми?")) void onSave(offer.id, { expected_revision: offer.revision, status: "UNPUBLISHED" });
+      }}>Сотувдан олиб, ўзгартириш</Button>
     </section>;
   }
 
@@ -216,6 +221,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false,
             value={price}
             onChange={(e) => setPrice(e.target.value)}
           />
+          {uzbek && parsedPrice !== null && Number.isSafeInteger(parsedPrice) && parsedPrice > 0 && <span className="mt-1 block font-semibold">= {money(parsedPrice, "TJS")}</span>}
         </label>
 
         <label className="block text-sm">
@@ -331,6 +337,7 @@ export function OfferEditorCard({ offer, copy, onSave, busy, publishing = false,
 }
 
 export interface ProductDetailViewProps {
+  onEditText?: () => void;
   product: AdminProductDetail;
   lang: Lang;
   busyOffer: string | null;
@@ -363,7 +370,7 @@ function ReviewHeader({ lang, product, onBack, preview, changePreview, creation 
   const t = uzbek ? uzReviewCopy : reviewCopy[lang];
   if (creation) return <>
     <AdminBackButton onBack={onBack} />
-    <h1 tabIndex={-1} className="mt-2 text-[29px] font-bold leading-[42px]">Янги товар</h1>
+    <h1 tabIndex={-1} className="mt-2 text-[29px] font-bold leading-[42px]">{product ? "Матнни ўзгартириш" : "Янги товар"}</h1>
   </>;
   return <>
     {uzbek ? <AdminBackButton onBack={onBack} /> : <div className="min-h-5 text-sm leading-5 text-ink-secondary">
@@ -382,11 +389,15 @@ function ReviewHeader({ lang, product, onBack, preview, changePreview, creation 
 const catalogCategories = z.object({ categories: z.array(publicCategorySchema) });
 const uzCategoryLabels: Readonly<Record<string, string>> = { writing: "Ёзув", memorization: "Ёдлаш", books: "Китоблар", sets: "Тўпламлар" };
 
-function ProductDraftEditor({ lang, client, back, saved }: {
-  lang: Lang; client: ProductsClient; back: () => void; saved: (id: string) => void;
+function ProductDraftEditor({ lang, client, back, saved, product }: {
+  lang: Lang; client: ProductsClient; back: () => void; saved: (id: string) => void; product?: AdminProductDetail;
 }) {
   const categories = useOwnerRead("/api/v1/catalog/home", catalogCategories);
-  const [form, setForm] = useState({ tj: "", ru: "", descriptionTj: "", descriptionRu: "", category: "" });
+  const [start] = useState({
+    tj: product?.title_tj ?? "", ru: product?.title_ru ?? "", category: product?.categories[0] ?? "",
+    descriptionTj: product?.description_tj ?? "", descriptionRu: product?.description_ru ?? "",
+  });
+  const [form, setForm] = useState(start);
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [message, setMessage] = useState("");
@@ -394,7 +405,7 @@ function ProductDraftEditor({ lang, client, back, saved }: {
   const retry = useRef<{ payload: string; key: string } | null>(null);
   const heading = useRef<HTMLDivElement>(null);
   useEffect(() => { heading.current?.querySelector("h1")?.focus({ preventScroll: true }); }, []);
-  const dirty = Object.values(form).some(Boolean);
+  const dirty = (Object.keys(form) as (keyof typeof form)[]).some((name) => form[name] !== start[name]);
   const canLeave = useCallback(() => {
     if (inFlight.current) {
       setMessage("Сақлаш ҳали тугамади. Шу ерда кутинг.");
@@ -414,13 +425,19 @@ function ProductDraftEditor({ lang, client, back, saved }: {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (inFlight.current || categories.status !== "ready") return;
-    const slug = productDraftSlug(form.ru) || productDraftSlug(form.tj);
-    const parsed = ownerCreateProductDraftRequestSchema.safeParse({
-      slug, title_tj: form.tj, title_ru: form.ru,
-      categories: categories.data.categories.some(({ slug }) => slug === form.category) ? [form.category] : [],
-      ...(form.descriptionTj.trim() ? { description_tj: form.descriptionTj } : {}),
-      ...(form.descriptionRu.trim() ? { description_ru: form.descriptionRu } : {}),
-    });
+    const slug = product?.slug ?? (productDraftSlug(form.ru) || productDraftSlug(form.tj));
+    const common = {
+      title_tj: form.tj, title_ru: form.ru,
+      // One category is edited here; any others the product has stay.
+      categories: categories.data.categories.some(({ slug }) => slug === form.category)
+        ? [form.category, ...(product?.categories.slice(1).filter((other) => other !== form.category) ?? [])] : [],
+    };
+    const parsed = product
+      ? ownerEditProductTextRequestSchema.safeParse({ ...common, expected_revision: product.revision,
+        description_tj: form.descriptionTj.trim() || null, description_ru: form.descriptionRu.trim() || null })
+      : ownerCreateProductDraftRequestSchema.safeParse({ ...common, slug,
+        ...(form.descriptionTj.trim() ? { description_tj: form.descriptionTj } : {}),
+        ...(form.descriptionRu.trim() ? { description_ru: form.descriptionRu } : {}) });
     if (!parsed.success) {
       setMessage(slug.length >= 2 ? "Иккала номни киритиб, бўлимни танланг." : "Товар номини ҳарф ёки рақам билан аниқроқ ёзинг.");
       return;
@@ -435,12 +452,15 @@ function ProductDraftEditor({ lang, client, back, saved }: {
     setBusy(true);
     setMessage("");
     try {
-      saved(await client.createDraft(parsed.data, retry.current.key));
+      if (product) await client.editText(product.id, ownerEditProductTextRequestSchema.parse(parsed.data), retry.current.key);
+      saved(product?.id ?? await client.createDraft(ownerCreateProductDraftRequestSchema.parse(parsed.data), retry.current.key));
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "network";
       const ambiguous = !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || code === "bad_response";
       setUnconfirmed((prior) => code === "state_conflict" || code === "operation_key_reused" ? false : prior || ambiguous);
-      setMessage(code === "state_conflict" ? "Шу номга мос товар бор. Рўйхатдан текширинг."
+      setMessage(code === "revision_conflict" ? "Товар бошқа ойнада ўзгарган. Орқага қайтиб, янгиланг."
+        : code === "state_conflict" ? product ? "Нашрдаги товар учун икки тилда ном ва тавсиф керак. Тақиқланган товар ёки асоссиз ваъда ҳам бўлмаслиги керак."
+          : "Шу номга мос товар бор. Рўйхатдан текширинг."
         : code === "operation_key_reused" ? "Олдинги сақлаш натижаси ноаниқ. Рўйхатдан текширинг."
         : code === "forbidden" || code === "unauthorized" ? "Бу амалга рухсат йўқ."
         : code === "invalid_request" ? "Ном ва бўлимни текширинг." : "Сақлаш тасдиқланмади. Шу маълумот билан қайта урининг.");
@@ -451,7 +471,7 @@ function ProductDraftEditor({ lang, client, back, saved }: {
   };
   const styling = "min-h-11 w-full rounded-lg border border-divider bg-paper px-3 py-2 text-base";
   return <section data-testid="admin-product-detail">
-    <div ref={heading}><ReviewHeader lang={lang} onBack={close} creation /></div>
+    <div ref={heading}><ReviewHeader lang={lang} onBack={close} creation {...(product ? { product } : {})} /></div>
     <div className="mt-5 grid gap-4 lg:grid-cols-2">
       <form data-admin-no-snapshot data-admin-no-swipe className={reviewPanel} onSubmit={submit}>
         <h2 className="text-xl font-bold">Асосий маълумот</h2>
@@ -478,11 +498,12 @@ function ProductDraftEditor({ lang, client, back, saved }: {
           </label>
         </fieldset>
         {message && <p role="alert" className="mt-4 text-sm font-semibold text-cinnabar-dark">{message}</p>}
-        <Button type="submit" variant="primary" className="mt-4" pending={busy} disabled={categories.status !== "ready" || !categories.data.categories.length}>Қораламани сақлаш</Button>
+        <Button type="submit" variant="primary" className="mt-4" pending={busy} disabled={categories.status !== "ready" || !categories.data.categories.length}>{product ? "Сақлаш" : "Қораламани сақлаш"}</Button>
       </form>
       <aside className={reviewPanel}>
-        <h2 className="text-xl font-bold">Қоралама</h2>
-        <p className="mt-2 text-sm text-ink-secondary">Фақат админда кўринади. Нарх, қолдиқ ва сотув ҳозир ўзгармайди.</p>
+        <h2 className="text-xl font-bold">{product ? "Нима ўзгаради" : "Қоралама"}</h2>
+        <p className="mt-2 text-sm text-ink-secondary">{product?.status === "PUBLISHED" ? "Янги матн мижозларга дарҳол кўринади. Ҳавола, нарх ва қолдиқ ўзгармайди."
+          : "Фақат админда кўринади. Нарх, қолдиқ ва сотув ҳозир ўзгармайди."}</p>
       </aside>
     </div>
   </section>;
@@ -505,7 +526,7 @@ function money(value: number, currency: string) {
   return `${(value / 100).toFixed(2)} ${currency}`;
 }
 
-export function ProductDetailView({ product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, publishingOffer, publicationRecovery, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
+export function ProductDetailView({ onEditText, product, lang, busyOffer, notices, onBack, onReload, onSaveOffer, checkPublication, onPublishLaklak, publishingOffer, publicationRecovery, onCreateLaklak, onCreateChina, resolveVariant, onVariantSaved, operationKey, selectedVariant, navigate, uzbek = false }: ProductDetailViewProps) {
   const copy = uzbek ? UZ_PRODUCTS_COPY : PRODUCTS_COPY[lang];
   const t = uzbek ? uzReviewCopy : reviewCopy[lang];
   const [tab, setTab] = useState<ReviewTab>(selectedVariant ? "sku" : "product");
@@ -570,6 +591,7 @@ export function ProductDetailView({ product, lang, busyOffer, notices, onBack, o
             </span>
             <div className="min-w-0"><p className="break-words text-xl font-bold">{title}</p><p className="mt-2 break-words text-sm text-ink-secondary">{variant}</p></div>
           </div>
+          {!preview && onEditText && <Button className="mt-4" onClick={() => { if (requestAdminLeave()) onEditText(); }}>Матнни ўзгартириш</Button>}
           {preview && <p className="mt-4 rounded-xl bg-card-surface p-3 text-sm text-ink-secondary">{t.editable}</p>}
           <ProductFacts fields={[
             [t.name, title], [t.description, description], [t.group, [...product.categories.map((cat) => uzbek ? uzCategoryLabels[cat] ?? cat : cat), ...product.tags.map((tag) => `#${tag}`)].join(" · ") || "—"], [t.variants, variant], [copy.status, t.state[product.status]],
@@ -663,6 +685,7 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const [confirmedProduct, setConfirmedProduct] = useState<AdminProductDetail>();
   const [publicationAttempts, setPublicationAttempts] = useState<Record<string, PublicationAttempt>>({});
   const [publishingOffer, setPublishingOffer] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState(false);
   const publicationPending = useRef<AbortController | null>(null);
   useEffect(() => () => publicationPending.current?.abort(), []);
   const channelWrites = useRef(new Map<string, string>());
@@ -674,7 +697,7 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
   const save = async (offerId: string, body: EditOfferRequest) => {
     const offer = edited[offerId] ?? product?.skus.flatMap((sku) => sku.offers).find((row) => row.id === offerId);
     if (busy !== null || publishingOffer === offerId || (offer && publicationRecovery(offer) === "recheck")
-        || (uzbek && offer?.status === "PUBLISHED")) return;
+        || (uzbek && offer?.status === "PUBLISHED" && (body.status !== "UNPUBLISHED" || Object.keys(body).length !== 2))) return;
     setBusy(offerId);
     try {
       const updated = await client.editOffer(offerId, body, client.newKey());
@@ -794,7 +817,9 @@ function ProductReview({ id, client, lang, back, navigate, uzbek = false }: { id
     </div>
   </section>;
   if (!product) return null;
-  return <ProductDetailView product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
+  if (editingText) return <ProductDraftEditor lang={lang} client={client} product={product} back={() => setEditingText(false)}
+    saved={() => { setEditingText(false); reload(); }} />;
+  return <ProductDetailView {...(uzbek && product.scope === "educational" ? { onEditText: () => setEditingText(true) } : {})} product={{ ...product, skus: product.skus.map((sku) => ({ ...sku,
     offers: sku.offers.map((offer) => edited[offer.id] ?? offer),
   })) }} lang={lang} uzbek={uzbek} busyOffer={busy} notices={notices} navigate={navigate} onBack={back} onReload={reload} onSaveOffer={save}
     checkPublication={uzbek ? client.checkPublication : undefined}

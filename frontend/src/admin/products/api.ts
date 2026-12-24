@@ -15,6 +15,7 @@ import {
   type OwnerResolveVariantRequest,
   type OwnerResolveVariantResponse,
   type OwnerCreateProductDraftRequest,
+  type OwnerEditProductTextRequest,
   type AdminOffer,
   type AdminProductDetail,
   type AdminProductSummary,
@@ -35,6 +36,7 @@ export interface ProductsClient {
   getProduct(id: string, signal?: AbortSignal): Promise<AdminProductDetail>;
   resolveVariant(productId: string, body: OwnerResolveVariantRequest, key: string): Promise<OwnerResolveVariantResponse>;
   createDraft(body: OwnerCreateProductDraftRequest, key: string): Promise<string>;
+  editText(id: string, body: OwnerEditProductTextRequest, key: string): Promise<void>;
   createOffer(skuId: string, channel: CatalogChannel, key?: string): Promise<string>;
   editOffer(offerId: string, body: EditOfferRequest, key?: string): Promise<AdminOffer>;
   publishLaklak(offerId: string, revision: number, key: string,
@@ -119,6 +121,21 @@ export function createProductsClient(deps: ProductsClientDeps = {}): ProductsCli
         throw error;
       } finally {
         clearTimeout(timeout);
+      }
+    },
+    async editText(id, body, key) {
+      try {
+        const data = await req<{ product_id?: unknown; revision?: unknown }>(`/api/v1/owner/products/${encodeURIComponent(id)}`, {
+          method: "POST", signal: AbortSignal.timeout(20_000),
+          headers: { "Content-Type": "application/json", [OPERATION_KEY_HEADER]: key },
+          body: JSON.stringify(body),
+        });
+        if (data?.product_id !== id || data.revision !== body.expected_revision + 1) throw new ApiError("bad_response", 200);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(OWNER_SESSION_INVALID_EVENT));
+        }
+        throw error;
       }
     },
     async resolveVariant(productId, body, key) {

@@ -76,16 +76,23 @@ node -e 'const k=require("crypto").generateKeyPairSync("ed25519"),j=k.privateKey
 | `PARENT_BRIDGE_PUBLIC_KEY`: public raw | `ADMIN_PWA_SHOP_BRIDGE_PRIVATE_KEY`: private raw |
 | | `ADMIN_PWA_SHOP_API_ORIGIN=https://shop.hskai.app`, `ADMIN_PWA_SHOP_BRIDGE_ENABLED=true` |
 
-The Shop answers only an owner it knows. Run this once in the D1 console of the
-production database, after a backup, with the owner's `users.id` from the HSK AI
-database (not the Telegram id) in place of `0`:
+The Shop answers only an owner it knows. On the owner's own computer, with the
+owner's `users.id` from the HSK AI database (not the Telegram id) in place of `0`:
 
-```sql
-INSERT INTO operators (id, display_name, parent_subject)
-VALUES ('op_' || lower(hex(randomblob(16))), 'Эгаси', 'admin:0');
+```sh
+npm run -w backend operator:grant -- --print-sql --name "Эгаси" --parent-subject admin:0
 ```
 
-To take the access back, set that row's `status` to `disabled`.
+The command connects to nothing. It prints the SQL to run once in the D1 console of
+the production database, after a backup, and a link valid for 15 minutes. The link
+adds the owner's passkey: open it on the owner's own device and share it with nobody.
+
+A passkey is needed even with the bridge. Entry from HSK AI can look, but creating
+products, saving photos and the margin rule, and anything about money ask for a
+Shop sign-in with the passkey. For one more device, run the command again with
+`--operator <id>` instead of `--name`.
+
+To take the access back, set that operator's `status` to `disabled`.
 
 #### 2. Customer sign-in (PLAN §3A)
 

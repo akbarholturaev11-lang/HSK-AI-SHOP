@@ -377,8 +377,9 @@ it("shows only the saved owner finance settings, without defaults, notes or acto
     version:1, budget_tjs_minor:0, protected_reserve_tjs_minor:null,
     min_margin_bps:2600, target_margin_bps:3500, effective_at:T2,
   }});
+  // A save needs an operation key, a full body and a passkey receipt.
   const response = await app.request(path,{method:"POST",headers:{ Cookie:`${OWNER_COOKIE}=${ownerCredential.token}`, Origin:"http://localhost:5173" }},env);
-  expect(response.status).toBe(404);
+  expect(response.status).toBe(400);
 });
 
 it("reports unknown liquidity on the opt-in owner read until recorded TJS cash and saved limits exist", async () => {
@@ -413,7 +414,7 @@ it("reports unknown liquidity on the opt-in owner read until recorded TJS cash a
   }, liquidity_shortage: null });
   expect((await app.request(path, {
     method: "POST", headers: { Cookie: `${OWNER_COOKIE}=${ownerCredential.token}`, Origin: "http://localhost:5173" },
-  }, env)).status).toBe(404);
+  }, env)).status).toBe(400);
 });
 
 it.each(["future cash", "quarantined cash", "malformed cash", "future settings"] as const)(

@@ -80,7 +80,9 @@ export interface ValidatedEnv {
   env: Env;
   envName: ShopEnvName;
   releaseFlags: Readonly<Record<string, boolean>>;
-  // Not an ambient flag: only Shop public catalog GETs consume it.
+  // Not an ambient flag: only the Shop public catalog GETs, a buyer's own
+  // favourites and the HSK AI snapshot read it. Search pages stay without
+  // offers (PLAN S04.05a).
   guestShopLaklak: boolean;
   customReferenceFixtureTtlSeconds: number | null;
   reviewedCarrierDeliveryFixture: boolean;

@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { Lang } from "../../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../../OwnerReadSections";
 import { BlockMessage } from "../../../ui/Card";
+import type { AccessClient } from "../../access/api";
+import { FinanceSettingsForm } from "./FinanceSettingsForm";
 
 const nonnegative = z.number().int().nonnegative();
 const schema = z.object({ settings: z.object({
@@ -17,9 +19,10 @@ const copy = {
   ru: { finance: "Финансы", version: "Версия", owner: "Только владелец", title: "Настройки финансов", history: "История уведомлений", main: "Приём средств и ограничения", oversight: "Контроль и подтверждение", tabs: ["Приём средств", "Курс", "Бюджет", "Тарифы", "Ограничения"], fields: ["Способ оплаты", "Платёжные реквизиты", "Подтверждение приёма", "Курс расчёта", "Сохранённый бюджет", "Защищённый резерв", "Минимальная / целевая маржа"], side: ["Комиссия LakLak", "Хранение", "Доступно для закупок", "Дата вступления в силу"], held: "Данные недоступны", unset: "Сохранённых настроек пока нет.", readOnly: "Только просмотр сохранённых настроек. Здесь нельзя изменить или активировать правила.", carriers: "Условия перевозчиков", gap: "Сохранённый бюджет не показывает остаток средств или доступный лимит закупок." },
 } as const;
 
-export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean }) {
+export function FinanceSettingsEvidence({ lang, navigate, uzbek = false, client }: { lang: Lang; navigate?: ((path: string) => void) | undefined; uzbek?: boolean; client?: AccessClient | undefined }) {
   const t = copy[lang];
   const [view, setView] = useState(0);
+  const [result, setResult] = useState<"saved" | "changed" | null>(null);
   const state = useOwnerRead(uzbek ? "/api/v1/owner/finance/settings?include=capacity" : "/api/v1/owner/finance/settings", schema, 12_000);
   const settings = state.status === "ready" ? state.data.settings : null;
   const shortage = state.status === "ready" ? state.data.liquidity_shortage ?? null : null;
@@ -56,8 +59,12 @@ export function FinanceSettingsEvidence({ lang, navigate, uzbek = false }: { lan
         </p>}
       </section>
       <aside className="min-w-0 rounded-2xl bg-paper-raised p-6">
-        <h2 className="text-xl font-bold">Фақат кўриш</h2>
-        <p className="mt-3 text-sm text-ink-secondary">Бу ерда созламалар ўзгартирилмайди ёки фаоллаштирилмайди.</p>
+        <h2 className="text-xl font-bold">Ўзгартириш</h2>
+        {result && <p role="status" className="mt-3 rounded-xl bg-card-surface p-3 text-sm font-semibold">{result === "saved" ? "Созламалар сақланди." : "Созламалар бошқа ойнада ўзгарган. Янги қийматларни текширинг."}</p>}
+        {client && state.status === "ready"
+          ? <FinanceSettingsForm key={settings?.version ?? 0} saved={settings} client={client}
+            onSaved={(next) => { setResult(next); state.retry(); }} />
+          : <p className="mt-3 text-sm text-ink-secondary">{client ? "Аввал сақланган созламалар юкланиши керак." : "Ҳозир фақат кўриш мумкин."}</p>}
         <div className="mt-2 flex flex-col items-start">
           {nav("/admin/receiving", "Банк реквизитлари", "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}
           {nav("/admin/carriers", "Карго тарифлари", "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}

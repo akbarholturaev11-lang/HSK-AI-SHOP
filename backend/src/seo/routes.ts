@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { PublicCatalogCard } from "@hsk-ai-shop/shared";
 import { getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
-import { CATALOG_FLAGS, publicChannels, type PublicChannels } from "../catalog/offers";
+import { CATALOG_FLAGS } from "../catalog/offers";
 import { fail, type AppContext, type AppEnv } from "../http";
 import {
   CATEGORY_SEO_DESCRIPTIONS,
@@ -93,7 +93,7 @@ function buildNotFoundSeo(origin: string, pathname: string, lang: SeoLang): Reso
 export async function resolveSeoPage(
   db: D1Database,
   origin: string,
-  channels: PublicChannels,
+  flags: Readonly<Record<string, boolean>>,
   rawPath: string,
   forcedLang?: SeoLang,
 ): Promise<ResolvedSeoPage> {
@@ -122,7 +122,7 @@ export async function resolveSeoPage(
 
   // Home ("/") and Catalog ("/catalog")
   if (basePath === "/" || basePath === "/catalog") {
-    const home = await listHomeCatalog(db, { ...channels, surface: "shop" });
+    const home = await listHomeCatalog(db, { flags, surface: "shop" });
     const allItems = [...home.laklak_items, ...home.recommendations];
     const copy = basePath === "/" ? STATIC_SEO_COPY.home : STATIC_SEO_COPY.catalog;
     const title = copy.title[lang];
@@ -165,7 +165,7 @@ export async function resolveSeoPage(
     const slug = catMatch[1] ?? "";
     if (!CATEGORY_SLUG.test(slug)) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
-    const home = await listHomeCatalog(db, { ...channels, surface: "shop", category: slug });
+    const home = await listHomeCatalog(db, { flags, surface: "shop", category: slug });
     const category = home.categories.find((c) => c.slug === slug);
     if (!category) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
@@ -219,7 +219,7 @@ export async function resolveSeoPage(
 
     const copy = HSK_LEVEL_SEO[level];
     const search = await searchPublicCatalog(db, {
-      ...channels,
+      flags,
       surface: "shop",
       query: `HSK ${level}`,
       limit: 24,
@@ -265,7 +265,7 @@ export async function resolveSeoPage(
     const slug = prodMatch[1] ?? "";
     if (!PRODUCT_SLUG.test(slug)) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
-    const product = await getPublicProductDetail(db, slug, { ...channels, surface: "shop" });
+    const product = await getPublicProductDetail(db, slug, { flags, surface: "shop" });
     if (product === null) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
     const productTitle = lang === "ru" ? product.title_ru : product.title_tj;
@@ -442,7 +442,7 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
   const resolved = await resolveSeoPage(
     c.env.SHOP_DB,
     origin,
-    publicChannels(c.get("config")),
+    c.get("config").releaseFlags,
     rawPath,
     forcedLang,
   );
@@ -485,7 +485,7 @@ seoRoutes.all("/sitemap.xml", (c) => fail(c, "method_not_allowed", { Allow: "GET
 // GEO / AI Search /llms.txt
 seoRoutes.get("/llms.txt", async (c) => {
   const txt = await buildLlmsTxt(c.env.SHOP_DB, c.get("config").origin, {
-    china: publicChannels(c.get("config")).flags[CATALOG_FLAGS.china] === true,
+    china: c.get("config").releaseFlags[CATALOG_FLAGS.china] === true,
     custom: c.get("config").customerSignIn !== null,
   });
   return c.body(txt, 200, { "Content-Type": "text/plain; charset=utf-8", "CDN-Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" });
@@ -508,7 +508,7 @@ seoRoutes.get("/api/v1/seo/meta", async (c) => {
   const resolved = await resolveSeoPage(
     c.env.SHOP_DB,
     c.get("config").origin,
-    publicChannels(c.get("config")),
+    c.get("config").releaseFlags,
     path,
     forcedLang,
   );

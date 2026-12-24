@@ -22,8 +22,10 @@
 //   two competing proposals cannot double-allocate the same discretionary funds.
 
 import { digestToken } from "../auth/credentials";
-import type { Principal } from "../auth/policy";
-import { runCreate, runUpdate, storedResult } from "../operations";
+import { actorLabel, type Principal } from "../auth/policy";
+import { payloadHash as approvalHash } from "../auth/operator";
+import { createStepUpBody, type StepUpCreateResult } from "../db";
+import { runCreate, runStepUpCreate, runUpdate, storedResult } from "../operations";
 import { summarizeLedger } from "./ledger";
 
 export const DEFAULT_MIN_MARGIN_BPS = 2000;
@@ -58,7 +60,12 @@ export interface UpdateFinanceSettingsInput {
   targetMarginBps: number;
   note?: string;
   effectiveAt: string;
+  /** The owner's one-use passkey approval of this exact request body. */
+  ownerApproval?: { receipt: string; body: Readonly<Record<string, unknown>> };
 }
+
+const SETTINGS_ACTION = "finance.settings_update";
+export const FINANCE_SETTINGS_TARGET = "shop-finance-settings";
 
 export type UpdateFinanceSettingsResult =
   | { outcome: "applied"; settings: FinanceSettings }
@@ -68,6 +75,7 @@ export type UpdateFinanceSettingsResult =
   | { outcome: "conflict" }
   | { outcome: "revoked" }
   | { outcome: "paused" }
+  | { outcome: "step_up_required" }
   | { outcome: "key_reused" };
 
 export interface CapacitySnapshot {
@@ -261,18 +269,22 @@ export async function updateFinanceSettings(
   if (note !== null && note.length > 240) return { outcome: "invalid", reason: "note_too_long" };
 
   const nextVersion = input.expectedVersion + 1;
-  const payloadHash = await digestToken(
-    JSON.stringify([
-      "finance.settings_update",
-      input.expectedVersion,
-      input.budgetTjsMinor,
-      input.protectedReserveTjsMinor,
-      input.minMarginBps,
-      input.targetMarginBps,
-      note,
-      input.effectiveAt,
-    ]),
-  );
+  const approval = input.ownerApproval;
+  const actor = approval ? actorLabel(principal) : principal.ref;
+  const payloadHash = approval
+    ? await approvalHash(SETTINGS_ACTION, FINANCE_SETTINGS_TARGET, createStepUpBody(input.key, approval.body))
+    : await digestToken(
+      JSON.stringify([
+        SETTINGS_ACTION,
+        input.expectedVersion,
+        input.budgetTjsMinor,
+        input.protectedReserveTjsMinor,
+        input.minMarginBps,
+        input.targetMarginBps,
+        note,
+        input.effectiveAt,
+      ]),
+    );
 
   // Check replay before version conflict check.
   const existing = await db
@@ -289,8 +301,8 @@ export async function updateFinanceSettings(
   if (existing !== null) {
     const same =
       existing.payload_hash === payloadHash &&
-      existing.actor === principal.ref &&
-      existing.action === "finance.settings_update" &&
+      existing.actor === actor &&
+      existing.action === SETTINGS_ACTION &&
       existing.resource_type === "finance_settings_versions" &&
       existing.expected_revision === 0;
     if (!same) return { outcome: "key_reused" };
@@ -315,17 +327,10 @@ export async function updateFinanceSettings(
     effective_at: input.effectiveAt,
   };
 
-  const res = await runCreate(db, {
+  const command = {
     table: "finance_settings_versions",
     id,
     resourceType: "payment",
-    credentialId: principal.credentialId,
-    operation: {
-      key: input.key,
-      actor: principal.ref,
-      action: "finance.settings_update",
-      payloadHash,
-    },
     values: {
       version: nextVersion,
       budget_tjs_minor: input.budgetTjsMinor,
@@ -342,7 +347,24 @@ export async function updateFinanceSettings(
       target_margin_bps: input.targetMarginBps,
     },
     result: settings,
-  });
+  };
+  let res: StepUpCreateResult;
+  try {
+    res = approval
+      ? await runStepUpCreate(db, {
+        ...command, credentialId: principal.credentialId, stepUpReceiptId: approval.receipt,
+        operation: { key: input.key, actor, action: SETTINGS_ACTION },
+        approval: { target: FINANCE_SETTINGS_TARGET, body: approval.body },
+      })
+      : await runCreate(db, {
+        ...command, credentialId: principal.credentialId,
+        operation: { key: input.key, actor, action: SETTINGS_ACTION, payloadHash },
+      });
+  } catch (error) {
+    // `version` is unique, so of two saves over the same version one loses.
+    if ((await getCurrentFinanceSettings(db)).version !== input.expectedVersion) return { outcome: "conflict" };
+    throw error;
+  }
 
   if (res.outcome === "applied") return { outcome: "applied", settings };
   if (res.outcome === "replayed") {

@@ -31,7 +31,7 @@ import { pauseActive, priorCreate } from "../db";
 import { loadEvidence, visibleTo } from "../evidence/store";
 import { runCreate, runUpdate, storedResult } from "../operations";
 import { quarantinedSql } from "../recovery/gates";
-import { DEFAULT_SQUARE_SIZE, generateSquareWebp } from "./webp";
+import { publicSquareSide } from "./webp";
 
 const TABLE = "sku_media";
 const SKU_ID = /^sku_[A-Za-z0-9_-]{22}$/;
@@ -330,7 +330,8 @@ export interface ReviewSkuMediaInput {
   altTj?: string | null | undefined;
   altRu?: string | null | undefined;
   sortOrder?: number | undefined;
-  squareSize?: number | undefined;
+  // The square WebP drawn from the original; not needed when the original is one.
+  squareEvidenceId?: string | undefined;
   now?: Date | undefined;
 }
 
@@ -352,6 +353,7 @@ export async function reviewSkuMedia(
   if (input.altTj !== undefined) fields.push("alt_tj");
   if (input.altRu !== undefined) fields.push("alt_ru");
   if (input.sortOrder !== undefined) fields.push("sort_order");
+  if (input.squareEvidenceId !== undefined) fields.push("square_evidence_id");
 
   const decision = authorize(
     principal,
@@ -396,24 +398,24 @@ export async function reviewSkuMedia(
   let webpHeight: number | null = null;
   let webpByteSize: number | null = null;
   let webpSha256: string | null = null;
-  let preservedRgb: string | null = null;
 
   if (approving) {
-    // Load original evidence bytes from R2 and generate a lossless square 1:1 WebP.
-    const ev = await loadEvidence(db, row.evidence_id);
-    if (ev === null || !IMAGE_TYPES.has(ev.content_type)) return { outcome: "invalid_request" };
-    const originalObj = await mediaBucket.get(ev.object_key);
-    if (originalObj === null) return { outcome: "invalid_request" };
-    const originalBytes = new Uint8Array(await originalObj.arrayBuffer());
-    const generated = await generateSquareWebp(originalBytes, ev.content_type, input.squareSize ?? DEFAULT_SQUARE_SIZE);
-    if (generated === null) return { outcome: "invalid_request" };
+    // The square must be the bound original itself or the owner's own upload.
+    const ev = await loadEvidence(db, input.squareEvidenceId ?? row.evidence_id);
+    if (ev === null || ev.content_type !== "image/webp") return { outcome: "invalid_request" };
+    if (ev.id !== row.evidence_id &&
+        (ev.kind !== "listing_capture" || ev.owner_kind !== "owner" || ev.owner_ref !== principal.ref)) return { outcome: "invalid_request" };
+    const stored = await mediaBucket.get(ev.object_key);
+    if (stored === null) return { outcome: "invalid_request" };
+    const bytes = new Uint8Array(await stored.arrayBuffer());
+    const side = publicSquareSide(bytes);
+    if (side === null) return { outcome: "invalid_request" };
     newWebpKey = `media/${random(24)}.webp`;
-    webpWidth = generated.width;
-    webpHeight = generated.height;
-    webpByteSize = generated.bytes.length;
-    webpSha256 = generated.sha256;
-    preservedRgb = generated.preservedRgb;
-    await mediaBucket.put(newWebpKey, generated.bytes, { httpMetadata: { contentType: "image/webp" } });
+    webpWidth = side;
+    webpHeight = side;
+    webpByteSize = bytes.length;
+    webpSha256 = ev.sha256;
+    await mediaBucket.put(newWebpKey, bytes, { httpMetadata: { contentType: "image/webp" } });
   }
 
   const nowIso = now.toISOString();
@@ -432,7 +434,7 @@ export async function reviewSkuMedia(
     webp_height: webpHeight,
     webp_byte_size: webpByteSize,
     webp_sha256: webpSha256,
-    preserved_rgb: preservedRgb,
+    preserved_rgb: null,
     sort_order: nextSortOrder,
     updated_at: nowIso,
     revision: input.expectedRevision + 1,
@@ -452,6 +454,7 @@ export async function reviewSkuMedia(
       nextAltTj,
       nextAltRu,
       nextSortOrder,
+      input.squareEvidenceId ?? null,
     ]),
   );
 

@@ -38,6 +38,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 4.1. Canonical catalog.
   "product.create": { scope: "enum" },
   "product.set_categories": { count: "int" },
+  "product.edit_text": { changed: "int" },
   "product.publish": {},
   "product.unpublish": {},
   "sku.resolve": { pack_qty: "int" },

@@ -36,13 +36,39 @@ function concat(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+// The rotation a phone camera records (1–8), or null. Nothing else is read.
+function jpegOrientation(segment: Uint8Array): number | null {
+  if (!startsWith(segment, ascii("Exif\0\0"), 4) || segment.length < 24) return null;
+  const tiff = segment.subarray(10);
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+  const little = view.getUint16(0) === 0x4949;
+  if (!little && view.getUint16(0) !== 0x4d4d) return null;
+  const ifd = view.getUint32(4, little);
+  if (ifd + 2 > tiff.length) return null;
+  const entries = view.getUint16(ifd, little);
+  for (let n = 0, at = ifd + 2; n < entries && at + 12 <= tiff.length; n++, at += 12) {
+    if (view.getUint16(at, little) !== 0x0112) continue;
+    const value = view.getUint16(at + 8, little);
+    return value >= 1 && value <= 8 ? value : null;
+  }
+  return null;
+}
+
+// A new EXIF segment that holds the rotation and nothing from the file.
+const orientationSegment = (value: number) => new Uint8Array([
+  0xff, 0xe1, 0, 34, ...ascii("Exif\0\0"), 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8,
+  0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0, 0, 0, 0, 0,
+]);
+
 // JPEG: keep APP0 (JFIF), ICC profiles in APP2 and every coding segment;
-// drop APP1–APP15 otherwise (EXIF, XMP, IPTC, vendor data) and comments.
+// drop APP1–APP15 otherwise (EXIF, XMP, IPTC, vendor data) and comments. A
+// sideways phone photo keeps only its rotation number.
 // Stops at the end-of-image marker; trailing bytes are not kept.
 function cleanJpeg(b: Uint8Array): Uint8Array | null {
   const parts: Uint8Array[] = [b.subarray(0, 2)];
   let i = 2;
   const icc = ascii("ICC_PROFILE\0");
+  let rotated = false;
   while (i < b.length) {
     if (b[i] !== 0xff) return null;
     while (b[i + 1] === 0xff) i++; // fill bytes
@@ -64,6 +90,11 @@ function cleanJpeg(b: Uint8Array): Uint8Array | null {
     const isApp = marker >= 0xe1 && marker <= 0xef;
     const keepIcc = marker === 0xe2 && startsWith(b, icc, i + 4);
     if (!(isApp && !keepIcc) && marker !== 0xfe) parts.push(b.subarray(i, end));
+    const orientation = marker === 0xe1 && !rotated ? jpegOrientation(b.subarray(i, end)) : null;
+    if (orientation !== null && orientation !== 1) {
+      parts.push(orientationSegment(orientation));
+      rotated = true;
+    }
     i = end;
     if (marker === 0xda) {
       // Entropy-coded data runs to the next marker that is not a stuffed

@@ -375,7 +375,7 @@ export function AdminSectionWorkspace({
       {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "finance-settings" && (
-        <FinanceSettingsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />
+        <FinanceSettingsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} client={accessClient} />
       )}
       {sectionId === "receiving" && accessClient && orderView !== undefined && <ReceivingDraftWorkspace client={accessClient} />}
       {sectionId === "receiving" && (!accessClient || orderView === undefined) && <section data-testid="receiving-unavailable" className="mx-auto max-w-[720px] rounded-2xl bg-paper-raised p-6">

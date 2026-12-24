@@ -21,6 +21,7 @@ import { payloadHash } from "../auth/operator";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
 import { journalEntry, type DependentInsert } from "../db";
 import { runCreate, runUpdate } from "../operations";
+import { listingTextProblems } from "./listing-text";
 
 export const CHANNELS = ["laklak", "china"] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -348,6 +349,83 @@ export async function setProductCategories(db: D1Database, principal: Principal,
     resourceType: "product",
     audit: { count: ids.length },
     rows: [categorySet(product.id, input.expectedRevision + 1, JSON.stringify(ids), actorLabel(principal), now)],
+  });
+  return r.outcome === "applied" || r.outcome === "replayed" ? { outcome: r.outcome, revision: r.revision } : lost(r.outcome);
+}
+
+export interface EditTextInput {
+  key: string;
+  productId: string;
+  expectedRevision: number;
+  titleTj: string;
+  titleRu: string;
+  descriptionTj: string | null;
+  descriptionRu: string | null;
+  categories: readonly string[];
+  now?: Date;
+}
+
+// Owner only. The slug and the public address stay as they are. A published
+// product must still pass the text rules it was published under.
+export async function editProductText(db: D1Database, principal: Principal, input: EditTextInput): Promise<UpdateResult> {
+  const now = input.now ?? new Date();
+  const decision = allowed(principal, "product.edit_text", "product",
+    ["title_tj", "title_ru", "description_tj", "description_ru", "categories"], input.key, input.expectedRevision, now);
+  if (!decision.allow) return { outcome: decision.code };
+  if (!ID.product.test(input.productId)) return { outcome: "not_found" };
+  const product = await db
+    .prepare("SELECT id, scope, status, tags, title_tj, title_ru, description_tj, description_ru, category_ids FROM products WHERE id = ?")
+    .bind(input.productId)
+    .first<{ id: string; scope: ProductScope; status: string; tags: string } & Record<"title_tj" | "title_ru" | "category_ids", string>
+      & Record<"description_tj" | "description_ru", string | null>>();
+  if (product === null) return { outcome: "not_found" };
+  const ids = await activeCategories(db, input.categories);
+  if (ids === null || ids.length === 0 || product.scope !== "educational" || !text(input.titleTj, 160) || !text(input.titleRu, 160) ||
+      !text(input.descriptionTj ?? undefined, 4000) || !text(input.descriptionRu ?? undefined, 4000)) return { outcome: "invalid_request" };
+  const before = {
+    title_tj: product.title_tj, title_ru: product.title_ru,
+    description_tj: product.description_tj, description_ru: product.description_ru, category_ids: product.category_ids,
+  };
+  const after: typeof before = {
+    title_tj: input.titleTj.trim(), title_ru: input.titleRu.trim(),
+    description_tj: input.descriptionTj?.trim() ?? null, description_ru: input.descriptionRu?.trim() ?? null,
+    category_ids: JSON.stringify(ids),
+  };
+  const hash = await payloadHash("product.edit_text", product.id, { ...after, expected_revision: input.expectedRevision });
+  if (product.status === "PUBLISHED" && (await journalEntry(db, input.key)) === null && listingTextProblems({
+    titleTj: after.title_tj, titleRu: after.title_ru, descriptionTj: after.description_tj, descriptionRu: after.description_ru,
+    extra: JSON.parse(product.tags) as string[],
+  }).length > 0) return { outcome: "not_publishable" };
+  const changed = (Object.keys(after) as (keyof typeof after)[]).filter((name) => before[name] !== after[name]);
+  const actor = actorLabel(principal);
+  const revision = input.expectedRevision + 1;
+  const last = await db
+    .prepare("SELECT COALESCE(MAX(material_revision), 0) AS n FROM catalog_revisions WHERE entity_type = 'product' AND entity_id = ?")
+    .bind(product.id)
+    .first<{ n: number }>();
+  const r = await runUpdate(db, {
+    table: "products",
+    id: product.id,
+    expectedRevision: input.expectedRevision,
+    operation: { key: input.key, actor, action: "product.edit_text", payloadHash: hash },
+    credentialId: principal.credentialId,
+    pauseScopes: pauseScopesFor(decision.rule, principal),
+    // The text was checked against this status.
+    conditions: [{ column: "status", op: "=", value: product.status }],
+    set: { ...after, updated_at: iso(now) },
+    resourceType: "product",
+    audit: { changed: changed.length },
+    rows: [
+      ...(changed.includes("category_ids") ? [categorySet(product.id, revision, after.category_ids, actor, now)] : []),
+      ...(changed.length === 0 ? [] : [{
+        table: "catalog_revisions",
+        values: {
+          entity_type: "product", entity_id: product.id, material_revision: (last?.n ?? 0) + 1, row_revision: revision, kind: "change",
+          changed_fields: JSON.stringify(changed), before_values: JSON.stringify(before), after_values: JSON.stringify(after),
+          restored_from: null, reason: null, evidence_ref: null, actor, operation_key: input.key, created_at: iso(now),
+        },
+      }]),
+    ],
   });
   return r.outcome === "applied" || r.outcome === "replayed" ? { outcome: r.outcome, revision: r.revision } : lost(r.outcome);
 }

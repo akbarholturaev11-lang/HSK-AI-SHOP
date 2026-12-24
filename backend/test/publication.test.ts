@@ -472,6 +472,37 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     expect(await actual(false, "unknown-qty-commit")).toMatchObject({ outcome: "published" });
   });
 
+  it("lets the owner correct a product's text, keeps its address and holds a published one to the publication rules", async () => {
+    const { productId, offerId, offerRevision } = await seedOffer({ channel: "laklak", descriptionTj: "Кортҳо" });
+    const { token } = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
+    const text = { title_tj: "Дафтари HSK 1", title_ru: "Тетрадь HSK 1", description_tj: "Дафтар, 60 варақ", description_ru: "Тетрадь, 60 листов", categories: ["writing"] };
+    const edit = (revision: number, change: object = {}, operation = key("text"), cookie = token) => app.request(`/api/v1/owner/products/${productId}`, {
+      method: "POST", body: JSON.stringify({ expected_revision: revision, ...text, ...change }),
+      headers: { Cookie: `__Host-hsk_shop_owner=${cookie}`, Origin: "http://localhost:5173", "Content-Type": "application/json", "Idempotency-Key": operation },
+    }, testEnvBindings({ SHOP_DB: db }));
+    const row = () => db.prepare("SELECT slug, title_ru, status, revision FROM products WHERE id = ?").bind(productId).first<{ slug: string; title_ru: string; status: string; revision: number }>();
+    const slug = (await row())?.slug;
+
+    const first = key("text_first");
+    for (let n = 0; n < 2; n++) expect(await (await edit(1, {}, first)).json()).toEqual({ product_id: productId, revision: 2 });
+    expect(await row()).toMatchObject({ slug, title_ru: "Тетрадь HSK 1", revision: 2 });
+    expect(await db.prepare("SELECT group_concat(c.slug) AS s FROM product_categories pc JOIN categories c ON c.id = pc.category_id WHERE pc.product_id = ?").bind(productId).first("s")).toBe("writing");
+    expect(await db.prepare("SELECT changed_fields, row_revision FROM catalog_revisions WHERE entity_type = 'product'").all().then((r) => r.results))
+      .toEqual([{ changed_fields: '["title_tj","title_ru","description_tj","description_ru","category_ids"]', row_revision: 2 }]);
+    expect((await edit(1)).status).toBe(409);
+    for (const wrong of [{ slug: "new-address" }, { categories: [] }, { categories: ["nope"] }, { title_ru: " " }]) expect((await edit(2, wrong)).status).toBe(400);
+    const { token: agentToken } = await issueCredential(db, { kind: "agent", ref: "codex-pub", ttlSeconds: 3600, scopes: ["catalog.prepare"] });
+    expect((await edit(2, {}, key("text_agent"), agentToken)).status).toBe(403);
+
+    // A draft may still miss a description; a published product may not.
+    expect((await edit(2, { description_ru: null })).status).toBe(200);
+    expect((await edit(3)).status).toBe(200);
+    expect((await publishWebsiteOffer(db, owner, { key: key("text_pub"), offerId, expectedRevision: offerRevision, pricePolicy: APPROVED_MARGIN_POLICY, now: NOW })).outcome).toBe("published");
+    for (const wrong of [{ description_ru: null }, { title_ru: "Красное вино" }, { title_ru: "Тетрадь, бесплатный PRO" }]) expect((await edit(5, wrong)).status).toBe(409);
+    expect((await edit(5, { title_ru: "Тетрадь HSK 1, 60 листов" })).status).toBe(200);
+    expect(await row()).toMatchObject({ slug, title_ru: "Тетрадь HSK 1, 60 листов", status: "PUBLISHED", revision: 6 });
+  });
+
   it("commits product visibility, offer visibility and the journal together or not at all", async () => {
     const pick = await seedOffer({ slug: "atomic-website-product", channel: "laklak" });
     const product = () => db.prepare("SELECT status, revision FROM products WHERE id = ?").bind(pick.productId).first();
