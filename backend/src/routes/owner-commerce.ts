@@ -4,7 +4,7 @@ import { refundProofKey } from "../refunds/destination-proof";
 import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../cases/owner-review";
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
-import { OPERATION_KEY_HEADER, operationKeySchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
+import { OPERATION_KEY_HEADER, operationKeySchema, ownerOrdersSchema, ownerOrderViewSchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
 import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
@@ -17,6 +17,24 @@ export const ownerCommerce = new Hono<AppEnv>();
 ownerCommerce.use("*", async (c, next) => {
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
   await next();
+});
+
+// Every order the owner still has to carry through, or every finished one.
+ownerCommerce.get("/orders", async (c) => {
+  const decision = authorize(c.get("principal"), { action: "order.read", resource: { type: "order" } });
+  if (!decision.allow) return fail(c, decision.code);
+  const view = ownerOrderViewSchema.safeParse(c.req.query("view") ?? "active");
+  if (!view.success) return fail(c, "invalid_request");
+  const closed = "('completed', 'cancelled', 'expired')";
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT o.order_ref, COALESCE(i.inquiry_description, i.title_ru_snapshot) AS label, i.quantity, o.order_status, o.payment_state,
+       o.procurement_state, o.logistics_state, q.quoted_total_tjs_minor AS total_tjs_minor, o.created_at
+     FROM orders o JOIN order_items i ON i.order_id = o.id AND i.line_no = 1
+     LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
+     WHERE o.order_status ${view.data === "active" ? "NOT IN" : "IN"} ${closed}
+     ORDER BY ${view.data === "active" ? "o.created_at ASC, o.id ASC" : "o.updated_at DESC, o.id DESC"} LIMIT 101`,
+  ).all();
+  return c.json(ownerOrdersSchema.parse({ items: rows.results.slice(0, 100), has_more: rows.results.length > 100 }), 200, { "Cache-Control": "private, no-store" });
 });
 
 ownerCommerce.get("/custom-commerce/quotes", async (c) => {

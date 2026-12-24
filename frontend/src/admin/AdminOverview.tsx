@@ -9,8 +9,8 @@ const COPY = {
     filtersUnavailable: "Филтрҳо пас аз пайвастани манбаи фурӯш дастрас мешаванд.",
     metrics: ["Фурӯш", "Фоидаи соф", "Фармоишҳои фаъол", "Баррасӣ лозим"],
     sales: "Фурӯш аз рӯи рӯз", next: "Амали навбатӣ",
-    actions: ["Санҷиши пардохт", "Хариди мол", "Дархости нарх", "Захираи кам"],
-    cards: ["Маҳсулоти нашршуда", "Дар роҳ", "Таҳлили талабот"],
+    actions: ["Санҷиши пардохт", "Хариди мол", "Дархости нарх", "Паёмҳои мизоҷон", "Захираи кам"],
+    cards: ["Маҳсулоти нашршуда", "Партияҳои кушода", "Таҳлили талабот"],
     details: "Тафсилот", unavailable: "Маълумот дастрас нест", loading: "Боргирӣ…",
     error: "Маълумот бор нашуд.", offline: "Ба интернет пайваст нестед.", retry: "Такрор",
     queue: "Кушодани навбат", actionCount: "Дар навбат",
@@ -20,8 +20,8 @@ const COPY = {
     filtersUnavailable: "Фильтры станут доступны после подключения источника продаж.",
     metrics: ["Продажи", "Чистая прибыль", "Активные заказы", "Требуют внимания"],
     sales: "Продажи по дням", next: "Следующее действие",
-    actions: ["Проверка оплаты", "Закупка", "Запрос цены", "Мало товара"],
-    cards: ["Опубликованные товары", "В пути", "Анализ спроса"],
+    actions: ["Проверка оплаты", "Закупка", "Запрос цены", "Сообщения клиентов", "Мало товара"],
+    cards: ["Опубликованные товары", "Открытые партии", "Анализ спроса"],
     details: "Подробнее", unavailable: "Данные недоступны", loading: "Загрузка…",
     error: "Не удалось загрузить данные.", offline: "Нет подключения к интернету.", retry: "Повторить",
     queue: "Открыть очередь", actionCount: "В очереди",
@@ -33,8 +33,8 @@ const UZ = {
   filtersUnavailable: "Савдо манбаси улангач, филтрлар ишлайди.",
   metrics: ["Сотув", "Соф фойда", "Фаол буюртмалар", "Кўриб чиқиш керак"],
   sales: "Кунлик сотув", next: "Кейинги амал",
-  actions: ["Тўловни текшириш", "Товар хариди", "Нарх сўрови", "Қолдиғи кам"],
-  cards: ["Сотувдаги товарлар", "Йўлда", "Талаб таҳлили"],
+  actions: ["Тўловни текшириш", "Товар хариди", "Нарх сўрови", "Мижоз хатлари", "Қолдиғи кам"],
+  cards: ["Сотувдаги товарлар", "Очиқ жўнатмалар", "Талаб таҳлили"],
   details: "Батафсил", unavailable: "Маълумот йўқ", loading: "Юкланяпти…",
   error: "Маълумот юкланмади.", offline: "Интернетга уланмаган.", retry: "Қайта уриниш",
   queue: "Навбатни очиш", actionCount: "Навбатда",
@@ -42,7 +42,7 @@ const UZ = {
 
 const panel = "min-w-0 rounded-2xl bg-paper-raised";
 const metricPaths = ["/admin/finance", "/admin/finance", "/admin/queue", "/admin/alerts"] as const;
-const actionPaths = ["/admin/payments", "/admin/purchase", "/admin/quotes", "/admin/marketplace"] as const;
+const actionPaths = ["/admin/payments", "/admin/purchase", "/admin/quotes", "/admin/support", "/admin/marketplace"] as const;
 const summaryPaths = ["/admin/products", "/admin/batches", "/admin/demand"] as const;
 
 type OverviewState =
@@ -115,8 +115,9 @@ export function AdminOverviewScreen({ lang, uzbek = false, client, navigate, onS
   // Sales/ranges/net profit are not returned by the mounted overview. Never
   // use the board's example figures or infer revenue from queue/product totals.
   const metrics = [null, null, overviewCount(data, "orders", "open"), data?.queue.total ?? null];
-  const actions = [overviewCount(data, "finance", "payments_to_confirm"), null, null, null];
-  const summary = [overviewCount(data, "products", "products_published"), null, null];
+  const actions = [overviewCount(data, "finance", "payments_to_confirm"), overviewCount(data, "orders", "to_purchase"),
+    overviewCount(data, "orders", "to_quote"), overviewCount(data, "orders", "support_open"), null];
+  const summary = [overviewCount(data, "products", "products_published"), overviewCount(data, "orders", "batches_open"), null];
   const interactive = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cinnabar-dark";
   return <main data-testid="admin-overview" aria-busy={loading || undefined} className="mx-auto max-w-[1190px] px-4 pb-9 pt-7 text-ink sm:px-8">
     {checkedAt && data && <time className="text-sm text-ink-secondary" dateTime={data.generated_at}>{checkedAt}</time>}

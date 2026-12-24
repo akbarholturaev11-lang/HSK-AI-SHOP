@@ -65,7 +65,7 @@ export interface ShopOrdersRouteProps {
   onBack: () => void;
   onSelectTab: (tab: ShopOrdersTab) => void;
   onOpenQuote: (ref: string) => void;
-  onOpenSupport?: () => void;
+  onOpenSupport?: (ref: string) => void;
   onSignIn?: () => void;
   onRetrySession?: () => void;
   records?: { active?: ReactNode; history?: ReactNode };
@@ -154,7 +154,7 @@ function RequestPanel({ lang, t, onOpenQuote, onOpenSupport, onSignIn }: {
                 onClick={() => onOpenQuote(item.public_ref)}
               >{quote ? t.openQuote : t.openExpired}</Button>}
               {unavailable && onOpenSupport && <Button
-                variant="secondary" onClick={onOpenSupport}
+                variant="secondary" onClick={() => onOpenSupport(item.public_ref)}
                 data-testid="shop-request-support"
               >{t.support}</Button>}
             </li>

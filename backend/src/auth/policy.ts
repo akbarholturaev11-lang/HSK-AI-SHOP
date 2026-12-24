@@ -32,7 +32,7 @@ export interface Principal {
   via?: "bridge";
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox" | "support" | "account";
 
 export interface Resource {
   type: ResourceType;
@@ -126,6 +126,63 @@ export const POLICY = {
     fields: [],
     write: false,
     ownership: true,
+  },
+  // S04.01k. Support, address, settings and deletion belong to the account the
+  // buyer already has, so an owner pause on new orders never stops them.
+  "support.create": {
+    resource: "support",
+    actors: ["customer"],
+    fields: ["message", "order_ref"],
+    write: "create",
+    ownership: true,
+    obligation: true,
+  },
+  "support.answer": {
+    resource: "support",
+    actors: ["owner"],
+    fields: ["status", "reply"],
+    write: "update",
+    obligation: true,
+  },
+  "account.save_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["label", "recipient_name", "contact_phone", "locality_id", "street", "delivery_note"],
+    write: "create",
+    ownership: true,
+    obligation: true,
+  },
+  "account.edit_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["label", "recipient_name", "contact_phone", "locality_id", "street", "delivery_note"],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.default_address": {
+    resource: "account",
+    actors: ["customer"],
+    fields: [],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.edit_settings": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["locale", "promotional_notifications_enabled"],
+    write: "update",
+    ownership: true,
+    obligation: true,
+  },
+  "account.request_deletion": {
+    resource: "account",
+    actors: ["customer"],
+    fields: ["confirmed"],
+    write: "create",
+    ownership: true,
+    obligation: true,
   },
   "order.read": {
     resource: "order",

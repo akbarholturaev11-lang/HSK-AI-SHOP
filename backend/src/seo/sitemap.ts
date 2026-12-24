@@ -5,6 +5,7 @@ import {
   HSK_LEVELS,
   localizedUrl,
   PRIVATE_NOINDEX_PREFIXES,
+  type OpenChannels,
   SHOP_BRAND,
 } from "./config";
 
@@ -207,7 +208,7 @@ export async function buildSitemapXml(db: D1Database, origin: string): Promise<s
 export async function buildLlmsTxt(
   db: D1Database,
   origin: string,
-  open: { china: boolean; custom: boolean },
+  open: OpenChannels,
 ): Promise<string> {
   const cleanOrigin = origin.replace(/\/+$/, "");
 

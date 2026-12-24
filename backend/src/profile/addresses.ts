@@ -162,7 +162,7 @@ async function assertActiveLocality(
   };
 }
 
-async function ensurePreferencesRow(
+export async function ensurePreferencesRow(
   db: D1Database,
   customerId: string,
   now: string,

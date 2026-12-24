@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { AccountChannelDetails, AccountSettingsDetails, readSettingsPreview, settingsChannelLabel, ShopSettingsSnapshot } from "../src/account/shop-customer/settingsPreview";
 
 const noop = () => undefined;
-const data = { preferences: { source: "saved" as const, locale: "ru" as const, promotional_notifications_enabled: true, order_notifications_enabled:false },
+const data = { preferences: { source: "saved" as const, revision: 2, locale: "ru" as const, promotional_notifications_enabled: true, order_notifications_enabled:false },
   destination:{status:"verified_destination" as const,channel:"web" as const,verified_at:"2030-01-01T00:00:00.000Z"} };
 
 it("labels verified browser destination but never claims the current device or guaranteed delivery", () => {
@@ -15,7 +15,8 @@ it("labels verified browser destination but never claims the current device or g
   expect(html).toContain("Выключено");
 });
 it("keeps disabled provider/logout-all claims and separates loading, errors and unavailable from off", () => {
-  expect(renderToString(<AccountSettingsDetails lang="tj" enabled busy={false} logout={noop} />)).toMatch(/disabled=""[^>]*>Аз ҳамаи дастгоҳҳо баромадан/);
+  expect(renderToString(<AccountSettingsDetails lang="tj" enabled busy={false} logout={noop} />)).toMatch(/<button type="button" class[^>]*>Аз ҳамаи дастгоҳҳо баромадан/);
+  expect(renderToString(<AccountSettingsDetails lang="tj" enabled={false} busy={false} logout={noop} />)).toMatch(/disabled=""[^>]*>Аз ҳамаи дастгоҳҳо баромадан/);
   expect(settingsChannelLabel("tj",{kind:"unavailable"})).toBe("Номаълум");
   expect(renderToString(<ShopSettingsSnapshot lang="tj" state={{kind:"loading"}} retry={noop} />)).toContain("бор мешавад");
   expect(renderToString(<ShopSettingsSnapshot lang="tj" state={{kind:"error"}} retry={noop} />)).toContain("Боз кӯшиш кунед");

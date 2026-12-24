@@ -13,6 +13,7 @@ import { AccountChannelDetails, AccountSettingsDetails, ShopSettingsSnapshot, se
 
 const ShopSignIn = lazy(() => import("./SignIn").then((module) => ({ default: module.ShopSignIn })));
 const LegalDocument = lazy(() => import("./LegalDocument").then((module) => ({ default: module.LegalDocument })));
+const SupportMessages = lazy(() => import("../../support/customer-help/SupportMessages").then((module) => ({ default: module.SupportMessages })));
 const DeletionStatus = lazy(() => import("./DeletionStatus").then((module) => ({ default: module.DeletionStatus })));
 
 const COPY = {
@@ -27,10 +28,10 @@ const COPY = {
     profileUnavailable: "Ҳолати ҳисобро санҷида натавонистем.", verified: "HSK AI  ·  Ҳисоби тасдиқшуда",
     restricted: "Танҳо хизматрасонии фармоишҳои қаблӣ дастрас аст.",
     signInTitle: "Ворид шудан", google: "Бо Google идома додан", telegram: "Бо Telegram идома додан", shop: "Бозгашт ба мағоза",
-    language: "Забон", promo: "Паёмҳои рекламавӣ",
+    language: "Забон", promo: "Паёмҳои рекламавӣ", saveFailed: "Танзимот сабт нашуд. Боз кӯшиш кунед.",
     privacy: "Махфият", terms: "Шартҳои харид", useTerms: "Шартҳои истифода", logout: "Баромадан", notConfigured: "Ҳоло дастрас нест",
     all: "Ҳама", china: "Аз Чин", active: "Фаъол", history: "Таърих", payment: "Пардохт", refund: "Бозпас",
-    offers: "Пешниҳодҳо", readAll: "Ҳамаро хондам", addAddress: "Илова кардани суроға", addressEdit: "Таҳрири суроға",
+    offers: "Пешниҳодҳо", addressEdit: "Таҳрири суроға",
     deleteNote: "Танҳо ҳисоби SHOP. Ҳисоби омӯзишии HSK AI ва натиҷаҳои дарсҳоятон боқӣ мемонанд.",
     deletionOffline: "Пайвасти интернет нест.", deletionAssetFailed: "Саҳифаи ҳолати дархост бор нашуд.",
   },
@@ -45,10 +46,10 @@ const COPY = {
     profileUnavailable: "Не удалось проверить состояние аккаунта.", verified: "HSK AI  ·  Подтверждённый аккаунт",
     restricted: "Доступно только обслуживание существующих заказов.",
     signInTitle: "Вход", google: "Продолжить с Google", telegram: "Продолжить с Telegram", shop: "Вернуться в магазин",
-    language: "Язык", promo: "Рекламные сообщения",
+    language: "Язык", promo: "Рекламные сообщения", saveFailed: "Настройка не сохранена. Попробуйте снова.",
     privacy: "Конфиденциальность", terms: "Условия покупки", useTerms: "Условия использования", logout: "Выйти", notConfigured: "Пока недоступно",
     all: "Все", china: "Из Китая", active: "Активные", history: "История", payment: "Оплата", refund: "Возврат",
-    offers: "Предложения", readAll: "Отметить всё прочитанным", addAddress: "Добавить адрес", addressEdit: "Редактировать адрес",
+    offers: "Предложения", addressEdit: "Редактировать адрес",
     deleteNote: "Только аккаунт SHOP. Учебный аккаунт HSK AI и результаты уроков сохранятся.",
     deletionOffline: "Нет подключения к интернету.", deletionAssetFailed: "Не удалось загрузить страницу статуса.",
   },
@@ -78,8 +79,8 @@ export interface ShopAccountViewProps {
   inbox?: ReactNode;
   returnHistory?: ReactNode;
   payments?: ReactNode;
-  /** Only pass a verified official Shop bot deep link. No production default. */
-  telegramContactHref?: string;
+  /** The order the buyer came from: their question stays tied to it. */
+  supportOrderRef?: string | undefined;
   offline?: boolean;
   /** Why the last sign-in came back without a session. */
   authNotice?: SignInNotice | undefined;
@@ -159,7 +160,7 @@ function ActionRow({ icon, label, detail, run }: { icon: AccountIconName; label:
 }
 
 export function ShopAccountView({
-  path, lang, session, navigate, changeLang, refreshSession, telegramContactHref, offline, recommendations, resume, back, inbox, returnHistory, payments, authNotice,
+  path, lang, session, navigate, changeLang, refreshSession, supportOrderRef, offline, recommendations, resume, back, inbox, returnHistory, payments, authNotice,
 }: ShopAccountViewProps) {
   const t = COPY[lang];
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
@@ -167,10 +168,10 @@ export function ShopAccountView({
   const customer = session.kind === "customer";
   const [languageOpen, showLanguage] = useState(false);
   const settings = useSettingsPreview(path === "/settings" || path === "/settings/notifications", session, offline ?? false);
-  const doLogout = () => {
+  const doLogout = (everywhere = false) => {
     if (!customer || logout === "pending" || offline) return;
     setLogout("pending");
-    void signOutShopCustomer().then((ok) => {
+    void signOutShopCustomer(undefined, everywhere).then((ok) => {
       setLogout(ok ? "idle" : "error"); refreshSession(); if (ok) navigate("/profile");
     });
   };
@@ -229,16 +230,16 @@ export function ShopAccountView({
         <ActionRow icon="down" label={t.language + " · " + (lang === "tj" ? "Тоҷикӣ" : "Русский")} run={() => showLanguage(!languageOpen)} />
         {languageOpen && <div className="flex gap-3">{(["tj", "ru"] as const).map((language) => <button key={language}
           type="button" aria-pressed={lang === language} className="min-h-11 rounded-md border border-divider px-3"
-          onClick={() => { changeLang(language); showLanguage(false); }}>{language === "tj" ? "Тоҷикӣ" : "Русский"}</button>)}</div>}
+          onClick={() => { if (language !== lang) settings.save({ locale: language }); changeLang(language); showLanguage(false); }}>{language === "tj" ? "Тоҷикӣ" : "Русский"}</button>)}</div>}
         <div className="mt-3 border-y border-divider py-3">
           <ActionRow icon="bell" label={t.channel} detail={settingsChannelLabel(lang, settings.state)} run={() => future("/settings/notifications")} />
-          <label className="flex min-h-14 items-center justify-between gap-2 text-ink-secondary">
+          <label className="flex min-h-14 items-center justify-between gap-2">
             {t.promo}{settings.state.kind === "ready" ?
-              <input type="checkbox" role="switch" disabled checked={settings.state.data.preferences.promotional_notifications_enabled}
-                aria-label={t.promo} className="size-5" /> :
-              <span className="text-xs" aria-label={settingsChannelLabel(lang, settings.state)}>—</span>}
-
+              <input type="checkbox" role="switch" disabled={settings.saving === "busy"} checked={settings.promo}
+                onChange={(event) => settings.save({ promotional_notifications_enabled: event.target.checked })} aria-label={t.promo} className="size-5 accent-cinnabar-dark" /> :
+              <span className="text-xs text-ink-secondary" aria-label={settingsChannelLabel(lang, settings.state)}>—</span>}
           </label>
+          {settings.saving === "failed" && <p role="alert" className="pb-2 text-sm text-cinnabar-dark">{t.saveFailed}</p>}
           <ShopSettingsSnapshot lang={lang} state={settings.state} retry={settings.retry} />
         </div>
         <div className="border-b border-divider py-2">
@@ -247,7 +248,7 @@ export function ShopAccountView({
           <ActionRow icon="help" label={t.about} run={() => future("/settings/about")} />
         </div>
         <ActionRow icon="undo" label={t.logout} {...(customer && logout !== "pending" && !offline ? {
-          run: doLogout,
+          run: () => doLogout(),
         } : {})} />
         {logout === "error" && <p role="alert" className="text-sm text-ink-secondary">{t.unavailable}</p>}
         <button type="button" onClick={() => future("/settings/delete")} className="mt-4 min-h-11 w-full text-cinnabar-dark">{t.delete}</button>
@@ -262,7 +263,7 @@ export function ShopAccountView({
             failed={<div role="alert" className="min-h-28 rounded-md bg-card-surface p-4">
               <p>{t.deletionAssetFailed}</p><button type="button" onClick={() => window.location.reload()} className="min-h-11 text-cinnabar-dark">{t.retry}</button>
             </div>}>
-            <DeletionStatus key={session.ownerKey} owner={session.ownerKey} lang={lang} navigate={navigate} />
+            <DeletionStatus key={session.ownerKey} owner={session.ownerKey} lang={lang} navigate={navigate} onDeleted={() => { refreshSession(); navigate("/"); }} />
           </RouteLoadBoundary> : status}
       </>; break;
     case "/settings/notifications":
@@ -278,12 +279,14 @@ export function ShopAccountView({
     case "/favorites": content = <><AccountFilters labels={[t.all, "LakLak", t.china]} />{status}</>; break;
     case "/returns": content = returnHistory ?? <><AccountFilters labels={[t.active, t.history]} />{status}</>; break;
     case "/payments": content = payments ?? <><AccountFilters labels={[t.all, t.payment, t.refund]} />{status}</>; break;
-    case "/addresses": content = <>{status}<button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.addAddress}</button></>; break;
-    case "/notifications": content = inbox ?? <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}
-      <button type="button" disabled className="mt-4 min-h-11 text-ink-secondary">{t.readAll}</button></>; break;
+    case "/notifications": content = inbox ?? <><AccountFilters labels={[t.all, t.orders, t.offers]} />{status}</>; break;
     case "/support":
       content = <CustomerHelpPanel lang={lang} navigate={navigate} offline={offline ?? false}
-        {...(telegramContactHref ? { telegramBotHref: telegramContactHref } : {})} />; break;
+        onSignIn={session.kind === "guest" && session.signIn ? signIn : undefined}
+        messages={session.kind === "loading" || session.kind === "idle"
+          ? <div role="status" aria-busy="true" className="mt-4 h-40 rounded-md bg-card-surface motion-safe:animate-pulse"><span className="sr-only">{t.loading}</span></div>
+          : session.kind === "customer" && session.ownerKey ? lazyPage(<SupportMessages key={session.ownerKey} lang={lang} orderRef={supportOrderRef} />) : undefined}
+        {...("telegramContact" in session && session.telegramContact ? { telegramBotHref: session.telegramContact } : {})} />; break;
     default: content = status;
   }
 

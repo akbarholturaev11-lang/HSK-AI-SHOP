@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Lang } from "../../locales";
 import { helpVectors } from "./vectors";
 
@@ -11,8 +11,9 @@ type FaqState = "ready" | "loading" | "unavailable";
 
 const COPY = {
   tj: {
-    intro: "Савол доред? Ба мо дар Telegram нависед.",
-    contact: "Тамос дар Telegram", contactOff: "Тамос дар Telegram ҳоло дастрас нест.",
+    intro: "Савол доред? Ба мо нависед.",
+    contact: "Тамос дар Telegram", signIn: "Ворид шуда навиштан", signInNote: "Ҷавоб ба ҳисоби шумо меояд.",
+    contactOff: "Ҳоло аз ин ҷо паём фиристодан дастрас нест.",
     faq: "Саволҳои маъмул", loading: "Боргирии саволҳо…", error: "Саволҳо бор нашуданд.",
     retry: "Боз кӯшиш кунед", empty: "Ба ин ҷустуҷӯ савол мувофиқ нест.",
     reset: "Ҳамаи саволҳо", offline: "Интернет нест. Саволҳои маъмулро хонда метавонед.",
@@ -29,8 +30,9 @@ const COPY = {
     ],
   },
   ru: {
-    intro: "Есть вопросы? Напишите нам в Telegram.",
-    contact: "Связаться в Telegram", contactOff: "Связь в Telegram пока недоступна.",
+    intro: "Есть вопросы? Напишите нам.",
+    contact: "Связаться в Telegram", signIn: "Войти и написать", signInNote: "Ответ придёт в ваш аккаунт.",
+    contactOff: "Отправить сообщение отсюда пока нельзя.",
     faq: "Частые вопросы", loading: "Загрузка вопросов…", error: "Не удалось загрузить вопросы.",
     retry: "Повторить", empty: "По этому запросу ничего не найдено.",
     reset: "Все вопросы", offline: "Нет интернета. Частые вопросы можно читать офлайн.",
@@ -47,7 +49,7 @@ const COPY = {
     ],
   },
 } as const satisfies Record<Lang, {
-  intro: string; contact: string; contactOff: string; faq: string; loading: string; error: string;
+  intro: string; contact: string; signIn: string; signInNote: string; contactOff: string; faq: string; loading: string; error: string;
   retry: string; empty: string; reset: string; offline: string; open: string;
   questions: readonly Faq[]; extra: readonly Faq[];
 }>;
@@ -70,10 +72,14 @@ function Icon({ name, className = "size-6" }: { name: keyof typeof helpVectors; 
   </svg>;
 }
 
-export function CustomerHelpPanel({ lang, navigate, telegramBotHref, offline = false, state = "ready", query = "", onClearQuery, onRetry }: {
+export function CustomerHelpPanel({ lang, navigate, telegramBotHref, messages, onSignIn, offline = false, state = "ready", query = "", onClearQuery, onRetry }: {
   lang: Lang; navigate: (route: Route) => void;
   /** Supply only verified Shop bot deployment configuration. No guessed default. */
   telegramBotHref?: string;
+  /** The signed-in buyer's message form and earlier questions. */
+  messages?: ReactNode;
+  /** Only while sign-in is open: a guest's answer needs an account to reach. */
+  onSignIn?: (() => void) | undefined;
   offline?: boolean; state?: FaqState; query?: string; onClearQuery?: () => void; onRetry?: () => void;
 }) {
   const t = COPY[lang];
@@ -82,13 +88,17 @@ export function CustomerHelpPanel({ lang, navigate, telegramBotHref, offline = f
   const contactHref = !offline && telegramBotHref && /^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}\/?$/.test(telegramBotHref)
     ? telegramBotHref : null;
   return <section data-shop-help={state} className="pt-2 text-ink" aria-busy={state === "loading"}>
-    <p className="min-h-[42px] text-[16px] font-medium leading-[21px]">{t.intro}</p>
-    {contactHref
-      ? <a href={contactHref} target="_blank" rel="noopener noreferrer" className="mt-5 grid min-h-12 place-items-center rounded-md bg-cinnabar-dark text-[16px] font-semibold text-paper-raised">{t.contact}</a>
-      : <button type="button" disabled aria-describedby="shop-help-contact-status" className="mt-5 min-h-12 w-full rounded-md bg-cinnabar-soft text-[16px] font-semibold text-ink-secondary">{t.contact}</button>}
-    {offline && <p role="status" className="mt-2 text-xs text-ink-secondary">{t.offline}</p>}
-    {!contactHref && <p id="shop-help-contact-status" className="mt-2 text-xs leading-4 text-ink-secondary">{t.contactOff}</p>}
-    <h2 className={`mb-3 text-[22px] font-semibold leading-[29px] ${contactHref ? "mt-[34px]" : "mt-[10px]"}`}>{t.faq}</h2>
+    <p className="text-[16px] font-medium leading-[21px]">{t.intro}</p>
+    {!offline && messages}
+    {!offline && !messages && onSignIn && <div className="mt-4">
+      <button type="button" onClick={onSignIn} className="min-h-12 w-full rounded-md bg-cinnabar-dark text-[16px] font-semibold text-paper-raised">{t.signIn}</button>
+      <p className="mt-1.5 text-xs leading-4 text-ink-secondary">{t.signInNote}</p>
+    </div>}
+    {contactHref && <a href={contactHref} target="_blank" rel="noopener noreferrer" className={`mt-4 grid min-h-12 place-items-center rounded-md text-[16px] font-semibold ${
+      messages || onSignIn ? "border border-divider bg-paper-raised text-ink" : "bg-cinnabar-dark text-paper-raised"}`}>{t.contact}</a>}
+    {offline ? <p role="status" className="mt-2 text-sm text-ink-secondary">{t.offline}</p>
+      : !contactHref && !messages && !onSignIn && <p className="mt-3 rounded-md bg-card-surface p-3 text-sm leading-5 text-ink-secondary">{t.contactOff}</p>}
+    <h2 className="mb-3 mt-8 text-[22px] font-semibold leading-[29px]">{t.faq}</h2>
     {state === "loading" && <div role="status" className="grid gap-2"><span className="sr-only">{t.loading}</span>{[1, 2, 3].map((item) =>
       <div key={item} className="h-14 rounded-md bg-card-surface" aria-hidden="true" />)}</div>}
     {state === "unavailable" && <p role="alert" className="rounded-md bg-card-surface p-4 text-sm text-ink-secondary">{t.error}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CustomerCustomCheckout, CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import type { Lang } from "../locales";
-import { formatDushanbeTime } from "../locales/dushanbe-time";
+import { customerNumberFormat, formatDushanbeTime } from "../locales/dushanbe-time";
 import { accountVectors, type AccountIconName } from "../account/shop-customer/vectors";
 import { CheckoutFrame, CheckoutLoading } from "./CheckoutFrame";
 import { AcceptedCheckoutAgreement, BoundCheckoutAgreement } from "./BoundCheckoutAgreement";
@@ -260,7 +260,7 @@ function formatQuoteAmount(value: number, nf: Intl.NumberFormat): string {
 
 export function CheckoutQuoteCosts({ quote, lang }: { quote: ReviewQuote; lang: Lang }) {
   const t = COPY[lang];
-  const nf = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg");
+  const nf = customerNumberFormat();
   return <dl className="mt-6 grid gap-2 border-t border-divider pt-5" data-testid="checkout-quote-costs">
     {quote.service_fee_minor !== undefined && <div className="flex justify-between gap-3 text-sm">
       <dt>{t.serviceFee}</dt><dd className="text-right tabular-nums">{formatQuoteAmount(quote.service_fee_minor, nf)}</dd>
@@ -277,8 +277,7 @@ export function CheckoutQuoteCosts({ quote, lang }: { quote: ReviewQuote; lang: 
 function Review({ quote, lang, t, open, draft }: {
   quote: ReviewQuote; lang: Lang; t: Copy; open: (page: Side) => void; draft: CheckoutDeliveryDraft;
 }) {
-  const locale = lang === "ru" ? "ru" : "tg";
-  const amount = formatQuoteAmount(quote.exact_total_minor, new Intl.NumberFormat(locale));
+  const amount = formatQuoteAmount(quote.exact_total_minor, customerNumberFormat());
   const date = formatDushanbeTime(quote.deadline, lang);
   return <div data-quote-preview="review" className="shop-checkout-split pb-6 pt-5">
     <div className="contents lg:block">

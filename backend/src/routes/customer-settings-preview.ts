@@ -1,9 +1,12 @@
-// C14.1/C14.2/C14.5. Read a minimized Shop account settings projection.
+// C14.1/C14.2/C14.5. The buyer's Shop settings and account deletion request.
 // A verified destination is a database fact, not delivery or device permission.
 import { Hono } from "hono";
-import { canAccessRestrictedService, getCustomerSettings } from "../account/deletion";
+import { customerDeletionRequestSchema, customerSettingsUpdateSchema, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
+import { assertCustomerCanStartNewActivity, canAccessRestrictedService, getCustomerSettings } from "../account/deletion";
+import { requestDeletion, saveSettings } from "../account/writes";
 import { checkNotificationReadiness } from "../notifications/channels";
-import { fail, type AppEnv } from "../http";
+import { fail, jsonBody, type AppEnv } from "../http";
+import { accountWriteError } from "./customer-address-book";
 
 export const customerSettingsPreview = new Hono<AppEnv>();
 
@@ -38,6 +41,7 @@ customerSettingsPreview.get("/", async (c) => {
   return c.json({
     preferences: {
       source: settings.updatedAt === null ? "defaults" as const : "saved" as const,
+      revision: settings.revision,
       locale: settings.locale,
       order_notifications_enabled: settings.orderNotificationsEnabled,
       promotional_notifications_enabled: settings.promotionalNotificationsEnabled,
@@ -46,9 +50,32 @@ customerSettingsPreview.get("/", async (c) => {
     ...(c.get("config").telegram ? { telegram_pairing_available: true } : {}),
   }, 200, { "Cache-Control": "private, no-store" });
 });
-customerSettingsPreview.all("/", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+customerSettingsPreview.put("/", async (c) => {
+  const customer = c.get("principal");
+  if (!(await assertCustomerCanStartNewActivity(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = customerSettingsUpdateSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const r = await saveSettings(c.env.SHOP_DB, customer, { key: key.data, body: body.data });
+  return r.outcome === "applied" || r.outcome === "replayed"
+    ? c.json({ revision: r.revision }, 200, { "Cache-Control": "private, no-store" }) : accountWriteError(c, r.outcome);
+});
+customerSettingsPreview.all("/", (c) => fail(c, "method_not_allowed", { Allow: "GET, PUT" }));
 
-// C14.3 P: the receipt is informational, never a request or a deletion.
+// S15.03a A11: one confirmed request. A restricted account may repeat it to
+// check again; the answer never lists which record is still open.
+customerSettingsPreview.post("/deletion", async (c) => {
+  const customer = c.get("principal");
+  if (!(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!key.success || !customerDeletionRequestSchema.safeParse(await jsonBody(c)).success) return fail(c, "invalid_request");
+  const r = await requestDeletion(c.env.SHOP_DB, customer, { key: key.data });
+  return r.outcome === "applied" || r.outcome === "replayed"
+    ? c.json({ status: r.status }, 200, { "Cache-Control": "private, no-store" }) : accountWriteError(c, r.outcome);
+});
+customerSettingsPreview.all("/deletion", (c) => fail(c, "method_not_allowed", { Allow: "POST" }));
+
+// C14.3 P: reading the state never requests or finishes a deletion.
 // Keep the existing restricted account's ability to understand its own case
 // without sending its reason, identifiers or individual obligations.
 customerSettingsPreview.get("/deletion-status", async (c) => {

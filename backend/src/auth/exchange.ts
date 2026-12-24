@@ -9,7 +9,7 @@ import {
   type IssuerAssertion,
   type PinnedIssuerConfig,
 } from "@hsk-ai-shop/shared";
-import { digestToken, issueCredential, resolveCredential, revokeCredential } from "./credentials";
+import { digestToken, issueCredential, resolveCredential, revokeCredential, revokePrincipal } from "./credentials";
 
 export const CUSTOMER_SESSION_COOKIE = "__Host-hsk_shop_customer";
 export const AUTH_TX_COOKIE = "__Host-hsk_shop_auth_tx";
@@ -177,6 +177,7 @@ interface IdentityRow {
   customer_status: "active" | "restricted" | "deleted";
   customer_min_epoch: number;
   customer_acknowledged_at: string | null;
+  revoked_at: string | null;
 }
 
 export interface ResolveOwnerInput {
@@ -189,6 +190,9 @@ export interface ResolveOwnerInput {
   acknowledgementsAccepted: boolean;
   termsVersion: string | null;
   privacyVersion: string | null;
+  /** When the buyer opened this sign-in. Only a sign-in opened after a
+   *  completed deletion, with fresh consent, may register again. */
+  startedAt?: string;
 }
 
 export type ResolveOwnerOutcome =
@@ -223,7 +227,7 @@ async function findMatchedIdentities(
       .prepare(
         `SELECT ci.id, ci.customer_id, ci.kind, ci.subject, ci.status, ci.min_revocation_epoch,
                 c.status AS customer_status, c.min_revocation_epoch AS customer_min_epoch,
-                c.acknowledged_at AS customer_acknowledged_at
+                c.acknowledged_at AS customer_acknowledged_at, ci.revoked_at
          FROM customer_identities ci
          JOIN customers c ON c.id = ci.customer_id
          WHERE (ci.kind = 'hsk_ai_issuer' AND ci.subject = ?)
@@ -238,7 +242,7 @@ async function findMatchedIdentities(
     .prepare(
       `SELECT ci.id, ci.customer_id, ci.kind, ci.subject, ci.status, ci.min_revocation_epoch,
               c.status AS customer_status, c.min_revocation_epoch AS customer_min_epoch,
-              c.acknowledged_at AS customer_acknowledged_at
+              c.acknowledged_at AS customer_acknowledged_at, ci.revoked_at
        FROM customer_identities ci
        JOIN customers c ON c.id = ci.customer_id
        WHERE ci.kind = 'hsk_ai_issuer' AND ci.subject = ?`,
@@ -256,7 +260,10 @@ function checkFences(
     if (row.status === "deleted" || row.customer_status === "deleted") {
       return "account_deleted";
     }
-    const fence = Math.max(row.min_revocation_epoch, row.customer_min_epoch);
+    // A pending deletion raises only the customer's own epoch. The method
+    // itself still works, so an open order or refund stays reachable.
+    const fence = row.customer_status === "restricted" ? row.min_revocation_epoch
+      : Math.max(row.min_revocation_epoch, row.customer_min_epoch);
     if (row.status === "revoked" || revocationEpoch < fence) {
       return "revoked_epoch";
     }
@@ -282,7 +289,12 @@ export async function resolveOrCreateLocalOwner(
   }
 
   const nowIso = now.toISOString();
-  const rows = await findMatchedIdentities(db, input.issuerSub, input.verifiedTelegramSub);
+  // S15.03a: a deleted account never comes back. A new sign-in with fresh
+  // consent gets a new customer key and sees nothing of the old history.
+  const findCurrent = async () => (await findMatchedIdentities(db, input.issuerSub, input.verifiedTelegramSub)).filter((row) =>
+    !(input.acknowledgementsAccepted && input.startedAt !== undefined && row.status === "deleted" &&
+      row.customer_status === "deleted" && row.revoked_at !== null && row.revoked_at < input.startedAt));
+  const rows = await findCurrent();
 
   const fenceError = checkFences(rows, input.revocationEpoch);
   if (fenceError !== null) {
@@ -374,11 +386,7 @@ export async function resolveOrCreateLocalOwner(
 
     // Re-read after guarded write to confirm single consistent owner.
     if (!hasIssuerBinding || !hasTelegramBinding) {
-      const verifiedRows = await findMatchedIdentities(
-        db,
-        input.issuerSub,
-        input.verifiedTelegramSub,
-      );
+      const verifiedRows = await findCurrent();
       const verifiedFenceError = checkFences(verifiedRows, input.revocationEpoch);
       if (verifiedFenceError !== null) {
         return { outcome: "deny", customerId: null, errorCode: verifiedFenceError };
@@ -390,14 +398,14 @@ export async function resolveOrCreateLocalOwner(
       }
     }
 
-    if (!alreadyAcknowledged && input.acknowledgementsAccepted) {
+    if (input.acknowledgementsAccepted) {
       await db
         .prepare(
           `UPDATE customers
-           SET terms_version = ?, privacy_version = ?, acknowledged_at = ?, updated_at = ?
-           WHERE id = ? AND acknowledged_at IS NULL`,
+           SET terms_version = ?1, privacy_version = ?2, acknowledged_at = ?3, updated_at = ?3
+           WHERE id = ?4 AND (acknowledged_at IS NULL OR terms_version IS NOT ?1 OR privacy_version IS NOT ?2)`,
         )
-        .bind(input.termsVersion, input.privacyVersion, nowIso, nowIso, customerId)
+        .bind(input.termsVersion, input.privacyVersion, nowIso, customerId)
         .run();
     }
 
@@ -494,7 +502,7 @@ export async function resolveOrCreateLocalOwner(
       .bind(newCustomerId, newCustomerId)
       .run();
 
-    const racedRows = await findMatchedIdentities(db, input.issuerSub, input.verifiedTelegramSub);
+    const racedRows = await findCurrent();
     const racedFenceError = checkFences(racedRows, input.revocationEpoch);
     if (racedFenceError !== null) {
       return { outcome: "deny", customerId: null, errorCode: racedFenceError };
@@ -527,6 +535,7 @@ interface AuthTransactionRow {
   acknowledgements_accepted: number;
   terms_version: string | null;
   privacy_version: string | null;
+  created_at: string;
   expires_at: string;
   consumed_at: string | null;
 }
@@ -592,7 +601,7 @@ export async function completeCustomerAuthCallback(
       `SELECT state, browser_token_digest, nonce, pkce_challenge, pkce_verifier,
               issuer, client_id, callback_uri, purpose, return_path, draft_handle,
               expected_customer_id, acknowledgements_accepted, terms_version,
-              privacy_version, expires_at, consumed_at
+              privacy_version, created_at, expires_at, consumed_at
        FROM customer_auth_transactions
        WHERE state = ?`,
     )
@@ -769,6 +778,7 @@ export async function completeCustomerAuthCallback(
       acknowledgementsAccepted: tx.acknowledgements_accepted === 1,
       termsVersion: tx.terms_version,
       privacyVersion: tx.privacy_version,
+      startedAt: tx.created_at,
     },
     now,
   );
@@ -784,6 +794,12 @@ export async function completeCustomerAuthCallback(
       rotated: false,
     };
   }
+
+  // The language the buyer signs in with, until they choose another in settings.
+  // The bot and later notices read it from here.
+  await db.prepare(`INSERT OR IGNORE INTO customer_settings (customer_id, id, locale, promotional_notifications_enabled,
+      order_notifications_enabled, updated_at) VALUES (?1, ?1, ?2, 0, 1, ?3)`)
+    .bind(ownerResult.customerId, /^\/ru(?:\/|$)/.test(tx.return_path) ? "ru" : "tj", nowIso).run();
 
   // Rotate Shop session: revoke prior browser session credential (if any) and
   // issue a fresh opaque customer credential.
@@ -825,15 +841,19 @@ export async function lookupCustomerSession(
   db: D1Database,
   token: string | null | undefined,
   now: Date = new Date(),
+  // The versions the storefront shows now. An older acceptance is not an
+  // acceptance of these, so the buyer is asked again (PLAN §3A).
+  currentDocs?: { termsVersion: string; privacyVersion: string },
 ): Promise<CustomerSessionSnapshot | null> {
   if (!token) return null;
   const principal = await resolveCredential(db, token, now);
   if (principal === null || principal.kind !== "customer") return null;
 
   const customer = await db
-    .prepare("SELECT id, status, acknowledged_at FROM customers WHERE id = ?")
+    .prepare("SELECT id, status, terms_version, privacy_version, acknowledged_at FROM customers WHERE id = ?")
     .bind(principal.ref)
-    .first<{ id: string; status: "active" | "restricted" | "deleted"; acknowledged_at: string | null }>();
+    .first<{ id: string; status: "active" | "restricted" | "deleted"; terms_version: string | null;
+      privacy_version: string | null; acknowledged_at: string | null }>();
 
   if (customer === null || customer.status === "deleted") return null;
 
@@ -842,7 +862,8 @@ export async function lookupCustomerSession(
     customerId: customer.id,
     credentialId: principal.credentialId,
     status: customer.status,
-    acknowledgementsAccepted: customer.acknowledged_at !== null,
+    acknowledgementsAccepted: customer.acknowledged_at !== null && (currentDocs === undefined ||
+      (customer.terms_version === currentDocs.termsVersion && customer.privacy_version === currentDocs.privacyVersion)),
     expiresAt: principal.expiresAt,
   };
 }
@@ -877,9 +898,10 @@ export async function logoutCustomerSession(
   db: D1Database,
   token: string | null | undefined,
   now: Date = new Date(),
+  everywhere = false,
 ): Promise<boolean> {
   if (!token) return false;
   const principal = await resolveCredential(db, token, now);
   if (principal === null || principal.kind !== "customer") return false;
-  return revokeCredential(db, principal.credentialId, now);
+  return everywhere ? (await revokePrincipal(db, "customer", principal.ref, now)) > 0 : revokeCredential(db, principal.credentialId, now);
 }

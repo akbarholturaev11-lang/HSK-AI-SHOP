@@ -12,12 +12,12 @@ import {
 } from "../src/notifications/channels";
 import {
   buildB011StartMenu,
-  createWebSupportCase,
   getPublicSupportFaq,
   handleBotCallbackUpdate,
   issueOwnerScopedBotCallback,
-  listCustomerSupportCases,
 } from "../src/bot/menu";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { createSupportCase, listOwnSupportCases } from "../src/support/cases";
 
 const T0 = new Date("2026-12-19T10:00:00.000Z");
 const T1 = new Date("2026-12-19T10:05:00.000Z");
@@ -225,41 +225,20 @@ describe("8.4 B01.1 Bot menu, callback ownership/dedupe, and C15.5 web support",
     const ownerB = await seedCustomer(db, "hsk_sub_84_web_b");
 
     // Owner A has NO Telegram binding at all -> still creates a web support case.
-    const first = await createWebSupportCase(
-      db,
-      {
-        customerId: ownerA,
-        operationKey: "sup_op_key_84_001",
-        orderRef: "ord_web_1",
-        channel: "web",
-        subject: "Савол оид ба интиқол",
-        message: "Лутфан маълумоти нуқтаи гирифтанро аниқ кунед.",
-      },
-      T0,
-    );
-    expect(first.ok).toBe(true);
-    expect(first.created).toBe(true);
-    expect(first.supportCase?.excludeFromPublicAnalytics).toBe(true);
+    const session = await issueCredential(db, { kind: "customer", ref: ownerA, ttlSeconds: 3600 });
+    const buyer = await resolveCredential(db, session.token);
+    if (buyer === null) throw new Error("session missing");
+    const question = { key: "sup_op_key_84_001", message: "Лутфан маълумоти нуқтаи гирифтанро аниқ кунед." };
+    const first = await createSupportCase(db, buyer, question);
+    expect(first.outcome).toBe("applied");
 
-    // Retrying with the same operationKey creates NO duplicate case.
-    const retry = await createWebSupportCase(
-      db,
-      {
-        customerId: ownerA,
-        operationKey: "sup_op_key_84_001",
-        orderRef: "ord_web_1",
-        channel: "web",
-        subject: "Савол оид ба интиқол",
-        message: "Лутфан маълумоти нуқтаи гирифтанро аниқ кунед.",
-      },
-      T1,
-    );
-    expect(retry.ok).toBe(true);
-    expect(retry.created).toBe(false);
-    expect(retry.supportCase?.id).toBe(first.supportCase?.id);
+    // Retrying with the same operation key creates NO duplicate case.
+    const retry = await createSupportCase(db, buyer, question);
+    expect(retry.outcome).toBe("replayed");
+    expect("case" in retry && retry.case.id).toBe("case" in first && first.case.id);
 
     // Owner A sees their case; Owner B sees zero cases.
-    expect(await listCustomerSupportCases(db, ownerA)).toHaveLength(1);
-    expect(await listCustomerSupportCases(db, ownerB)).toEqual([]);
+    expect((await listOwnSupportCases(db, ownerA)).cases).toHaveLength(1);
+    expect((await listOwnSupportCases(db, ownerB)).cases).toEqual([]);
   });
 });

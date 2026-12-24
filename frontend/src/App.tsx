@@ -221,7 +221,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const origin = typeof window === "undefined" ? DEFAULT_ORIGIN : window.location.origin;
 
   const [offline, setOffline] = useState(() => typeof window !== "undefined" && navigator.onLine === false);
-  const addressDetail = route.kind === "profile" ? /^\/addresses\/([A-Za-z0-9_-]{10,64})$/.exec(route.basePath)?.[1] ?? null : null;
+  const addressDetail = route.kind === "profile" ? /^\/addresses\/(new|[A-Za-z0-9_-]{10,64})$/.exec(route.basePath)?.[1] ?? null : null;
   const accountPath = route.kind === "profile" || route.kind === "support"
     ? addressDetail ? "/addresses" : parseShopAccountPath(route.basePath) : null;
   const [resumeAccountPath, setResumeAccountPath] = useState<AccountReturnPath>();
@@ -246,8 +246,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       : customerSession.kind === "guest" ? { status: "guest" } : { status: "loading" };
   const routeQuery = new URLSearchParams(path.split("?")[1]);
   const activeOrdersTab = parseOrdersTab(routeQuery.get("tab"));
-  const returnOrderQuery = routeQuery.get("order");
-  const returnOrderRef = returnOrderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(returnOrderQuery) ? returnOrderQuery : null;
+  // Returns and support for one order. Only a hint: the server checks the owner.
+  const orderQuery = routeQuery.get("order");
+  const linkedOrderRef = orderQuery && /^HSK-[A-Z0-9-]{4,28}$/.test(orderQuery) ? orderQuery : null;
   const ownerKey = orderSession.status === "signed-in" ? orderSession.ownerKey : null;
   // A single in-memory handoff for Support -> the same order. No customer
   // text leaves the tab or is placed in URLs, history state or storage.
@@ -264,7 +265,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const myOrderRecords = useCustomerOrderRecords(ownerKey, activeOrdersTab, route.kind === "orders");
   // Browser auth returns to the saved page. This marker only requests a
   // session read; it never asserts sign-in or automatically submits a draft.
-  const requiresSession = routeQuery.get("auth") === "complete" || accountPath === "/profile" || (accountPath !== null && accountPath !== "/support") ||
+  const requiresSession = routeQuery.get("auth") === "complete" || accountPath !== null ||
     route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout";
   useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
   useEffect(() => {
@@ -1202,7 +1203,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "order", "home"])}
           onSelectTab={(tab) => navigate(buildStorefrontPath(tab === "active" ? "/orders" : `/orders?tab=${tab}`, lang), true)}
           onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))}
-          onOpenSupport={() => navigateAccount("/support")}
+          onOpenSupport={(ref) => navigate(buildStorefrontPath(`/support?order=${encodeURIComponent(ref)}`, lang))}
           onSignIn={() => navigateAccount("/auth", "/orders")} onRetrySession={refreshCustomerSession}
           records={activeOrdersTab === "requests" ? {} : { [activeOrdersTab]:
             <OrderRecordPanel lang={lang} state={myOrderRecords.state} onRetry={myOrderRecords.retry} onOpen={openOrderRecord} /> }}
@@ -1238,14 +1239,14 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           access={offline ? "offline" : ownerKey ? "owner" : orderSession.status === "guest" ? "guest" : orderSession.status === "error" ? "error" : "loading"}
           signIn={() => navigateAccount("/auth", checkoutResumeRef ? `/orders/HSK-${checkoutResumeRef}/checkout` : "/orders")}
           retrySession={refreshCustomerSession} back={backFromCheckout}
-          support={() => navigate(buildStorefrontPath("/support", lang))}
+          support={() => navigate(buildStorefrontPath(`/support?order=${encodeURIComponent(route.ref)}`, lang))}
           addressesPage={() => navigateAccount("/addresses")} />
         </RouteLoadBoundary>
       )}
 
       {accountPath && customerDesktopNavigation}
       {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}
-        title={addressDetail ? (lang === "ru" ? "Адрес" : "Суроға") : (lang === "ru" ? "Адреса" : "Суроғаҳо")}
+        title={addressDetail === "new" ? (lang === "ru" ? "Добавить адрес" : "Илова кардани суроға") : addressDetail ? (lang === "ru" ? "Адрес" : "Суроға") : (lang === "ru" ? "Адреса" : "Суроғаҳо")}
         onBack={backFromAddress} navigation={!addressDetail && customerNavigation}>
         <ShopAddressBookRoute lang={lang} editId={addressDetail} session={orderSession} onBack={backFromAddress}
           onOpenAddress={(id) => navigate(buildStorefrontPath(`/addresses/${encodeURIComponent(id)}`, lang))}
@@ -1269,6 +1270,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "checkout", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
+          supportOrderRef={currentRemedySupport?.reference ?? linkedOrderRef ?? undefined}
           authNotice={accountPath === "/auth" ? signInNotice(routeQuery.get("auth")) : undefined}
           payments={accountPath === "/payments" && ownerKey ? <RouteLoadBoundary loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
             <PaymentHistoryPanel key={`${ownerKey}:${sessionRevision}`} lang={lang} onHelp={() => navigateAccount("/support")}
@@ -1282,8 +1284,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           returnHistory={accountPath === "/returns" && ownerKey ? <RouteLoadBoundary
             loading={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} />}
             failed={<ReturnHistoryFrame lang={lang} onBack={backFromReturns} failure={<SplitRouteError lang={lang} />} />}>
-            <ReturnHistory key={`${ownerKey}:${sessionRevision}:${returnOrderRef ?? ""}`} lang={lang} onSupport={() => navigateAccount("/support")}
-              onBack={backFromReturns} orderRef={returnOrderRef}
+            <ReturnHistory key={`${ownerKey}:${sessionRevision}:${linkedOrderRef ?? ""}`} lang={lang} onSupport={() => navigateAccount("/support")}
+              onBack={backFromReturns} orderRef={linkedOrderRef}
               recommendations={customerCatalogRecommendations && <section className="mt-10"
                 aria-label={lang === "ru" ? "Для вас" : "Барои шумо"}>
                 <h2 className="mb-3 text-[21px] font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>

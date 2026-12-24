@@ -30,6 +30,7 @@ import { verifyMiniAppLaunch } from "../bot/launch";
 import { digestToken } from "../auth/credentials";
 import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
+const logoutBodySchema = z.object({ all_devices: z.literal(true) }).strict();
 const startBodySchema = z
   .object({
     method_hint: z.enum(["google", "telegram"]).optional(),
@@ -295,14 +296,17 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
   // GET /api/v1/auth/session
   router.get("/session", async (c) => {
     const token = customerTokenFromRequest(c);
-    const session = await lookupCustomerSession(c.env.SHOP_DB, token);
+    const session = await lookupCustomerSession(c.env.SHOP_DB, token, new Date(), legalDocs);
     const fixture = c.get("config").customReferenceFixtureTtlSeconds !== null;
     // Present only while sign-in is open, with the documents it asks to accept.
     const signIn = issuerOf(c) === null ? {} : {
       sign_in: { terms_version: legalDocs.termsVersion, privacy_version: legalDocs.privacyVersion },
     };
+    // S04.01k: the one contact link, present only while the Shop bot is connected.
+    const bot = c.get("config").telegram;
+    const contact = bot === null ? {} : { telegram_contact: `https://t.me/${bot.username}` };
     if (session === null) {
-      return c.json({ authenticated: false, ...signIn, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
+      return c.json({ authenticated: false, ...signIn, ...contact, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
     }
     return c.json(
       {
@@ -312,6 +316,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         acknowledgements_accepted: session.acknowledgementsAccepted,
         expires_at: session.expiresAt,
         ...signIn,
+        ...contact,
         ...(fixture && session.status === "active" ? { custom_reference_photos: true } : {}),
         // The verified row has independent random metadata. Scope that
         // metadata for a browser draft only; never expose its ID or derive
@@ -389,8 +394,11 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
   // POST /api/v1/auth/logout
   router.post("/logout", async (c) => {
     if (!sameOriginWrite(c)) return fail(c, "forbidden");
+    // S04.01m: this device by default; every Shop session only when asked.
+    // The HSK AI account and its own sessions are not touched either way.
+    const everywhere = logoutBodySchema.safeParse(await jsonBody(c, 1024));
     const token = customerTokenFromRequest(c);
-    await logoutCustomerSession(c.env.SHOP_DB, token);
+    await logoutCustomerSession(c.env.SHOP_DB, token, new Date(), everywhere.success);
     deleteCookie(c, CUSTOMER_SESSION_COOKIE, { path: "/", secure: true });
     deleteCookie(c, AUTH_TX_COOKIE, { path: "/", secure: true });
     return c.json({ signed_out: true }, 200);

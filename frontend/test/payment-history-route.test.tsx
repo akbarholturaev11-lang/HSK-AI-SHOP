@@ -19,7 +19,7 @@ it("shows separate signed payments and refunds and distinct monthly/date groups"
   expect(ui).toContain(payment.occurred_at);
   expect(ui).toContain(refund.occurred_at);
   expect(ui.match(/<h2/g)).toHaveLength(2);
-  expect(displayedAmount(payment, "ru")).toBe("−29 TJS");
+  expect(displayedAmount(payment)).toBe("−29 TJS");
 });
 
 it("describes partial funds without claiming completion, keeps reference private, and labels verified refund", () => {

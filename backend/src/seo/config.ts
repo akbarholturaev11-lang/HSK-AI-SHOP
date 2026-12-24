@@ -38,10 +38,14 @@ export interface LocalizedText {
   readonly ru: string;
 }
 
+/** Ways to buy that are open now. Search answers never promise a closed one. */
+export interface OpenChannels { readonly china: boolean; readonly custom: boolean }
 export interface FaqItem {
   readonly question: LocalizedText;
   readonly answer: LocalizedText;
+  readonly needs?: keyof OpenChannels;
 }
+export const openFaqs = (items: readonly FaqItem[], open: OpenChannels) => items.filter((item) => !item.needs || open[item.needs]);
 
 export const STATIC_SEO_COPY = {
   home: {
@@ -108,6 +112,7 @@ export const CATEGORY_SEO_DESCRIPTIONS: Readonly<Record<string, LocalizedText>> 
 // Truthful, policy-aligned FAQs (PLAN S01.03, S01.05, S07.01a) — zero fabricated guarantees.
 export const SUPPORT_FAQS: readonly FaqItem[] = [
   {
+    needs: "china",
     question: {
       tg: "Фарқи байни молҳои LakLak ва пешфармоиш аз Чин чист?",
       ru: "В чём разница между товарами на LakLak и предзаказом из Китая?",
@@ -128,6 +133,7 @@ export const SUPPORT_FAQS: readonly FaqItem[] = [
     },
   },
   {
+    needs: "china",
     question: {
       tg: "Мӯҳлати расонидани пешфармоиш аз Чин ба Тоҷикистон чанд рӯз аст?",
       ru: "Сколько дней занимает доставка предзаказа из Китая в Таджикистан?",
@@ -138,6 +144,7 @@ export const SUPPORT_FAQS: readonly FaqItem[] = [
     },
   },
   {
+    needs: "custom",
     question: {
       tg: "Оё метавонам молеро, ки дар каталог нест, аз Чин фармоиш диҳам?",
       ru: "Можно ли заказать из Китая товар, которого нет в каталоге?",

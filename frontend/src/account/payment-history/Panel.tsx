@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Lang } from "../../locales";
-import { DUSHANBE_TZ, formatDushanbeTime } from "../../locales/dushanbe-time";
+import { customerNumberFormat, formatDushanbeDay, formatDushanbeMonth, formatDushanbeTime } from "../../locales/dushanbe-time";
 import { statusVectors } from "./vectors";
 import { defaultPaymentFetch, readPaymentHistory, type HistoryPage, type HistoryTransaction, type PaymentHistoryFilter } from "./api";
 
@@ -38,9 +38,9 @@ type HistoryState =
   | { kind: "loading" | "error" }
   | { kind: "ready"; page: HistoryPage; loadingMore: boolean; moreFailed: boolean };
 
-export function displayedAmount(transaction: HistoryTransaction, lang: Lang): string {
+export function displayedAmount(transaction: HistoryTransaction): string {
   const minor = BigInt(transaction.amount_minor);
-  const nf = new Intl.NumberFormat(lang === "ru" ? "ru" : "tg");
+  const nf = customerNumberFormat();
   const whole = nf.format(minor / 100n);
   const remainder = minor % 100n;
   const separator = nf.formatToParts(1.1).find((part) => part.type === "decimal")?.value ?? ".";
@@ -126,12 +126,9 @@ export function PaymentHistoryContent({ lang, filter, state, onFilter, onOpen, o
   onOpen: (movement: HistoryTransaction) => void; onMore: () => void; onRetry: () => void;
 }) {
   const t = COPY[lang];
-  const locale = lang === "ru" ? "ru-RU" : ["tg-TJ", "en-GB"];
-  const month = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", timeZone: DUSHANBE_TZ });
-  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: DUSHANBE_TZ });
   const groups = new Map<string, HistoryTransaction[]>();
   if (state.kind === "ready") for (const row of state.page.items) {
-    const key = month.format(new Date(row.occurred_at));
+    const key = formatDushanbeMonth(row.occurred_at, lang);
     const group = groups.get(key);
     if (group) group.push(row); else groups.set(key, [row]);
   }
@@ -156,9 +153,9 @@ export function PaymentHistoryContent({ lang, filter, state, onFilter, onOpen, o
             <button type="button" onClick={() => onOpen(row)} className="flex min-h-[78px] w-full items-center justify-between gap-2 rounded-md border border-divider p-3 text-left hover:bg-card-surface">
               <span className="min-w-0 break-words">
                 <strong className="block text-[15px] font-semibold">{t[row.kind]} · №{row.order_ref}</strong>
-                <span className="block text-xs text-ink-secondary"><time dateTime={row.occurred_at}>{day.format(new Date(row.occurred_at))}</time> · {t[row.status]}</span>
+                <span className="block text-xs text-ink-secondary"><time dateTime={row.occurred_at}>{formatDushanbeDay(row.occurred_at, lang)}</time> · {t[row.status]}</span>
               </span>
-              <strong className={`shrink-0 whitespace-nowrap text-[16px] font-semibold tabular-nums ${kindColour(row)}`}>{displayedAmount(row, lang)}</strong>
+              <strong className={`shrink-0 whitespace-nowrap text-[16px] font-semibold tabular-nums ${kindColour(row)}`}>{displayedAmount(row)}</strong>
             </button>
           </li>)}
         </ul>
@@ -193,7 +190,7 @@ export function PaymentHistoryDetail({ lang, transaction, onBack, onHelp, onOpen
       </span>
       <h3 className="mt-5 text-[24px] font-semibold">{outgoing ? t.refunded : transaction.status === "exact" ? t.paid : t[transaction.status]}</h3>
       <time className="mt-2 block text-sm text-ink-secondary" dateTime={transaction.occurred_at}>{`${date} (Душанбе)`}</time>
-      <p className={`mt-5 text-[34px] font-semibold tabular-nums ${kindColour(transaction)}`}>{displayedAmount(transaction, lang)}</p>
+      <p className={`mt-5 text-[34px] font-semibold tabular-nums ${kindColour(transaction)}`}>{displayedAmount(transaction)}</p>
     </div>
     <dl className="mt-8 space-y-5 border-t border-divider pt-6 text-sm">
       <div className="flex justify-between gap-4"><dt>{t.order}</dt><dd className="font-medium">№{transaction.order_ref}</dd></div>

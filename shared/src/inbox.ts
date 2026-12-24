@@ -31,8 +31,16 @@ export type CustomerInbox = z.infer<typeof customerInboxSchema>;
 // arbitrary stored paths, query strings and internal resource IDs never pass.
 export const customerInboxDestinationSchema = z.object({
   destination: z.union([
-    z.literal("/"), z.literal("/orders"),
+    z.literal("/"), z.literal("/orders"), z.literal("/support"),
     z.custom<`/orders/HSK-${string}`>((value) => typeof value === "string" && /^\/orders\/HSK-[A-Z0-9-]{4,28}(?:\/checkout)?(?![\s\S])/.test(value)),
   ]),
 }).strict();
 export type CustomerInboxDestination = z.infer<typeof customerInboxDestinationSchema>["destination"];
+
+// "through" is the newest item the buyer actually saw, so a message that
+// arrives meanwhile stays unread.
+export const customerInboxReadAllSchema = z.object({
+  filter: customerInboxFilterSchema.default("all"),
+  through: customerInboxNotificationIdSchema,
+}).strict();
+export const customerInboxReadResultSchema = z.object({ unread_count: z.number().int().min(0) }).strict();

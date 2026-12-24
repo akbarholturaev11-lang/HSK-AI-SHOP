@@ -4,12 +4,15 @@ import { z } from "zod";
 const documentVersion = z.string().min(1).max(64);
 // Sent only while sign-in is open. A damaged value reads as closed.
 const signInSchema = z.object({ terms_version: documentVersion, privacy_version: documentVersion }).optional().catch(undefined);
+// The shop's own bot, named by the server only when it is configured.
+const contactSchema = z.string().regex(/^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}$/).optional().catch(undefined);
 const sessionSchema = z.discriminatedUnion("authenticated", [
-  z.object({ authenticated: z.literal(false), sign_in: signInSchema, custom_reference_photos: z.literal(true).optional() }),
+  z.object({ authenticated: z.literal(false), sign_in: signInSchema, telegram_contact: contactSchema, custom_reference_photos: z.literal(true).optional() }),
   z.object({
     authenticated: z.literal(true),
     customer_id: z.string().min(1),
     sign_in: signInSchema,
+    telegram_contact: contactSchema,
     custom_reference_photos: z.literal(true).optional(),
     status: z.enum(["active", "restricted"]),
     acknowledgements_accepted: z.boolean(),
@@ -22,8 +25,8 @@ const sessionSchema = z.discriminatedUnion("authenticated", [
 export interface ShopSignInDocuments { termsVersion: string; privacyVersion: string }
 
 export type ShopCustomerSession =
-  | { kind: "idle" | "loading" | "guest" | "unavailable"; signIn?: ShopSignInDocuments; customReferencePhotos?: true }
-  | { kind: "customer"; signIn?: ShopSignInDocuments; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string; ownerKey?: string; checkoutDraftScope?: string; customReferencePhotos?: true };
+  | { kind: "idle" | "loading" | "guest" | "unavailable"; signIn?: ShopSignInDocuments; telegramContact?: string; customReferencePhotos?: true }
+  | { kind: "customer"; signIn?: ShopSignInDocuments; telegramContact?: string; status: "active" | "restricted"; documentsAccepted: boolean; expiresAt: string; ownerKey?: string; checkoutDraftScope?: string; customReferencePhotos?: true };
 
 type Fetcher = typeof fetch;
 const builtinFetch: Fetcher = (...args) => fetch(...args);
@@ -40,13 +43,14 @@ export async function readShopCustomerSession(
     if (!response.ok) return { kind: "unavailable" };
     const session = sessionSchema.safeParse(await response.json());
     if (!session.success) return { kind: "unavailable" };
-    const signIn = session.data.sign_in ? {
-      signIn: { termsVersion: session.data.sign_in.terms_version, privacyVersion: session.data.sign_in.privacy_version },
-    } : {};
-    if (!session.data.authenticated) return { kind: "guest", ...signIn,
+    const open = {
+      ...(session.data.sign_in ? { signIn: { termsVersion: session.data.sign_in.terms_version, privacyVersion: session.data.sign_in.privacy_version } } : {}),
+      ...(session.data.telegram_contact ? { telegramContact: session.data.telegram_contact } : {}),
+    };
+    if (!session.data.authenticated) return { kind: "guest", ...open,
       ...(session.data.custom_reference_photos ? { customReferencePhotos: true } : {}) };
-    if (Date.parse(session.data.expires_at) <= now) return { kind: "guest", ...signIn };
-    return { kind: "customer", ...signIn, status: session.data.status,
+    if (Date.parse(session.data.expires_at) <= now) return { kind: "guest", ...open };
+    return { kind: "customer", ...open, status: session.data.status,
       documentsAccepted: session.data.acknowledgements_accepted, expiresAt: session.data.expires_at, ownerKey: session.data.customer_id,
       ...(session.data.custom_reference_photos ? { customReferencePhotos: true } : {}),
       ...(session.data.checkout_draft_scope ? { checkoutDraftScope: session.data.checkout_draft_scope } : {}) };
@@ -81,7 +85,8 @@ export function useShopCustomerSession(enabled: boolean, revision: number, fetch
   if (!enabled) return { kind: "idle" };
   if (entry?.revision !== revision) return { kind: "loading" };
   if (entry.value.kind === "customer" && Date.parse(entry.value.expiresAt) <= Date.now()) {
-    return { kind: "guest", ...(entry.value.signIn ? { signIn: entry.value.signIn } : {}) };
+    const { signIn, telegramContact } = entry.value;
+    return { kind: "guest", ...(signIn ? { signIn } : {}), ...(telegramContact ? { telegramContact } : {}) };
   }
   return entry.value;
 }
@@ -124,9 +129,10 @@ export async function acceptShopDocuments(documents: ShopSignInDocuments, fetche
   }
 }
 
-export async function signOutShopCustomer(fetcher: Fetcher = builtinFetch): Promise<boolean> {
+export async function signOutShopCustomer(fetcher: Fetcher = builtinFetch, everywhere = false): Promise<boolean> {
   try {
-    const response = await fetcher("/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    const response = await fetcher("/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store",
+      ...(everywhere ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all_devices: true }) } : {}) });
     if (!response.ok) return false;
     return z.object({ signed_out: z.literal(true) }).safeParse(await response.json()).success;
   } catch {

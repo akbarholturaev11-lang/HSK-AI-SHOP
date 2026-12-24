@@ -122,10 +122,13 @@ in `RELEASE_FLAGS`.
 
 1. The HSK AI version that knows `offers[].video` must be live. The older
    receiver refuses the whole catalog.
-2. Review migration `0095_product_videos.sql`, apply it by step 4 above and
-   replace the manifest pin.
+2. Review migrations `0095_product_videos.sql` and
+   `0096_customer_guarded_writes.sql`, apply them in that order by step 4 above
+   and replace the manifest pin once. The Shop code of this release needs both.
 3. Before any Cron: the same schedule also runs planned customer Telegram
-   notices when `SHOP_TELEGRAM_NOTICES_FROM` is set. Decide that first.
+   notices when `SHOP_TELEGRAM_NOTICES_FROM` is set. Decide that first. It also
+   finishes account deletions that waited for an open order, return or refund;
+   without a Cron those accounts stay restricted until the buyer asks again.
 4. Add the two secrets and an hourly Cron. The switch `parent.snapshot` is
    already on and does nothing without them. The product card in the admin
    shows when the last snapshot went and how it was answered.

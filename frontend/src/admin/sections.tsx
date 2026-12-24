@@ -29,6 +29,7 @@ import { AdminOrdersWorkspace, type AdminOrderView } from "./AdminOrdersWorkspac
 import { LogisticsEvidence } from "./batches/LogisticsEvidence";
 import { CarrierDirectory } from "./carriers/CarrierDirectory";
 import { CatalogJobs } from "./jobs/CatalogJobs";
+import { CustomerMessages } from "./support/CustomerMessages";
 
 export type AdminSectionId =
   | "overview"
@@ -53,7 +54,8 @@ export type AdminSectionId =
   | "marketing"
   | "recommendation-rules"
   | "demand"
-  | "alerts";
+  | "alerts"
+  | "support";
 
 export interface AdminSectionMeta {
   readonly id: AdminSectionId;
@@ -93,6 +95,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionMeta[] = [
   { id: "marketing", path: "/admin/marketing", label: { tj: "Маркетинг", ru: "Маркетинг" } },
   { id: "demand", path: "/admin/demand", label: { tj: "Талабот", ru: "Спрос" } },
   { id: "recommendation-rules", path: "/admin/demand/rules", label: { tj: "Қоидаҳои тавсия", ru: "Правила рекомендаций" } },
+  { id: "support", path: "/admin/support", label: { tj: "Паёмҳои мизоҷон", ru: "Сообщения клиентов" } },
   { id: "alerts", path: "/admin/alerts", label: { tj: "Ҳисобот ва огоҳиҳо", ru: "Отчёты и сигналы" } },
 ] as const;
 
@@ -122,12 +125,12 @@ export const ADMIN_LABEL: Readonly<Record<AdminSectionId, string>> = {
   purchase: "Харид", carriers: "Карго маълумотномаси", batches: "Жўнатмалар", returns: "Қайтаришлар",
   refunds: "Пул қайтариш", finance: "Молия", "finance-settings": "Молия созламалари", receiving: "Банк реквизитлари",
   marketplace: "LakLak", marketing: "Маркетинг", "recommendation-rules": "Тавсия қоидалари",
-  demand: "Таҳлил", alerts: "Хабарлар",
+  demand: "Таҳлил", alerts: "Хабарлар", support: "Мижоз хатлари",
 };
 
 const GROUPS = [
   { id: "products", children: ["product-codes", "intake", "catalog-jobs", "media", "marketplace"] },
-  { id: "queue", children: ["quotes", "purchase"] },
+  { id: "queue", children: ["quotes", "purchase", "support"] },
   { id: "carriers", children: ["batches"] },
   { id: "returns", children: [] },
   { id: "finance", children: ["payments", "refunds", "finance-settings", "receiving"] },
@@ -392,6 +395,7 @@ export function AdminSectionWorkspace({
       {sectionId === "marketing" && <MarketingMaterialsPanel locale={shopLocale} uzbek={orderView !== undefined} />}
       {sectionId === "demand" && <DemandOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} period={demandPeriod} onPeriod={onDemandPeriod} />}
       {sectionId === "recommendation-rules" && <RecommendationRules lang={lang} navigate={navigate} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {sectionId === "support" && (orderView !== undefined ? <CustomerMessages /> : <h1 className="text-[23px] font-bold">{lang === "ru" ? "Сообщения клиентов" : "Паёмҳои мизоҷон"}</h1>)}
       {sectionId === "alerts" && (
         <OperationsHistory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />
       )}

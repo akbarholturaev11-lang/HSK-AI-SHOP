@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createCustomerWriter } from "../customerWrite";
 import { z } from "zod";
 import { ShopTelegramBinding } from "../pair/ShopTelegramBinding";
 import { withCustomerReadDeadline } from "../customerRead";
@@ -8,6 +9,7 @@ import type { ShopCustomerSession } from "./session";
 const schema = z.object({
   preferences: z.object({
     source: z.enum(["defaults", "saved"]),
+    revision: z.number().int().min(1),
     locale: z.enum(["tj", "ru"]),
     order_notifications_enabled: z.boolean(),
     promotional_notifications_enabled: z.boolean(),
@@ -52,8 +54,24 @@ export function useSettingsPreview(enabled: boolean, session: ShopCustomerSessio
   }, [ownerAlive, session, revision, read]);
 
   const state: SettingsPreviewState = !ownerAlive ? { kind: "idle" } :
-    result?.session === session && result.revision === revision ? result.state : { kind: "loading" };
-  return { state, retry: () => setRevision((next) => next + 1) };
+    result?.session === session && result.revision === revision ? result.state
+      // Keep the last answer on screen while a saved change is read back.
+      : result?.session === session && result.state.kind === "ready" ? result.state : { kind: "loading" };
+  const [write] = useState(() => createCustomerWriter(read));
+  const [saving, setSaving] = useState<"idle" | "busy" | "failed">("idle");
+  // The switch moves at once; the server's answer then confirms or returns it.
+  const [chosenPromo, choosePromo] = useState<boolean>();
+  const save = (change: { locale?: Lang; promotional_notifications_enabled?: boolean }) => {
+    if (state.kind !== "ready" || saving === "busy") return;
+    setSaving("busy"); choosePromo(change.promotional_notifications_enabled);
+    void write("PUT", "settings", { expected_revision: state.data.preferences.revision, ...change }).then((done) => {
+      setSaving(done.kind === "done" ? "idle" : "failed");
+      // After a conflict the switch must show what is really saved.
+      setRevision((next) => next + 1);
+    });
+  };
+  const savedPromo = state.kind === "ready" && state.data.preferences.promotional_notifications_enabled;
+  return { state, retry: () => setRevision((next) => next + 1), save, saving, promo: saving === "failed" ? savedPromo : chosenPromo ?? savedPromo };
 }
 
 const LABELS = {
@@ -68,8 +86,7 @@ const LABELS = {
     phone: "Дар телефон", push: "Бо огоҳиномаҳои Push", telegram: "Дар Telegram", bot: "Бо боти HSK AI SHOP",
     inbox: "Паёмҳои мағоза дар бахши «Паёмҳо» дастрасанд.",
     boundary: "Тасдиқи канал иҷозати дастгоҳи ҳозира ё расидани хабарҳоро кафолат намедиҳад.",
-    changesOff: "Тағйир додани канал ё огоҳиномаҳо ҳоло дастрас нест.",
-    logoutTitle: "Баромадан аз ҳисоб", logoutDevice: "Аз SHOP баромадан", logoutAll: "Аз ҳамаи дастгоҳҳо баромадан",
+    logoutTitle: "Баромадан аз ҳисоб", logoutDevice: "Аз SHOP баромадан", logoutAll: "Аз ҳамаи дастгоҳҳо баромадан", logoutAllNote: "Танҳо аз SHOP. Ҳисоби HSK AI кушода мемонад.",
   },
   ru: {
     name: "Имя", signIn: "Способы входа", loginUnknown: "Данные провайдера входа не показываются.",
@@ -82,8 +99,7 @@ const LABELS = {
     phone: "На телефоне", push: "Через Push-уведомления", telegram: "В Telegram", bot: "Через бот HSK AI SHOP",
     inbox: "Сообщения магазина доступны в разделе «Сообщения».",
     boundary: "Проверка канала не подтверждает разрешение на этом устройстве и не гарантирует доставку.",
-    changesOff: "Изменение канала или уведомлений пока недоступно.",
-    logoutTitle: "Выход из аккаунта", logoutDevice: "Выйти из SHOP", logoutAll: "Выйти на всех устройствах",
+    logoutTitle: "Выход из аккаунта", logoutDevice: "Выйти из SHOP", logoutAll: "Выйти на всех устройствах", logoutAllNote: "Только из SHOP. Аккаунт HSK AI останется открытым.",
   },
 } as const;
 
@@ -108,12 +124,11 @@ export function ShopSettingsSnapshot({ lang, state, retry }: { lang: Lang; state
   const { preferences } = state.data;
   return <p data-settings-source={preferences.source} className="pb-2 text-xs leading-5 text-ink-secondary">
     {preferences.source === "defaults" ? t.defaults : t.saved} · {t.orders}: {preferences.order_notifications_enabled ? t.on : t.off}
-    <br />{t.changesOff}
   </p>;
 }
 
 export function AccountSettingsDetails({ lang, logout, busy, enabled }: {
-  lang: Lang; logout: () => void; busy: boolean; enabled: boolean;
+  lang: Lang; logout: (everywhere: boolean) => void; busy: boolean; enabled: boolean;
 }) {
   const t = LABELS[lang];
   return <section data-shop-account-settings="account" className="pt-4">
@@ -123,9 +138,11 @@ export function AccountSettingsDetails({ lang, logout, busy, enabled }: {
     <h2 className="mb-3 mt-6 text-[20px] font-semibold">{t.signIn}</h2>
     <p className="rounded-md bg-card-surface p-4 text-sm text-ink-secondary">{t.loginUnknown}</p>
     <h2 className="mb-3 mt-8 text-[20px] font-semibold">{t.logoutTitle}</h2>
-    <button type="button" disabled={!enabled || busy} onClick={logout}
+    <button type="button" disabled={!enabled || busy} onClick={() => logout(false)}
       className="min-h-12 w-full rounded-md bg-cinnabar-dark font-semibold text-paper-raised disabled:bg-cinnabar-soft disabled:text-ink-secondary">{t.logoutDevice}</button>
-    <button type="button" disabled className="mt-2 min-h-11 w-full text-sm text-ink-secondary">{t.logoutAll} · {t.unavailable}</button>
+    <button type="button" disabled={!enabled || busy} onClick={() => logout(true)}
+      className="mt-2 min-h-11 w-full font-medium text-cinnabar-dark disabled:text-ink-secondary">{t.logoutAll}</button>
+    <p className="mt-1 text-center text-xs leading-5 text-ink-secondary">{t.logoutAllNote}</p>
   </section>;
 }
 

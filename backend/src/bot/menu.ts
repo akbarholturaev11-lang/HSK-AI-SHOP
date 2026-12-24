@@ -74,38 +74,6 @@ export interface HandleBotCallbackResult {
   mutatedCaseOrPayment: false;
 }
 
-export interface CreateWebSupportCaseInput {
-  customerId: string;
-  operationKey: string;
-  orderRef?: string | null;
-  channel?: "web" | "telegram";
-  subject: string;
-  message: string;
-}
-
-export interface SupportCaseRecord {
-  id: string;
-  customerId: string;
-  orderRef: string | null;
-  channel: "web" | "telegram";
-  subject: string;
-  message: string;
-  status: "open" | "in_progress" | "resolved";
-  excludeFromPublicAnalytics: true;
-  createdAt: string;
-}
-
-export interface CreateWebSupportCaseResult {
-  ok: boolean;
-  created: boolean;
-  supportCase: SupportCaseRecord | null;
-  errorCode:
-    | null
-    | "customer_not_found"
-    | "customer_deleted"
-    | "invalid_input";
-}
-
 const DEFAULT_CALLBACK_TTL_SECONDS = 900; // 15 minutes
 
 function randomToken(prefix: string): string {
@@ -286,7 +254,7 @@ export async function issueOwnerScopedBotCallback(
  * Resolves which customer currently owns the caller's verified Telegram chat
  * (via active notification binding) or verified Telegram login identity.
  */
-async function resolveVerifiedTelegramCallerCustomerId(
+export async function resolveVerifiedTelegramCallerCustomerId(
   db: D1Database,
   telegramChatId: string,
   telegramUserSub?: string | null,
@@ -459,138 +427,4 @@ export async function handleBotCallbackUpdate(
     disclosedResourceId: row.resource_id,
     mutatedCaseOrPayment: false,
   };
-}
-
-/**
- * Registers an owner-scoped web (or fallback) support case so an authenticated
- * customer without Telegram—or when Telegram chat fails—retains full support
- * case access. Idempotent per (customerId, operationKey).
- */
-export async function createWebSupportCase(
-  db: D1Database,
-  input: CreateWebSupportCaseInput,
-  now: Date = new Date(),
-): Promise<CreateWebSupportCaseResult> {
-  const subject = input.subject.trim();
-  const message = input.message.trim();
-  if (
-    input.operationKey.trim().length < 8 ||
-    subject.length < 2 ||
-    message.length < 2
-  ) {
-    return { ok: false, created: false, supportCase: null, errorCode: "invalid_input" };
-  }
-
-  const customer = await db
-    .prepare("SELECT id, status FROM customers WHERE id = ?")
-    .bind(input.customerId)
-    .first<{ id: string; status: "active" | "restricted" | "deleted" }>();
-
-  if (customer === null) {
-    return { ok: false, created: false, supportCase: null, errorCode: "customer_not_found" };
-  }
-  if (customer.status === "deleted") {
-    return { ok: false, created: false, supportCase: null, errorCode: "customer_deleted" };
-  }
-
-  const nowIso = now.toISOString();
-  const candidateId = randomToken("sup_");
-  const channel = input.channel ?? "web";
-
-  const ins = await db
-    .prepare(
-      `INSERT OR IGNORE INTO support_cases (
-         id, customer_id, operation_key, order_ref, channel,
-         subject, message, status, exclude_from_public_analytics,
-         created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)`,
-    )
-    .bind(
-      candidateId,
-      input.customerId,
-      input.operationKey.trim(),
-      input.orderRef ?? null,
-      channel,
-      subject,
-      message,
-      nowIso,
-      nowIso,
-    )
-    .run();
-
-  const created = (ins.meta.changes ?? 0) === 1;
-  const row = await db
-    .prepare(
-      `SELECT id, customer_id, order_ref, channel, subject, message, status, created_at
-       FROM support_cases
-       WHERE customer_id = ? AND operation_key = ?`,
-    )
-    .bind(input.customerId, input.operationKey.trim())
-    .first<{
-      id: string;
-      customer_id: string;
-      order_ref: string | null;
-      channel: "web" | "telegram";
-      subject: string;
-      message: string;
-      status: "open" | "in_progress" | "resolved";
-      created_at: string;
-    }>();
-
-  if (row === null) {
-    throw new Error("failed to load support case");
-  }
-
-  return {
-    ok: true,
-    created,
-    errorCode: null,
-    supportCase: {
-      id: row.id,
-      customerId: row.customer_id,
-      orderRef: row.order_ref,
-      channel: row.channel,
-      subject: row.subject,
-      message: row.message,
-      status: row.status,
-      excludeFromPublicAnalytics: true,
-      createdAt: row.created_at,
-    },
-  };
-}
-
-export async function listCustomerSupportCases(
-  db: D1Database,
-  customerId: string,
-): Promise<SupportCaseRecord[]> {
-  const rows = await db
-    .prepare(
-      `SELECT id, customer_id, order_ref, channel, subject, message, status, created_at
-       FROM support_cases
-       WHERE customer_id = ?
-       ORDER BY created_at DESC, id DESC`,
-    )
-    .bind(customerId)
-    .all<{
-      id: string;
-      customer_id: string;
-      order_ref: string | null;
-      channel: "web" | "telegram";
-      subject: string;
-      message: string;
-      status: "open" | "in_progress" | "resolved";
-      created_at: string;
-    }>();
-
-  return rows.results.map((r) => ({
-    id: r.id,
-    customerId: r.customer_id,
-    orderRef: r.order_ref,
-    channel: r.channel,
-    subject: r.subject,
-    message: r.message,
-    status: r.status,
-    excludeFromPublicAnalytics: true,
-    createdAt: r.created_at,
-  }));
 }

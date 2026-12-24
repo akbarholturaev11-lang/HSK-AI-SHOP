@@ -34,6 +34,8 @@ import { customerFavorites } from "./routes/customer-favorites";
 import { customerReturns } from "./routes/customer-returns";
 import { customerAddressBook } from "./routes/customer-address-book";
 import { customerInbox } from "./routes/customer-inbox";
+import { customerSupport } from "./routes/customer-support";
+import { continueAccountDeletions } from "./account/deletion";
 import { customerSettingsPreview } from "./routes/customer-settings-preview";
 import { CUSTOMER_SESSION_COOKIE } from "./auth/exchange";
 import { customerBot } from "./routes/customer-bot";
@@ -161,6 +163,7 @@ app.route("/api/v1/customer/orders", customerRequests);
 app.route("/api/v1/customer/bot", customerBot);
 app.route("/api/v1/customer/inbox", customerInbox);
 app.route("/api/v1/customer/settings", customerSettingsPreview);
+app.route("/api/v1/customer/support", customerSupport);
 app.route("/api/v1/customer/addresses", customerAddressBook);
 app.route("/api/v1/customer/returns", customerReturns);
 app.route("/api/v1/customer/favorites", customerFavorites);
@@ -194,11 +197,13 @@ app.onError((err, c) => {
   return fail(c, "internal_error", responseHeaders(c));
 });
 
-// Existing upkeep: test reference photos and already-planned Telegram notices.
+// Existing upkeep: test reference photos, waiting account deletions and
+// already-planned Telegram notices.
 async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
   if (config.customReferenceFixtureTtlSeconds !== null) {
     await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
   }
+  await continueAccountDeletions(env.SHOP_DB, now);
   if (config.telegram?.noticesFrom) {
     if (now.toISOString() < config.telegram.noticesFrom) return;
     await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);

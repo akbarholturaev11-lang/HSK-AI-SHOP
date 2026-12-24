@@ -52,6 +52,7 @@ import { ownerCarrierDirectory } from "./owner-carrier-directory";
 import { ownerLogistics } from "./owner-logistics";
 import { ownerCatalogJobs } from "./owner-catalog-jobs";
 import { ownerCommerce } from "./owner-commerce";
+import { ownerSupport } from "./owner-support";
 import {
   configureSourceMonitoring,
   scheduleDueSourceChecks,
@@ -77,6 +78,7 @@ owner.route("/", ownerLogistics);
 owner.route("/", ownerCatalogJobs);
 owner.route("/", ownerCommerce);
 owner.route("/", ownerVideo);
+owner.route("/", ownerSupport);
 
 function rp(c: AppContext) {
   const { origin, rpId } = c.get("config");

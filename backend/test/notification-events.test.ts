@@ -17,11 +17,9 @@ import {
   emitCommittedCustomerNotification,
   getUnreadBellCount,
   listInboxNotifications,
-  markAllInboxNotificationsRead,
-  markInboxNotificationRead,
+  markInboxNotificationsRead,
   resolveInboxNotificationTarget,
 } from "../src/notifications/events";
-import { updateCustomerSettings } from "../src/account";
 
 const T0 = new Date("2026-12-19T10:00:00.000Z");
 const T1 = new Date("2026-12-19T10:05:00.000Z");
@@ -219,13 +217,7 @@ describe("8.3 Committed notification events, C14.4 Inbox, and B01.2 outbox dispa
     expect(inboxB.items[0]?.externalDeliveryState).toBe("SENT");
 
     // Only explicit authorized Inbox read updates read state and bell count.
-    const marked = await markInboxNotificationRead(
-      db,
-      { customerId: customerB, notificationId: emittedSent.inboxNotificationId ?? "" },
-      T1,
-    );
-    expect(marked.updated).toBe(true);
-    expect(marked.unreadCount).toBe(0);
+    expect(await markInboxNotificationsRead(db, { customerId: customerB, only: emittedSent.inboxNotificationId ?? "" }, T1)).toBe(0);
     expect(await getUnreadBellCount(db, customerB)).toBe(0);
   });
 
@@ -296,16 +288,13 @@ describe("8.3 Committed notification events, C14.4 Inbox, and B01.2 outbox dispa
     expect(missingRecovery.targetRoute).toBe("/orders");
 
     // Mark all read clears bell count to 0.
-    const allRead = await markAllInboxNotificationsRead(db, { customerId: ownerA }, T1);
-    expect(allRead.markedCount).toBe(2);
-    expect(allRead.unreadCount).toBe(0);
+    const newest = (await listInboxNotifications(db, { customerId: ownerA })).items[0]?.id ?? "";
+    expect(await markInboxNotificationsRead(db, { customerId: ownerB, through: newest }, T1)).toBeNull();
+    expect(await markInboxNotificationsRead(db, { customerId: ownerA, through: newest }, T1)).toBe(0);
 
     // Opting in to promotional notifications allows external dispatch on the next offer event.
-    await updateCustomerSettings(
-      db,
-      { customerId: ownerA, promotionalNotificationsEnabled: true },
-      T1,
-    );
+    await db.prepare(`INSERT INTO customer_settings (customer_id, id, locale, promotional_notifications_enabled, order_notifications_enabled, updated_at)
+      VALUES (?1, ?1, 'tj', 1, 1, ?2)`).bind(ownerA, T1.toISOString()).run();
     const promoOptedIn = await emitCommittedCustomerNotification(
       db,
       {

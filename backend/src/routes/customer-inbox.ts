@@ -1,11 +1,11 @@
 // C14.4 · S04.01n / S05.03b. Website read state is independent of provider delivery.
 import { Hono } from "hono";
 import { z } from "zod";
-import { customerInboxDestinationSchema, customerInboxFilterSchema, customerInboxNotificationIdSchema, customerInboxSchema } from "@hsk-ai-shop/shared";
+import { customerInboxDestinationSchema, customerInboxFilterSchema, customerInboxNotificationIdSchema, customerInboxReadAllSchema, customerInboxSchema } from "@hsk-ai-shop/shared";
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
-import { listInboxNotifications } from "../notifications/events";
-import { fail, type AppEnv } from "../http";
+import { listInboxNotifications, markInboxNotificationsRead } from "../notifications/events";
+import { fail, jsonBody, type AppEnv } from "../http";
 
 const querySchema = z.object({
   filter: customerInboxFilterSchema.default("all"),
@@ -75,7 +75,7 @@ customerInbox.get("/:id/destination", async (c) => {
     quote_status: string | null; expires_at: string | null; quoted_total_tjs_minor: number | null; currency: string | null;
   }>();
   if (!row || (access.minimalRecoveryOnly && row.category !== "orders")) return fail(c, "not_found");
-  let destination = row.category === "orders" ? "/orders" : "/";
+  let destination = row.event_type === "support.answered" ? "/support" : row.category === "orders" ? "/orders" : "/";
   if (!access.minimalRecoveryOnly && row.line_no === 1 && row.order_ref !== null && /^HSK-[A-Z0-9-]{4,28}(?![\s\S])/.test(row.order_ref)) {
     if (row.event_type === "quote.ready") {
       const expiry = row.expires_at === null ? NaN : Date.parse(row.expires_at);
@@ -90,6 +90,26 @@ customerInbox.get("/:id/destination", async (c) => {
     }
   }
   return c.json(customerInboxDestinationSchema.parse({ destination }), 200);
+});
+// Reading is a one-way mark on the buyer's own rows: repeating it changes
+// nothing, so it needs no operation key. A restricted account keeps it.
+customerInbox.put("/read", async (c) => {
+  const customer = c.get("principal");
+  const body = customerInboxReadAllSchema.safeParse(await jsonBody(c, 1024));
+  if (!body.success) return fail(c, "invalid_request");
+  const access = await canAccessRestrictedService(c.env.SHOP_DB, customer.ref);
+  if (!access.allowed) return fail(c, "not_found");
+  if (access.minimalRecoveryOnly && body.data.filter === "offers") return fail(c, "forbidden");
+  const unread = await markInboxNotificationsRead(c.env.SHOP_DB, { customerId: customer.ref, through: body.data.through,
+    filter: access.minimalRecoveryOnly ? "orders" : body.data.filter });
+  return unread === null ? fail(c, "not_found") : c.json({ unread_count: unread }, 200, { "Cache-Control": "private, no-store" });
+});
+customerInbox.put("/:id/read", async (c) => {
+  const customer = c.get("principal");
+  const id = customerInboxNotificationIdSchema.safeParse(c.req.param("id"));
+  if (!id.success || !(await canAccessRestrictedService(c.env.SHOP_DB, customer.ref)).allowed) return fail(c, "not_found");
+  const unread = await markInboxNotificationsRead(c.env.SHOP_DB, { customerId: customer.ref, only: id.data });
+  return unread === null ? fail(c, "not_found") : c.json({ unread_count: unread }, 200, { "Cache-Control": "private, no-store" });
 });
 customerInbox.all("/", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 customerInbox.all("/:id/destination", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));

@@ -13,6 +13,7 @@ import {
   isPrivatePath,
   localizedUrl,
   normalizeBasePath,
+  openFaqs,
   HSK_LEVEL_SEO,
   ORDER_FAQS,
   ORDER_HOWTO_STEPS,
@@ -21,6 +22,7 @@ import {
   SHOP_BRAND,
   STATIC_SEO_COPY,
   SUPPORT_FAQS,
+  type OpenChannels,
   type SeoLang,
   type SeoVerificationCodes,
 } from "./config";
@@ -96,7 +98,10 @@ export async function resolveSeoPage(
   flags: Readonly<Record<string, boolean>>,
   rawPath: string,
   forcedLang?: SeoLang,
+  /** Custom orders need a customer account, so they open with sign-in. */
+  customOrders = false,
 ): Promise<ResolvedSeoPage> {
+  const open: OpenChannels = { china: flags[CATALOG_FLAGS.china] === true, custom: customOrders };
   const cleanOrigin = origin.replace(/\/+$/, "");
   const parsed = normalizeBasePath(rawPath);
   const lang: SeoLang = forcedLang ?? parsed.lang;
@@ -357,12 +362,13 @@ export async function resolveSeoPage(
           name: title,
           description,
           breadcrumbs,
-          howTo: {
-        name: lang === "ru" ? "Как заказать товар из Китая в Таджикистан" : "Чӣ тавр аз Чин ба Тоҷикистон фармоиш додан мумкин аст",
-        description,
-        steps: ORDER_HOWTO_STEPS,
-      },
-      faqs: ORDER_FAQS,
+          ...(open.custom ? {
+            howTo: {
+              name: lang === "ru" ? "Как заказать товар из Китая в Таджикистан" : "Чӣ тавр аз Чин ба Тоҷикистон фармоиш додан мумкин аст",
+              description, steps: ORDER_HOWTO_STEPS,
+            },
+            faqs: ORDER_FAQS,
+          } : {}),
         }),
       },
       noscriptHtml: `<main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p></main>`,
@@ -394,7 +400,7 @@ export async function resolveSeoPage(
           name: title,
           description,
           breadcrumbs,
-          faqs: SUPPORT_FAQS,
+          faqs: openFaqs(SUPPORT_FAQS, open),
         }),
       },
       noscriptHtml: `<main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p></main>`,
@@ -433,6 +439,14 @@ async function loadHtmlShell(c: AppContext, origin: string): Promise<string | nu
   }
 }
 
+// S15.01a: the page runs only the Shop's own files, talks only to the Shop and
+// cannot be framed. `wasm-unsafe-eval` is for the photo encoder in the admin;
+// JSON-LD is data and needs no exception.
+const PAGE_POLICY = [
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "media-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+
 async function handlePublicHtml(c: AppContext, rawPath: string) {
   const origin = c.get("config").origin;
   const langParam = c.req.query("lang");
@@ -445,6 +459,7 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
     c.get("config").releaseFlags,
     rawPath,
     forcedLang,
+    c.get("config").customerSignIn !== null,
   );
   const verification = readVerificationCodes(c.env);
   const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
@@ -456,6 +471,7 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Language": resolved.head.lang,
+    "Content-Security-Policy": PAGE_POLICY,
   };
   if (resolved.status === 404 || resolved.head.robots.includes("noindex")) {
     headers["X-Robots-Tag"] = "noindex, nofollow, noarchive";
@@ -511,6 +527,7 @@ seoRoutes.get("/api/v1/seo/meta", async (c) => {
     c.get("config").releaseFlags,
     path,
     forcedLang,
+    c.get("config").customerSignIn !== null,
   );
   return c.json({ status: resolved.status, head: resolved.head }, 200);
 });
