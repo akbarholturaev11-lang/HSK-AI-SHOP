@@ -235,9 +235,9 @@ describe("the switch and the settings", () => {
       expect(claims.offers.length).toBeGreaterThan(0);
       expect(claims.offers.every((o) => o.source === "laklak")).toBe(true);
       expect((await readSnapshotState(db)).outcome).toBe("unavailable");
-      // Even a broken database ends in one fixed log line.
+      // Even a broken database ends in fixed log lines without the cause.
       await run(production({ SHOP_DB: { prepare() { throw new Error("secret detail"); } } }));
-      expect(log.mock.calls).toEqual([["parent snapshot turn failed"]]);
+      expect(log.mock.calls).toEqual([["account deletion turn failed"], ["parent snapshot turn failed"]]);
     } finally { spy.mockRestore(); log.mockRestore(); }
   });
 });

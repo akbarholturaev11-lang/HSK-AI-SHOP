@@ -1,6 +1,6 @@
 // S04.01k–m, S15.03a over HTTP: support, addresses, settings, Inbox marks and
 // the account deletion request, as the browser sends them.
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
 import app from "../src/index";
@@ -193,6 +193,27 @@ it("keeps an account with an open order reachable until the order ends, then del
   expect(await count("SELECT COUNT(*) AS n FROM customers WHERE status = 'deleted'")).toBe(1);
   expect(await count("SELECT COUNT(*) AS n FROM orders WHERE order_status = 'completed'")).toBe(1);
   expect(await count("SELECT COUNT(*) AS n FROM account_deletion_requests WHERE status = 'completed'")).toBe(1);
+}, 20_000);
+
+it("finishes the other waiting deletions when one of them keeps failing", async () => {
+  const bad = await buyer("delete_bad"), good = await buyer("delete_good");
+  for (const [name, who] of [["badorder", bad], ["goodorder", good]] as const) {
+    await order(name, who.id, "active", "verified_paid");
+    expect((await call(who, "POST", "customer/settings/deletion", { confirmed: true })).body).toEqual({ status: "pending" });
+  }
+  await db.prepare("UPDATE orders SET order_status = 'completed', logistics_state = 'received'").run();
+  // The failing request is the oldest one, so it is tried first.
+  await db.prepare("UPDATE account_deletion_requests SET last_checked_at = '2026-01-01T00:00:00.000Z' WHERE customer_id = ?").bind(bad.id).run();
+  await db.prepare(`CREATE TRIGGER fixture_broken BEFORE UPDATE ON account_obligations WHEN OLD.customer_id = '${bad.id}'
+    BEGIN SELECT RAISE(ABORT, 'secret detail'); END`).run();
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    await continueAccountDeletions(db);
+    expect(log.mock.calls).toEqual([["account deletion step failed"]]);
+  } finally { log.mockRestore(); }
+  const status = async (id: string) => (await db.prepare("SELECT status FROM customers WHERE id = ?").bind(id).first<{ status: string }>())?.status;
+  expect([await status(bad.id), await status(good.id)]).toEqual(["restricted", "deleted"]);
+  expect(await count("SELECT COUNT(*) AS n FROM account_deletion_requests WHERE customer_id = ? AND last_checked_at > '2026-06-01'", bad.id)).toBe(1);
 }, 20_000);
 
 it("signs out this device only, or every Shop device when asked", async () => {

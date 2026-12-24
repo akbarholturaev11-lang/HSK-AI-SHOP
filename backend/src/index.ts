@@ -203,7 +203,12 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
   if (config.customReferenceFixtureTtlSeconds !== null) {
     await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
   }
-  await continueAccountDeletions(env.SHOP_DB, now);
+  try {
+    await continueAccountDeletions(env.SHOP_DB, now);
+  } catch {
+    // Planned notices still go out; the next turn tries the deletions again.
+    console.error("account deletion turn failed");
+  }
   if (config.telegram?.noticesFrom) {
     if (now.toISOString() < config.telegram.noticesFrom) return;
     await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);

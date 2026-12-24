@@ -891,9 +891,17 @@ export async function reconcileAccountDeletion(db: D1Database, customerId: strin
   return "pending";
 }
 
-/** Upkeep: finishes waiting requests once their last obligation is settled. */
+/** Upkeep: finishes waiting requests once their last obligation is settled.
+ *  One request that fails moves to the back and never holds the others. */
 export async function continueAccountDeletions(db: D1Database, now: Date = new Date(), limit = 10): Promise<void> {
   const waiting = await db.prepare(`SELECT customer_id FROM account_deletion_requests WHERE status = 'pending_obligations'
     ORDER BY last_checked_at ASC, id ASC LIMIT ?`).bind(limit).all<{ customer_id: string }>();
-  for (const { customer_id } of waiting.results) await reconcileAccountDeletion(db, customer_id, now);
+  for (const { customer_id } of waiting.results) {
+    try {
+      await reconcileAccountDeletion(db, customer_id, now);
+    } catch {
+      console.error("account deletion step failed");
+      await db.prepare("UPDATE account_deletion_requests SET last_checked_at = ? WHERE customer_id = ?").bind(now.toISOString(), customer_id).run();
+    }
+  }
 }
