@@ -166,8 +166,7 @@ describe("mounted catalog draft MCP", () => {
       const listed = await rpc(agents.catalog, "tools/list", undefined, config);
       expect(listed.status).toBe(200);
       const response = await listed.text();
-      expect(response).toContain("job_read");
-      expect(response).not.toContain(MCP_CATALOG_DRAFT_TOOL);
+      expect(JSON.parse(response)).toMatchObject({ result: { tools: [] } });
       const refused = await callDraft(agents.catalog, baseDraft, config);
       expect(await refused.json()).toMatchObject({ error: { code: -32602, message: "unknown tool" } });
     }

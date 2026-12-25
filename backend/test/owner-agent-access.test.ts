@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { MCP_CATALOG_DRAFT_TOOL } from "@hsk-ai-shop/shared";
+import { MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { digestToken, issueCredential, resolveCredential } from "../src/auth/credentials";
 import {
@@ -53,7 +53,7 @@ function token() {
 }
 
 const op = "fixture-agent-grant-op-00001";
-type Input = { name: string; digest: string };
+type Input = { name: string; digest: string; ttl_days?: number };
 type Owner = Awaited<ReturnType<typeof operator>>;
 async function approval(owner: Owner, body: Input, key = op) {
   const options = await call("/api/v1/owner/step-up/options", {
@@ -89,11 +89,14 @@ it("connects the named client by owner Passkey and revokes it on the mounted pro
   const newKey = "fixture-agent-grant-op-00002";
   expect((await call(base, input, { ...headers, "Idempotency-Key": newKey })).status).toBe(403);
   expect((await call(base, input, await approval(owner, input, newKey))).status).toBe(409);
-  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare"], ref: "shop-catalog:bro-shop:" + row.id });
+  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare", "jobs.run"], ref: "shop-catalog:bro-shop:" + row.id });
   expect(await (await call(base, undefined, owner.headers)).json()).toEqual({ credentials: [row] });
   const tools = await call(agentPath, list, agent);
   expect(tools.status).toBe(200);
-  expect(await tools.text()).toContain(MCP_CATALOG_DRAFT_TOOL);
+  const listed = await tools.text();
+  for (const name of [MCP_CATALOG_DRAFT_TOOL, "intake_resume", ...Object.keys(MCP_JOB_TOOLS)]) expect(listed).toContain(`"${name}"`);
+  const jobs = await call(agentPath, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "job_claim", arguments: { operation_key: "fixture-agent-claim-00001" } } }, agent);
+  expect(await jobs.json()).toMatchObject({ result: { isError: false, structuredContent: { job: null } } });
   const draft = await call(agentPath, { jsonrpc: "2.0", id: 2, method: "tools/call", params: {
     name: MCP_CATALOG_DRAFT_TOOL, arguments: {
       operation_key: "fixture-agent-draft-00001", slug: "fixture-hsk-copybook",
@@ -122,6 +125,19 @@ it("connects the named client by owner Passkey and revokes it on the mounted pro
   expect(await count("SELECT COUNT(*) AS n FROM audit_events WHERE action = 'credential.grant_catalog'")).toBe(2);
   const journal = await db.prepare("SELECT result FROM operation_journal WHERE operation_key = ?").bind(op).first();
   expect(JSON.stringify(journal)).not.toContain(input.digest);
+});
+
+it("connects for the number of days the owner approved with the Passkey", async () => {
+  const owner = await operator();
+  const input = { name: "claude-code", digest: await digestToken(token()), ttl_days: 30 };
+  const headers = await approval(owner, input);
+  // The approved length cannot be changed afterwards, and only the offered ones exist.
+  expect((await call(base, { ...input, ttl_days: 90 }, headers)).status).toBe(403);
+  expect((await call(base, { ...input, ttl_days: 365 }, headers)).status).toBe(400);
+  const granted = await call(base, input, headers);
+  expect(granted.status).toBe(201);
+  const { expires_at } = await granted.json() as { expires_at: string };
+  expect(Math.round((Date.parse(expires_at) - Date.now()) / 86_400_000)).toBe(30);
 });
 
 it("rejects altered requests, agent self-grants and a Passkey approval from another owner session", async () => {

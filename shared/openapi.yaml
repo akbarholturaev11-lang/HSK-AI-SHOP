@@ -303,7 +303,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
     post:
       operationId: grantCatalogAgentCredential
-      summary: Direct Shop owner Passkey approval of the named client's existing catalog scope.
+      summary: Direct Shop owner Passkey approval of the named client to prepare catalog work and take its jobs.
       security: [{ ownerSession: [] }]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -322,6 +322,7 @@ paths:
               properties:
                 name: { type: string, pattern: "^[a-z][a-z0-9_-]{1,39}$" }
                 digest: { type: string, pattern: "^[a-f0-9]{64}$" }
+                ttl_days: { enum: [1, 30, 90], description: Bound to the Passkey approval. Absent means 8 hours. }
       responses:
         "201":
           description: Catalog access granted; the client retains the bearer.
@@ -1354,10 +1355,35 @@ paths:
   # unresolved external effect), recalculation_required (outputs computed
   # from an old policy revision), revision_conflict, operation_key_reused,
   # paused (automation), not_found (missing or outside the agent's scope).
+  /api/v1/agent/jobs:
+    get:
+      operationId: jobList
+      summary: Up to 50 jobs in the agent's scope, without checkpoints or outputs. A lease that ran out counts as ready.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - { name: view, in: query, schema: { enum: [ready, open, mine, finished], default: open } }
+      responses:
+        "200":
+          description: Jobs by priority, or finished jobs newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [jobs, has_more]
+                properties:
+                  has_more: { type: boolean }
+                  jobs:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: "#/components/schemas/JobListItem" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /api/v1/agent/jobs/claim:
     post:
       operationId: jobClaim
-      summary: Claim the next eligible job in the agent's scope; job is null when none is ready.
+      summary: Claim the next eligible job in the agent's scope, or the one named by job_id; job is null when none is ready.
       security: [{ bearerCredential: [] }]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1380,6 +1406,16 @@ paths:
                     oneOf:
                       - $ref: "#/components/schemas/JobView"
                       - type: "null"
+                  work:
+                    type: object
+                    description: What the claimed job is about.
+                    additionalProperties: false
+                    required: [kind, target_kind, target_ref, next_action]
+                    properties:
+                      kind: { type: string }
+                      target_kind: { type: string }
+                      target_ref: { type: string }
+                      next_action: { type: [string, "null"] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -1464,6 +1500,90 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/block:
+    post:
+      operationId: jobBlock
+      summary: Hold a held job with a blocker code when evidence, approval or a dependency is missing.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCodeRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/unblock:
+    post:
+      operationId: jobUnblock
+      summary: Put a blocked job back in the queue; refused while an external effect is unresolved.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobUnblockRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/retry:
+    post:
+      operationId: jobRetry
+      summary: Retry a held job later with backoff; the last attempt fails it.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCodeRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/jobs/{id}/fail:
+    post:
+      operationId: jobFail
+      summary: Mark a held job as permanently failed.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCodeRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
   /api/v1/agent/jobs/{id}/complete:
     post:
       operationId: jobComplete
@@ -1485,18 +1605,104 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/sources/schedule-checks:
+    post:
+      operationId: agentScheduleSourceChecks
+      summary: Queue one catalog.source_check job per source whose 12 or 24 hour check is due; the same window adds nothing.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                only_when_needed: { type: boolean }
+                sku_id: { type: string, pattern: "^sku_[A-Za-z0-9_-]{22}$" }
+      responses:
+        "200":
+          description: Queued, already queued and skipped sources.
+          content:
+            application/json:
+              schema: { type: object }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/sources/{id}:
+    get:
+      operationId: agentReadSource
+      summary: One supplier source with its link, exact variant and current terms.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The source.
+          content:
+            application/json:
+              schema: { type: object, required: [source], properties: { source: { type: object } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/sources/{id}/observe:
+    post:
+      operationId: agentObserveSource
+      summary: Record what the supplier page shows now, with a listing capture as evidence. The variant must match exactly.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, pack_qty, attributes, terms, evidence_id, observed_at]
+              properties:
+                expected_revision: { type: integer, minimum: 1 }
+                pack_qty: { type: integer, minimum: 1, maximum: 10000 }
+                attributes: { type: object, additionalProperties: { type: string } }
+                terms: { type: object, required: [verified_url, origin_country] }
+                evidence_id: { type: string }
+                observed_at: { type: string, format: date-time }
+                expires_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The saved revision and the number of changed terms.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [source_id, revision, material_revision, changed]
+                properties:
+                  source_id: { type: string }
+                  revision: { type: integer }
+                  material_revision: { type: integer }
+                  changed: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
   /api/v1/agent/mcp:
     post:
       operationId: agentMcp
       summary: Remote MCP, stateless JSON-RPC 2.0 (initialize, ping, tools/list, tools/call).
       description: >-
-        Job tools share the REST command contract. In production and loopback local/test, a
-        catalog.prepare agent can also call catalog_create_product_draft with
-        operation_key, slug, title_tj, title_ru, and categories. It creates only the
-        existing private educational catalog draft and returns its product_id.
-        The owner opens that exact record through GET /api/v1/owner/products/{id}.
-        Source, stock, price, publication, and provider actions are not tool arguments.
-        Non-loopback preview does not expose this catalog tool.
+        Every tool runs the command of its REST route, with the path id and operation_key as
+        arguments. A jobs.run agent gets the job_* tools. In production and loopback local/test a
+        catalog.prepare agent also gets products, intake, offers, media, sources and
+        evidence_view (a linked photo up to 3 MB). Uploads stay on REST. The owner's price, stock
+        and finance records are not tool arguments. A refusal adds fields (refused input names)
+        or reason (which rule refused) to error.code.
       security: [{ bearerCredential: [] }]
       requestBody:
         required: true
@@ -1873,7 +2079,7 @@ paths:
                     items:
                       type: object
                       additionalProperties: false
-                      required: [id, kind, target_kind, target_ref, title_tj, title_ru, state, external_effect_state, owner_holding, updated_at]
+                      required: [id, kind, target_kind, target_ref, title_tj, title_ru, state, external_effect_state, owner_holding, blocker_code, revision, updated_at]
                       properties:
                         id: {type: string}
                         kind: {type: string}
@@ -1884,10 +2090,43 @@ paths:
                         state: {enum: [QUEUED, RUNNING, RETRY_WAIT, BLOCKED, SUCCEEDED, FAILED, CANCELLED]}
                         external_effect_state: {enum: [NONE, PENDING, UNKNOWN, DONE]}
                         owner_holding: {type: boolean}
+                        blocker_code: {type: [string, "null"]}
+                        revision: {type: integer, minimum: 1}
                         updated_at: {type: string}
         "400": {description: Invalid group or pagination.}
         "401": {description: No owner session.}
         "403": {description: Not an authorized owner.}
+  /api/v1/owner/catalog/jobs/{id}:
+    post:
+      operationId: ownerControlCatalogJob
+      summary: Take an unfinished agent job over, hand it back, unblock, cancel or complete it, or settle its unknown external effect.
+      description: >-
+        Taking over raises the lease generation, so a late write of the previous runner is refused. settle, hand_back and
+        complete need the owner to hold the job. An unresolved external effect blocks unblock, cancel and complete. An
+        intake is completed only through its resume route.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expected_revision]
+              properties:
+                action: { enum: [take_over, hand_back, unblock, cancel, complete, settle] }
+                effect: { enum: [DONE, NONE], description: Only with settle. }
+                expected_revision: { type: integer, minimum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/owner/carrier-directory:
     get:
       operationId: ownerReadCarrierDirectory
@@ -2838,7 +3077,34 @@ components:
       type: object
       additionalProperties: false
       properties:
+        job_id: { type: string, pattern: "^job_[A-Za-z0-9_-]{22}$" }
         lease_seconds: { type: integer, minimum: 30, maximum: 3600 }
+    JobUnblockRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision]
+      properties:
+        expected_revision: { type: integer, minimum: 0 }
+    JobCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [generation, expected_revision, code]
+      properties:
+        generation: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 0 }
+        code: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
+    JobListItem:
+      allOf:
+        - $ref: "#/components/schemas/JobView"
+        - type: object
+          required: [kind, target_kind, target_ref, next_action, created_at, updated_at]
+          properties:
+            kind: { type: string }
+            target_kind: { type: string }
+            target_ref: { type: string }
+            next_action: { type: [string, "null"] }
+            created_at: { type: string }
+            updated_at: { type: string }
     JobHolderRequest:
       type: object
       additionalProperties: false

@@ -424,6 +424,8 @@ export async function createJob(db: D1Database, principal: Principal, input: Cre
 
 export interface ClaimInput {
   key: string;
+  // One named job instead of the next by priority.
+  jobId?: string;
   leaseSeconds?: number;
   now?: Date;
 }
@@ -441,7 +443,7 @@ const EFFECTIVE_PRIORITY =
 export async function claimJob(db: D1Database, principal: Principal, input: ClaimInput): Promise<JobResult> {
   const now = input.now ?? new Date();
   const actor = actorLabel(principal);
-  const hash = await payloadHash("job.claim", "-", { lease_seconds: input.leaseSeconds ?? null });
+  const hash = await payloadHash("job.claim", "-", { lease_seconds: input.leaseSeconds ?? null, ...(input.jobId === undefined ? {} : { job_id: input.jobId }) });
   const prior = await replay(db, input.key, actor, "job.claim", hash, null);
   if (prior !== null) return prior;
   if (principal.kind !== "agent" && principal.kind !== "service") return deny("forbidden");
@@ -461,6 +463,10 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
       sql += ` AND agent_scope IN (${scopes.map(() => "?").join(", ")})`;
       params.push(...scopes);
     }
+    if (input.jobId !== undefined) {
+      sql += " AND id = ?";
+      params.push(input.jobId);
+    }
     if (tried.length > 0) {
       sql += ` AND id NOT IN (${tried.map(() => "?").join(", ")})`;
       params.push(...tried);
@@ -468,7 +474,8 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
     sql += ` ORDER BY ${EFFECTIVE_PRIORITY}, created_at, id LIMIT 1`;
     params.push(iso(now), JOB_DEFAULTS.agingSeconds);
     const row = await db.prepare(sql).bind(...params).first<JobRow>();
-    if (row === null) return deny("none_available");
+    // A named job that is held, blocked, waiting or finished is not free.
+    if (row === null) return input.jobId === undefined ? deny("none_available") : deny("invalid_state", input.jobId);
     const generation = row.lease_generation + 1;
     const attempts = row.attempts + 1;
     const { result, next } = await commit(db, {
@@ -698,9 +705,15 @@ export async function saveCheckpoint(db: D1Database, principal: Principal, input
         .all<{ id: string; owner_kind: string; owner_ref: string }>();
       const rows = found.results;
       if (rows.length !== evidence.length) return deny("invalid_request", row.id);
-      // Only the owner may link evidence someone else uploaded.
-      if (principal.kind !== "owner" && rows.some((e) => e.owner_kind !== principal.kind || e.owner_ref !== principal.ref)) {
-        return deny("forbidden", row.id);
+      // Only the owner may link evidence someone else uploaded. What an
+      // earlier holder already linked to this job stays usable on it.
+      const foreign = rows.filter((e) => e.owner_kind !== principal.kind || e.owner_ref !== principal.ref).map((e) => e.id);
+      if (principal.kind !== "owner" && foreign.length > 0) {
+        const linked = await db
+          .prepare(`SELECT COUNT(DISTINCT evidence_id) AS n FROM job_outputs WHERE job_id = ? AND evidence_id IN (${foreign.map(() => "?").join(", ")})`)
+          .bind(row.id, ...foreign)
+          .first<{ n: number }>();
+        if (linked?.n !== foreign.length) return deny("forbidden", row.id);
       }
     }
   }
@@ -762,7 +775,8 @@ export async function handBack(db: D1Database, principal: Principal, input: Hold
   const start = await holderStart(db, principal, input, "job.handback", {});
   if ("done" in start) return start.done;
   if (principal.kind !== "owner") return deny("forbidden", start.row.id);
-  const set = letGo(start.row);
+  // A person looked at it: the runner gets its full number of attempts again.
+  const set = { ...letGo(start.row), attempts: 0 };
   return holderCommit(db, principal, input, start, "job.handback", set, { audit: { to: String(set.state).toLowerCase() } });
 }
 
@@ -944,7 +958,7 @@ export async function unblockJob(db: D1Database, principal: Principal, input: Ta
     pauses: pauseFor(principal),
     row,
     expectedRevision: input.expectedRevision,
-    set: { state: "QUEUED", blocker_code: null },
+    set: { state: "QUEUED", blocker_code: null, attempts: 0 },
     audit: {},
     now,
   });
@@ -1037,6 +1051,39 @@ export async function currentOutputs(db: D1Database, jobId: string): Promise<Job
 // recalculation; committed values and values with no policy basis never do.
 export function needsRecalculation(output: JobOutput, current: PolicyRevisions): boolean {
   return !output.committed && !policyMatches(output.policy, current);
+}
+
+export type JobListView = "ready" | "open" | "mine" | "finished";
+export type JobListItem = JobView & Pick<JobRow, "kind" | "target_kind" | "target_ref" | "next_action" | "created_at" | "updated_at">;
+const LIST_PAGE = 50;
+
+// What an agent may see (visibleTo), without checkpoints or outputs. A lease
+// that ran out counts as ready: the next claim releases it first.
+export async function listJobs(db: D1Database, principal: Principal, listView: JobListView, now: Date = new Date()): Promise<{ jobs: JobListItem[]; has_more: boolean }> {
+  if (principal.kind !== "agent") return { jobs: [], has_more: false };
+  const held = "(lease_owner_kind = 'agent' AND lease_owner_ref = ?)";
+  const scopes = principal.scopes.filter((s) => KIND.test(s));
+  const inScope = scopes.length === 0 ? "0" : `(runner = 'agent' AND agent_scope IN (${scopes.map(() => "?").join(", ")}))`;
+  const at = iso(now);
+  const [where, extra]: [string, string[]] = {
+    ready: [`(state = 'QUEUED' OR (state = 'RETRY_WAIT' AND not_before <= ?) OR (state = 'RUNNING' AND lease_owner_kind <> 'owner'
+      AND lease_until <= ? AND external_effect_state IN ('NONE', 'DONE')))`, [at, at]] as [string, string[]],
+    open: ["state NOT IN ('SUCCEEDED', 'CANCELLED')", []] as [string, string[]],
+    mine: [`state = 'RUNNING' AND ${held}`, [principal.ref]] as [string, string[]],
+    finished: ["state IN ('SUCCEEDED', 'CANCELLED')", []] as [string, string[]],
+  }[listView];
+  const rows = await db
+    .prepare(`SELECT * FROM agent_jobs WHERE (${held} OR ${inScope}) AND (${where}) AND NOT ${quarantinedSql("job", "agent_jobs.id")}
+      ORDER BY ${listView === "finished" ? "updated_at DESC" : "priority, created_at"}, id LIMIT ${LIST_PAGE + 1}`)
+    .bind(principal.ref, ...scopes, ...extra)
+    .all<JobRow>();
+  return {
+    jobs: rows.results.slice(0, LIST_PAGE).map((row) => ({
+      ...view(row), kind: row.kind, target_kind: row.target_kind, target_ref: row.target_ref, next_action: row.next_action,
+      created_at: row.created_at, updated_at: row.updated_at,
+    })),
+    has_more: rows.results.length > LIST_PAGE,
+  };
 }
 
 export interface JobDetail {

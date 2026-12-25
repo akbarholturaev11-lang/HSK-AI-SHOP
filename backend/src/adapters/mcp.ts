@@ -8,28 +8,44 @@
 // no batches. PLAN leaves the transport open and prefers a simple stateless
 // one; decided by default 2026-12-18 (register, task 3.7).
 //
-// Job calls go through runJobCommand; catalog draft preparation uses the
-// existing product.create domain. Both reuse canonical authority and data.
-// A refusal is a tool result with isError true and the same error code REST
-// returns; JSON-RPC errors are only for malformed protocol messages.
+// Every tool goes through the command layer its REST route uses
+// (jobs-commands.ts, catalog-commands.ts), so authority and data are the
+// same. A refusal is a tool result with isError true and the same error code
+// REST returns, plus the refused field names or the rule that refused;
+// JSON-RPC errors are only for malformed protocol messages.
 import { Hono } from "hono";
 import {
-  MCP_CATALOG_DRAFT_TOOL,
+  CATALOG_COMMANDS,
+  MCP_CATALOG_TOOLS,
+  MCP_EVIDENCE_TOOL,
   MCP_JOB_TOOLS,
-  mcpCatalogDraftArgsSchema,
-  mcpCatalogDraftTool,
+  mcpCatalogToolList,
+  mcpEvidenceArgsSchema,
+  mcpEvidenceTool,
   mcpJobToolList,
   type McpJobToolName,
 } from "@hsk-ai-shop/shared";
-import { createProduct } from "../catalog";
-import { catalogErrorCode } from "../routes/errors";
+import { readEvidenceImage } from "../evidence/store";
 import { fail, jsonBody, type AppEnv } from "../http";
+import { issueFields, runCatalogCommand } from "./catalog-commands";
 import { JOB_BODY_BYTES, runJobCommand } from "./jobs-commands";
 
 export const mcp = new Hono<AppEnv>();
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 const SERVER_INFO = { name: "hsk-ai-shop", version: "v1" };
+
+// Read by the agent once, on connection.
+const INSTRUCTIONS = [
+  "HSK AI Shop: work on catalog jobs. One job has one holder at a time.",
+  "1. job_list (view ready) shows what waits; job_claim takes the next one or the one you name. The lease lasts 10 minutes: job_renew extends it.",
+  "2. kind catalog.intake: intake_get shows the link, photos and missing_fields; add verified facts with intake_resume, which also claims a free or blocked intake for you. It ends by itself when nothing is missing.",
+  "3. kind catalog.source_check: source_get on target_ref, open the supplier page, source_observe with a new screenshot, then job_complete.",
+  "4. Other kinds: save progress with job_checkpoint, end with job_complete. Cannot go on: job_block with the reason, or job_release for another runner.",
+  "Every write needs its own operation_key; after a lost answer repeat the same call with the same key. revision_conflict or lease_lost: read the job again before the next write.",
+  "Never invent a price, pack size, stock or link. Unknown facts stay out and the owner sees them as missing.",
+].join("\n");
+const IMAGE_BYTES = 3 * 1024 * 1024;
 
 type RpcId = string | number;
 interface RpcRequest {
@@ -53,6 +69,19 @@ function isRequest(v: unknown): v is RpcRequest {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+type Refusal = { code: string; fields?: string[]; reason?: string; blocked?: unknown };
+// Only the keys that say something: { error: { code, fields?, reason? } }.
+const refusal = ({ code, fields, reason, blocked }: Refusal) => toolResult({
+  error: { code, ...(fields === undefined ? {} : { fields }), ...(reason === undefined ? {} : { reason }) },
+  ...(blocked === undefined ? {} : { blocked: true, evaluation: blocked }),
+}, true);
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s);
+}
+
 function toolResult(body: unknown, isError: boolean) {
   const structured = isObject(body) ? body : { value: body };
   return { content: [{ type: "text", text: JSON.stringify(structured) }], structuredContent: structured, isError };
@@ -73,47 +102,50 @@ mcp.post("/", async (c) => {
   // Production origin is already validated in env.ts. Remote preview is not
   // a catalog-write surface; production uses the same scoped catalog service.
   const catalogSurface = config.envName === "production" || ["localhost", "127.0.0.1", "[::1]"].includes(config.rpId);
+  const jobTools = principal.scopes.includes("jobs.run");
 
   switch (message.method) {
     case "initialize":
       return reply(id, {
-        result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO },
+        result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
       });
     case "ping":
       return reply(id, { result: {} });
     case "tools/list":
       return reply(id, { result: { tools: [
-        ...mcpJobToolList(),
-        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [mcpCatalogDraftTool()] : []),
+        ...(jobTools ? mcpJobToolList() : []),
+        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [...mcpCatalogToolList(), mcpEvidenceTool()] : []),
       ] } });
     case "tools/call": {
       const params = message.params;
       if (!isObject(params) || typeof params.name !== "string") {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
-      const catalogTool = catalogSurface && params.name === MCP_CATALOG_DRAFT_TOOL;
-      if (!catalogTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
+      const catalogTool = catalogSurface && Object.hasOwn(MCP_CATALOG_TOOLS, params.name) ? MCP_CATALOG_TOOLS[params.name] : undefined;
+      const evidenceTool = catalogSurface && params.name === MCP_EVIDENCE_TOOL;
+      if (catalogTool === undefined && !evidenceTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
       const args = params.arguments === undefined ? {} : params.arguments;
       if (!isObject(args)) return reply(id, { error: { code: INVALID_PARAMS, message: "arguments must be an object" } });
-      if (catalogTool) {
-        const parsed = mcpCatalogDraftArgsSchema.safeParse(args);
-        if (!parsed.success) return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
-        const d = parsed.data;
-        const outcome = await createProduct(c.env.SHOP_DB, principal, {
-          key: d.operation_key,
-          slug: d.slug,
-          titleTj: d.title_tj,
-          titleRu: d.title_ru,
-          scope: "educational",
-          categories: d.categories,
+      if (evidenceTool) {
+        const parsed = mcpEvidenceArgsSchema.safeParse(args);
+        if (!parsed.success) return reply(id, { result: refusal({ code: "invalid_request", fields: issueFields(parsed.error.issues) }) });
+        const image = await readEvidenceImage(c.env.SHOP_DB, c.env.SHOP_MEDIA, principal, parsed.data.evidence_id, IMAGE_BYTES);
+        if (!image.ok) return reply(id, { result: refusal(image) });
+        const result = toolResult(image.record, false);
+        return reply(id, { result: { ...result, content: [...result.content, { type: "image", data: base64(image.bytes), mimeType: image.record.content_type }] } });
+      }
+      if (catalogTool !== undefined) {
+        const { operation_key, ...body } = args;
+        // No agent holds a social-publishing scope, so the switch is not offered here.
+        if ("dispatch_social" in body) return reply(id, { result: refusal({ code: "invalid_request", fields: ["dispatch_social"] }) });
+        const write = CATALOG_COMMANDS[catalogTool.command].write;
+        const outcome = await runCatalogCommand(c.env.SHOP_DB, principal, catalogTool.command, {
+          operationKey: typeof operation_key === "string" ? operation_key : undefined,
+          body: write || operation_key === undefined ? body : args,
         });
-        return reply(id, {
-          result: outcome.outcome === "applied" || outcome.outcome === "replayed"
-            ? toolResult({ product_id: outcome.productId }, false)
-            : toolResult({ error: { code: catalogErrorCode(outcome.outcome) } }, true),
-        });
+        return reply(id, { result: outcome.ok ? toolResult(outcome.body, false) : refusal(outcome) });
       }
       const tool = MCP_JOB_TOOLS[params.name as McpJobToolName];
       const body: Record<string, unknown> = { ...args };
@@ -121,14 +153,14 @@ mcp.post("/", async (c) => {
       let operationKey: string | undefined;
       if (tool.command !== "job.claim" && "job_id" in body) {
         if (typeof body.job_id !== "string") {
-          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+          return reply(id, { result: refusal({ code: "invalid_request", fields: ["job_id"] }) });
         }
         jobId = body.job_id;
         delete body.job_id;
       }
-      if (tool.command !== "job.read" && "operation_key" in body) {
+      if (tool.command !== "job.read" && tool.command !== "job.list" && "operation_key" in body) {
         if (typeof body.operation_key !== "string") {
-          return reply(id, { result: toolResult({ error: { code: "invalid_request" } }, true) });
+          return reply(id, { result: refusal({ code: "invalid_request", fields: ["operation_key"] }) });
         }
         operationKey = body.operation_key;
         delete body.operation_key;
@@ -138,9 +170,7 @@ mcp.post("/", async (c) => {
         operationKey,
         body,
       });
-      return reply(id, {
-        result: outcome.ok ? toolResult(outcome.body, false) : toolResult({ error: { code: outcome.code } }, true),
-      });
+      return reply(id, { result: outcome.ok ? toolResult(outcome.body, false) : refusal(outcome) });
     }
     default:
       return reply(id, { error: { code: METHOD_NOT_FOUND, message: "method not found" } });

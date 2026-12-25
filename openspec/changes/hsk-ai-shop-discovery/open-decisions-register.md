@@ -319,6 +319,20 @@ Decided by default under the owner instruction of 2026-12-18. Each line can be r
 | New error codes, all 409: `lease_lost` (fenced or expired lease), `state_conflict` (wrong state, unresolved external effect, committed output, duplicate), `recalculation_required` (output from an old policy revision). A refused MCP tool call returns the same code in `structuredContent.error.code` with `isError` true. | Agents can tell "stop, you lost the job" from "fix the state" from "recompute". |
 | Current policy revisions are empty until pricing and eligibility settings are versioned. | Nothing to compare against yet; the settings step fills it in. |
 
+### Implementation defaults — agent jobs over MCP, 2026-12-25
+
+The owner asked on 2026-12-25 that MCP really works and that extra limits on taking, passing and doing jobs are removed. Each line can be reversed by the owner.
+
+| Default | Why |
+|---|---|
+| The Passkey approval of a named client gives `catalog.prepare` and `jobs.run` together, for 1, 30 or 90 days as the owner chooses. | With `catalog.prepare` alone every job tool refused; 8 hours could not carry the 12 and 24 hour source checks (S06.04a). One common least-privilege set, no permission panel (S15.02b). |
+| A claim may name one job; every claim first releases leases that ran out, and the scheduled turn does the same. | A job of a runner that died was never returned. |
+| Products, intake, offers, photos and sources are MCP tools too, through the same commands as REST. Social posting is not. | S13.02b: the same authorized capabilities on both. |
+| Evidence linked to an agent job may be read and cited by any agent with that job's scope; linking stays with its uploader and the owner. | The next runner has to see the photo it works from. |
+| An intake changes only through its own commands, never through `job_checkpoint` or `job_complete`. | A general write could erase its facts or close it without an offer. |
+| Unblocking and an owner's hand back give the job its full number of attempts again. | Its cause was resolved. |
+| The owner takes over, hands back, unblocks, cancels, completes and settles an unknown effect in «Агент вазифалари». | S06.07a makes takeover mandatory; until now it had no route or button. |
+
 ### Owner decision — HSK-AI-Bot draft PR for the Shop admin section, 2026-12-18
 
 Owner answered "Ha, PR ochsin" at 06:29Z. When the plan reaches the Shop section of the single admin panel, a separate draft PR is opened in HSK-AI-Bot for that section's code and the D27 update. It is never merged, and it stays limited to the Shop panel section and D27; anything beyond that is asked first.

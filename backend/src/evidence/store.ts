@@ -3,15 +3,16 @@
 // - Bytes live in the private R2 bucket under a random key that never leaves
 //   the server. Clients see only an evidence id.
 // - The uploader owns the row. The owner reads every row; anyone else reads
-//   only rows they uploaded. A foreign or unknown id answers not_found and
+//   only rows they uploaded, and an agent also the supplier photos linked to
+//   a job in its scope. A foreign or unknown id answers not_found and
 //   writes a "denied" audit row, so probing leaves a trace.
 // - Content is fetched with a ticket: 60 seconds, single use, bound to the
 //   credential that asked and to one evidence id.
 // - File content is data. Nothing in it is parsed for meaning, logged or
 //   copied into a row; only the server-built facts (kind, type, size,
 //   digest) are stored.
-import { evidenceRecordSchema, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
-import { actorLabel, pauseScopesFor, POLICY, type Principal, type PrincipalKind } from "../auth/policy";
+import { evidenceRecordSchema, type ErrorCode, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
+import { actorLabel, authorize, pauseScopesFor, POLICY, type Principal, type PrincipalKind } from "../auth/policy";
 import { digestToken } from "../auth/credentials";
 import { pauseActive, priorCreate } from "../db";
 import { auditInsert, recordAudit } from "../audit";
@@ -94,11 +95,21 @@ export function visibleTo(row: EvidenceRow, p: Principal): boolean {
   return p.kind === "owner" || (row.owner_kind === p.kind && row.owner_ref === p.ref);
 }
 
+// Source photos and supplier documents linked to an agent job are its input:
+// any agent with that job's scope may open and cite them, whoever uploaded
+// them. Only the owner or the uploader can create the link (jobs/index.ts).
+async function linkedToAgentJob(db: D1Database, row: EvidenceRow, p: Principal): Promise<boolean> {
+  if (p.kind !== "agent" || p.scopes.length === 0 || !UPLOAD_KINDS.agent.includes(row.kind)) return false;
+  return (await db.prepare(`SELECT 1 FROM job_outputs o JOIN agent_jobs j ON j.id = o.job_id
+    WHERE o.evidence_id = ? AND j.runner = 'agent' AND j.agent_scope IN (${p.scopes.map(() => "?").join(", ")}) LIMIT 1`)
+    .bind(row.id, ...p.scopes).first()) !== null;
+}
+
 // References become visible to the owner only after this precise intent
 // committed an order which actually contains the photo. A held/draft/uploaded
 // image is not agent input. The current manual sourcing job is service-run.
 export async function canReadEvidence(db: D1Database, row: EvidenceRow, p: Principal): Promise<boolean> {
-  if (row.kind !== "custom_reference_photo") return visibleTo(row, p);
+  if (row.kind !== "custom_reference_photo") return visibleTo(row, p) || linkedToAgentJob(db, row, p);
   if (p.kind !== "customer" && p.kind !== "owner") return false;
   if (p.kind === "customer") {
     if (p.ref !== row.owner_ref) return false;
@@ -124,7 +135,7 @@ export async function assertEvidenceUsable(
   kinds: readonly EvidenceKind[],
 ): Promise<boolean> {
   const row = await loadEvidence(db, id);
-  return row !== null && visibleTo(row, p) && kinds.includes(row.kind);
+  return row !== null && kinds.includes(row.kind) && (visibleTo(row, p) || await linkedToAgentJob(db, row, p));
 }
 
 export async function auditDenied(db: D1Database, p: Principal, action: "evidence.read" | "evidence.ticket", id: string) {
@@ -289,6 +300,25 @@ export async function redeemTicket(
     outcome: "read",
   });
   return { row, object };
+}
+
+// The bytes of one image for a Remote MCP client, under the same access
+// check, ticket and audit rows as the REST download.
+export async function readEvidenceImage(db: D1Database, media: R2Bucket, p: Principal, id: string, maxBytes: number):
+Promise<{ ok: true; record: EvidenceRecord; bytes: Uint8Array } | { ok: false; code: ErrorCode; reason?: string }> {
+  const row = await loadEvidence(db, id);
+  const decision = authorize(p, { action: "evidence.read", resource: { type: "evidence", ownerRef: row?.owner_kind === "customer" ? row.owner_ref : null } });
+  if (!decision.allow && decision.code !== "not_found") return { ok: false, code: decision.code };
+  if (!decision.allow || row === null || !(await canReadEvidence(db, row, p))) {
+    await auditDenied(db, p, "evidence.read", id);
+    return { ok: false, code: "not_found" };
+  }
+  if (!row.content_type.startsWith("image/")) return { ok: false, code: "unsupported_media_type", reason: "not_an_image" };
+  if (row.byte_size > maxBytes) return { ok: false, code: "payload_too_large" };
+  const ticket = await issueTicket(db, p, row);
+  const got = ticket === null ? null : await redeemTicket(db, media, p, ticket.token);
+  if (got === null) return { ok: false, code: ticket === null ? "unauthorized" : "not_found" };
+  return { ok: true, record: toRecord(got.row), bytes: new Uint8Array(await got.object.arrayBuffer()) };
 }
 
 // Bounded cleanup using the existing Worker schedule in isolated fixture

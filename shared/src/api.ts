@@ -149,7 +149,11 @@ const holderFields = {
   expected_revision: z.number().int().min(0),
 };
 
-export const jobClaimRequestSchema = z.object({ lease_seconds: leaseSecondsSchema.optional() }).strict();
+// Without job_id the next job by priority; with it that one job, if it is free.
+export const jobClaimRequestSchema = z.object({ job_id: jobIdSchema.optional(), lease_seconds: leaseSecondsSchema.optional() }).strict();
+export const jobListViewSchema = z.enum(["ready", "open", "mine", "finished"]);
+export const jobListRequestSchema = z.object({ view: jobListViewSchema.optional() }).strict();
+export type JobListRequest = z.infer<typeof jobListRequestSchema>;
 export const jobRenewRequestSchema = z.object({ ...holderFields, lease_seconds: leaseSecondsSchema.optional() }).strict();
 export const jobOutputInputSchema = z
   .object({
@@ -171,6 +175,7 @@ export const jobCheckpointRequestSchema = z
   })
   .strict();
 export const jobReleaseRequestSchema = z.object(holderFields).strict();
+export const jobUnblockRequestSchema = z.object({ expected_revision: holderFields.expected_revision }).strict();
 export const jobCodeSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 export const jobBlockRequestSchema = z.object({ ...holderFields, code: jobCodeSchema }).strict();
 export const jobRetryRequestSchema = z.object({ ...holderFields, code: jobCodeSchema }).strict();
@@ -204,6 +209,11 @@ export const jobViewSchema = z
   })
   .strict();
 export type JobViewBody = z.infer<typeof jobViewSchema>;
+export const jobListItemSchema = jobViewSchema.extend({
+  kind: z.string(), target_kind: z.string(), target_ref: z.string(), next_action: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
+}).strict();
+export const jobListSchema = z.object({ jobs: z.array(jobListItemSchema).max(50), has_more: z.boolean() }).strict();
+export type JobList = z.infer<typeof jobListSchema>;
 export const jobReadRequestSchema = z.object({}).strict();
 
 // Step 3.7. Remote MCP tools for the same job commands. Arguments are the
@@ -212,6 +222,11 @@ export const jobReadRequestSchema = z.object({}).strict();
 const jobIdArg = { job_id: jobIdSchema };
 const operationKeyArg = { operation_key: operationKeySchema };
 export const MCP_JOB_TOOLS = {
+  job_list: {
+    command: "job.list",
+    description: "List jobs in your scope, up to 50. view: ready = can be claimed now, open = everything unfinished (default), mine = held by you, finished.",
+    args: jobListRequestSchema,
+  },
   job_read: {
     command: "job.read",
     description: "Read one job you may see: state, lease, checkpoint and current outputs.",
@@ -219,7 +234,7 @@ export const MCP_JOB_TOOLS = {
   },
   job_claim: {
     command: "job.claim",
-    description: "Claim the next eligible job in your scope. Returns job null when none is ready.",
+    description: "Take a job: the next one by priority, or the one named by job_id. Returns job null when none is ready; work names its kind and target, job_read has the saved progress. Send its latest lease_generation (as generation) and revision (as expected_revision) with every later call on it.",
     args: jobClaimRequestSchema.extend(operationKeyArg),
   },
   job_renew: {
@@ -234,13 +249,18 @@ export const MCP_JOB_TOOLS = {
   },
   job_release: {
     command: "job.release",
-    description: "Give a job you hold back to the queue.",
+    description: "Give a job you hold back to the queue. Its checkpoint and outputs stay for the next runner.",
     args: jobReleaseRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
   },
   job_block: {
     command: "job.block",
     description: "Hold a job you hold with a blocker code when evidence, approval or an external dependency is missing.",
     args: jobBlockRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
+  },
+  job_unblock: {
+    command: "job.unblock",
+    description: "Put a BLOCKED job back in the queue once what it was missing is there. Refused while an external effect is unresolved.",
+    args: jobUnblockRequestSchema.extend({ ...jobIdArg, ...operationKeyArg }),
   },
   job_retry: {
     command: "job.retry",
@@ -300,16 +320,6 @@ export type OwnerEditProductTextRequest = z.infer<typeof ownerEditProductTextReq
 // Keep the existing agent tool's input contract and scope unchanged.
 export const MCP_CATALOG_DRAFT_TOOL = "catalog_create_product_draft";
 export const mcpCatalogDraftArgsSchema = z.object({ operation_key: operationKeySchema, ...catalogProductDraftFields.shape }).strict();
-
-export function mcpCatalogDraftTool() {
-  const inputSchema = z.toJSONSchema(mcpCatalogDraftArgsSchema) as Record<string, unknown>;
-  delete inputSchema.$schema;
-  return {
-    name: MCP_CATALOG_DRAFT_TOOL,
-    description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments.",
-    inputSchema,
-  };
-}
 
 // Step 4.5. A01.1 overview of the Shop section of the single admin panel:
 // exactly four sections and one owner attention queue (S11.01a, S11.03a).

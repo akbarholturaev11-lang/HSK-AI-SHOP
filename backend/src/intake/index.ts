@@ -26,16 +26,18 @@ import type {
   IntakePriceBasis,
   IntakeSearchProduct,
 } from "@hsk-ai-shop/shared";
-import { authorize, type Principal } from "../auth/policy";
+import { actorLabel, authorize, type Principal } from "../auth/policy";
 import { createOffer, matchSku, resolveSku, type CatalogDenial } from "../catalog";
 import { attachSource } from "../catalog/sources";
 import { digestToken } from "../auth/credentials";
+import { journalEntry } from "../db";
 import { assertEvidenceUsable } from "../evidence/store";
 import {
   blockJob,
   claimJob,
   completeJob,
   createJob,
+  expireLeases,
   loadJob,
   saveCheckpoint,
   takeOver,
@@ -127,7 +129,12 @@ function base64url(bytes: Uint8Array): string {
   return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-const newIntakeRef = () => `int_${base64url(crypto.getRandomValues(new Uint8Array(12)))}`;
+// One reference per operation key, so a retry after a lost answer finds the
+// same job instead of failing on a new reference.
+async function intakeRef(key: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`intake:${key}`)));
+  return `int_${base64url(digest.slice(0, 12))}`;
+}
 
 async function subKey(key: string, tag: string): Promise<string> {
   const direct = `${key}_${tag}`;
@@ -543,6 +550,26 @@ function mergeCheckpoint(base: IntakeCheckpoint, input: IntakeFieldsInput, domai
   };
 }
 
+// The same key and the same facts again, after a lost answer: the draft as it
+// is now, with nothing written twice. Other facts under that key are refused.
+async function repeated(
+  db: D1Database,
+  principal: Principal,
+  input: IntakeFieldsInput & { key: string },
+  domainCheck: DomainCheck | null,
+  jobId?: string,
+): Promise<IntakeMutationResult | null> {
+  const prior = await journalEntry(db, await subKey(input.key, "cp"));
+  if (prior === null) return null;
+  const row = prior.actor === actorLabel(principal) && (jobId === undefined || prior.resource_id === jobId) ? await loadJob(db, prior.resource_id) : null;
+  if (row === null || row.kind !== INTAKE_JOB_KIND) return { outcome: "key_reused" };
+  const saved = parseCheckpoint(row.checkpoint);
+  const again = mergeCheckpoint({ ...saved }, input, domainCheck);
+  const same = JSON.stringify({ ...again, mismatch_warning: null }) === JSON.stringify({ ...saved, mismatch_warning: null });
+  // Facts held for a pack or channel review were never written to the draft.
+  return same || saved.mismatch_warning !== null ? { outcome: "replayed", draft: toDraft(row, saved) } : { outcome: "key_reused" };
+}
+
 function changesKnownPack(base: IntakeCheckpoint, input: IntakeFieldsInput): boolean {
   return base.pack_qty !== null && typeof input.packQty === "number" && input.packQty !== base.pack_qty;
 }
@@ -690,6 +717,12 @@ async function applyIntakeTransition(
         return { ok: false, outcome: took.outcome === "conflict" ? "conflict" : "invalid_state" };
       }
     } else if (principal.kind === "agent") {
+      if (current.state === "RUNNING" && current.lease_until !== null && current.lease_until <= now.toISOString()) {
+        await expireLeases(db, now);
+        const freed = await loadJob(db, current.id);
+        if (freed === null) return { ok: false, outcome: "not_found" };
+        current = freed;
+      }
       if (current.state === "BLOCKED") {
         const unblocked = await unblockJob(db, principal, {
           key: await subKey(key, "ub"),
@@ -701,12 +734,10 @@ async function applyIntakeTransition(
           return { ok: false, outcome: unblocked.outcome === "conflict" ? "conflict" : "invalid_state" };
         }
       }
-      const claimed = await claimJob(db, principal, { key: await subKey(key, "cl"), now });
+      // This draft, not whatever else waits in the queue.
+      const claimed = await claimJob(db, principal, { key: await subKey(key, "cl"), jobId: current.id, now });
       if (claimed.outcome !== "applied" && claimed.outcome !== "replayed") {
         return { ok: false, outcome: claimed.outcome === "paused" ? "paused" : "invalid_state" };
-      }
-      if (claimed.job.id !== current.id) {
-        return { ok: false, outcome: "conflict" };
       }
     } else {
       return { ok: false, outcome: "forbidden" };
@@ -819,6 +850,8 @@ async function applyIntakeTransition(
       basis: evalResult.ready ? "verified" : "unverified",
       ...(cp.evidence_ids[0] === undefined ? {} : { evidenceId: cp.evidence_ids[0] }),
     },
+    // Every further photo is linked too, so the next holder can open it.
+    ...cp.evidence_ids.slice(1, 16).map((id, i): OutputInput => ({ name: `intake_evidence_${String(i + 2)}`, value: id, basis: "unverified", evidenceId: id })),
   ];
 
   const saved = await saveCheckpoint(db, principal, {
@@ -924,6 +957,8 @@ export async function submitIntake(
 
   const valid = await validateInputs(db, principal, input);
   if (!valid.ok) return { outcome: valid.outcome };
+  const before = await repeated(db, principal, input, valid.domainCheck);
+  if (before !== null) return before;
 
   const normalizedUrl =
     input.sourceUrl === undefined || input.sourceUrl === null
@@ -962,7 +997,7 @@ export async function submitIntake(
     return { outcome: "updated", draft: res.draft };
   }
 
-  const targetRef = newIntakeRef();
+  const targetRef = await intakeRef(input.key);
   const created = await createJob(db, principal, {
     key: await subKey(input.key, "jc"),
     kind: INTAKE_JOB_KIND,
@@ -1012,11 +1047,12 @@ export async function resumeIntake(
 
   const row = await loadJob(db, input.jobId);
   if (row === null || row.kind !== INTAKE_JOB_KIND) return { outcome: "not_found" };
-  if (row.state === "SUCCEEDED" || row.state === "CANCELLED") return { outcome: "invalid_state" };
-  if (row.revision !== input.expectedRevision) return { outcome: "conflict" };
-
   const valid = await validateInputs(db, principal, input);
   if (!valid.ok) return { outcome: valid.outcome };
+  const before = await repeated(db, principal, input, valid.domainCheck, row.id);
+  if (before !== null) return before;
+  if (row.state === "SUCCEEDED" || row.state === "CANCELLED") return { outcome: "invalid_state" };
+  if (row.revision !== input.expectedRevision) return { outcome: "conflict" };
 
   const prevCp = parseCheckpoint(row.checkpoint);
   const packChanged = changesKnownPack(prevCp, input);

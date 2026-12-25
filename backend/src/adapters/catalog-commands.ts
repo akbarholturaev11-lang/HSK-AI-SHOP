@@ -1,0 +1,209 @@
+// S13.02b. The catalog commands an agent may run, shared by the REST routes
+// (routes/agent-catalog.ts) and the Remote MCP tools (mcp.ts), so both accept
+// the same input, call the same domain service and refuse the same way.
+import {
+  CATALOG_COMMANDS,
+  operationKeySchema,
+  type CatalogCommandArgs,
+  type CatalogCommandName,
+  type ErrorCode,
+  type SubmitIntakeRequest,
+} from "@hsk-ai-shop/shared";
+import { authorize, type Principal } from "../auth/policy";
+import { createOffer, createProduct, type CatalogDenial } from "../catalog";
+import { getAdminProduct, listAdminProducts } from "../catalog/admin";
+import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
+import { observeSource, readSource, type SourceTerms } from "../catalog/sources";
+import { getIntakeDraft, listIntakeDrafts, resumeIntake, searchIntakeProducts, submitIntake } from "../intake";
+import { bindSkuMedia, listSkuMedia } from "../media";
+import { scheduleDueSourceChecks, selectVerifiedSourceCost } from "../pricing/source";
+import { catalogErrorCode } from "../routes/errors";
+
+export interface CatalogCommandInput {
+  operationKey?: string | undefined;
+  body: unknown;
+}
+
+// reason says which rule of a source update refused; blocked is a refused
+// publication with the full evaluation.
+export type CatalogCommandOutcome =
+  | { ok: true; status: 200 | 201; body: Record<string, unknown> }
+  | { ok: false; code: ErrorCode; fields?: string[]; reason?: string; blocked?: unknown };
+
+const ok = (body: Record<string, unknown>, status: 200 | 201 = 200): CatalogCommandOutcome => ({ ok: true, status, body });
+const fail = (code: ErrorCode, extra: { fields?: string[]; reason?: string; blocked?: unknown } = {}): CatalogCommandOutcome => ({ ok: false, code, ...extra });
+const denied = (outcome: CatalogDenial | "invalid_state"): CatalogCommandOutcome =>
+  fail(outcome === "invalid_state" ? "state_conflict" : catalogErrorCode(outcome));
+
+// Names of the refused fields, never their values.
+export function issueFields(issues: readonly { path: PropertyKey[]; code?: string; keys?: string[] }[]): string[] {
+  const names = issues.flatMap((issue) => {
+    const at = issue.path.map(String).join(".");
+    return issue.code === "unrecognized_keys" ? (issue.keys ?? []).map((k) => (at === "" ? k : `${at}.${k}`)) : [at === "" ? "body" : at];
+  });
+  return [...new Set(names)].map((n) => n.slice(0, 80)).slice(0, 12);
+}
+
+const intakeFields = (d: SubmitIntakeRequest) => ({
+  channel: d.channel,
+  productId: d.product_id,
+  query: d.query,
+  sourceUrl: d.source_url,
+  provider: d.provider,
+  listingRef: d.listing_ref,
+  exactVariantRef: d.exact_variant_ref,
+  packQty: d.pack_qty,
+  attributes: d.attributes,
+  barcode: d.barcode,
+  priceMinor: d.price_minor,
+  currency: d.currency,
+  priceBasis: d.price_basis,
+  cargoCostMinor: d.cargo_cost_minor,
+  availabilityState: d.availability_state,
+  availableQty: d.available_qty,
+  evidenceIds: d.evidence_ids,
+  observedAt: d.observed_at,
+});
+
+type Terms = CatalogCommandArgs<"source.observe">["terms"];
+const sourceTerms = (t: Terms): SourceTerms => ({
+  verifiedUrl: t.verified_url,
+  originCountry: t.origin_country,
+  ...(t.origin_region === undefined ? {} : { originRegion: t.origin_region }),
+  ...(t.price_minor === undefined ? {} : { priceMinor: t.price_minor }),
+  ...(t.price_basis === undefined ? {} : { priceBasis: t.price_basis }),
+  ...(t.temporary_coupon_price_minor === undefined ? {} : { temporaryCouponPriceMinor: t.temporary_coupon_price_minor }),
+  ...(t.currency === undefined ? {} : { currency: t.currency }),
+  ...(t.moq === undefined ? {} : { moq: t.moq }),
+  ...(t.availability === undefined ? {} : { availability: t.availability }),
+  ...(t.qty === undefined ? {} : { qty: t.qty }),
+  ...(t.weight_g === undefined ? {} : { weightG: t.weight_g }),
+  ...(t.dimensions === undefined ? {} : { dimensions: t.dimensions }),
+  ...(t.quality_notes === undefined ? {} : { qualityNotes: t.quality_notes }),
+});
+
+type Run<N extends CatalogCommandName> = (db: D1Database, p: Principal, d: CatalogCommandArgs<N>, key: string) => Promise<CatalogCommandOutcome>;
+
+const RUN: { [N in CatalogCommandName]: Run<N> } = {
+  "product.list": async (db, p) => {
+    const r = await listAdminProducts(db, p);
+    return r.outcome === "ok" ? ok({ products: r.products }) : denied(r.outcome);
+  },
+  "product.get": async (db, p, d) => {
+    const r = await getAdminProduct(db, p, d.product_id);
+    return r.outcome === "ok" ? ok({ product: r.product }) : denied(r.outcome);
+  },
+  "product.draft": async (db, p, d, key) => {
+    const r = await createProduct(db, p, { key, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru, scope: "educational", categories: d.categories });
+    return r.outcome === "applied" || r.outcome === "replayed" ? ok({ product_id: r.productId }, r.outcome === "applied" ? 201 : 200) : denied(r.outcome);
+  },
+  "offer.create": async (db, p, d, key) => {
+    const r = await createOffer(db, p, { key, skuId: d.sku_id, channel: d.channel });
+    return r.outcome === "applied" || r.outcome === "replayed" ? ok({ offer_id: r.offerId }, r.outcome === "applied" ? 201 : 200) : denied(r.outcome);
+  },
+  "offer.publish": async (db, p, d, key) => {
+    const r = await publishWebsiteOffer(db, p, {
+      key,
+      offerId: d.offer_id,
+      expectedRevision: d.expected_revision,
+      pricePolicy: createD1PricePolicy(db),
+      ...(d.dry_run === undefined ? {} : { dryRun: d.dry_run }),
+      ...(d.dispatch_social === undefined ? {} : { dispatchSocial: d.dispatch_social }),
+      ...(d.enhancer === undefined ? {} : { enhancer: d.enhancer }),
+    });
+    if (r.outcome === "published" || r.outcome === "replayed") return ok({ receipt: r.receipt });
+    if (r.outcome === "dry_run") return ok({ evaluation: r.evaluation });
+    if (r.outcome === "blocked") return fail("state_conflict", { blocked: r.evaluation });
+    return denied(r.outcome);
+  },
+  "intake.search": async (db, p, d) => {
+    const r = await searchIntakeProducts(db, p, d.q);
+    return r.outcome === "ok" ? ok({ products: r.products }) : denied(r.outcome);
+  },
+  "intake.list": async (db, p) => {
+    const r = await listIntakeDrafts(db, p);
+    return r.outcome === "ok" ? ok({ drafts: r.drafts }) : denied(r.outcome);
+  },
+  "intake.get": async (db, p, d) => {
+    const r = await getIntakeDraft(db, p, d.job_id);
+    return r.outcome === "ok" ? ok({ draft: r.draft }) : denied(r.outcome);
+  },
+  "intake.submit": async (db, p, d, key) => {
+    const r = await submitIntake(db, p, { key, ...intakeFields(d) });
+    if (r.outcome === "created") return ok({ draft: r.draft }, 201);
+    return r.outcome === "updated" || r.outcome === "replayed" ? ok({ draft: r.draft }) : denied(r.outcome);
+  },
+  "intake.resume": async (db, p, d, key) => {
+    const r = await resumeIntake(db, p, { key, jobId: d.job_id, expectedRevision: d.expected_revision, ...intakeFields(d) });
+    return r.outcome === "created" || r.outcome === "updated" || r.outcome === "replayed" ? ok({ draft: r.draft }) : denied(r.outcome);
+  },
+  "media.list": async (db, p, d) => {
+    const r = await listSkuMedia(db, p, d.sku_id);
+    return r.outcome === "ok" ? ok({ media: r.media }) : denied(r.outcome);
+  },
+  "media.bind": async (db, p, d, key) => {
+    const r = await bindSkuMedia(db, p, {
+      key,
+      skuId: d.sku_id,
+      evidenceId: d.evidence_id,
+      sourceId: d.source_id,
+      rightsState: d.rights_state,
+      rightsNote: d.rights_note,
+      exactColor: d.exact_color,
+      altTj: d.alt_tj,
+      altRu: d.alt_ru,
+      sortOrder: d.sort_order,
+    });
+    return r.outcome === "applied" || r.outcome === "replayed" ? ok({ media: r.media }, r.outcome === "applied" ? 201 : 200) : denied(r.outcome);
+  },
+  "source.get": async (db, p, d) => {
+    const decision = authorize(p, { action: "source.read", resource: { type: "source" } });
+    if (!decision.allow) return denied(decision.code);
+    const source = await readSource(db, d.source_id);
+    return source === null ? denied("not_found") : ok({ source });
+  },
+  "source.observe": async (db, p, d, key) => {
+    const r = await observeSource(db, p, {
+      key,
+      sourceId: d.source_id,
+      expectedRevision: d.expected_revision,
+      packQty: d.pack_qty,
+      attributes: d.attributes,
+      terms: sourceTerms(d.terms),
+      observation: { evidenceRef: d.evidence_id, observedAt: new Date(d.observed_at), ...(d.expires_at === undefined ? {} : { expiresAt: new Date(d.expires_at) }) },
+    });
+    if (r.outcome === "applied" || r.outcome === "replayed") {
+      return ok({ source_id: d.source_id, revision: r.revision, material_revision: r.materialRevision, changed: r.changed });
+    }
+    return r.outcome === "variant_mismatch" || r.outcome === "source_taken" || r.outcome === "stale_observation"
+      ? fail("state_conflict", { reason: r.outcome })
+      : denied(r.outcome);
+  },
+  "source.schedule_checks": async (db, p, d, key) => {
+    const r = await scheduleDueSourceChecks(db, p, {
+      keyPrefix: key,
+      ...(d.only_when_needed === undefined ? {} : { onlyWhenNeeded: d.only_when_needed }),
+      ...(d.sku_id === undefined ? {} : { skuId: d.sku_id }),
+    });
+    if (r.outcome !== "ok") return fail(r.outcome === "revoked" ? "unauthorized" : r.outcome);
+    return ok({ scheduled: r.scheduled, deduplicated: r.deduplicated, skipped_fresh: r.skipped_fresh, skipped_covered: r.skipped_covered, skipped_unsupported: r.skipped_unsupported });
+  },
+  "source.cost": async (db, p, d) => {
+    if (!p.scopes.includes("catalog.prepare")) return fail("forbidden");
+    const r = await selectVerifiedSourceCost(db, { skuId: d.sku_id, quantity: d.quantity ?? 1, ...(d.currency === undefined ? {} : { currency: d.currency }) });
+    return r.outcome === "ok" ? ok({ cost: r.selection }) : fail(r.outcome === "not_found" ? "not_found" : "invalid_request");
+  },
+};
+
+export async function runCatalogCommand(db: D1Database, principal: Principal, command: CatalogCommandName, input: CatalogCommandInput): Promise<CatalogCommandOutcome> {
+  const spec = CATALOG_COMMANDS[command];
+  let key = "";
+  if (spec.write) {
+    const parsed = operationKeySchema.safeParse(input.operationKey);
+    if (!parsed.success) return fail("invalid_request", { fields: ["operation_key"] });
+    key = parsed.data;
+  }
+  const args = spec.args.safeParse(input.body);
+  if (!args.success) return fail("invalid_request", { fields: issueFields(args.error.issues) });
+  return (RUN[command] as Run<CatalogCommandName>)(db, principal, args.data as never, key);
+}
