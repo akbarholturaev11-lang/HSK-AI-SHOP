@@ -1,0 +1,110 @@
+// S13.02b. The catalog half of the agent tools. REST and Remote MCP validate
+// with the same schemas and run the same command, so an agent that only
+// speaks MCP can carry an intake from the link to the offer.
+import { z } from "zod";
+import {
+  availabilityStateSchema,
+  bindSkuMediaRequestSchema,
+  createOfferRequestSchema,
+  mcpCatalogDraftArgsSchema,
+  publishWebsiteOfferRequestSchema,
+  operationKeySchema,
+  resumeIntakeRequestSchema,
+  scheduleSourceChecksRequestSchema,
+  submitIntakeRequestSchema,
+} from "./api";
+
+const id = (prefix: string) => z.string().min(1).max(64).describe(`${prefix}_…`);
+const none = z.object({}).strict();
+
+export const sourceTermsSchema = z.object({
+  verified_url: z.string().min(1).max(2048),
+  origin_country: z.string().regex(/^[A-Z]{2}$/),
+  origin_region: z.string().max(64).nullable().optional(),
+  price_minor: z.number().int().min(1).max(100_000_000).nullable().optional(),
+  price_basis: z.enum(["normal_payable", "listing_minimum", "discounted_only", "reference_unverified"]).optional(),
+  temporary_coupon_price_minor: z.number().int().min(1).max(100_000_000).nullable().optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).nullable().optional(),
+  moq: z.number().int().min(1).max(1_000_000).nullable().optional(),
+  availability: availabilityStateSchema.optional(),
+  qty: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  weight_g: z.number().int().min(1).max(100_000).nullable().optional(),
+  dimensions: z.object({ l_mm: z.number().int().min(1), w_mm: z.number().int().min(1), h_mm: z.number().int().min(1) }).strict().nullable().optional(),
+  quality_notes: z.string().max(500).nullable().optional(),
+}).strict();
+
+export const observeSourceRequestSchema = z.object({
+  expected_revision: z.number().int().min(1),
+  pack_qty: z.number().int().min(1).max(10_000),
+  attributes: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.string().min(1).max(64)),
+  terms: sourceTermsSchema,
+  evidence_id: id("ev"),
+  observed_at: z.iso.datetime(),
+  expires_at: z.iso.datetime().optional(),
+}).strict();
+
+// write: the call carries an operation key (Idempotency-Key on REST).
+export const CATALOG_COMMANDS = {
+  "product.list": { write: false, args: none },
+  "product.get": { write: false, args: z.object({ product_id: id("prd") }).strict() },
+  "product.draft": { write: true, args: mcpCatalogDraftArgsSchema.omit({ operation_key: true }).strict() },
+  "offer.create": { write: true, args: createOfferRequestSchema },
+  "offer.publish": { write: true, args: publishWebsiteOfferRequestSchema.extend({ offer_id: id("ofr") }).strict() },
+  "intake.search": { write: false, args: z.object({ q: z.string().max(160).optional() }).strict() },
+  "intake.list": { write: false, args: none },
+  "intake.get": { write: false, args: z.object({ job_id: id("job") }).strict() },
+  "intake.submit": { write: true, args: submitIntakeRequestSchema },
+  "intake.resume": { write: true, args: resumeIntakeRequestSchema.extend({ job_id: id("job") }).strict() },
+  "media.list": { write: false, args: z.object({ sku_id: id("sku") }).strict() },
+  "media.bind": { write: true, args: bindSkuMediaRequestSchema },
+  "source.get": { write: false, args: z.object({ source_id: id("src") }).strict() },
+  "source.observe": { write: true, args: observeSourceRequestSchema.extend({ source_id: id("src") }).strict() },
+  "source.schedule_checks": { write: true, args: scheduleSourceChecksRequestSchema },
+  "source.cost": { write: false, args: z.object({ sku_id: id("sku"), quantity: z.number().int().min(1).max(9_999_999).optional(), currency: z.string().max(3).optional() }).strict() },
+} as const;
+export type CatalogCommandName = keyof typeof CATALOG_COMMANDS;
+export type CatalogCommandArgs<N extends CatalogCommandName> = z.infer<(typeof CATALOG_COMMANDS)[N]["args"]>;
+
+export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; description: string }> = {
+  catalog_list_products: { command: "product.list", description: "List Shop products. Look here before creating one." },
+  catalog_get_product: { command: "product.get", description: "Read one product with its variants (SKU), offers and supplier sources with price, stock and freshness." },
+  catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
+  catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
+  catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },
+  intake_search_products: { command: "intake.search", description: "Find an existing product by name or code for an intake." },
+  intake_list: { command: "intake.list", description: "List the 50 latest intakes with what each still misses." },
+  intake_get: { command: "intake.get", description: "Read one intake: source link, photos, saved facts, missing_fields and blocker_code." },
+  intake_submit: { command: "intake.submit", description: "Start an intake from a supplier link or uploaded photos. Never guess a price, pack or stock: leave unknown facts out, the intake keeps them as missing." },
+  intake_resume: { command: "intake.resume", description: "Add verified facts to an intake. When nothing is missing the server makes the SKU, the DRAFT offer and the source, and finishes the job; otherwise the job is BLOCKED with the reason." },
+  media_list: { command: "media.list", description: "List the photos of one SKU with their review state." },
+  media_bind: { command: "media.bind", description: "Attach an uploaded photo to a SKU. The owner reviews the usage rights." },
+  source_get: { command: "source.get", description: "Read one supplier source with its link and exact variant, for example the target of a catalog.source_check job." },
+  source_observe: { command: "source.observe", description: "Record what the supplier page shows now, with a screenshot as evidence. Give the full terms: a term left out becomes unknown. The variant must match exactly." },
+  source_schedule_checks: { command: "source.schedule_checks", description: "Queue one catalog.source_check job per source whose 12 or 24 hour check is due. Repeating it in the same window adds nothing." },
+  source_cost: { command: "source.cost", description: "Read the lowest verified, still fresh supplier cost for a quantity of one SKU." },
+};
+
+export function catalogToolArgs(command: CatalogCommandName) {
+  const spec = CATALOG_COMMANDS[command];
+  // No agent holds a social-publishing scope, so MCP does not offer the switch.
+  const args = command === "offer.publish" ? CATALOG_COMMANDS["offer.publish"].args.omit({ dispatch_social: true }).strict() : spec.args;
+  return spec.write ? z.object({ operation_key: operationKeySchema, ...args.shape }).strict() : args;
+}
+
+export function mcpCatalogToolList(): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
+  return Object.entries(MCP_CATALOG_TOOLS).map(([name, tool]) => {
+    const inputSchema = z.toJSONSchema(catalogToolArgs(tool.command)) as Record<string, unknown>;
+    delete inputSchema.$schema;
+    return { name, description: tool.description, inputSchema };
+  });
+}
+
+// A photo the agent has to look at, for a client that only speaks MCP. Larger
+// files and uploads go over REST (docs/shop-catalog-agent-access.md).
+export const MCP_EVIDENCE_TOOL = "evidence_view";
+export const mcpEvidenceArgsSchema = z.object({ evidence_id: id("ev") }).strict();
+export function mcpEvidenceTool() {
+  const inputSchema = z.toJSONSchema(mcpEvidenceArgsSchema) as Record<string, unknown>;
+  delete inputSchema.$schema;
+  return { name: MCP_EVIDENCE_TOOL, description: "Look at a supplier photo linked to an intake or job in your scope, or one you uploaded. Images up to 3 MB.", inputSchema };
+}

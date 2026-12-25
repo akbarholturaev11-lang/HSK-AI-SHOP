@@ -16,6 +16,7 @@ import { agentCatalog } from "./routes/agent-catalog";
 import { evidence } from "./routes/evidence";
 import { pruneExpiredFixtureReferencePhotos } from "./evidence/store";
 import { jobs } from "./routes/jobs";
+import { expireLeases } from "./jobs";
 import { ownerLinks, publicLinks } from "./links";
 import { ownerAnalytics } from "./analytics";
 import { ownerFeedback } from "./feedback";
@@ -197,9 +198,15 @@ app.onError((err, c) => {
   return fail(c, "internal_error", responseHeaders(c));
 });
 
-// Existing upkeep: test reference photos, waiting account deletions and
-// already-planned Telegram notices.
+// Existing upkeep: jobs whose runner went silent, test reference photos,
+// waiting account deletions and already-planned Telegram notices.
 async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+  try {
+    await expireLeases(env.SHOP_DB, now);
+  } catch {
+    // The next claim releases lapsed leases too.
+    console.error("job lease turn failed");
+  }
   if (config.customReferenceFixtureTtlSeconds !== null) {
     await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
   }

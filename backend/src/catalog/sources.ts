@@ -659,6 +659,54 @@ export async function listSources(db: D1Database, skuId: string, now: Date = new
   });
 }
 
+// One source with the link and exact variant a fresh look must match. Routes
+// that expose it check access.
+export async function readSource(db: D1Database, id: string, now: Date = new Date()) {
+  const source = await loadSource(db, id);
+  if (source === null) return null;
+  const sku = await db.prepare("SELECT product_id, pack_qty, variant_attributes FROM skus WHERE id = ?").bind(source.sku_id)
+    .first<{ product_id: string; pack_qty: number; variant_attributes: string }>();
+  if (sku === null) return null;
+  return {
+    id: source.id,
+    sku_id: source.sku_id,
+    product_id: sku.product_id,
+    provider: String(source.provider),
+    listing_ref: String(source.listing_ref),
+    exact_variant_ref: String(source.exact_variant_ref),
+    pack_qty: sku.pack_qty,
+    attributes: JSON.parse(sku.variant_attributes) as Record<string, string>,
+    status: source.status,
+    verification_state: source.verification_state,
+    terms: termsView(source),
+    observed_at: source.observed_at,
+    expires_at: (source.expires_at as string | null) ?? null,
+    usable: source.status === "ACTIVE" && source.verification_state === "VERIFIED" && source.expires_at !== null && String(source.expires_at) > iso(now),
+    monitor_interval_hours: (source.monitor_interval_hours as number | null) ?? null,
+    revision: source.revision,
+  };
+}
+
+// The same names a source observation takes, so it can be sent back edited.
+function termsView(row: SourceRow) {
+  const value = (column: string) => (row[column] as string | number | null) ?? null;
+  return {
+    verified_url: value("verified_url"),
+    origin_country: value("origin_country"),
+    origin_region: value("origin_region"),
+    price_minor: value("source_price_minor"),
+    price_basis: value("price_basis"),
+    temporary_coupon_price_minor: value("temporary_coupon_price_minor"),
+    currency: value("currency"),
+    moq: value("moq"),
+    availability: value("availability_state"),
+    qty: value("source_qty"),
+    weight_g: value("weight_g"),
+    dimensions: row.dimensions === null || row.dimensions === undefined ? null : JSON.parse(String(row.dimensions)) as Dimensions,
+    quality_notes: value("quality_notes"),
+  };
+}
+
 export interface RevisionView {
   materialRevision: number;
   kind: string;

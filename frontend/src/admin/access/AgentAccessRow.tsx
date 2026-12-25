@@ -4,19 +4,22 @@ import { Button } from "../../ui/Button";
 import type { AccessClient } from "./api";
 import type { Lang } from "./copy";
 
+const TERMS = [1, 30, 90] as const;
 const COPY = {
   tj: {
     empty: "Агенти фаъол нест", load: "Бор шуда истодааст…",
     error: "Дастрасӣ тасдиқ нашуд. Аз нав кӯшиш кунед.",
     fingerprint: "Из", request: "Дархости дастрасӣ ба феҳрист", approve: "Иҷозат додан", retry: "Аз нав бор кунед",
-    scope: "Омодасозии маҳсулот ва нашри пешниҳодҳо дар сомона, агар қоидаҳо иҷозат диҳанд.",
+    scope: "Гирифтан ва иҷрои вазифаҳои феҳрист, омодасозии маҳсулот ва нашри пешниҳодҳо дар сомона, агар қоидаҳо иҷозат диҳанд.",
+    term: "Мӯҳлат", days: (n: number) => `${n} рӯз`,
     revoke: "Қатъ кардан", until: "То", done: "Дастрасӣ дода шуд",
   },
   ru: {
     empty: "Нет активных агентов", load: "Загрузка…",
     error: "Доступ не подтверждён. Попробуйте снова.",
     fingerprint: "Отпечаток", request: "Запрос доступа к каталогу", approve: "Разрешить", retry: "Обновить",
-    scope: "Подготовка товаров и публикация предложений на сайте, если это разрешено правилами.",
+    scope: "Получение и выполнение задач каталога, подготовка товаров и публикация предложений на сайте, если это разрешено правилами.",
+    term: "Срок", days: (n: number) => (n === 1 ? "1 день" : `${n} дней`),
     revoke: "Отключить", until: "До", done: "Доступ выдан",
   },
 } as const;
@@ -25,7 +28,8 @@ const UZ = {
   empty: "Фаол агент йўқ", load: "Юкланяпти…",
   error: "Рухсат тасдиқланмади. Қайта урининг.",
   fingerprint: "Белги", request: "Каталогга рухсат сўрови", approve: "Рухсат бериш", retry: "Янгилаш",
-  scope: "Товар тайёрлаш ва қоидалар рухсат берганда сайтда таклифни нашр қилиш.",
+  scope: "Каталог вазифаларини олиш ва бажариш, товар тайёрлаш ва қоидалар рухсат берганда сайтда таклифни нашр қилиш.",
+  term: "Муддат", days: (n: number) => `${n} кун`,
   revoke: "Узиш", until: "Муддати", done: "Рухсат берилди",
 } as const;
 
@@ -38,6 +42,7 @@ export function AgentAccessRow({ client, lang, pendingGrant, uzbek = false }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [approved, setApproved] = useState<string | null>(null);
+  const [days, setDays] = useState<(typeof TERMS)[number]>(30);
   useEffect(() => {
     // Old/mock hosts may supply only the historical owner access methods.
     if (typeof client.catalogAgents !== "function") return;
@@ -53,7 +58,7 @@ export function AgentAccessRow({ client, lang, pendingGrant, uzbek = false }: {
     setBusy(true);
     setFailed(false);
     try {
-      const row = await client.grantCatalogAgent(pair);
+      const row = await client.grantCatalogAgent({ ...pair, ttl_days: days });
       setAgents((prev) => [row, ...(prev ?? []).filter((a) => a.id !== row.id)]);
       setApproved(pair.digest);
     } catch {
@@ -89,6 +94,11 @@ export function AgentAccessRow({ client, lang, pendingGrant, uzbek = false }: {
       {pendingGrant !== null && pendingGrant.digest !== approved && <div className="grid gap-2">
         <p>{t.request}: <strong>{pendingGrant.name}</strong> · {t.fingerprint} {pendingGrant.digest.slice(-8)}</p>
         <p>{t.scope}</p>
+        <div role="group" aria-label={t.term} className="flex flex-wrap items-center gap-2">
+          <span>{t.term}</span>
+          {TERMS.map((n) => <button key={n} type="button" disabled={busy} aria-pressed={days === n} onClick={() => setDays(n)}
+            className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${days === n ? "bg-cinnabar-soft text-cinnabar-dark" : "bg-card-surface text-ink"}`}>{t.days(n)}</button>)}
+        </div>
         <Button disabled={busy || agents === null} onClick={() => void grant(pendingGrant)}>{t.approve}</Button>
       </div>}
       {approved !== null && <p role="status">{t.done}</p>}

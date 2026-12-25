@@ -237,7 +237,7 @@ describe("the switch and the settings", () => {
       expect((await readSnapshotState(db)).outcome).toBe("unavailable");
       // Even a broken database ends in fixed log lines without the cause.
       await run(production({ SHOP_DB: { prepare() { throw new Error("secret detail"); } } }));
-      expect(log.mock.calls).toEqual([["account deletion turn failed"], ["parent snapshot turn failed"]]);
+      expect(log.mock.calls).toEqual([["job lease turn failed"], ["account deletion turn failed"], ["parent snapshot turn failed"]]);
     } finally { spy.mockRestore(); log.mockRestore(); }
   });
 });

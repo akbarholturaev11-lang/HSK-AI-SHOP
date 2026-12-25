@@ -101,6 +101,10 @@ export type GuardedResult =
   | { outcome: "step_up_required" }
   | { outcome: "key_reused" };
 
+// The one set of rights an owner's Passkey approval may give an agent client:
+// prepare catalog work and take the jobs that carry it (S06.07a, S15.02b).
+export const CATALOG_AGENT_SCOPES = '["catalog.prepare","jobs.run"]';
+
 export interface JournalRow {
   payload_hash: string;
   actor: string;
@@ -308,7 +312,7 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
   // through this path; its new random ID anchors the D1 batch and journal.
   const credentialGrant = table === "auth_credentials";
   if (credentialGrant && (receiptId === undefined || w.operation.action !== "credential.grant_catalog" ||
-      w.values.principal_kind !== "agent" || w.values.scopes !== '["catalog.prepare"]' || w.values.via !== "direct" ||
+      w.values.principal_kind !== "agent" || w.values.scopes !== CATALOG_AGENT_SCOPES || w.values.via !== "direct" ||
       typeof w.values.token_digest !== "string" || !/^[a-f0-9]{64}$/.test(w.values.token_digest))) {
     throw new Error("unsupported credential grant");
   }

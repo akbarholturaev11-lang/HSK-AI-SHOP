@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { catalogAgentCredentialSchema, catalogAgentGrantSchema, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { actorLabel, authorize } from "../auth/policy";
 import { OWNER_ACTIVE } from "../auth/credentials";
+import { CATALOG_AGENT_SCOPES } from "../db";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { quarantinedSql } from "../recovery/gates";
 import { runStepUpCreate, storedResult } from "../operations";
@@ -11,7 +12,7 @@ import { payloadHash } from "../auth/operator";
 // A client keeps its random bearer token. The owner approves only its digest;
 // no bearer is ever displayed by Shop or sent through the owner browser.
 const PREFIX = "shop-catalog:";
-const TTL_MS = 8 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 const ACTION = "credential.grant_catalog";
 const ROUTE = "/agent-access/catalog";
 const UUID = /^[a-f0-9-]{36}$/;
@@ -41,13 +42,13 @@ ownerAgentAccess.post(ROUTE, async (c) => {
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!input.success || !key.success) return fail(c, "invalid_request");
   const decision = authorize(principal, {
-    action: ACTION, resource: { type: "credential" }, operationKey: key.data, fields: ["name", "digest"],
+    action: ACTION, resource: { type: "credential" }, operationKey: key.data, fields: Object.keys(input.data),
   });
   if (!decision.allow) return fail(c, decision.code);
   const receipt = c.req.header("X-Step-Up-Receipt");
   if (!receipt) return fail(c, "step_up_required");
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + TTL_MS).toISOString();
+  const expiresAt = new Date(now.getTime() + (input.data.ttl_days === undefined ? 8 : input.data.ttl_days * 24) * HOUR_MS).toISOString();
   const id = crypto.randomUUID();
   const result = await runStepUpCreate(c.env.SHOP_DB, {
     table: "auth_credentials", id, resourceType: "credential",
@@ -56,7 +57,7 @@ ownerAgentAccess.post(ROUTE, async (c) => {
     approval: { target: input.data.name, body: input.data },
     values: {
       principal_kind: "agent", principal_ref: PREFIX + input.data.name + ":" + id, via: "direct",
-      token_digest: input.data.digest, scopes: '["catalog.prepare"]',
+      token_digest: input.data.digest, scopes: CATALOG_AGENT_SCOPES,
       issued_at: now.toISOString(), expires_at: expiresAt,
     },
     result: { id, name: input.data.name, expires_at: expiresAt },

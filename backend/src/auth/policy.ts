@@ -307,10 +307,17 @@ export const POLICY = {
     write: false,
     agentScope: "jobs.run",
   },
+  "job.list": {
+    resource: "job",
+    actors: ["agent"],
+    fields: ["view"],
+    write: false,
+    agentScope: "jobs.run",
+  },
   "job.claim": {
     resource: "job",
     actors: ["agent"],
-    fields: ["lease_seconds"],
+    fields: ["job_id", "lease_seconds"],
     write: "claim",
     agentScope: "jobs.run",
   },
@@ -342,6 +349,13 @@ export const POLICY = {
     write: "update",
     agentScope: "jobs.run",
   },
+  "job.unblock": {
+    resource: "job",
+    actors: ["agent"],
+    fields: [],
+    write: "update",
+    agentScope: "jobs.run",
+  },
   "job.retry": {
     resource: "job",
     actors: ["agent"],
@@ -362,6 +376,13 @@ export const POLICY = {
     fields: ["result_ref"],
     write: "update",
     agentScope: "jobs.run",
+  },
+  // S06.07a: the owner continues, returns or stops any agent job by hand.
+  "owner_job.control": {
+    resource: "job",
+    actors: ["owner"],
+    fields: ["action", "effect"],
+    write: "update",
   },
   // Step 4.1. Canonical catalog. Agents with catalog.prepare draft products,
   // resolve exact SKUs and open draft offers; only the owner changes
@@ -556,6 +577,13 @@ export const POLICY = {
   // Step 4.2. Supplier sources on exact variants. Agents with catalog.prepare
   // attach, observe and retire sources; only the owner restores an older
   // revision.
+  "source.read": {
+    resource: "source",
+    actors: ["owner", "agent"],
+    fields: [],
+    write: false,
+    agentScope: "catalog.prepare",
+  },
   "source.attach": {
     resource: "source",
     actors: ["owner", "agent"],
@@ -601,7 +629,7 @@ export const POLICY = {
   "credential.grant_catalog": {
     resource: "credential",
     actors: ["owner"],
-    fields: ["name", "digest"],
+    fields: ["name", "digest", "ttl_days"],
     write: "create",
     stepUp: true,
   },

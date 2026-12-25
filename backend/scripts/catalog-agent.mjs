@@ -1,21 +1,18 @@
 // The client keeps its bearer. The owner sees only the pairing link.
 import { createHash, randomBytes } from "node:crypto";
 import { fstatSync, openSync, readFileSync, closeSync, constants, writeFileSync } from "node:fs";
+import { extname } from "node:path";
 
-const [command, statePath, name] = process.argv.slice(2);
+const [command, statePath, name, kind = "listing_capture"] = process.argv.slice(2);
 const origin = "https://shop.hskai.app";
 const protocol = "2025-06-18";
-if (!statePath || !["prepare", "check"].includes(command)) {
-  throw Error("Usage: catalog-agent.mjs prepare <private-state-file> <agent-name>; or check <private-state-file>");
+const TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".pdf": "application/pdf" };
+if (!statePath || !["prepare", "check", "headers", "upload"].includes(command) || (command === "upload" && !TYPES[extname(name ?? "").toLowerCase()])) {
+  throw Error("Usage: catalog-agent.mjs prepare <private-state-file> <agent-name>; check <private-state-file>; headers <private-state-file>; "
+    + "or upload <private-state-file> <photo.jpg|png|webp|pdf> [listing_capture|supplier_document]");
 }
 
-if (command === "prepare") {
-  if (!/^[a-z][a-z0-9_-]{1,39}$/.test(name ?? "")) throw Error("Invalid agent name");
-  const token = "hska_" + randomBytes(32).toString("base64url");
-  const digest = createHash("sha256").update(token).digest("hex");
-  writeFileSync(statePath, JSON.stringify({ token }), { flag: "wx", mode: 0o600 });
-  console.log(origin + "/admin/settings#" + new globalThis.URLSearchParams({ agent: name, pair: digest }));
-} else {
+function readToken() {
   const fd = openSync(statePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   let token;
   try {
@@ -26,6 +23,32 @@ if (command === "prepare") {
     closeSync(fd);
   }
   if (typeof token !== "string" || !/^hska_[A-Za-z0-9_-]{43}$/.test(token)) throw Error("Invalid client state");
+  return token;
+}
+
+if (command === "prepare") {
+  if (!/^[a-z][a-z0-9_-]{1,39}$/.test(name ?? "")) throw Error("Invalid agent name");
+  const token = "hska_" + randomBytes(32).toString("base64url");
+  const digest = createHash("sha256").update(token).digest("hex");
+  writeFileSync(statePath, JSON.stringify({ token }), { flag: "wx", mode: 0o600 });
+  console.log(origin + "/admin/settings#" + new globalThis.URLSearchParams({ agent: name, pair: digest }));
+} else if (command === "headers") {
+  // For an MCP client that asks a command for its headers (Claude Code
+  // "headersHelper"), so the bearer never sits in a config file.
+  process.stdout.write(JSON.stringify({ Authorization: "Bearer " + readToken() }));
+} else if (command === "upload") {
+  const bytes = readFileSync(name);
+  // The same file and kind always use the same key: a repeat finds the first upload.
+  const key = "upl_" + createHash("sha256").update(kind + ":").update(bytes).digest("base64url");
+  const res = await globalThis.fetch(origin + "/api/v1/agent/evidence?" + new globalThis.URLSearchParams({ kind }), {
+    method: "POST", redirect: "error", signal: globalThis.AbortSignal.timeout(60000), body: bytes,
+    headers: { Authorization: "Bearer " + readToken(), "Content-Type": TYPES[extname(name).toLowerCase()], "Idempotency-Key": key },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Error("Shop upload HTTP " + res.status + " " + (data.error?.code ?? ""));
+  console.log(data.id);
+} else {
+  const token = readToken();
   async function rpc(method, params, id) {
     const res = await globalThis.fetch(origin + "/api/v1/agent/mcp", {
       method: "POST",
@@ -49,7 +72,11 @@ if (command === "prepare") {
   const init = await rpc("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "shop-catalog-client", version: "1" } }, 1);
   if (init.protocolVersion !== protocol) throw Error("Unexpected MCP protocol version");
   await rpc("notifications/initialized");
-  const result = await rpc("tools/list", {}, 2);
-  if (!result.tools?.some((tool) => tool.name === "catalog_create_product_draft")) throw Error("Catalog draft tool unavailable for this client");
-  console.log("Shop MCP: initialized; catalog draft tool discovered. No catalog record was written.");
+  const { tools } = await rpc("tools/list", {}, 2);
+  for (const needed of ["catalog_create_product_draft", "job_claim"]) {
+    if (!tools?.some((tool) => tool.name === needed)) throw Error("Tool unavailable for this client: " + needed + ". Ask the owner to approve a new pairing link.");
+  }
+  const jobs = await rpc("tools/call", { name: "job_list", arguments: { view: "ready" } }, 3);
+  if (jobs.isError) throw Error("job_list refused: " + jobs.structuredContent?.error?.code);
+  console.log("Shop MCP: initialized; " + tools.length + " tools; " + jobs.structuredContent.jobs.length + " job(s) ready. No record was written.");
 }

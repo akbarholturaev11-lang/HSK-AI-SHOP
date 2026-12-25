@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
-import { errorCodeSchema, jobViewSchema, MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
+import { CATALOG_COMMANDS, errorCodeSchema, jobViewSchema, MCP_CATALOG_TOOLS, MCP_EVIDENCE_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
 import { POLICY, type Principal } from "../src/auth/policy";
@@ -145,15 +145,15 @@ describe("3.7 one command layer for REST and MCP", () => {
       expect(withCheckpoint).toMatchObject({id,checkpoint_seq:1,lease_generation:1});
       if (!withCheckpoint.lease_until) throw new Error("fixture lease missing");
 
+      const premature = await rest("agent2","POST","/claim",{},key());
+      expect(premature.status).toBe(200);
+      expect(await premature.json()).toEqual({job:null});
       vi.setSystemTime(new Date(Date.parse(withCheckpoint.lease_until)+1000));
       const stale = await rest("agent","POST",`/${id}/checkpoint`,{
         generation:first.lease_generation, expected_revision:withCheckpoint.revision,
         checkpoint:{step:"must-not-overwrite"},
       },key());
       expect([stale.status,await stale.json()]).toEqual([409,{error:{code:"lease_lost"}}]);
-      const premature = await rest("agent2","POST","/claim",{},key());
-      expect(premature.status).toBe(200);
-      expect(await premature.json()).toEqual({job:null});
 
       // Exercise the existing bounded worker sweep, not a new scheduler/API.
       expect(await expireLeases(db,new Date())).toBe(1);
@@ -220,9 +220,10 @@ describe("3.7 one command layer for REST and MCP", () => {
     await newJob("offer-2");
     const opKey = key();
     const res = await rest("agent", "POST", "/claim", { lease_seconds: 120 }, opKey);
-    const viaRest = ((await res.json()) as { job: JobView }).job;
+    const viaRest = (await res.json()) as { job: JobView; work: unknown };
+    expect(viaRest.work).toEqual({ kind: "catalog.prepare_offer", target_kind: "offer", target_ref: "offer-1", next_action: null });
     const viaMcp = await tool("agent", "job_claim", { lease_seconds: 120, operation_key: opKey });
-    expect(viaMcp.structuredContent).toEqual({ job: viaRest });
+    expect(viaMcp.structuredContent).toEqual(viaRest);
     expect(await count("SELECT COUNT(*) AS n FROM agent_jobs WHERE state = 'RUNNING'")).toBe(1);
     // A changed body under the same key is refused on both.
     expect(toolCode(await tool("agent", "job_claim", { lease_seconds: 300, operation_key: opKey }))).toBe("operation_key_reused");
@@ -265,7 +266,7 @@ describe("3.7 one command layer for REST and MCP", () => {
     expect((await rest("agent", "POST", `/${id}/checkpoint`, base)).status).toBe(400);
     expect(toolCode(await tool("agent", "job_checkpoint", { ...base, job_id: id }))).toBe("invalid_request");
     // Unexpected or non-string control args on MCP are rejected, not silently dropped.
-    expect(toolCode(await tool("agent", "job_claim", { operation_key: key(), job_id: id }))).toBe("invalid_request");
+    expect(toolCode(await tool("agent", "job_claim", { operation_key: key(), job: id }))).toBe("invalid_request");
     expect(toolCode(await tool("agent", "job_read", { job_id: id, operation_key: key() }))).toBe("invalid_request");
     expect(toolCode(await tool("agent", "job_read", { job_id: 123 }))).toBe("invalid_request");
     expect(toolCode(await tool("agent", "job_claim", { operation_key: 123 }))).toBe("invalid_request");
@@ -364,10 +365,13 @@ describe("3.7 MCP protocol", () => {
     const list = (await (await rpc("agent", "tools/list")).json()) as {
       result: { tools: { name: string; inputSchema: { type: string; additionalProperties: boolean; required?: string[] } }[] };
     };
-    expect(list.result.tools.map((t) => t.name).sort()).toEqual([...Object.keys(MCP_JOB_TOOLS), MCP_CATALOG_DRAFT_TOOL].sort());
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual([...Object.keys(MCP_JOB_TOOLS), ...Object.keys(MCP_CATALOG_TOOLS), MCP_EVIDENCE_TOOL].sort());
     for (const t of list.result.tools) {
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
-      if (t.name !== "job_claim") expect(t.inputSchema.required).toContain(t.name === "job_read" ? "job_id" : "operation_key");
+      // Every write names its operation key.
+      const write = t.name in MCP_JOB_TOOLS ? !["job_read", "job_list"].includes(t.name)
+        : Object.entries(MCP_CATALOG_TOOLS).some(([name, { command }]) => name === t.name && CATALOG_COMMANDS[command].write);
+      expect((t.inputSchema.required ?? []).includes("operation_key"), t.name).toBe(write);
     }
   });
 
@@ -390,7 +394,7 @@ describe("3.7 contract", () => {
   const openapi = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../shared/openapi.yaml"), "utf8");
 
   it("documents every job route and the new error codes", () => {
-    for (const path of ["/claim", "/{id}", "/{id}/renew", "/{id}/checkpoint", "/{id}/release", "/{id}/complete"]) {
+    for (const path of ["", "/claim", "/{id}", "/{id}/renew", "/{id}/checkpoint", "/{id}/release", "/{id}/block", "/{id}/unblock", "/{id}/retry", "/{id}/fail", "/{id}/complete"]) {
       expect(openapi).toContain(`/api/v1/agent/jobs${path}:`);
     }
     expect(openapi).toContain("/api/v1/agent/mcp:");

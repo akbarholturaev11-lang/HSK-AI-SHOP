@@ -28,7 +28,7 @@ import {
 import { actorLabel, authorize, pauseScopesFor, POLICY, type Principal } from "../auth/policy";
 import { digestToken } from "../auth/credentials";
 import { pauseActive, priorCreate } from "../db";
-import { loadEvidence, visibleTo } from "../evidence/store";
+import { loadEvidence, canReadEvidence } from "../evidence/store";
 import { runCreate, runUpdate, storedResult } from "../operations";
 import { quarantinedSql } from "../recovery/gates";
 import { publicSquareSide } from "./webp";
@@ -224,7 +224,7 @@ export async function bindSkuMedia(
 
   // Verify evidence exists, is visible to caller, and is an image (not PDF).
   const ev = await loadEvidence(db, input.evidenceId);
-  if (ev === null || !visibleTo(ev, principal) || !IMAGE_TYPES.has(ev.content_type)) {
+  if (ev === null || !(await canReadEvidence(db, ev, principal)) || !IMAGE_TYPES.has(ev.content_type)) {
     return { outcome: "invalid_request" };
   }
 
