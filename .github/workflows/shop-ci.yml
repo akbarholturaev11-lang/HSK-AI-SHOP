@@ -42,7 +42,7 @@ jobs:
       - name: Dependency audit
         run: npm run check:deps
       - name: Test production release guards offline
-        run: node --test .github/scripts/shop-bootstrap.test.mjs
+        run: node --test .github/scripts/shop-bootstrap.test.mjs .github/scripts/shop-customer-secrets.test.mjs
       - name: Verify production bundle without uploading
         run: ./node_modules/.bin/wrangler versions upload --config backend/wrangler.production.jsonc --dry-run
 
@@ -95,6 +95,7 @@ jobs:
       - name: Upload and deploy just the verified Worker version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.SHOP_CLOUDFLARE_API_TOKEN }}
+          SHOP_CUSTOMER_CONNECTION_SECRETS: ${{ secrets.SHOP_CUSTOMER_CONNECTION_SECRETS }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -125,6 +126,15 @@ jobs:
               ;;
             *) echo "::error::Unknown production upload mode"; exit 1 ;;
           esac
+          if [[ -n "$SHOP_CUSTOMER_CONNECTION_SECRETS" ]]; then
+            # Protected production-only environment input, additive upload.
+            # Never enable customer.signin through a secret or bypass CI.
+            customer_secrets="$(mktemp "$RUNNER_TEMP/shop-customer-secrets.XXXXXXXX")"
+            trap 'rm -f -- "$customer_secrets"' EXIT
+            node .github/scripts/shop-customer-secrets.mjs "$customer_secrets"
+            upload_options+=(--secrets-file "$customer_secrets")
+          fi
+          unset SHOP_CUSTOMER_CONNECTION_SECRETS
           check_head
           WRANGLER_OUTPUT_FILE_PATH="$output" "$wrangler" versions upload --config "$config" "${upload_options[@]}" --message "GitHub main $GITHUB_SHA"
           version="$(node .github/scripts/shop-release.mjs uploaded-version "$output")"

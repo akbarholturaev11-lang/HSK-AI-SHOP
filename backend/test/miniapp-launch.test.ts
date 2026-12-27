@@ -1,7 +1,7 @@
 // Step 7.9: Shop Telegram Mini App launch verification, wrong-bot rejection,
 // expiry, replay protection, untrusted client identity rejection, and shared
 // local owner history tests (Miniflare D1).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import {
   computeTelegramWebAppHash,
@@ -16,6 +16,7 @@ const NOW_S = Math.floor(NOW.getTime() / 1000);
 // Synthetic non-live test secrets (do not match Telegram bot token regex).
 const SHOP_BOT_SECRET = "synthetic_shop_bot_secret_for_tests_only";
 const PARENT_BOT_SECRET = "synthetic_parent_learning_bot_secret_only";
+const SHOP_ALIAS = "a".repeat(64);
 
 let mf: Miniflare;
 let db: D1Database;
@@ -64,9 +65,9 @@ describe("7.9 Shop Mini App launch verification", () => {
     await db
       .prepare(
         `INSERT INTO customer_identities (id, customer_id, kind, subject, status, min_revocation_epoch, created_at, updated_at)
-         VALUES ('cid_tg_79', 'cust_shared_owner_79', 'verified_telegram', 'tg_verified_998877', 'active', 1, ?, ?)`,
+         VALUES ('cid_tg_79', 'cust_shared_owner_79', 'verified_telegram', ?, 'active', 1, ?, ?)`,
       )
-      .bind(NOW.toISOString(), NOW.toISOString())
+      .bind(SHOP_ALIAS, NOW.toISOString(), NOW.toISOString())
       .run();
 
     const initData = await buildSignedInitData(
@@ -79,9 +80,10 @@ describe("7.9 Shop Mini App launch verification", () => {
       SHOP_BOT_SECRET,
     );
 
+    const resolveTelegramSubject = vi.fn(async () => SHOP_ALIAS);
     const res = await verifyMiniAppLaunch(
       db,
-      { rawInitData: initData, shopBotSecret: SHOP_BOT_SECRET },
+      { rawInitData: initData, shopBotSecret: SHOP_BOT_SECRET, resolveTelegramSubject },
       NOW,
     );
     expect(res.ok).toBe(true);
@@ -89,6 +91,7 @@ describe("7.9 Shop Mini App launch verification", () => {
     if (!res.ok || !res.authenticated) return;
 
     expect(res.customerId).toBe("cust_shared_owner_79");
+    expect(resolveTelegramSubject).toHaveBeenCalledExactlyOnceWith("998877");
     expect(res.destination).toBe("/p/hsk-writing-set");
 
     // Session works through the exact same Shop session resolver as web.
@@ -98,13 +101,31 @@ describe("7.9 Shop Mini App launch verification", () => {
     // Replaying the exact same initData fails closed with launch_replayed.
     const replay = await verifyMiniAppLaunch(
       db,
-      { rawInitData: initData, shopBotSecret: SHOP_BOT_SECRET },
+      { rawInitData: initData, shopBotSecret: SHOP_BOT_SECRET, resolveTelegramSubject },
       NOW,
     );
+    expect(resolveTelegramSubject).toHaveBeenCalledTimes(1);
     expect(replay.ok).toBe(false);
     expect(replay.authenticated).toBe(false);
     expect(replay.customerId).toBeNull();
     expect(replay.errorCode).toBe("launch_replayed");
+  });
+
+  it("does not reuse a raw legacy subject or create a second owner if the confidential resolver is unavailable", async () => {
+    await db.prepare(`INSERT INTO customers (id,status,acknowledged_at,created_at,updated_at)
+      VALUES ('legacy_owner','active',?,?,?)`).bind(NOW.toISOString(),NOW.toISOString(),NOW.toISOString()).run();
+    await db.prepare(`INSERT INTO customer_identities (id,customer_id,kind,subject,status,min_revocation_epoch,created_at,updated_at)
+      VALUES ('legacy_identity','legacy_owner','verified_telegram','tg_verified_334455','active',1,?,?)`).bind(NOW.toISOString(),NOW.toISOString()).run();
+    for (const [i,resolver] of [
+      [1, undefined], [2, async () => "tg_verified_334455"], [3, async () => { throw Error("offline"); }],
+      [4, async () => SHOP_ALIAS],
+    ] as const) {
+      const initData=await buildSignedInitData({auth_date:String(NOW_S-5),query_id:`guest_${i}`,user:JSON.stringify({id:334455})},SHOP_BOT_SECRET);
+      const result=await verifyMiniAppLaunch(db,{rawInitData:initData,shopBotSecret:SHOP_BOT_SECRET,...(resolver?{resolveTelegramSubject:resolver}:{})},NOW);
+      expect(result.ok).toBe(true);
+      expect(result.authenticated).toBe(false);
+    }
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM customers").first()).toEqual({n:1});
   });
 
   it("rejects wrong bot (parent HSK AI bot), expired launch, future skew, and forged/tampered user IDs without exposing private fields", async () => {

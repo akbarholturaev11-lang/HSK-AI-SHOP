@@ -21,6 +21,7 @@ import {
   type CodeExchangeAdapter,
 } from "../auth/exchange";
 import { createParentCodeExchange } from "../auth/parent-code-exchange";
+import { createParentTelegramSubjectResolver } from "../auth/parent-telegram-subject";
 import {
   CURRENT_LEGAL_DOCS,
   recordCustomerAcknowledgements,
@@ -43,6 +44,7 @@ const startBodySchema = z
   })
   .strict();
 
+const SHOP_SIGNED_OUT_COOKIE = "shop_signed_out";
 const miniAppLaunchBody = z.object({
   init_data: z.string().min(1).max(8192),
   respect_signed_out: z.boolean().optional(),
@@ -141,10 +143,16 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     const body = miniAppLaunchBody.safeParse(await jsonBody(c, 16_384));
     if (!body.success) return fail(c, "invalid_request");
     const activeSession = await lookupCustomerSession(c.env.SHOP_DB, getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null);
+    const signIn = c.get("config").customerSignIn;
+    const resolveTelegramSubject = signIn
+      ? createParentTelegramSubjectResolver(signIn.issuer.issuer, signIn.issuer.clientId,
+        signIn.clientCredential, (url, init) => fetch(url, init))
+      : undefined;
     const result = await verifyMiniAppLaunch(c.env.SHOP_DB, {
       rawInitData: body.data.init_data,
       shopBotSecret: telegram.token,
-      respectSignedOut: body.data.respect_signed_out === true,
+      ...(resolveTelegramSubject ? { resolveTelegramSubject } : {}),
+      respectSignedOut: body.data.respect_signed_out === true || getCookie(c, SHOP_SIGNED_OUT_COOKIE) === "1",
       activeShopCustomerId: activeSession?.customerId ?? null,
     });
     if (!result.ok) return fail(c, result.errorCode === "owner_switch_required" ? "state_conflict" : "unauthorized");
@@ -270,6 +278,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
       );
     }
 
+    deleteCookie(c, SHOP_SIGNED_OUT_COOKIE, { path: "/", secure: true });
     setCookie(c, CUSTOMER_SESSION_COOKIE, result.sessionToken, {
       path: "/",
       secure: true,
@@ -401,6 +410,11 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     await logoutCustomerSession(c.env.SHOP_DB, token, new Date(), everywhere.success);
     deleteCookie(c, CUSTOMER_SESSION_COOKIE, { path: "/", secure: true });
     deleteCookie(c, AUTH_TX_COOKIE, { path: "/", secure: true });
+    // Local sign-out must suppress automatic Mini App re-entry on this
+    // browser even when the Telegram host offers fresh signed initData.
+    setCookie(c, SHOP_SIGNED_OUT_COOKIE, "1", {
+      path: "/", secure: true, httpOnly: true, sameSite: "Strict", maxAge: CUSTOMER_SESSION_TTL_SECONDS,
+    });
     return c.json({ signed_out: true }, 200);
   });
 

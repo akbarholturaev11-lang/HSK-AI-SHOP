@@ -173,6 +173,19 @@ Owner's words: «HSK AI Tomonlari xamasi tayor bulgan ularni ulash qolgan birdan
 - `customer.signin` stays off. PLAN §3A asks for final terms and privacy texts before release; the TJ and RU drafts wait for the owner's approval.
 - Unchanged: migrations, secrets, Cron and settings are the owner's steps, and no payment, China or learner data opens with any of this.
 
+### Owner decision — customer sign-in legal text, 2026-12-27
+
+Owner approved the versioned `2026-12-17` TJ/RU terms and privacy wording
+conditionally on actual operations matching it. Keep `customer.signin` off
+until independent acceptance of the shared issuer, verified migration/backfill,
+provider login, Mini App canonical alias, and CI gates. No text version change.
+The issuer now returns the Shop-scoped Telegram pseudonym only after explicitly
+verified Telegram sign-in, never Google or an existing learner session. Mini App
+resolves an existing local owner from the same confidential issuer alias only
+after signed Shop-bot proof and replay protection; an unavailable issuer is
+guest-only. Notification pairing remains separate. A legal decision is not
+acceptance of merchant payment, dispatch or data-retention implementation.
+
 ### Implementation defaults — tasks 3.1 and 3.2, 2026-12-18
 
 Decided by default by the agent under the owner's instruction of 2026-12-18 04:54Z to pick logical defaults instead of asking. Each line can be reversed by the owner. Evidence (tests, SHA, environment, result) is in PR #2.
