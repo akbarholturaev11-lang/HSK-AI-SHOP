@@ -1,6 +1,7 @@
 import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { recordCanonicalEvent } from "../../src/analytics";
+import { recordCanonicalEvent, rebuildPeriodAggregate, type ShopCommerceMetrics } from "../../src/analytics";
+import { queryWindowMetrics } from "../../src/reports/experiments";
 import { evaluateApprovedRevisionExperiment } from "../../src/reports";
 import { applyMigrations, localD1, seedOperators } from "../helpers";
 
@@ -14,20 +15,22 @@ const VAR_START = "2026-12-08T00:00:00.000Z";
 const VAR_END = "2026-12-15T00:00:00.000Z";
 
 async function seedApprovedMaterial(materialId: string): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO marketing_materials (
-        id, creative_key, version, locale, headline, body_copy, media_refs,
-        state, created_by, created_at, updated_at, revision
-      ) VALUES (
-        ?, 'hsk1_kit_post', 2, 'tg',
-        'Маҷмӯи омӯзишии HSK 1',
-        'Китоби дарсӣ ва дафтари машқ барои оғози омӯзиши забони чинӣ.',
-        '[]', 'READY', 'owner:op_owner', ?, ?, 2
-      )`,
-    )
-    .bind(materialId, BASE_START, BASE_START)
-    .run();
+  for (const version of [1, 2]) {
+    await db
+      .prepare(
+        `INSERT INTO marketing_materials (
+          id, creative_key, version, locale, headline, body_copy, media_refs,
+          state, created_by, created_at, updated_at, revision
+        ) VALUES (
+          ?, 'hsk1_kit_post', ?, 'tg',
+          'Маҷмӯи омӯзишии HSK 1',
+          'Китоби дарсӣ ва дафтари машқ барои оғози омӯзиши забони чинӣ.',
+          '[]', 'READY', 'owner:op_owner', ?, ?, 2
+        )`,
+      )
+      .bind(version === 1 ? materialId + "_a" : materialId, version, BASE_START, BASE_START)
+      .run();
+  }
 }
 
 beforeEach(async () => {
@@ -102,6 +105,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       baselineEnd: BASE_END,
       variantStart: VAR_START,
       variantEnd: VAR_END,
+      baselineCostTjsMinor: 0,
       variantCostTjsMinor: 5000,
       actor: "owner:op_owner",
       now: NOW,
@@ -164,7 +168,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "campaign",
       dedupeKey: "cmp_mat2_base_view_01",
-      materialId: matId,
+      materialId: matId + "_a",
       observedAt: "2026-12-02T10:00:00.000Z",
     });
     await recordCanonicalEvent(db, {
@@ -174,7 +178,8 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_mat2_base_01",
-      materialId: matId,
+      orderRef: "order_sale_mat2_base_01",
+      materialId: matId + "_a",
       amountTjsMinor: 15000,
       observedAt: "2026-12-02T11:00:00.000Z",
     });
@@ -195,6 +200,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_mat2_var_01",
+      orderRef: "order_sale_mat2_var_01",
       materialId: matId,
       amountTjsMinor: 15000,
       observedAt: "2026-12-10T11:00:00.000Z",
@@ -210,6 +216,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       baselineEnd: BASE_END,
       variantStart: VAR_START,
       variantEnd: VAR_END,
+      baselineCostTjsMinor: 0,
       variantCostTjsMinor: 4000,
       ownerApprovalRef: "approval_owner_2026_12_08",
       actor: "owner:op_owner",
@@ -220,9 +227,10 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       expect(viewsUpContribDown.experiment.variant.views).toBeGreaterThan(
         viewsUpContribDown.experiment.baseline.views,
       );
-      expect(viewsUpContribDown.experiment.variant.netContributionTjsMinor).toBeLessThan(
-        viewsUpContribDown.experiment.baseline.netContributionTjsMinor,
-      );
+      const baseline = viewsUpContribDown.experiment.baseline.netContributionTjsMinor;
+      expect(baseline).toBe(15000);
+      if (baseline === null) throw new Error("Missing baseline");
+      expect(viewsUpContribDown.experiment.variant.netContributionTjsMinor).toBeLessThan(baseline);
       expect(viewsUpContribDown.experiment.outcomeStatus).toBe("revert");
       expect(viewsUpContribDown.experiment.autoSpendApplied).toBe(false);
     }
@@ -239,7 +247,8 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_mat3_base_01",
-      materialId: matId,
+      orderRef: "order_sale_mat3_base_01",
+      materialId: matId + "_a",
       amountTjsMinor: 12000,
       observedAt: "2026-12-03T10:00:00.000Z",
     });
@@ -250,6 +259,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_mat3_var_01",
+      orderRef: "order_sale_mat3_var_01",
       materialId: matId,
       amountTjsMinor: 12000,
       observedAt: "2026-12-10T10:00:00.000Z",
@@ -261,6 +271,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_mat3_var_02",
+      orderRef: "order_sale_mat3_var_02",
       materialId: matId,
       amountTjsMinor: 12000,
       observedAt: "2026-12-11T10:00:00.000Z",
@@ -276,6 +287,7 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       baselineEnd: BASE_END,
       variantStart: VAR_START,
       variantEnd: VAR_END,
+      baselineCostTjsMinor: 0,
       variantCostTjsMinor: 2000,
       ownerApprovalRef: "approval_owner_2026_12_08_b",
       actor: "owner:op_owner",
@@ -290,4 +302,67 @@ describe("16.8 Evidence-led marketing iteration & phased growth experiments (S17
       expect(improved.experiment.nextAdjustment.length).toBeGreaterThan(10);
     }
   });
+});
+
+it("separates concurrent versions and recognizes agency fees, partial returns and late corrections", async () => {
+  const id = "mat_fee_review";
+  await seedApprovedMaterial(id);
+  const base = {
+    cohortDomain: "shop_commerce", surface: "web", direction: "china_agency",
+    dedupeScope: "actual_sale", materialId: id, orderRef: "agency_contract_one",
+    observedAt: "2026-12-09T12:00:00.000Z",
+  } as const;
+  const sale = { ...base, eventKind: "valid_contract_sale", dedupeKey: "agency_sale_one",
+    amountTjsMinor: 50000, agencyFeeTjsMinor: 3500 } as const;
+  const writes = await Promise.all([recordCanonicalEvent(db, sale), recordCanonicalEvent(db, sale)]);
+  expect(writes.filter(w => w.outcome === "duplicate")).toHaveLength(1);
+  await recordCanonicalEvent(db, { ...sale, materialId: id + "_a", orderRef: "local_contract_two",
+    direction: "laklak_local", dedupeKey: "local_sale_two", amountTjsMinor: 8700, agencyFeeTjsMinor: null });
+  for (const eventKind of ["visit", "product_view", "request_created", "quote_issued", "funds_received", "fulfilled"] as const) {
+    await recordCanonicalEvent(db, { ...base, eventKind, dedupeScope: "source", dedupeKey: "agency_step_" + eventKind });
+  }
+  const refund = { ...base, eventKind: "refunded", dedupeKey: "agency_refund_one", amountTjsMinor: 20000,
+    agencyFeeTjsMinor: 0, observedAt: "2026-12-10T12:00:00.000Z" } as const;
+  await recordCanonicalEvent(db, refund);
+  const read = (asOf: string, cost: number | null) => queryWindowMetrics(db, id, VAR_START, VAR_END, cost, asOf);
+  expect(await read(VAR_END, 4000)).toMatchObject({
+    visits: 1, views: 1, requests: 1, verifiedSales: 1, refunds: 1, verifiedRevenueTjsMinor: 3500,
+    returnedTjsMinor: 0, netContributionTjsMinor: -500,
+  });
+  expect((await read(VAR_END, null)).netContributionTjsMinor).toBeNull();
+  expect((await queryWindowMetrics(db, id + "_a", VAR_START, VAR_END, 0, VAR_END)).verifiedRevenueTjsMinor).toBe(8700);
+  await recordCanonicalEvent(db, { ...refund, dedupeKey: "agency_refund_two", amountTjsMinor: 2500,
+    agencyFeeTjsMinor: 500, observedAt: "2026-12-16T00:00:00.000Z" });
+  expect((await read(NOW.toISOString(), 4000)).netContributionTjsMinor).toBe(-1000);
+  expect((await read(VAR_END, 4000)).netContributionTjsMinor).toBe(-500);
+  const total = await rebuildPeriodAggregate(db, { grain: "weekly", periodKey: "2026-W50",
+    periodStart: VAR_START, periodEnd: NOW.toISOString(), cohortDomain: "shop_commerce", now: NOW });
+  const metrics = total.metrics as ShopCommerceMetrics;
+  expect(metrics.netRecognizedRevenueTjsMinor).toBe(11700);
+  expect(metrics.netVerifiedSalesCount).toBe(2);
+  await recordCanonicalEvent(db, { ...refund, dedupeKey: "agency_refund_unknown", agencyFeeTjsMinor: null });
+  expect((await read(NOW.toISOString(), 4000)).netContributionTjsMinor).toBeNull();
+});
+
+it("attributes simultaneous campaigns by immutable published link, never by shared link or conflicting material", async () => {
+  const id = "mat_ab_link";
+  await seedApprovedMaterial(id);
+  for (const [material, link] of [[id, "lnk_new"], [id + "_a", "lnk_old"]] as const) {
+    await db.prepare("INSERT INTO public_links(id,slug,target_kind,destination,created_by) VALUES(?,?,'catalog','/catalog','test')")
+      .bind(link, link.slice(4)).run();
+    await db.prepare("UPDATE marketing_materials SET state='PUBLISHED', public_link_id=? WHERE id=?")
+      .bind(link, material).run();
+  }
+  const fact = { cohortDomain: "shop_commerce", surface: "web", eventKind: "product_view",
+    dedupeScope: "source", publicLinkId: "lnk_new", observedAt: "2026-12-10T12:00:00.000Z" } as const;
+  await recordCanonicalEvent(db, { ...fact, dedupeKey: "attributed_view" });
+  await recordCanonicalEvent(db, { ...fact, dedupeKey: "conflicting_view", materialId: id + "_a" });
+  const read = (material: string) => queryWindowMetrics(db, material, VAR_START, VAR_END, 0, VAR_END);
+  expect((await read(id)).views).toBe(1);
+  expect((await read(id + "_a")).views).toBe(0);
+  await db.prepare(`INSERT INTO marketing_materials
+      (id, creative_key, version, locale, headline, body_copy, public_link_id, state, created_by, created_at, updated_at)
+      VALUES ('mat_shared', 'other', 1, 'tg', 'Shared', 'Test', 'lnk_new', 'PUBLISHED', 'test', ?, ?)`)
+    .bind(BASE_START, BASE_START).run();
+  expect((await read(id)).views).toBe(0);
 });
