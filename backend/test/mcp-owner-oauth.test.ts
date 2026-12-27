@@ -6,7 +6,7 @@ import { submitIntake } from "../src/intake";
 import { guardedWrite } from "../src/db";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, disableOperator, finishLogin, finishRegistration, payloadHash } from "../src/auth/operator";
-import { challengeFor, randomSecret } from "../src/auth/mcp-oauth";
+import { challengeFor, randomSecret, ROTATION_OVERLAP_SECONDS } from "../src/auth/mcp-oauth";
 import { FakePasskey } from "./fake-authenticator";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
 
@@ -62,6 +62,9 @@ function codeExchange(s:Setup,code:string,more:Record<string,string>={}){
 function refresh(token:string,more:Record<string,string>={}) {
  return request(base+"/token",{client_id:client,grant_type:"refresh_token",refresh_token:token,resource,...more},{},true);
 }
+// Pretend the last refresh happened long enough ago that reuse means theft.
+const afterOverlap=()=>db.prepare("UPDATE mcp_oauth_refresh_tokens SET consumed_at=? WHERE consumed_at IS NOT NULL")
+ .bind(new Date(Date.now()-(ROTATION_OVERLAP_SECONDS+1)*1000).toISOString()).run();
 const bearer=(token:string)=>({Authorization:"Bearer "+token});
 const callTool=async(token:string,name:string,args:Record<string,unknown>)=>
  (await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},bearer(token))).json() as {result:{isError?:boolean;structuredContent:Record<string,unknown>}}).result;
@@ -129,6 +132,7 @@ it("rotates refresh atomically, replay and revocation fence all tokens; legacy w
  expect(second.refresh_token).not.toBe(t.refresh_token);
  expect((await resolveCredential(db,second.access_token))?.ref).toBe(p?.ref);
  expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
+ await afterOverlap();
  expect((await refresh(t.refresh_token)).status).toBe(400);
  expect((await request(endpoint,rpc,bearer(second.access_token))).status).toBe(401);
  expect((await refresh(second.refresh_token)).status).toBe(400);
@@ -187,10 +191,17 @@ it("expires authorization code, rate-bounds bad verifiers, rejects duplicate/ove
  const large=await request(base+"/register",{redirect_uris:[callback],client_name:"a".repeat(5000)});expect(large.status).toBe(400);
  const x=await setup(),y=await grant(o,x);
  const t=await (await codeExchange(x,y.code)).json() as Tokens;
+ // Two workers of one host refresh at once: one wins, the other is told to try
+ // again, and the owner is not asked to approve the same agent twice.
  const [r1,r2]=await Promise.all([refresh(t.refresh_token),refresh(t.refresh_token)]);
- expect([r1.status,r2.status].sort()).toEqual([200,400]);
+ expect([r1.status,r2.status].sort()).toEqual([200,503]);
+ const lost=r1.status===200?r2:r1;expect(lost.headers.get("Retry-After")).toBe("2");expect(await lost.json()).toEqual({error:"temporarily_unavailable"});
  const winner=await (r1.status===200?r1:r2).json() as Tokens;
  expect(await count("mcp_oauth_refresh_tokens")).toBe(2);
+ expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(200);
+ // The same used token later is theft: everything from this approval ends.
+ await afterOverlap();
+ expect((await refresh(t.refresh_token)).status).toBe(400);
  expect(await lastRevoke()).toBe('{"reason":"refresh_reused"}');
  expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(401);
  expect((await refresh(winner.refresh_token)).status).toBe(400);
@@ -378,9 +389,8 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
  rateMode="ok";
  const good=await codeExchange(s,g.code);expect(good.status).toBe(200);
  const t=await good.json() as Tokens;
- rateMode="limited";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(429);
- rateMode="global";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(429);
- rateMode="error";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(503);
+ // Work itself is not counted, so a flood of sign-in calls cannot stop a connected agent.
+ for(const mode of ["limited","global","error"] as const){rateMode=mode;expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);}
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
 });
 
@@ -392,7 +402,8 @@ it("counts one IPv6 network as one caller",async()=>{
 it("lets the owner's short term stand when the host repeats its wish for renewal",async()=>{
  const o=await operator(),s=await setup();s.body.scope="catalog.prepare jobs.run";
  const consent=await (await request(base+"/authorize?"+new URLSearchParams(s.body))).text();
- expect(consent).not.toContain('value="long"');expect(consent).toContain('value="short" checked');
+ // The owner has both choices, whatever the host asked for.
+ expect(consent).toContain('value="long"');expect(consent).toContain('value="short" checked');
  const g=await grant(o,s);
  const res=await codeExchange(s,g.code,{scope:"catalog.prepare jobs.run offline_access"});
  expect(res.status).toBe(200);
@@ -470,8 +481,6 @@ it("lets a remote agent send one photo with a one-time permit and nothing else",
  expect((await callTool(next.access_token,"evidence_view",{evidence_id:id})).isError).toBe(false);
  expect(await db.prepare("SELECT DISTINCT owner_kind,owner_ref LIKE 'shop-mcp:%' own FROM evidence_objects").all().then(r=>r.results)).toEqual([{owner_kind:"agent",own:1}]);
  expect(JSON.stringify((await db.prepare("SELECT * FROM auth_credentials").all()).results)).not.toContain("hsku_");
- // Counted like every other call of a remote agent.
- const counted=await permit(next.access_token);rateMode="limited";expect((await counted.send(PNG)).status).toBe(429);rateMode="ok";expect(limitKeys).toContain("upload:unknown");
  // It ends by time, with the switch and with the connection.
  const late=await permit(next.access_token),off=await permit(next.access_token);
  live=false;expect((await off.send(PNG)).status).toBe(401);live=true;

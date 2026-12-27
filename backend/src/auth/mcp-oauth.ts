@@ -15,6 +15,12 @@ export const FAMILY_SECONDS = 90 * 86400;
 const MAX_ROTATIONS = 100000;
 export const UPLOAD_SECONDS = 600;
 const UPLOAD_ID = "upload-";
+// Remote hosts refresh from several workers at once. For this long after a
+// rotation the used refresh token is refused as "try again" instead of being
+// treated as stolen. No second token is ever issued for it, so a thief gains
+// nothing.
+export const ROTATION_OVERLAP_SECONDS = 60;
+
 function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -32,8 +38,9 @@ type Family = {
 };
 type RefreshRow = Family & { consumed_at: string | null };
 type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token?: string; scope: string };
-type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" };
+type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" | "temporarily_unavailable" };
 const failed = { ok: false, error: "invalid_grant" } as const;
+const busy = { ok: false, error: "temporarily_unavailable" } as const;
 const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')" +
   " AND NOT " + WORKERS_LOCKED_SQL +
   " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_kind='agent' AND ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
@@ -150,6 +157,7 @@ export async function exchangeRefresh(db: D1Database, input: {
     .bind(digest, input.client, input.resource, now.toISOString()).first<RefreshRow>();
   if (!row) return failed;
   if (row.consumed_at !== null) {
+    if (now.getTime() < Date.parse(row.consumed_at) + ROTATION_OVERLAP_SECONDS * 1000) return busy;
     await revokeFamily(db,row.id,"refresh_reused",now);
     return failed;
   }
@@ -170,11 +178,8 @@ export async function exchangeRefresh(db: D1Database, input: {
       .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
     ...insertPair(db, row, pair, marker, now),
   ]);
-  if ((result[0]?.meta.changes ?? 0) !== 1) {
-    const used=await db.prepare("SELECT consumed_at FROM mcp_oauth_refresh_tokens WHERE digest=?").bind(digest).first<{consumed_at:string|null}>();
-    if(used?.consumed_at) await revokeFamily(db,row.id,"refresh_reused",now);
-    return failed;
-  }
+  // Lost to a parallel refresh, or the grant ended meanwhile: the next attempt tells.
+  if ((result[0]?.meta.changes ?? 0) !== 1) return busy;
   return {ok:true,tokens:pair.response};
 }
 

@@ -8,7 +8,7 @@ import { dispatchShopBotNotifications } from "./bot/notification-sender";
 import { BindingError, validateEnv, type Env, type ValidatedEnv } from "./env";
 import { health } from "./health";
 import { isMcpOAuthToken, isMcpUploadToken, resolveCredential, tokenKind } from "./auth/credentials";
-import { mcpOAuth, mcpChallenge, mcpOAuthRateLimit } from "./routes/mcp-oauth";
+import { mcpOAuth, mcpChallenge } from "./routes/mcp-oauth";
 import { MCP_PATH, MCP_UPLOAD_PATH, resourceUrl } from "./auth/mcp-oauth-clients";
 import type { PrincipalKind } from "./auth/policy";
 import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
@@ -146,11 +146,8 @@ function requireKind(kind: PrincipalKind) {
       ? { "WWW-Authenticate": mcpChallenge(config.origin, token !== null) } : undefined);
     if (token === null || tokenKind(token) === null) return unauthorized();
     const permit = isMcpUploadToken(token), oauth = permit || isMcpOAuthToken(token);
-    if (oauth) {
-      const allowed = permit ? c.req.path === MCP_UPLOAD_PATH && c.req.method === "POST" : mcpResource;
-      if (!allowed || !config.mcpOwnerOAuth) return unauthorized();
-      const limited=await mcpOAuthRateLimit(c,permit ? "upload" : "mcp"); if(limited) return limited;
-    }
+    const allowed = permit ? c.req.path === MCP_UPLOAD_PATH && c.req.method === "POST" : mcpResource;
+    if (oauth && (!allowed || !config.mcpOwnerOAuth)) return unauthorized();
     const principal = await resolveCredential(c.env.SHOP_DB, token);
     if (principal === null) return unauthorized();
     if (oauth && (!principal.mcpOAuth || principal.mcpOAuthResource !== resourceUrl(config.origin))) return unauthorized();

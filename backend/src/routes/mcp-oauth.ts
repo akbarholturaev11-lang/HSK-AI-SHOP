@@ -27,10 +27,11 @@ function network(ip:string):string {
   const [head="",tail]=ip.split("::"), first=head.split(":").filter(Boolean), last=(tail??"").split(":").filter(Boolean);
   return [...first,...(tail===undefined?[]:Array<string>(Math.max(0,8-first.length-last.length)).fill("0")),...last].slice(0,4).join(":");
 }
-// Bounds OAuth routes and shape-valid MCP tokens by caller/IPv6 network and
-// a shared budget key, before database access. Counters are approximate and
-// per Cloudflare location. Legacy API-key clients do not use this limiter.
-export async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Response|null> {
+// Bounds the sign-in routes by caller/IPv6 network and a shared budget key,
+// before database access. Counters are approximate and per Cloudflare
+// location. An agent's own work is not counted: a flood of made-up tokens
+// would otherwise use up the shared budget and stop every connected agent.
+async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Response|null> {
   const limiter=c.env.SHOP_MCP_OAUTH_IP_LIMIT,global=c.env.SHOP_MCP_OAUTH_GLOBAL_LIMIT;
   const busy=(status:429|503,error:string)=>c.json({error},status,{...NO_STORE,"Retry-After":status===429?"60":"5"});
   if(!limiter||!global) return busy(503,"temporarily_unavailable");
@@ -166,6 +167,7 @@ mcpOAuth.post(OAUTH_BASE + "/token", async c => {
     result = await exchangeRefresh(c.env.SHOP_DB,{refresh:data.refresh_token,client:data.client_id,resource,...scope});
   } else return oauthError(c,"unsupported_grant_type");
   if (result.ok) return c.json(result.tokens,200,NO_STORE);
+  if (result.error === "temporarily_unavailable") return c.json({error:result.error},503,{...NO_STORE,"Retry-After":"2"});
   return oauthError(c,result.error);
 });
 mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {

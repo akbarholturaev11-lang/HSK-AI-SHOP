@@ -91,7 +91,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
   const body=`<h1>${htmlEscape(name)}</h1><p class="lead">HSK AI SHOP’га уланмоқчи. Уланишни ҳозир ўзингиз бошлаган бўлсангизгина рухсат беринг.</p>
 <section><h2>Рухсат берилади</h2><ul>${rights}</ul></section>
 <section><h2>Берилмайди</h2><p>Сайтда нашр қилиш, буюртма, тўлов, мижоз ва админ маълумотлари.</p></section>
-<fieldset id="terms"><legend>Муддат</legend>${req.scope.includes("offline_access")?'<label><input type="radio" name="term" value="long">90 кун, ўзи янгиланади</label>':""}<label><input type="radio" name="term" value="short" checked>15 дақиқа, бир марта</label></fieldset>
+<fieldset id="terms"><legend>Муддат</legend><label><input type="radio" name="term" value="long">90 кун, ўзи янгиланади</label><label><input type="radio" name="term" value="short" checked>15 дақиқа, бир марта</label></fieldset>
 <section>${target}</section>
 <button id="login" hidden>Кириш</button><button id="approve" hidden>Рухсат бериш</button><a class="deny" href="${htmlEscape(deny)}">Рад этиш</a>`;
   // The owner, not the host, decides how long access lasts; a fresh operation
@@ -102,7 +102,7 @@ const show=signed=>{login.hidden=signed;approve.hidden=!signed;};
 async function signedIn(){try{await request('/api/v1/owner/me');show(true);}catch{show(false);}}
 login.onclick=()=>press(login,async()=>{await ownerLogin();await signedIn();});
 approve.onclick=()=>press(approve,async()=>{
- const long=asked.scope.split(' ').includes('offline_access') && document.querySelector('input[name=term]:checked').value==='long';
+ const long=document.querySelector('input[name=term]:checked').value==='long';
  const input={...asked,scope:asked.scope.split(' ').filter(s=>s!=='offline_access').concat(long?['offline_access']:[]).join(' ')}, key=crypto.randomUUID();
  const options=await request('/api/v1/owner/step-up/options',{action:${scriptJson(GRANT_ACTION)},resource_id:input.client_id,body:{purpose:'guarded_create',operation_key:key,body:input}});
  const receipt=await request('/api/v1/owner/step-up/verify',{response:await assertion(options.public_key)});

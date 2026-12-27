@@ -19,8 +19,12 @@ The Shop SHALL issue opaque resource-bound access credentials with short expiry 
 - **THEN** at most one matching exchange issues credentials and invalid requests fail closed.
 
 #### Scenario: Reused refresh
-- **WHEN** an already consumed refresh token for the same client/resource is reused
+- **WHEN** a consumed refresh token for the same client/resource is reused more than 60 seconds after its rotation
 - **THEN** the family and all its access tokens are revoked and its future writes fail.
+
+#### Scenario: Parallel refresh by one host
+- **WHEN** a consumed refresh token is presented within 60 seconds of its rotation
+- **THEN** it is refused as temporarily unavailable, no token is issued for it, and the family stays usable.
 
 #### Scenario: Owner revocation or disabled owner
 - **WHEN** the owner revokes the family or is disabled
@@ -39,7 +43,7 @@ OAuth credentials SHALL reuse the existing preparation and jobs APIs only throug
 
 #### Scenario: Scope cannot widen during rotation
 - **WHEN** an exchange narrows approved scopes, or a refresh requests a subset
-- **THEN** the family persists that reduced scope and no later refresh can re-expand it. An explicit offline_access request and owner choice are required for renewal.
+- **THEN** the family persists that reduced scope and no later refresh can re-expand it. Renewal needs the owner's choice of the 90-day term, whichever term the host asked for.
 
 #### Scenario: One file per permit
 - **WHEN** a connected agent asks to upload and sends a file with the permit it got
