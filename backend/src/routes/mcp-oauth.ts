@@ -33,6 +33,9 @@ export async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Resp
   } catch { return c.json({error:"temporarily_unavailable"},503,{"Cache-Control":"no-store"}); }
 }
 function origin(c: AppContext) { return c.get("config").origin; }
+async function hasGrantTable(c:AppContext) {
+  return (await c.env.SHOP_DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mcp_oauth_grants'").first())!==null;
+}
 
 export function mcpChallenge(base: string, validToken = false): string {
   return `Bearer resource_metadata="${base}${OAUTH_RESOURCE_METADATA}", scope="${MCP_SCOPES.join(" ")}"${validToken ? ', error="invalid_token"' : ""}`;
@@ -164,7 +167,7 @@ mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {
   if (!data || !data.client_id || !knownClient(data.client_id) || !data.token ||
       (data.resource !== undefined && data.resource !== resourceUrl(origin(c))) ||
       Object.keys(data).some(k=>!["client_id","token","token_type_hint","resource"].includes(k))) return oauthError(c,"invalid_request");
-  await revokeToken(c.env.SHOP_DB,data.token,data.client_id,origin(c));
+  if(enabled(c) || await hasGrantTable(c)) await revokeToken(c.env.SHOP_DB,data.token,data.client_id,origin(c));
   return c.body(null,200,{"Cache-Control":"no-store",Pragma:"no-cache"});
 });
 
@@ -207,6 +210,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grant", async c => {
 ownerMcpOAuth.get(OWNER_ROUTE + "/grants", async c => {
   const p=c.get("principal");
   if(p.via==="bridge") return fail(c,"forbidden");
+  if(!enabled(c) && !await hasGrantTable(c)) return c.json({grants:[]});
   const {results}=await c.env.SHOP_DB.prepare("SELECT id,revision,platform,scope,issued_at,expires_at,revoked_at FROM mcp_oauth_grants WHERE owner_ref=? ORDER BY issued_at DESC LIMIT 100").bind(p.ref).all();
   return c.json({grants:results});
 });
@@ -218,6 +222,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   if(!key.success||!id||!body||typeof body!=="object"||Object.keys(body).length!==1||!Number.isSafeInteger((body as {expected_revision?:unknown}).expected_revision)) return fail(c,"invalid_request");
   const revision=(body as {expected_revision:number}).expected_revision;
   if(revision<1) return fail(c,"invalid_request");
+  if(!enabled(c) && !await hasGrantTable(c)) return fail(c,"not_found");
   const row=await c.env.SHOP_DB.prepare("SELECT revoked_at FROM mcp_oauth_grants WHERE id=? AND owner_ref=?").bind(id,p.ref).first<{revoked_at:string|null}>();
   if(!row) return fail(c,"not_found");
   if(row.revoked_at) return c.json({revoked:true});

@@ -12,14 +12,14 @@ const origin="https://shop.hskai.app", rp={origin,rpId:"shop.hskai.app"};
 const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/owner/mcp-oauth";
 const client="https://chatgpt.com/oauth/client.json", callback="https://chatgpt.com/connector_platform_oauth_redirect", resource=origin+endpoint;
 const rpc={jsonrpc:"2.0",id:1,method:"tools/list"};
-let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"error"="ok";
+let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"global"|"error"="ok";
 
 beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";});
 afterEach(async()=>{await mf?.dispose();});
 function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
   return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
     ...(body===undefined?{}:{body:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
-  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(){if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}},SHOP_MCP_OAUTH_GLOBAL_LIMIT:{async limit(){return {success:true};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
+  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(){if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}},SHOP_MCP_OAUTH_GLOBAL_LIMIT:{async limit(){return {success:rateMode!=="global"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
 }
 async function operator(){
  const ref=await createOperator(db,"Fixture operator"); const passkey=await FakePasskey.create();
@@ -217,6 +217,9 @@ it("legacy bearer and owner session remain valid when additive migration is not 
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
  expect((await request("/api/v1/owner/me",undefined,o.headers)).status).toBe(200);
  expect((await request(endpoint,rpc)).status).toBe(401);
+ expect(await (await request(owner+"/grants",undefined,o.headers)).json()).toEqual({grants:[]});
+ expect((await request(owner+"/grants/"+crypto.randomUUID()+"/revoke",{expected_revision:1},{...o.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(404);
+ expect((await request(base+"/revoke",{client_id:client,token:"hskr_"+randomSecret()},{},true)).status).toBe(200);
 });
 
 it("family revocation fences a write even if the caller already resolved its credential",async()=>{
@@ -257,6 +260,7 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
  expect((await codeExchange(s,g.code)).status).toBe(404);
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
  rateMode="limited";expect((await codeExchange(s,g.code)).status).toBe(429);
+ rateMode="global";expect((await codeExchange(s,g.code)).status).toBe(429);
  rateMode="error";expect((await codeExchange(s,g.code)).status).toBe(503);
  rateMode="ok";
  const good=await codeExchange(s,g.code);expect(good.status).toBe(200);

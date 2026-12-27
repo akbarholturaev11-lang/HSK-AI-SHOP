@@ -26,3 +26,17 @@ Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2026-
 7. On rollback, keep OAuth flag off; owner revocation uses the direct owner session. A restore that does not restore OAuth grants fails closed, requiring a fresh owner authorization rather than reviving prior tokens.
 
 No current production OAuth credentials or configuration have been created.
+
+
+### Candidate Wrangler configuration (documentation only)
+
+After account/plan verification, choose two distinct, unused numeric namespaces and review the production-config checker to allow just these bindings. Example with placeholder namespace IDs (not deployable as-is):
+
+```jsonc
+"ratelimits": [
+  {"name":"SHOP_MCP_OAUTH_IP_LIMIT","namespace_id":"<reviewed unique numeric ID>","simple":{"limit":30,"period":60}},
+  {"name":"SHOP_MCP_OAUTH_GLOBAL_LIMIT","namespace_id":"<different reviewed unique numeric ID>","simple":{"limit":300,"period":60}}
+]
+```
+
+Do not add this to production config or toggle the flag based solely on local mocks. Verify live binding operation in an isolated environment and ensure no additional charges or upgrade.
