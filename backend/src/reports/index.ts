@@ -43,3 +43,5 @@ export {
   type ExperimentOutcomeStatus,
   type WindowAttributionMetrics,
 } from "./experiments";
+
+export { shopCampaignOutcomes } from "./campaign-outcomes";

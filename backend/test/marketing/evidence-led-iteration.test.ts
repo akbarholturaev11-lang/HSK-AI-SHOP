@@ -2,7 +2,7 @@ import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordCanonicalEvent, rebuildPeriodAggregate, type ShopCommerceMetrics } from "../../src/analytics";
 import { queryWindowMetrics } from "../../src/reports/experiments";
-import { evaluateApprovedRevisionExperiment } from "../../src/reports";
+import { evaluateApprovedRevisionExperiment, shopCampaignOutcomes } from "../../src/reports";
 import { applyMigrations, localD1, seedOperators } from "../helpers";
 
 let mf: Miniflare;
@@ -365,4 +365,46 @@ it("attributes simultaneous campaigns by immutable published link, never by shar
       VALUES ('mat_shared', 'other', 1, 'tg', 'Shared', 'Test', 'lnk_new', 'PUBLISHED', 'test', ?, ?)`)
     .bind(BASE_START, BASE_START).run();
   expect((await read(id)).views).toBe(0);
+});
+
+it("exports only reconciled campaign totals from the existing approved variant and never exposes order data", async () => {
+  const id = "mat_campaign";
+  await seedApprovedMaterial(id);
+  await db.prepare(`INSERT INTO public_links(id,slug,target_kind,destination,campaign_ref,created_by,created_at)
+    VALUES('lnk_fixture','fixture','catalog','/catalog','recall-a','test',?)`).bind(BASE_START).run();
+  await db.prepare("UPDATE marketing_materials SET state='PUBLISHED', public_link_id='lnk_fixture' WHERE id=?").bind(id).run();
+  await db.prepare(`INSERT INTO social_destinations(id,platform,provider,handle,external_account_ref,created_by)
+    VALUES('dst_fixture','instagram','zernio','test','synthetic-account','test')`).run();
+  const event = { cohortDomain: "shop_commerce", surface: "web", direction: "china_agency",
+    dedupeScope: "actual_sale", materialId: id, orderRef: "protected_order", observedAt: "2026-12-10T11:00:00.000Z" } as const;
+  await recordCanonicalEvent(db, { ...event, eventKind: "request_created", dedupeKey: "fixture_request" });
+  await recordCanonicalEvent(db, { ...event, eventKind: "valid_contract_sale", dedupeKey: "fixture_sale",
+    amountTjsMinor: 90000, agencyFeeTjsMinor: 4000 });
+  await recordCanonicalEvent(db, { ...event, eventKind: "refunded", dedupeKey: "fixture_refund",
+    observedAt: "2026-12-16T12:00:00.000Z", amountTjsMinor: 4000, agencyFeeTjsMinor: 500 });
+  const evaluation = await evaluateApprovedRevisionExperiment(db, {
+    experimentKind: "approved_copy_revision", materialId: id, baselineRevision: 1, variantRevision: 2,
+    hypothesis: "Fixture for approved variant and late refund", baselineStart: BASE_START, baselineEnd: BASE_END,
+    variantStart: VAR_START, variantEnd: VAR_END, ownerApprovalRef: "test-bound", variantCostTjsMinor: 4000,
+    actor: "owner:op_owner", now: NOW,
+  });
+  if (!evaluation.ok) throw Error(evaluation.reason);
+  const read = () => shopCampaignOutcomes(db, evaluation.experiment.id);
+  expect(await read()).toBeNull();
+  await db.prepare(`INSERT INTO marketing_publications(id,material_id,destination_id,channel,state,zernio_receipt_ref,
+    published_at,created_by,created_at,updated_at,last_operation_key)
+    VALUES('mpub_fixture',?,'dst_fixture','instagram','PUBLISHED','protected_receipt',?,'test',?,?,'fixture_key')`)
+    .bind(id, VAR_START, VAR_START, VAR_START).run();
+  expect(await read()).toMatchObject({ complete: false, counts: { sales: null, costMinor: null } });
+  await rebuildPeriodAggregate(db, { grain: "weekly", periodKey: "2026-W50", periodStart: VAR_START, periodEnd: VAR_END,
+    cohortDomain: "shop_commerce", now: NOW, sourceCoverage: { shopCanonicalEventsAvailable: true, laklakVerifiedSalesAvailable: true } });
+  const output = await read();
+  expect(output).toEqual({ version: 1, product: "shop", revision: 2, level: "campaign", campaign: "recall-a", source: null,
+    from: VAR_START, until: VAR_END, asOf: NOW.toISOString(), complete: true,
+    counts: { requests: 1, convertedRequests: null, sales: 1, refunds: 1, revenueMinor: 4000, returnedMinor: 500, costMinor: 4000 } });
+  expect(JSON.stringify(output)).not.toMatch(/protected|mat_campaign|lnk_fixture|owner/);
+  await recordCanonicalEvent(db, { ...event, eventKind: "refunded", dedupeKey: "other_refund", agencyFeeTjsMinor: 100 });
+  expect(await read()).toMatchObject({ complete: false, counts: { revenueMinor: null } });
+  await db.prepare("UPDATE public_links SET revision=2 WHERE id='lnk_fixture'").run();
+  expect(await read()).toBeNull();
 });
