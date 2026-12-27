@@ -3,6 +3,7 @@
 // journals, browser storage or the database in plaintext.
 import { digestToken, MCP_OAUTH_PRINCIPAL_PREFIX, MCP_OAUTH_TOKEN_PREFIX } from "./credentials";
 import { MCP_SCOPES, resourceUrl, type AuthorizationRequest } from "./mcp-oauth-clients";
+import { WORKERS_LOCKED_SQL, quarantinedSql } from "../recovery/gates";
 
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER_SHAPE = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -27,10 +28,12 @@ type Family = {
   revoked_at: string | null; rotation_count: number;
 };
 type RefreshRow = Family & { consumed_at: string | null };
-type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string; scope: string };
+type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token?: string; scope: string };
 type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" };
 const failed = { ok: false, error: "invalid_grant" } as const;
-const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')";
+const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')" +
+  " AND NOT " + WORKERS_LOCKED_SQL +
+  " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
 
 function scopes(scope: string): string {
   return JSON.stringify(MCP_SCOPES.filter(s => scope.split(" ").includes(s)));
@@ -41,18 +44,18 @@ export function grantFields(req: AuthorizationRequest, owner: string, platform: 
     owner_ref: owner, client_id: req.client_id, platform, redirect_uri: req.redirect_uri,
     resource: req.resource, scope: req.scope, code_digest: digest, code_challenge: req.code_challenge,
     code_expires_at: timeAfter(now, CODE_SECONDS), issued_at: now.toISOString(),
-    expires_at: timeAfter(now, FAMILY_SECONDS),
+    expires_at: timeAfter(now, req.scope.split(" ").includes("offline_access") ? FAMILY_SECONDS : CODE_SECONDS + ACCESS_SECONDS),
   };
 }
 
 async function tokenPair(family: Family, now: Date) {
   const access = MCP_OAUTH_TOKEN_PREFIX + randomSecret();
-  const refresh = "hskr_" + randomSecret();
+  const refresh = family.scope.split(" ").includes("offline_access") ? "hskr_" + randomSecret() : null;
   const expiry = new Date(Math.min(Date.parse(family.expires_at), now.getTime() + ACCESS_SECONDS * 1000)).toISOString();
   return {
-    access, refresh, accessDigest: await digestToken(access), refreshDigest: await digestToken(refresh),
+    access, refresh, accessDigest: await digestToken(access), refreshDigest: refresh === null ? null : await digestToken(refresh),
     id: crypto.randomUUID(), expiry,
-    response: { access_token: access, token_type: "Bearer" as const, expires_in: Math.floor((Date.parse(expiry) - now.getTime()) / 1000), refresh_token: refresh, scope: family.scope },
+    response: { access_token: access, token_type: "Bearer" as const, expires_in: Math.floor((Date.parse(expiry) - now.getTime()) / 1000), ...(refresh === null ? {} : {refresh_token:refresh}), scope: family.scope },
   };
 }
 type Pair = Awaited<ReturnType<typeof tokenPair>>;
@@ -66,24 +69,26 @@ function insertPair(db: D1Database, family: Family, pair: Pair, marker: string, 
       (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via)
       SELECT ?, 'agent', ?, ?, ?, ?, ?, 'direct' WHERE ${won}`)
       .bind(pair.id, MCP_OAUTH_PRINCIPAL_PREFIX + family.id, pair.accessDigest, scopes(family.scope), now.toISOString(), pair.expiry, family.id, marker),
-    db.prepare(`INSERT INTO mcp_oauth_refresh_tokens (digest, grant_id, issued_at)
-      SELECT ?, ?, ? WHERE ${won}`).bind(pair.refreshDigest, family.id, now.toISOString(), family.id, marker),
+    ...(pair.refreshDigest === null ? [] : [db.prepare(`INSERT INTO mcp_oauth_refresh_tokens (digest, grant_id, issued_at)
+      SELECT ?, ?, ? WHERE ${won}`).bind(pair.refreshDigest, family.id, now.toISOString(), family.id, marker)]),
   ];
 }
 
 export async function exchangeCode(db: D1Database, input: {
-  code: string; client: string; redirect: string; verifier: string; resource: string;
+  code: string; client: string; redirect: string; verifier: string; resource: string; scope?: string;
 }, now = new Date()): Promise<Exchange> {
   if (!TOKEN_SHAPE.test(input.code) || !VERIFIER_SHAPE.test(input.verifier)) return failed;
   const digest = await digestToken(input.code);
   const family = await db.prepare(`SELECT g.* FROM mcp_oauth_grants g WHERE g.code_digest=? AND g.client_id=? AND g.redirect_uri=? AND g.resource=? AND ${familyActive}`)
     .bind(digest, input.client, input.redirect, input.resource, now.toISOString()).first<Family>();
   if (!family || family.code_used_at !== null || family.code_expires_at <= now.toISOString() || family.code_attempts >= 5) return failed;
+  if (input.scope !== undefined && input.scope !== family.scope) return {ok:false,error:"invalid_scope"};
   if (await challengeFor(input.verifier) !== family.code_challenge) {
     await db.prepare("UPDATE mcp_oauth_grants SET code_attempts=code_attempts+1 WHERE id=? AND code_attempts<5 AND code_used_at IS NULL AND code_expires_at>?").bind(family.id,now.toISOString()).run();
     return failed;
   }
   const pair = await tokenPair(family, now);
+  if (pair.response.expires_in < 1) return failed;
   const marker = crypto.randomUUID();
   const result = await db.batch([
     db.prepare(`UPDATE mcp_oauth_grants AS g SET code_used_at=?, exchange_marker=?, last_rotated_at=?
@@ -125,6 +130,7 @@ export async function exchangeRefresh(db: D1Database, input: {
   if (input.scope !== undefined && input.scope !== row.scope) return {ok:false,error:"invalid_scope"};
   if (row.rotation_count >= MAX_ROTATIONS) return failed;
   const pair = await tokenPair(row, now);
+  if (pair.response.expires_in < 1 || pair.refreshDigest === null) return failed;
   const marker = crypto.randomUUID();
   const result = await db.batch([
     db.prepare(`UPDATE mcp_oauth_refresh_tokens SET consumed_at=?, exchange_marker=?

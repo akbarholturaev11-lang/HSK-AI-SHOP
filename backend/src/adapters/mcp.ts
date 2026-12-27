@@ -14,6 +14,7 @@
 // REST returns, plus the refused field names or the rule that refused;
 // JSON-RPC errors are only for malformed protocol messages.
 import { Hono } from "hono";
+import { OAUTH_RESOURCE_METADATA } from "../auth/mcp-oauth-clients";
 import {
   CATALOG_COMMANDS,
   MCP_CATALOG_TOOLS,
@@ -117,11 +118,13 @@ mcp.post("/", async (c) => {
       });
     case "ping":
       return reply(id, { result: {} });
-    case "tools/list":
-      return reply(id, { result: { tools: [
-        ...(jobTools ? mcpJobToolList() : []),
-        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [...mcpCatalogToolList().filter(t => !oauth || t.name !== "catalog_publish_offer"), mcpEvidenceTool()] : []),
-      ] } });
+    case "tools/list": {
+      const schema = (scope: string) => ({securitySchemes:[{type:"oauth2",scopes:[scope]}]});
+      const jobs = jobTools ? mcpJobToolList().map(t => oauth ? {...t,securitySchemes:schema("jobs.run").securitySchemes,_meta:schema("jobs.run")} : t) : [];
+      const catalog = catalogSurface && principal.scopes.includes("catalog.prepare")
+        ? [...mcpCatalogToolList().filter(t => !oauth || t.name !== "catalog_publish_offer"),mcpEvidenceTool()].map(t => oauth ? {...t,securitySchemes:schema("catalog.prepare").securitySchemes,_meta:schema("catalog.prepare")} : t) : [];
+      return reply(id,{result:{tools:[...jobs,...catalog]}});
+    }
     case "tools/call": {
       const params = message.params;
       if (!isObject(params) || typeof params.name !== "string") {
@@ -130,6 +133,11 @@ mcp.post("/", async (c) => {
       const catalogTool = catalogSurface && Object.hasOwn(MCP_CATALOG_TOOLS, params.name) ? MCP_CATALOG_TOOLS[params.name] : undefined;
       if (oauth && catalogTool?.command === "offer.publish") return reply(id,{result:refusal({code:"forbidden"})});
       const evidenceTool = catalogSurface && params.name === MCP_EVIDENCE_TOOL;
+      const required = catalogTool || evidenceTool ? "catalog.prepare" : Object.hasOwn(MCP_JOB_TOOLS,params.name) ? "jobs.run" : null;
+      if (oauth && required && !principal.scopes.includes(required)) {
+        const challenge = `Bearer resource_metadata="${config.origin}${OAUTH_RESOURCE_METADATA}", error="insufficient_scope", scope="${required}", error_description="Owner approval required for this scope"`;
+        return c.json({jsonrpc:"2.0",id,result:{...refusal({code:"forbidden"}),_meta:{"mcp/www_authenticate":[challenge]}}},403,{"WWW-Authenticate":challenge});
+      }
       if (catalogTool === undefined && !evidenceTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }

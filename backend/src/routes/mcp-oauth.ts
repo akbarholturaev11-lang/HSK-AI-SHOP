@@ -16,6 +16,22 @@ function oauthError(c: AppContext, error: string, status: 400 | 401 = 400) {
   return c.json({ error }, status, { "Cache-Control": "no-store", Pragma: "no-cache" });
 }
 function enabled(c: AppContext) { return c.get("config").mcpOwnerOAuth; }
+// Cloudflare rate limit counters are per data center, not an account-wide hard quota.
+export async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Response|null> {
+  const local=c.env.SHOP_MCP_OAUTH_IP_LIMIT, global=c.env.SHOP_MCP_OAUTH_GLOBAL_LIMIT;
+  if(!local||!global) return c.json({error:"temporarily_unavailable"},503,{"Cache-Control":"no-store"});
+  // Cloudflare overwrites CF-Connecting-IP on a proxied request; never use an
+  // arbitrary forwarded header. Missing/malformed values share a single bin.
+  const ip=c.req.header("CF-Connecting-IP")??"unknown";
+  const key=/^[0-9a-fA-F:.]{1,45}$/.test(ip)?ip:"unknown";
+  try {
+    const a=await local.limit({key:route+":"+key});
+    if(!a.success) return c.json({error:"slow_down"},429,{"Cache-Control":"no-store","Retry-After":"60"});
+    const b=await global.limit({key:"shop-owner-oauth"});
+    if(!b.success) return c.json({error:"slow_down"},429,{"Cache-Control":"no-store","Retry-After":"60"});
+    return null;
+  } catch { return c.json({error:"temporarily_unavailable"},503,{"Cache-Control":"no-store"}); }
+}
 function origin(c: AppContext) { return c.get("config").origin; }
 
 export function mcpChallenge(base: string, validToken = false): string {
@@ -46,7 +62,11 @@ mcpOAuth.get("/.well-known/oauth-authorization-server", (c) => {
 
 mcpOAuth.post(OAUTH_BASE + "/register", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const data = registration(await jsonBody(c,4096));
+  const limited=await mcpOAuthRateLimit(c,"register"); if(limited) return limited;
+  const raw = /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type") ?? "") ? await boundedBody(c,4096) : null;
+  let parsed: unknown;
+  try { parsed = raw === null ? null : JSON.parse(raw); } catch { parsed = null; }
+  const data = registration(parsed);
   return data ? c.json(data,201) : oauthError(c,"invalid_client_metadata");
 });
 
@@ -72,8 +92,9 @@ function fromQuery(p: Record<string,string>, base: string) {
   return parseAuthorization(Object.fromEntries(AUTH_KEYS.flatMap(k => p[k] === undefined ? [] : [[k,p[k]]])),base);
 }
 
-mcpOAuth.get(OAUTH_BASE + "/authorize", c => {
+mcpOAuth.get(OAUTH_BASE + "/authorize", async c => {
   if (!enabled(c)) return fail(c,"not_found");
+  const limited=await mcpOAuthRateLimit(c,"authorize"); if(limited) return limited;
   if (c.req.url.length > 8192) return oauthError(c,"invalid_request");
   const query = uniqueParams(new URL(c.req.url).searchParams);
   if (!query) return oauthError(c,"invalid_request");
@@ -97,20 +118,25 @@ mcpOAuth.get(OAUTH_BASE + "/authorize", c => {
 async function form(c: AppContext): Promise<Record<string,string>|null> {
   if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(c.req.header("Content-Type") ?? "") ||
       c.req.header("Authorization") !== undefined || c.req.url.includes("?")) return null;
+  const value = await boundedBody(c,8192);
+  return value === null ? null : uniqueParams(new URLSearchParams(value));
+}
+async function boundedBody(c:AppContext,limit:number):Promise<string|null>{
   const declared = Number(c.req.header("Content-Length") ?? 0);
-  if (!Number.isFinite(declared) || declared > 8192) return null;
+  if (!Number.isFinite(declared) || declared > limit) return null;
   // Bound read on declared or chunked requests without allocating huge bodies.
   if (!c.req.raw.body) return null;
   const reader = c.req.raw.body.getReader(); let n=0; const decoder=new TextDecoder(); let value="";
   try {
     for (;;) { const next=await reader.read(); if(next.done) break; n+=next.value.byteLength;
-      if(n>8192) { await reader.cancel(); return null; } value+=decoder.decode(next.value,{stream:true}); }
+      if(n>limit) { await reader.cancel(); return null; } value+=decoder.decode(next.value,{stream:true}); }
     value+=decoder.decode();
   } finally { reader.releaseLock(); }
-  return uniqueParams(new URLSearchParams(value));
+  return value;
 }
 mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   if (!enabled(c)) return fail(c,"not_found");
+  const limited=await mcpOAuthRateLimit(c,"token"); if(limited) return limited;
   const data = await form(c);
   if (!data) return oauthError(c,"invalid_request");
   if (!data.client_id || !knownClient(data.client_id)) return oauthError(c,"invalid_client",401);
@@ -118,8 +144,10 @@ mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   let result;
   if (data.grant_type === "authorization_code") {
     if (!data.code || !data.code_verifier || !data.redirect_uri ||
-        Object.keys(data).some(k => !["client_id","grant_type","code","code_verifier","redirect_uri","resource"].includes(k))) return oauthError(c,"invalid_request");
-    result = await exchangeCode(c.env.SHOP_DB,{code:data.code,client:data.client_id,redirect:data.redirect_uri,verifier:data.code_verifier,resource:data.resource});
+        Object.keys(data).some(k => !["client_id","grant_type","code","code_verifier","redirect_uri","resource","scope"].includes(k))) return oauthError(c,"invalid_request");
+    const requested = data.scope === undefined ? undefined : parseScopes(data.scope);
+    if (requested === null) return oauthError(c,"invalid_scope");
+    result = await exchangeCode(c.env.SHOP_DB,{code:data.code,client:data.client_id,redirect:data.redirect_uri,verifier:data.code_verifier,resource:data.resource,...(requested===undefined?{}:{scope:requested.join(" ")})});
   } else if (data.grant_type === "refresh_token") {
     if (!data.refresh_token || Object.keys(data).some(k=>!["client_id","grant_type","refresh_token","resource","scope"].includes(k))) return oauthError(c,"invalid_request");
     const requested = data.scope === undefined ? undefined : parseScopes(data.scope);
@@ -129,7 +157,9 @@ mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   return result.ok ? c.json(result.tokens,200,{"Cache-Control":"no-store",Pragma:"no-cache"}) : oauthError(c,result.error);
 });
 mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {
-  // Revocation remains possible after disabling new OAuth access.
+  // Public revocation remains possible after disabling new access, provided
+  // edge protection is available. Owner revocation works independently.
+  const limited=await mcpOAuthRateLimit(c,"revoke"); if(limited) return limited;
   const data=await form(c);
   if (!data || !data.client_id || !knownClient(data.client_id) || !data.token ||
       (data.resource !== undefined && data.resource !== resourceUrl(origin(c))) ||
@@ -141,6 +171,7 @@ mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {
 const OWNER_ROUTE="/mcp-oauth";
 ownerMcpOAuth.post(OWNER_ROUTE + "/grant", async c => {
   if (!enabled(c)) return fail(c,"not_found");
+  const limited=await mcpOAuthRateLimit(c,"grant"); if(limited) return limited;
   const principal=c.get("principal");
   if (principal.via === "bridge") return fail(c,"forbidden");
   const raw=await jsonBody(c,8192);
@@ -239,7 +270,7 @@ function render(c:AppContext, title:string,body:string,script:string){
  });
 }
 function page(c:AppContext,name:string,req:AuthorizationRequest,deny:string){
- const body=`<h1>HSK AI SHOP</h1><h2>${htmlEscape(name)} — MCP</h2><p>Ушбу дастурни фақат ўзингизга тегишли бўлса уланг. Тасдиқланган рухсатлар:</p><ul>${req.scope.includes("catalog.prepare")?"<li>Товар қораламалари ва манбаларни тайёрлаш</li>":""}${req.scope.includes("jobs.run")?"<li>Каталог агент вазифаларини бажариш</li>":""}</ul><p>30 кунгача, исталган вақтда бекор қилиш мумкин. Нашр, пул, буюртма ёки админ ҳуқуқи берилмайди.</p><button id="login">Passkey билан кириш</button><button id="approve" disabled>Рухсат бериш (Passkey)</button><a href="${htmlEscape(deny)}">Рад этиш</a>`;
+ const body=`<h1>HSK AI SHOP</h1><h2>${htmlEscape(name)} — MCP</h2><p>Ушбу дастурни фақат ўзингизга тегишли бўлса уланг. Тасдиқланган рухсатлар:</p><ul>${req.scope.includes("catalog.prepare")?"<li>Товар қораламалари ва манбаларни тайёрлаш</li>":""}${req.scope.includes("jobs.run")?"<li>Каталог агент вазифаларини бажариш</li>":""}</ul><p>${req.scope.includes("offline_access")?"Қайта тасдиқламасдан 30 кунгача ишлаш (offline_access) сўралган.":"Фақат 15 дақиқалик рухсат; автоматик янгиланмайди."} Исталган вақтда бекор қилиш мумкин. Нашр, пул, буюртма ёки админ ҳуқуқи берилмайди.</p><button id="login">Passkey билан кириш</button><button id="approve" disabled>Рухсат бериш (Passkey)</button><a href="${htmlEscape(deny)}">Рад этиш</a>`;
  return render(c,"HSK AI SHOP MCP",body,`
 const input=${scriptJson(req)}, key=crypto.randomUUID(), login=document.getElementById('login'), approve=document.getElementById('approve');
 async function signedIn(){try{await request('/api/v1/owner/me');login.hidden=true;approve.disabled=false;}catch{login.hidden=false;approve.disabled=true;}}

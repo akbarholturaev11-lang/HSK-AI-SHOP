@@ -68,6 +68,7 @@ jobs:
           python3 .github/scripts/shop-task.py --check --apply "$RUNNER_TEMP/shop-openspec-evidence/apply.json"
           set -o pipefail
           openspec validate hsk-ai-shop-discovery --strict --json | tee "$RUNNER_TEMP/shop-openspec-evidence/strict-validation.json"
+          openspec validate shop-mcp-owner-oauth --strict --json | tee "$RUNNER_TEMP/shop-openspec-evidence/mcp-oauth-strict-validation.json"
       - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -76,6 +77,7 @@ jobs:
           path: |
             openspec/config.yaml
             openspec/changes/hsk-ai-shop-discovery/
+            openspec/changes/shop-mcp-owner-oauth/
             ${{ runner.temp }}/shop-openspec-evidence/
           if-no-files-found: error
           retention-days: 7

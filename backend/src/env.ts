@@ -13,6 +13,8 @@ export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
 export const MCP_OWNER_OAUTH_FLAG = "agent.mcp_oauth";
 
+export interface OAuthRateLimit { limit(input: {key:string}): Promise<{success:boolean}> }
+
 export interface Env {
   SHOP_DB: D1Database;
   SHOP_MEDIA: R2Bucket;
@@ -56,6 +58,8 @@ export interface Env {
   SHOP_TEST_REVIEWED_CARRIER_DELIVERY?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
+  SHOP_MCP_OAUTH_IP_LIMIT?: OAuthRateLimit;
+  SHOP_MCP_OAUTH_GLOBAL_LIMIT?: OAuthRateLimit;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -216,10 +220,11 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
-  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG);
+  const hasLimiter = (v:unknown) => !!v && typeof (v as OAuthRateLimit).limit === "function";
+  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
+import { guardedWrite } from "../src/db";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
-import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, finishLogin, finishRegistration } from "../src/auth/operator";
+import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, finishLogin, finishRegistration, payloadHash } from "../src/auth/operator";
 import { challengeFor, randomSecret } from "../src/auth/mcp-oauth";
 import { FakePasskey } from "./fake-authenticator";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
@@ -11,14 +12,14 @@ const origin="https://shop.hskai.app", rp={origin,rpId:"shop.hskai.app"};
 const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/owner/mcp-oauth";
 const client="https://chatgpt.com/oauth/client.json", callback="https://chatgpt.com/connector_platform_oauth_redirect", resource=origin+endpoint;
 const rpc={jsonrpc:"2.0",id:1,method:"tools/list"};
-let mf:Miniflare,db:D1Database,media:R2Bucket,live=true;
+let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"error"="ok";
 
-beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;});
+beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";});
 afterEach(async()=>{await mf?.dispose();});
 function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
   return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
     ...(body===undefined?{}:{body:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
-  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
+  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(){if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}},SHOP_MCP_OAUTH_GLOBAL_LIMIT:{async limit(){return {success:true};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
 }
 async function operator(){
  const ref=await createOperator(db,"Fixture operator"); const passkey=await FakePasskey.create();
@@ -30,7 +31,7 @@ async function operator(){
 type Owner=Awaited<ReturnType<typeof operator>>;
 async function setup(client_id=client,redirect_uri=callback){
  const verifier=randomSecret();
- const body={client_id,redirect_uri,response_type:"code",code_challenge:await challengeFor(verifier),code_challenge_method:"S256",state:"csrf_fixture_313",scope:"catalog.prepare jobs.run",resource};
+ const body={client_id,redirect_uri,response_type:"code",code_challenge:await challengeFor(verifier),code_challenge_method:"S256",state:"csrf_fixture_313",scope:"catalog.prepare jobs.run offline_access",resource};
  return {verifier,body};
 }
 type Setup=Awaited<ReturnType<typeof setup>>;
@@ -96,7 +97,7 @@ it("binds exact native owner passkey, PKCE and audience; OAuth cannot publish or
  const [a,b]=await Promise.all([codeExchange(s,code), codeExchange(s,code)]);
  expect([a.status,b.status].sort()).toEqual([200,400]);
  const t=await (a.status===200?a:b).json() as Tokens;
- expect(t).toMatchObject({token_type:"Bearer",scope:"catalog.prepare jobs.run",expires_in:900});
+ expect(t).toMatchObject({token_type:"Bearer",scope:"catalog.prepare jobs.run offline_access",expires_in:900});
  expect(await resolveCredential(db,t.access_token)).toMatchObject({kind:"agent",mcpOAuth:true,scopes:["catalog.prepare","jobs.run"],mcpOAuthResource:resource});
  expect(await count("mcp_oauth_refresh_tokens")).toBe(1);
  const tools=await request(endpoint,rpc,bearer(t.access_token));expect(tools.status).toBe(200);
@@ -141,4 +142,126 @@ it("rotates refresh atomically, replay and revocation fence all tokens; legacy w
  live=true;
  expect((await request(endpoint,rpc,bearer(freshTokens.access_token))).status).toBe(401);
  expect((await refresh(freshTokens.refresh_token)).status).toBe(400);
+});
+
+it("supports distinct platform clients and grants only exact requested scope without refresh absent offline_access",async()=>{
+ const o=await operator();
+ for (const [client,callback] of [
+  ["https://claude.ai/oauth/mcp-oauth-client-metadata","https://claude.ai/api/mcp/auth_callback"],
+  ["https://antigravity.google/oauth/client-metadata.json","https://antigravity.google/oauth-callback"],
+  ["shop-antigravity-remote","https://antigravity.google.com/oauth/callback"],
+ ]) {
+  if(!client||!callback)throw Error("fixture");
+  const s=await setup(client,callback);s.body.scope="catalog.prepare";
+  const g=await grant(o,s);
+  const r=await codeExchange(s,g.code,{scope:"catalog.prepare jobs.run"});expect(r.status).toBe(400);
+  const t=await (await codeExchange(s,g.code)).json() as Tokens;
+  expect(t.scope).toBe("catalog.prepare");expect(t.refresh_token).toBeUndefined();
+  const response=await request(endpoint,rpc,bearer(t.access_token));expect(response.status).toBe(200);
+  const tools=(await response.json() as {result:{tools:{name:string;_meta:{securitySchemes:unknown}}[]}}).result.tools;
+  expect(tools.some(t=>t.name==="job_list")).toBe(false);
+  expect(tools.find(t=>t.name==="catalog_list_products")?._meta.securitySchemes).toEqual([{type:"oauth2",scopes:["catalog.prepare"]}]);
+  const deny=await request(endpoint,{jsonrpc:"2.0",id:8,method:"tools/call",params:{name:"job_list",arguments:{}}},bearer(t.access_token));
+  expect(deny.status).toBe(403);expect(deny.headers.get("WWW-Authenticate")).toContain("insufficient_scope");
+  expect(await deny.json()).toMatchObject({result:{isError:true,_meta:{"mcp/www_authenticate":[expect.stringContaining("jobs.run")]}}});
+ }
+ expect(await count("mcp_oauth_grants")).toBe(3);
+ expect(await count("mcp_oauth_refresh_tokens")).toBe(0);
+});
+
+it("expires authorization code, rate-bounds bad verifiers, rejects duplicate/oversize input, and revokes on refresh race",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ await db.prepare("UPDATE mcp_oauth_grants SET code_expires_at=?").bind(new Date(Date.now()-1000).toISOString()).run();
+ expect((await codeExchange(s,g.code)).status).toBe(400);
+ const a=await setup(),b=await grant(o,a);
+ for(let i=0;i<5;i++) expect((await codeExchange(a,b.code,{code_verifier:randomSecret()})).status).toBe(400);
+ expect((await codeExchange(a,b.code)).status).toBe(400);
+ expect(await count("auth_credentials")).toBe(1);
+ const duplicate=await request(base+"/authorize?"+new URLSearchParams(a.body)+"&scope=jobs.run");expect(duplicate.status).toBe(400);
+ const large=await request(base+"/register",{redirect_uris:[callback],client_name:"a".repeat(5000)});expect(large.status).toBe(400);
+ const x=await setup(),y=await grant(o,x);
+ const t=await (await codeExchange(x,y.code)).json() as Tokens;
+ const [r1,r2]=await Promise.all([refresh(t.refresh_token),refresh(t.refresh_token)]);
+ expect([r1.status,r2.status].sort()).toEqual([200,400]);
+ const winner=await (r1.status===200?r1:r2).json() as Tokens;
+ expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(401);
+ expect((await refresh(winner.refresh_token)).status).toBe(400);
+});
+
+it("revokes by RFC7009 and disables all family tokens when its owner is disabled",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ expect((await request(base+"/revoke",{client_id:"shop-claude",token:t.refresh_token},{},true)).status).toBe(200);
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
+ expect((await request(base+"/revoke",{client_id:client,token:t.refresh_token},{},true)).status).toBe(200);
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
+ expect((await refresh(t.refresh_token)).status).toBe(400);
+ const next=await setup(),fresh=await grant(o,next);
+ const another=await (await codeExchange(next,fresh.code)).json() as Tokens;
+ const principal=await resolveCredential(db,another.access_token);
+ if(!principal)throw Error("fixture");
+ await db.prepare("UPDATE operators SET status='disabled' WHERE id=?").bind(o.ref).run();
+ expect((await request(endpoint,rpc,bearer(another.access_token))).status).toBe(401);
+ expect((await refresh(another.refresh_token)).status).toBe(400);
+ expect(await db.prepare("SELECT revoked_at FROM auth_credentials WHERE id=?").bind(principal.credentialId).first()).toMatchObject({revoked_at:expect.any(String)});
+ // Re-enabling owner cannot revive an OAuth grant previously revoked by disable.
+ await db.prepare("UPDATE operators SET status='active' WHERE id=?").bind(o.ref).run();
+ expect((await request(endpoint,rpc,bearer(another.access_token))).status).toBe(401);
+});
+
+it("legacy bearer and owner session remain valid when additive migration is not installed and OAuth switch is off",async()=>{
+ const o=await operator(); const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-pre-migration",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
+ // Mimic an old database, then verify existing transport never queries new schema.
+ await db.batch([db.prepare("DROP TRIGGER mcp_oauth_owner_disable"),db.prepare("DROP TABLE mcp_oauth_refresh_tokens"),db.prepare("DROP TABLE mcp_oauth_grants")]);
+ live=false;
+ expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
+ expect((await request("/api/v1/owner/me",undefined,o.headers)).status).toBe(200);
+ expect((await request(endpoint,rpc)).status).toBe(401);
+});
+
+it("family revocation fences a write even if the caller already resolved its credential",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const principal=await resolveCredential(db,t.access_token);expect(principal).not.toBeNull();
+ if(!principal)throw Error("fixture");
+ // Preflight occurred before revocation; the actual guarded D1 commit occurs after.
+ const before=await db.prepare("SELECT label_tj,revision FROM categories WHERE id='cat_writing'").first();
+ await db.prepare("UPDATE mcp_oauth_grants SET revoked_at=? WHERE id=?").bind(new Date().toISOString(),principal.ref.slice("shop-mcp:".length)).run();
+ const operationKey=crypto.randomUUID(),action="category.edit",id="cat_writing";
+ const result=await guardedWrite(db,{table:"categories",id,expectedRevision:1,credentialId:principal.credentialId,
+   operation:{key:operationKey,actor:"agent:"+principal.ref,action,payloadHash:await payloadHash(action,id,{label_tj:"Fixture only"})},set:{label_tj:"Fixture only"}});
+ expect(result).toEqual({outcome:"revoked"});
+ expect(await db.prepare("SELECT label_tj,revision FROM categories WHERE id='cat_writing'").first()).toEqual(before);
+ expect((await refresh(t.refresh_token)).status).toBe(400);
+});
+
+it("documents current legacy negotiation fallback and exact OAuth resource path",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const headers=bearer(t.access_token);
+ const discover=await request(endpoint,{jsonrpc:"2.0",id:1,method:"server/discover",params:{}},headers);
+ expect(await discover.json()).toMatchObject({error:{code:-32601}});
+ for(const protocolVersion of ["2026-07-28","2025-11-25","2025-06-18"]){
+  const init=await request(endpoint,{jsonrpc:"2.0",id:2,method:"initialize",params:{protocolVersion,capabilities:{},clientInfo:{name:"fixture",version:"1"}}},headers);
+  expect(await init.json()).toMatchObject({result:{protocolVersion:"2025-06-18"}});
+ }
+ expect((await request(endpoint,rpc,headers)).status).toBe(200);
+ expect((await request(endpoint+"/",rpc,headers)).status).not.toBe(200);
+});
+
+it("fails closed without optional limit bindings or when runtime rate checks fail; legacy remains unchanged",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-rate-fixture",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
+ rateMode="absent";
+ expect((await request("/.well-known/oauth-authorization-server")).status).toBe(404);
+ expect((await codeExchange(s,g.code)).status).toBe(404);
+ expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
+ rateMode="limited";expect((await codeExchange(s,g.code)).status).toBe(429);
+ rateMode="error";expect((await codeExchange(s,g.code)).status).toBe(503);
+ rateMode="ok";
+ const good=await codeExchange(s,g.code);expect(good.status).toBe(200);
+ const t=await good.json() as Tokens;
+ rateMode="limited";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(429);
+ rateMode="error";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(503);
+ expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
 });
