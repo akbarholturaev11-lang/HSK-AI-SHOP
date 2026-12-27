@@ -45,10 +45,10 @@ import { BindingError, validateEnv } from "../src/env";
 const NOW = new Date("2026-12-18T19:00:00.000Z");
 const NOW_S = Math.floor(NOW.getTime() / 1000);
 const SHOP_BOT_SECRET = "synthetic_shop_bot_secret_717_only";
-const SHOP_FIXTURE_PATH = resolve(__dirname, "../../shared/src/auth/fixtures.v1.json");
+const SHOP_FIXTURE_PATH = resolve(__dirname, "../../shared/src/auth/fixtures.v2.json");
 const PARENT_FIXTURE_PATH =
   process.env["PARENT_SHOP_AUTH_FIXTURE_PATH"] ??
-  resolve(__dirname, "../../../HSK AI bot/tests/fixtures/shop_auth/fixtures.v1.json");
+  resolve(__dirname, "../../../HSK AI bot/tests/fixtures/shop_auth/fixtures.v2.json");
 
 function sha256File(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");

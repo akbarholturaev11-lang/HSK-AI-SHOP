@@ -1,6 +1,6 @@
 // Step 7.1: Shared HSK AI account contract & cross-repo synthetic fixtures.
 import { describe, expect, it } from "vitest";
-import fixturesJson from "../src/auth/fixtures.v1.json";
+import fixturesJson from "../src/auth/fixtures.v2.json";
 import {
   ALLOWED_SIGNING_ALGORITHMS,
   FORBIDDEN_RESPONSE_CLAIMS,
@@ -8,7 +8,7 @@ import {
   REQUIRED_CALLBACK_HEADERS,
   REQUIRED_CORE_SCENARIO_IDS,
   SHARED_AUTH_CONTRACT_VERSION,
-  SHARED_AUTH_FIXTURES_V1,
+  SHARED_AUTH_FIXTURES_V2,
   SHARED_AUTH_FIXTURE_VERSION,
   SHOP_SIGNIN_PURPOSE,
   SYNTHETIC_ISSUER_CONFIG,
@@ -23,20 +23,20 @@ import {
 
 describe("7.1 frozen cross-repo fixture set", () => {
   it("validates the versioned fixture set schema and covers both repositories", () => {
-    const parsed = sharedAuthFixtureSetSchema.safeParse(SHARED_AUTH_FIXTURES_V1);
+    const parsed = sharedAuthFixtureSetSchema.safeParse(SHARED_AUTH_FIXTURES_V2);
     expect(parsed.success).toBe(true);
-    expect(SHARED_AUTH_FIXTURES_V1.contractVersion).toBe(SHARED_AUTH_CONTRACT_VERSION);
-    expect(SHARED_AUTH_FIXTURES_V1.fixtureSetVersion).toBe(SHARED_AUTH_FIXTURE_VERSION);
-    expect(SHARED_AUTH_FIXTURES_V1.repositories).toEqual(["HSK-AI-SHOP", "HSK-AI-Bot"]);
+    expect(SHARED_AUTH_FIXTURES_V2.contractVersion).toBe(SHARED_AUTH_CONTRACT_VERSION);
+    expect(SHARED_AUTH_FIXTURES_V2.fixtureSetVersion).toBe(SHARED_AUTH_FIXTURE_VERSION);
+    expect(SHARED_AUTH_FIXTURES_V2.repositories).toEqual(["HSK-AI-SHOP", "HSK-AI-Bot"]);
   });
 
   it("matches the frozen JSON snapshot structurally for Python HSK-AI-Bot parity", () => {
     const validated = sharedAuthFixtureSetSchema.parse(fixturesJson);
-    expect(validated).toEqual(SHARED_AUTH_FIXTURES_V1);
+    expect(validated).toEqual(SHARED_AUTH_FIXTURES_V2);
   });
 
   it("contains every required synthetic scenario ID with unique IDs", () => {
-    const ids = SHARED_AUTH_FIXTURES_V1.cases.map((c) => c.id);
+    const ids = SHARED_AUTH_FIXTURES_V2.cases.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const requiredId of REQUIRED_CORE_SCENARIO_IDS) {
       expect(ids).toContain(requiredId);
@@ -44,8 +44,8 @@ describe("7.1 frozen cross-repo fixture set", () => {
   });
 
   it("uses synthetic *.example origins and exposes no live secrets or private keys", () => {
-    const serialized = JSON.stringify(SHARED_AUTH_FIXTURES_V1);
-    expect(SHARED_AUTH_FIXTURES_V1.issuerConfig.issuer).toMatch(/\.example$/);
+    const serialized = JSON.stringify(SHARED_AUTH_FIXTURES_V2);
+    expect(SHARED_AUTH_FIXTURES_V2.issuerConfig.issuer).toMatch(/\.example$/);
     expect(serialized).not.toContain("PRIVATE KEY");
     expect(serialized).not.toContain("provider_access_token");
     expect(REQUIRED_CALLBACK_HEADERS).toEqual({
@@ -56,10 +56,10 @@ describe("7.1 frozen cross-repo fixture set", () => {
 });
 
 describe("7.1 fixture agreement between HSK AI parent and Shop RP", () => {
-  for (const fixture of SHARED_AUTH_FIXTURES_V1.cases) {
+  for (const fixture of SHARED_AUTH_FIXTURES_V2.cases) {
     it(`agrees on outcome and error for [${fixture.id}]`, () => {
       const actual = evaluateSharedAuthExchange(
-        SHARED_AUTH_FIXTURES_V1.issuerConfig,
+        SHARED_AUTH_FIXTURES_V2.issuerConfig,
         fixture.assertion,
         fixture.context,
       );
@@ -76,7 +76,7 @@ describe("7.1 fixture agreement between HSK AI parent and Shop RP", () => {
 });
 
 describe("7.1 fail-closed issuer, callback, key, and owner compatibility checks", () => {
-  const validCase = SHARED_AUTH_FIXTURES_V1.cases.find((c) => c.id === "returning_learner");
+  const validCase = SHARED_AUTH_FIXTURES_V2.cases.find((c) => c.id === "returning_learner");
   if (!validCase) {
     throw new Error("missing returning_learner fixture");
   }
@@ -227,7 +227,7 @@ describe("7.1 fail-closed issuer, callback, key, and owner compatibility checks"
   });
 
   it("requires acknowledgements before first protected Shop use and permits explicit owner switch", () => {
-    const firstBuyer = SHARED_AUTH_FIXTURES_V1.cases.find((c) => c.id === "first_buyer");
+    const firstBuyer = SHARED_AUTH_FIXTURES_V2.cases.find((c) => c.id === "first_buyer");
     if (!firstBuyer) throw new Error("missing first_buyer");
 
     const needsAck = evaluateSharedAuthExchange(
@@ -246,7 +246,7 @@ describe("7.1 fail-closed issuer, callback, key, and owner compatibility checks"
       requiresFreshProof: false,
     });
 
-    const switchCase = SHARED_AUTH_FIXTURES_V1.cases.find(
+    const switchCase = SHARED_AUTH_FIXTURES_V2.cases.find(
       (c) => c.id === "ambiguous_owner_switch",
     );
     if (!switchCase) throw new Error("missing ambiguous_owner_switch");

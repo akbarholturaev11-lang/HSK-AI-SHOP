@@ -244,6 +244,7 @@ export async function verifyMiniAppLaunch(
 
   // Respect explicit sign-out on this surface: stay guest, zero private state.
   if (input.respectSignedOut) {
+    if (input.activeShopCustomerId) return failLaunch("owner_switch_required", destination);
     return {
       ok: true,
       authenticated: false,
@@ -265,6 +266,7 @@ export async function verifyMiniAppLaunch(
     verifiedTelegramSub = await input.resolveTelegramSubject?.(verifiedTelegramUserId) ?? null;
   } catch { /* Guest fallback is fail-closed. */ }
   if (verifiedTelegramSub === null || !/^[0-9a-f]{64}$/.test(verifiedTelegramSub)) {
+    if (input.activeShopCustomerId) return failLaunch("owner_switch_required", destination);
     return { ok: true, authenticated: false, customerId: null, sessionToken: null,
       sessionCredentialId: null, expiresAt: null, destination, signedOutPreserved: false, errorCode: null };
   }
@@ -295,6 +297,7 @@ export async function verifyMiniAppLaunch(
 
   // Public launch alone creates NO customer (S05.04a).
   if (active === null) {
+    if (input.activeShopCustomerId) return failLaunch("owner_switch_required", destination);
     return {
       ok: true,
       authenticated: false,
