@@ -6,31 +6,33 @@ import { payloadHash } from "../auth/operator";
 import { runStepUpCreate, runUpdate } from "../operations";
 import { fail, jsonBody, type AppContext, type AppEnv } from "../http";
 import { CODE_SECONDS, exchangeCode, exchangeRefresh, grantFields, randomSecret, revokeToken } from "../auth/mcp-oauth";
-import { knownClient, MCP_SCOPES, OAUTH_BASE, OAUTH_RESOURCE_METADATA, OAUTH_SCOPES, parseAuthorization, parseScopes, registration, resourceUrl, type AuthorizationRequest } from "../auth/mcp-oauth-clients";
+import { acceptsRedirect, AUTHORIZATION_KEYS, isLoopback, knownClient, MCP_SCOPES, OAUTH_BASE, OAUTH_RESOURCE_METADATA, OAUTH_SCOPES, parseAuthorization, parseScopes, platformName, registration, resourceUrl, STATE, type AuthorizationRequest } from "../auth/mcp-oauth-clients";
+
+import { consentPage, GRANT_ACTION, managePage, refusedPage } from "./mcp-oauth-pages";
 
 export const mcpOAuth = new Hono<AppEnv>();
 export const ownerMcpOAuth = new Hono<AppEnv>();
-const ACTION = "credential.grant_mcp_oauth";
+const ACTION = GRANT_ACTION;
 
+const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 function oauthError(c: AppContext, error: string, status: 400 | 401 = 400) {
-  return c.json({ error }, status, { "Cache-Control": "no-store", Pragma: "no-cache" });
+  return c.json({ error }, status, NO_STORE);
 }
 function enabled(c: AppContext) { return c.get("config").mcpOwnerOAuth; }
-// Cloudflare rate limit counters are per data center, not an account-wide hard quota.
-export async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Response|null> {
-  const local=c.env.SHOP_MCP_OAUTH_IP_LIMIT, global=c.env.SHOP_MCP_OAUTH_GLOBAL_LIMIT;
-  if(!local||!global) return c.json({error:"temporarily_unavailable"},503,{"Cache-Control":"no-store"});
+// Bounds anonymous OAuth traffic per caller address. Counters are approximate
+// and per Cloudflare location. MCP calls are not counted here: many of one
+// host's agents share a few addresses, and a token is checked like any other.
+async function limited(c:AppContext, route:string):Promise<Response|null> {
+  const limiter=c.env.SHOP_MCP_OAUTH_IP_LIMIT;
+  const busy=(status:429|503,error:string)=>c.json({error},status,{...NO_STORE,"Retry-After":status===429?"60":"5"});
+  if(!limiter) return busy(503,"temporarily_unavailable");
   // Cloudflare overwrites CF-Connecting-IP on a proxied request; never use an
   // arbitrary forwarded header. Missing/malformed values share a single bin.
   const ip=c.req.header("CF-Connecting-IP")??"unknown";
   const key=/^[0-9a-fA-F:.]{1,45}$/.test(ip)?ip:"unknown";
   try {
-    const a=await local.limit({key:route+":"+key});
-    if(!a.success) return c.json({error:"slow_down"},429,{"Cache-Control":"no-store","Retry-After":"60"});
-    const b=await global.limit({key:"shop-owner-oauth"});
-    if(!b.success) return c.json({error:"slow_down"},429,{"Cache-Control":"no-store","Retry-After":"60"});
-    return null;
-  } catch { return c.json({error:"temporarily_unavailable"},503,{"Cache-Control":"no-store"}); }
+    return (await limiter.limit({key:route+":"+key})).success ? null : busy(429,"slow_down");
+  } catch { return busy(503,"temporarily_unavailable"); }
 }
 function origin(c: AppContext) { return c.get("config").origin; }
 async function hasGrantTable(c:AppContext) {
@@ -65,17 +67,17 @@ mcpOAuth.get("/.well-known/oauth-authorization-server", (c) => {
 
 mcpOAuth.post(OAUTH_BASE + "/register", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const limited=await mcpOAuthRateLimit(c,"register"); if(limited) return limited;
+  const refused=await limited(c,"register"); if(refused) return refused;
   const raw = /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type") ?? "") ? await boundedBody(c,4096) : null;
   let parsed: unknown;
   try { parsed = raw === null ? null : JSON.parse(raw); } catch { parsed = null; }
   const data = registration(parsed);
-  return data ? c.json(data,201) : oauthError(c,"invalid_client_metadata");
+  return typeof data === "string" ? oauthError(c,data) : c.json(data,201,NO_STORE);
 });
 
 // Untrusted request values are never interpreted as a URL by the server,
 // except a callback that exactly matches the registered platform callback.
-function redirectFor(req: AuthorizationRequest, issuer: string, result: {code:string} | {error:string}): string {
+function redirectFor(req: Pick<AuthorizationRequest,"redirect_uri"|"state">, issuer: string, result: {code:string} | {error:string}): string {
   const url = new URL(req.redirect_uri);
   for (const [key,value] of Object.entries(result)) url.searchParams.set(key,value);
   if (req.state) url.searchParams.set("state", req.state);
@@ -90,34 +92,28 @@ function uniqueParams(p: URLSearchParams): Record<string,string> | null {
   }
   return o;
 }
-const AUTH_KEYS = ["client_id","redirect_uri","response_type","code_challenge","code_challenge_method","state","scope","resource"];
-function fromQuery(p: Record<string,string>, base: string) {
-  return parseAuthorization(Object.fromEntries(AUTH_KEYS.flatMap(k => p[k] === undefined ? [] : [[k,p[k]]])),base);
-}
 
 mcpOAuth.get(OAUTH_BASE + "/authorize", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const limited=await mcpOAuthRateLimit(c,"authorize"); if(limited) return limited;
+  const refused=await limited(c,"authorize"); if(refused) return refused;
   if (c.req.url.length > 8192) return oauthError(c,"invalid_request");
   const query = uniqueParams(new URL(c.req.url).searchParams);
   if (!query) return oauthError(c,"invalid_request");
   const client = knownClient(query.client_id ?? "");
   // Wrong client/callback: never redirect an invalid request.
-  if (!client || query.redirect_uri !== client.redirect) return oauthError(c,"invalid_client");
-  const input = fromQuery(query,origin(c));
-  if (!input || (query.response_mode !== undefined && query.response_mode !== "query")) {
-    const state = /^[\x21-\x7e]{0,1024}$/.test(query.state ?? "") ? query.state ?? "" : "";
-    const url = new URL(client.redirect);
-    url.searchParams.set("error", "invalid_request");
-    url.searchParams.set("iss",origin(c));
-    if (state) url.searchParams.set("state",state);
-    return c.redirect(url.href,303);
+  if (!client || !acceptsRedirect(client,query.redirect_uri)) return refusedPage(c,query.redirect_uri);
+  const parsed = query.response_mode !== undefined && query.response_mode !== "query" ? { problem: "invalid_request" as const }
+    : parseAuthorization(Object.fromEntries(AUTHORIZATION_KEYS.flatMap(k => query[k] === undefined ? [] : [[k,query[k]]])),origin(c));
+  if ("problem" in parsed) {
+    const state = STATE.test(query.state ?? "") ? query.state ?? "" : "";
+    return c.redirect(redirectFor({redirect_uri:query.redirect_uri,state},origin(c),{error:parsed.problem}),303);
   }
-  return page(c, client.name, input, redirectFor(input,origin(c),{error:"access_denied"}));
+  return consentPage(c, client.name, isLoopback(client), parsed.request, redirectFor(parsed.request,origin(c),{error:"access_denied"}));
 });
 
-// Token endpoints accept server-to-server form posts only; no cookies,
-// Basic/client secrets, duplicate fields, arbitrary resource, or URI token.
+// Token endpoints accept server-to-server form posts only: no cookies, client
+// secrets, duplicate fields or tokens in the address. As RFC 6749 §3.2 asks,
+// parameters we do not know are ignored.
 async function form(c: AppContext): Promise<Record<string,string>|null> {
   if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(c.req.header("Content-Type") ?? "") ||
       c.req.header("Authorization") !== undefined || c.req.url.includes("?")) return null;
@@ -139,48 +135,48 @@ async function boundedBody(c:AppContext,limit:number):Promise<string|null>{
 }
 mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const limited=await mcpOAuthRateLimit(c,"token"); if(limited) return limited;
+  const refused=await limited(c,"token"); if(refused) return refused;
   const data = await form(c);
   if (!data) return oauthError(c,"invalid_request");
   if (!data.client_id || !knownClient(data.client_id)) return oauthError(c,"invalid_client",401);
-  if (data.resource !== resourceUrl(origin(c))) return oauthError(c,"invalid_target");
+  // Every grant is for this one resource; a different one is refused.
+  const resource = data.resource ?? resourceUrl(origin(c));
+  if (resource !== resourceUrl(origin(c))) return oauthError(c,"invalid_target");
+  const requested = data.scope === undefined || data.scope === "" ? undefined : parseScopes(data.scope);
+  if (requested === null) return oauthError(c,"invalid_scope");
+  const scope = requested === undefined ? {} : {scope:requested.join(" ")};
   let result;
   if (data.grant_type === "authorization_code") {
-    if (!data.code || !data.code_verifier || !data.redirect_uri ||
-        Object.keys(data).some(k => !["client_id","grant_type","code","code_verifier","redirect_uri","resource","scope"].includes(k))) return oauthError(c,"invalid_request");
-    const requested = data.scope === undefined ? undefined : parseScopes(data.scope);
-    if (requested === null) return oauthError(c,"invalid_scope");
-    result = await exchangeCode(c.env.SHOP_DB,{code:data.code,client:data.client_id,redirect:data.redirect_uri,verifier:data.code_verifier,resource:data.resource,...(requested===undefined?{}:{scope:requested.join(" ")})});
+    if (!data.code || !data.code_verifier || !data.redirect_uri) return oauthError(c,"invalid_request");
+    result = await exchangeCode(c.env.SHOP_DB,{code:data.code,client:data.client_id,redirect:data.redirect_uri,verifier:data.code_verifier,resource,...scope});
   } else if (data.grant_type === "refresh_token") {
-    if (!data.refresh_token || Object.keys(data).some(k=>!["client_id","grant_type","refresh_token","resource","scope"].includes(k))) return oauthError(c,"invalid_request");
-    const requested = data.scope === undefined ? undefined : parseScopes(data.scope);
-    if (requested === null) return oauthError(c,"invalid_scope");
-    result = await exchangeRefresh(c.env.SHOP_DB,{refresh:data.refresh_token,client:data.client_id,resource:data.resource,...(requested === undefined ? {} : {scope:requested.join(" ")})});
+    if (!data.refresh_token) return oauthError(c,"invalid_request");
+    result = await exchangeRefresh(c.env.SHOP_DB,{refresh:data.refresh_token,client:data.client_id,resource,...scope});
   } else return oauthError(c,"unsupported_grant_type");
-  return result.ok ? c.json(result.tokens,200,{"Cache-Control":"no-store",Pragma:"no-cache"}) : oauthError(c,result.error);
+  if (result.ok) return c.json(result.tokens,200,NO_STORE);
+  if (result.error === "temporarily_unavailable") return c.json({error:result.error},503,{...NO_STORE,"Retry-After":"2"});
+  return oauthError(c,result.error);
 });
 mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {
   // Public revocation remains possible after disabling new access, provided
   // edge protection is available. Owner revocation works independently.
-  const limited=await mcpOAuthRateLimit(c,"revoke"); if(limited) return limited;
+  const refused=await limited(c,"revoke"); if(refused) return refused;
   const data=await form(c);
-  if (!data || !data.client_id || !knownClient(data.client_id) || !data.token ||
-      (data.resource !== undefined && data.resource !== resourceUrl(origin(c))) ||
-      Object.keys(data).some(k=>!["client_id","token","token_type_hint","resource"].includes(k))) return oauthError(c,"invalid_request");
+  if (!data || !data.client_id || !knownClient(data.client_id) || !data.token) return oauthError(c,"invalid_request");
   if(enabled(c) || await hasGrantTable(c)) await revokeToken(c.env.SHOP_DB,data.token,data.client_id,origin(c));
-  return c.body(null,200,{"Cache-Control":"no-store",Pragma:"no-cache"});
+  return c.body(null,200,NO_STORE);
 });
 
 const OWNER_ROUTE="/mcp-oauth";
 ownerMcpOAuth.post(OWNER_ROUTE + "/grant", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const limited=await mcpOAuthRateLimit(c,"grant"); if(limited) return limited;
   const principal=c.get("principal");
   if (principal.via === "bridge") return fail(c,"forbidden");
   const raw=await jsonBody(c,8192);
-  const input=parseAuthorization(raw,origin(c));
+  const parsed=parseAuthorization(raw,origin(c));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
-  if(!input||!key.success) return fail(c,"invalid_request");
+  if("problem" in parsed||!key.success) return fail(c,"invalid_request");
+  const input=parsed.request;
   const decision=authorize(principal,{action:ACTION,resource:{type:"credential"},fields:Object.keys(input),operationKey:key.data});
   if(!decision.allow) return fail(c,decision.code);
   const receipt=c.req.header("X-Step-Up-Receipt");
@@ -211,8 +207,10 @@ ownerMcpOAuth.get(OWNER_ROUTE + "/grants", async c => {
   const p=c.get("principal");
   if(p.via==="bridge") return fail(c,"forbidden");
   if(!enabled(c) && !await hasGrantTable(c)) return c.json({grants:[]});
-  const {results}=await c.env.SHOP_DB.prepare("SELECT id,revision,platform,scope,issued_at,expires_at,revoked_at FROM mcp_oauth_grants WHERE owner_ref=? ORDER BY issued_at DESC LIMIT 100").bind(p.ref).all();
-  return c.json({grants:results});
+  // An approval the host never collected gives no access, so it is not listed.
+  const {results}=await c.env.SHOP_DB.prepare(`SELECT id,revision,platform,scope,issued_at,expires_at,revoked_at,last_rotated_at FROM mcp_oauth_grants
+    WHERE owner_ref=? AND code_used_at IS NOT NULL ORDER BY revoked_at IS NOT NULL, issued_at DESC LIMIT 100`).bind(p.ref).all<{platform:string}>();
+  return c.json({grants:results.map(g=>({...g,name:platformName(g.platform)}))});
 });
 ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   const p=c.get("principal"), id=c.req.param("id");
@@ -240,60 +238,4 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   if(r.outcome==="key_reused") return fail(c,"operation_key_reused");
   return fail(c,"revision_conflict");
 });
-
-// Standalone first-party consent UI. No third-party script/style/image,
-// browser storage, token, or credential in URL. Passkey assertions go to
-// existing owner endpoints; the approval is bound to the exact grant input.
-const htmlEscape=(s:string)=>s.replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch] ?? ch));
-const scriptJson=(value:unknown)=>JSON.stringify(value).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
-const scriptCommon=`
-async function request(path, body, headers={}) {
- const res=await fetch(path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:body===undefined?headers:{'Content-Type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
- if(!res.ok) throw Error('Request failed: '+res.status); return res.json();
-}
-const decode=x=>Uint8Array.from(atob(x.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(x.length/4)*4,'=')),c=>c.charCodeAt(0));
-const encode=x=>btoa(String.fromCharCode(...new Uint8Array(x))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
-async function assertion(options){
- const o={...options,challenge:decode(options.challenge),...(options.allowCredentials?{allowCredentials:options.allowCredentials.map(c=>({...c,id:decode(c.id)}))}:{})};
- const credential=await navigator.credentials.get({publicKey:o}); if(!credential)throw Error('No passkey');
- const r=credential.response;
- return {id:credential.id,rawId:encode(credential.rawId),type:'public-key',clientExtensionResults:credential.getClientExtensionResults(),response:{clientDataJSON:encode(r.clientDataJSON),authenticatorData:encode(r.authenticatorData),signature:encode(r.signature),...(r.userHandle?{userHandle:encode(r.userHandle)}:{})}};
-}
-const message=document.getElementById('message');
-async function ownerLogin(){
- const o=await request('/api/v1/operator-auth/login/options',{});
- const response=await assertion(o.public_key);
- await request('/api/v1/operator-auth/login/verify',{response});
-}
-function error(){message.textContent='Passkey ёки сўров тасдиқланмади. Қайта урининг.';}
-`;
-function render(c:AppContext, title:string,body:string,script:string){
- const nonce=randomSecret();
- return c.html(`<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${htmlEscape(title)}</title><style nonce="${nonce}">body{font:16px system-ui;background:#f6f8fa;color:#172333;margin:0}main{max-width:480px;margin:7vh auto;padding:24px;background:white;border-radius:16px}button,a{display:inline-block;margin:6px 0;padding:12px;text-decoration:none}button{border:1px solid #4661ad;border-radius:9px;background:#f5f7ff;cursor:pointer}button:disabled{opacity:.55}p{line-height:1.5}li{margin:10px 0;overflow-wrap:anywhere}</style><main>${body}<p id="message" role="status" aria-live="polite"></p></main><script nonce="${nonce}">${scriptCommon}${script}</script></html>`,200,{
-  "Content-Security-Policy":`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Cache-Control":"no-store"
- });
-}
-function page(c:AppContext,name:string,req:AuthorizationRequest,deny:string){
- const body=`<h1>HSK AI SHOP</h1><h2>${htmlEscape(name)} — MCP</h2><p>Ушбу дастурни фақат ўзингизга тегишли бўлса уланг. Тасдиқланган рухсатлар:</p><ul>${req.scope.includes("catalog.prepare")?"<li>Товар қораламалари ва манбаларни тайёрлаш</li>":""}${req.scope.includes("jobs.run")?"<li>Каталог агент вазифаларини бажариш</li>":""}</ul><p>${req.scope.includes("offline_access")?"Қайта тасдиқламасдан 30 кунгача ишлаш (offline_access) сўралган.":"Фақат 15 дақиқалик рухсат; автоматик янгиланмайди."} Исталган вақтда бекор қилиш мумкин. Нашр, пул, буюртма ёки админ ҳуқуқи берилмайди.</p><button id="login">Passkey билан кириш</button><button id="approve" disabled>Рухсат бериш (Passkey)</button><a href="${htmlEscape(deny)}">Рад этиш</a>`;
- return render(c,"HSK AI SHOP MCP",body,`
-const input=${scriptJson(req)}, key=crypto.randomUUID(), login=document.getElementById('login'), approve=document.getElementById('approve');
-async function signedIn(){try{await request('/api/v1/owner/me');login.hidden=true;approve.disabled=false;}catch{login.hidden=false;approve.disabled=true;}}
-login.onclick=async()=>{login.disabled=true;try{await ownerLogin();await signedIn();}catch{error();}finally{login.disabled=false;}};
-approve.onclick=async()=>{approve.disabled=true;try{
- const options=await request('/api/v1/owner/step-up/options',{action:${scriptJson(ACTION)},resource_id:input.client_id,body:{purpose:'guarded_create',operation_key:key,body:input}});
- const receipt=await request('/api/v1/owner/step-up/verify',{response:await assertion(options.public_key)});
- const result=await request('/api/v1/owner/mcp-oauth/grant',input,{'Idempotency-Key':key,'X-Step-Up-Receipt':receipt.receipt_id});
- const redirect=new URL(result.redirect); if(redirect.origin+redirect.pathname!==input.redirect_uri)throw Error('Callback mismatch');
- location.replace(redirect.href);
- }catch{error();approve.disabled=false;}};
- signedIn();`);
-}
-mcpOAuth.get(OAUTH_BASE + "/manage", c=>render(c,"HSK AI SHOP MCP",
- "<h1>MCP уланишлари</h1><p>Фаол уланишларни кўриш ва бекор қилиш.</p><button id='login'>Passkey билан кириш</button><ul id='grants'></ul>",
- `const login=document.getElementById('login'), list=document.getElementById('grants');
- async function load(){try{const result=await request('/api/v1/owner/mcp-oauth/grants');login.hidden=true;list.replaceChildren();
- for(const g of result.grants){const li=document.createElement('li');li.textContent=g.platform+' · '+g.scope+' · '+g.expires_at+(g.revoked_at?' · Бекор қилинган':'');
- if(!g.revoked_at){const button=document.createElement('button');button.textContent='Бекор қилиш';button.onclick=async()=>{if(!confirm('Уланишни бекор қиласизми?'))return;button.disabled=true;try{await request('/api/v1/owner/mcp-oauth/grants/'+encodeURIComponent(g.id)+'/revoke',{expected_revision:g.revision},{'Idempotency-Key':crypto.randomUUID()});await load();}catch{error();button.disabled=false;}};li.append(' ',button);}list.append(li);}
- }catch{login.hidden=false;}}
- login.onclick=async()=>{login.disabled=true;try{await ownerLogin();await load();}catch{error();}finally{login.disabled=false;}};load();`));
+mcpOAuth.get(OAUTH_BASE + "/manage", c=>managePage(c));

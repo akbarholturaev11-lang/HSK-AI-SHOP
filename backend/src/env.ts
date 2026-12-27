@@ -58,8 +58,8 @@ export interface Env {
   SHOP_TEST_REVIEWED_CARRIER_DELIVERY?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
+  // Bounds anonymous calls to the OAuth endpoints; without it they stay closed.
   SHOP_MCP_OAUTH_IP_LIMIT?: OAuthRateLimit;
-  SHOP_MCP_OAUTH_GLOBAL_LIMIT?: OAuthRateLimit;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -220,11 +220,11 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
-  const hasLimiter = (v:unknown) => !!v && typeof (v as OAuthRateLimit).limit === "function";
-  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
+  const limiter = record.SHOP_MCP_OAUTH_IP_LIMIT as Partial<OAuthRateLimit> | undefined;
+  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && typeof limiter?.limit === "function";
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT"], "production binding");
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
@@ -341,6 +341,7 @@ export interface WranglerConfig {
     binding?: unknown; database_name?: unknown; database_id?: unknown; migrations_dir?: unknown;
   }[];
   r2_buckets?: { binding?: unknown; bucket_name?: unknown }[];
+  ratelimits?: { name?: unknown; namespace_id?: unknown; simple?: unknown }[];
   vars?: Record<string, unknown>;
   assets?: {
     directory?: unknown;
@@ -415,7 +416,7 @@ export function validateProductionWranglerConfig(
 ): void {
   allowKeys(config, [
     "$schema", "name", "main", "compatibility_date", "account_id", "workers_dev",
-    "preview_urls", "assets", "d1_databases", "r2_buckets", "vars",
+    "preview_urls", "assets", "d1_databases", "r2_buckets", "ratelimits", "vars",
   ], "production Wrangler property");
   if (
     config.name !== "hsk-ai-shop-api" || config.main !== "src/index.ts" ||
@@ -447,6 +448,11 @@ export function validateProductionWranglerConfig(
     throw new BindingError("wrong production SHOP_MEDIA");
   }
   allowKeys(media, ["binding", "bucket_name"], "production R2 setting");
+  const limit = config.ratelimits?.[0];
+  if (config.ratelimits !== undefined && (config.ratelimits.length !== 1 || limit?.name !== "SHOP_MCP_OAUTH_IP_LIMIT")) {
+    throw new BindingError("wrong production rate limit");
+  }
+  allowKeys(limit ?? {}, ["name", "namespace_id", "simple"], "production rate limit setting");
   const vars = config.vars;
   if (vars?.SHOP_ENV !== "production" || vars.SHOP_ORIGIN !== SHOP_PRODUCTION_ORIGIN) {
     throw new BindingError("wrong production environment variables");

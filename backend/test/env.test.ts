@@ -194,6 +194,20 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     }, resources)).toThrow(BindingError);
   });
 
+  it("keeps the checked-in production descriptor valid, with remote agent sign-in behind its rate limit", () => {
+    const real = readWranglerConfig("wrangler.production.jsonc") as WranglerConfig;
+    const ids = { accountId: String(real.account_id), databaseId: String(real.d1_databases?.[0]?.database_id) };
+    expect(() => validateProductionWranglerConfig(real, ids)).not.toThrow();
+    for (const ratelimits of [[], [{ name: "OTHER", namespace_id: "1", simple: {} }], [...(real.ratelimits ?? []), ...(real.ratelimits ?? [])]]) {
+      expect(() => validateProductionWranglerConfig({ ...real, ratelimits }, ids)).toThrow(BindingError);
+    }
+    // The switch alone opens nothing.
+    const vars = { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, RELEASE_FLAGS: String(real.vars?.RELEASE_FLAGS), SHOP_DB: { prepare() {} }, SHOP_MEDIA: { get() {} }, ASSETS: { fetch() {} } };
+    expect(validateEnv(testEnvBindings(vars)).mcpOwnerOAuth).toBe(false);
+    expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(true);
+    expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} }, RELEASE_FLAGS: "{}" })).mcpOwnerOAuth).toBe(false);
+  });
+
   it.each([
     { workers_dev: true },
     { preview_urls: true },

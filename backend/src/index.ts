@@ -8,7 +8,7 @@ import { dispatchShopBotNotifications } from "./bot/notification-sender";
 import { BindingError, validateEnv, type Env, type ValidatedEnv } from "./env";
 import { health } from "./health";
 import { isMcpOAuthToken, resolveCredential, tokenKind } from "./auth/credentials";
-import { mcpOAuth, mcpChallenge, mcpOAuthRateLimit } from "./routes/mcp-oauth";
+import { mcpOAuth, mcpChallenge } from "./routes/mcp-oauth";
 import { MCP_PATH, resourceUrl } from "./auth/mcp-oauth-clients";
 import type { PrincipalKind } from "./auth/policy";
 import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
@@ -145,10 +145,7 @@ function requireKind(kind: PrincipalKind) {
     const unauthorized = () => fail(c, "unauthorized", mcpResource && config.mcpOwnerOAuth
       ? { "WWW-Authenticate": mcpChallenge(config.origin, token !== null) } : undefined);
     if (token === null || tokenKind(token) === null) return unauthorized();
-    if (isMcpOAuthToken(token)) {
-      if (!mcpResource || !config.mcpOwnerOAuth) return unauthorized();
-      const limited=await mcpOAuthRateLimit(c,"mcp"); if(limited) return limited;
-    }
+    if (isMcpOAuthToken(token) && (!mcpResource || !config.mcpOwnerOAuth)) return unauthorized();
     const principal = await resolveCredential(c.env.SHOP_DB, token);
     if (principal === null) return unauthorized();
     if (isMcpOAuthToken(token) && (!principal.mcpOAuth || principal.mcpOAuthResource !== resourceUrl(config.origin))) return unauthorized();

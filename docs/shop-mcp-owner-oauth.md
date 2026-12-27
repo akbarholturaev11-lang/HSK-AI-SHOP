@@ -1,42 +1,38 @@
-# Owner-only remote MCP OAuth (not activated)
+# Remote agents over OAuth
 
-MCP URL: `https://shop.hskai.app/api/v1/agent/mcp`. Existing raw Bearer credentials continue unchanged. The owner OAuth lane supports only `catalog.prepare` and `jobs.run`, with no publication or payment rights. A direct owner Passkey and a second native step-up authorize an exact client, callback, PKCE challenge, resource, and scopes.
+MCP address for every host: `https://shop.hskai.app/api/v1/agent/mcp`
 
-## Verified public client identities
+A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take and finish catalog jobs and prepare products, sources and photos. It cannot publish on the site or see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
 
-| Host | Pre-pinned public ID | Exact callback |
+API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no OAuth.
+
+## Connect
+
+| Host | Where | What to choose |
 |---|---|---|
-| ChatGPT/OpenAI | `https://chatgpt.com/oauth/client.json` | `https://chatgpt.com/connector_platform_oauth_redirect` |
-| Claude | `https://claude.ai/oauth/mcp-oauth-client-metadata` | `https://claude.ai/api/mcp/auth_callback` |
-| Antigravity | `https://antigravity.google/oauth/client-metadata.json` | `https://antigravity.google/oauth-callback` |
-| Antigravity Remote | `shop-antigravity-remote` | `https://antigravity.google.com/oauth/callback` |
+| ChatGPT, Dots | Plugins → Add → Add custom MCP server | the address above, authentication OAuth, client registration CIMD if asked |
+| Claude, Duet | Settings → Connectors → Add custom connector | the address above, nothing under advanced settings |
+| Claude Code | `claude mcp add --transport http hsk-shop <address>`, then `claude mcp login hsk-shop` | or the connector added in Claude, or an API key |
+| Antigravity, on the computer | `~/.gemini/config/mcp_config.json`: `{"mcpServers":{"hsk-shop":{"serverUrl":"<address>"}}}` | sign in when asked |
+| Antigravity Remote Agents | the MCP settings of Remote Agents, separate from the computer's file | sign in when asked |
 
-Published Claude metadata endpoint `https://claude.ai/api/oauth/mcp-oauth-client-metadata` returned HTTP 200 with the exact ID and callback above; OpenAI and Antigravity published client JSON/documents corroborate their entries. The server never resolves or fetches caller-supplied metadata URLs. Restricted registration returns a fixed public ID for one exact callback; it does not create arbitrary registration records. These IDs are not proof of owner identity. Real host integration remains unverified.
+Then on the Shop page: sign in, check the host's name and the callback address, choose 30 days or 15 minutes, approve. Approve only what you started yourself a moment ago.
 
-Sources: [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [OpenAI auth](https://developers.openai.com/plugins/build/auth), [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), [Antigravity MCP](https://antigravity.google/docs/build-mcp-servers/).
+Menu names follow the hosts' documentation on 2026-12-27 and may move. Which plans allow custom servers is decided by each host.
 
-## Rollout gates (not completed)
+## Disconnect
 
-1. Independent security review, exact-head CI and release approval.
-2. Apply and verify additive D1 migration 0098 before activating OAuth. Legacy raw credentials do not query the OAuth tables.
-3. Verify the production account supports Cloudflare Workers rate limiting with no additional subscription or cost. Account subscription details returned HTTP 403 (Billing Read missing); the worker settings only returned usage model standard, which does not prove pricing tier. Free zone WAF includes one rate limit but available expression fields do not include Host; never create a zone-wide path-only rule. If a zone rule is used, its expression must match `http.host eq shop.hskai.app` and exact OAuth paths, not other services.
-4. A separate reviewed rollout may provision Worker-only `SHOP_MCP_OAUTH_IP_LIMIT` (e.g. 30/60s) and `SHOP_MCP_OAUTH_GLOBAL_LIMIT` (e.g. 300/60s), each distinct validated namespace ID, using Wrangler `ratelimits` and the production-config allowlist. [Cloudflare binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) requires Wrangler >=4.36 (repo has 4.175). [WAF fields](https://developers.cloudflare.com/waf/rate-limiting-rules/) depend on plan. This commit does not add production bindings, publish configuration or buy anything. The OAuth switch is ineffective without both bindings; budget denial returns 429, binding failure returns 503, legacy auth unaffected. Rate counters are approximate and per data center, so the global key is not a strict worldwide cap. Root must validate actual cold start and abuse protection in staging before production.
-5. Enable `agent.mcp_oauth` only after gates and test the real private connectors. Request `catalog.prepare jobs.run offline_access` for refresh; without explicitly approved `offline_access`, access is 15 minutes only. With it, refresh rotates and is capped at 30 days; reuse revokes the family and all access credentials. Consent/revocation are owner-only. Do not send or copy token values into chat.
-6. Confirm initialize/protocol compatibility. Current existing MCP adapter supports legacy `2025-06-18`, returns `-32601` for `server/discover`, and does not claim `2026-07-28`. Official SDK automatic negotiation can fall back ([JS SDK versions](https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions)); pinned modern-only host would need separate adapter work. Test real ChatGPT, Claude and both Antigravity modes with owner-present Passkey, read-only tool listing/run, 15m refresh and revoke. Do not create live orders or public offers during testing.
-7. On rollback, keep OAuth flag off; owner revocation uses the direct owner session. A restore that does not restore OAuth grants fails closed, requiring a fresh owner authorization rather than reviving prior tokens.
+Admin → Settings → "ChatGPT, Claude ва Antigravity уланишлари" → "Узиш". It takes effect at once, for that connection only.
 
-No current production OAuth credentials or configuration have been created.
+## If a host cannot connect
 
+- "Бу дастурни улаб бўлмайди" shows the callback the host asked for. If it really is the host's own, compare it with its documentation and add it to `backend/src/auth/mcp-oauth-clients.ts` through review. Never accept a pattern.
+- An API key is the free alternative where the host lets you set an `Authorization: Bearer` header (Claude connectors, Claude Code, Antigravity). ChatGPT has no such field.
 
-### Candidate Wrangler configuration (documentation only)
+## Release
 
-After account/plan verification, choose two distinct, unused numeric namespaces and review the production-config checker to allow just these bindings. Example with placeholder namespace IDs (not deployable as-is):
+1. Migration `0098_mcp_owner_oauth.sql` is applied and the manifest pin replaced, step 4 of `docs/shop-production-release.md`. It only adds two tables, two indexes and two triggers; the running version does not use them.
+2. The production descriptor carries the switch `agent.mcp_oauth` and the rate limit `SHOP_MCP_OAUTH_IP_LIMIT` (60 per address, route and minute). Without either, OAuth answers 404 and API keys keep working. Cloudflare's pricing page lists no charge for this binding.
+3. After deployment check `/.well-known/oauth-protected-resource/api/v1/agent/mcp`, then connect each host once and call `job_list` only.
 
-```jsonc
-"ratelimits": [
-  {"name":"SHOP_MCP_OAUTH_IP_LIMIT","namespace_id":"<reviewed unique numeric ID>","simple":{"limit":30,"period":60}},
-  {"name":"SHOP_MCP_OAUTH_GLOBAL_LIMIT","namespace_id":"<different reviewed unique numeric ID>","simple":{"limit":300,"period":60}}
-]
-```
-
-Do not add this to production config or toggle the flag based solely on local mocks. Verify live binding operation in an isolated environment and ensure no additional charges or upgrade.
+To turn it off: set `agent.mcp_oauth` to `false` and release.

@@ -43,7 +43,7 @@ authorization to open the storefront or turn on a feature.
    before checking public HTTPS health and the rendered store shell. No
    Worker route, DNS, Cron, D1/R2 data or preview is changed by the release
    workflow; `shop.hskai.app` remains Cloudflare-managed and
-   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on only `catalog.laklak` and `parent.snapshot`;
+   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on only `catalog.laklak`, `parent.snapshot` and `agent.mcp_oauth` (`docs/shop-mcp-owner-oauth.md`);
    parent SSO or other integrations do not activate through this workflow.
 6. A smoke failure after deployment means the Worker might already be
    running the candidate. Disable the repository switch, inspect the exact
