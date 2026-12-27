@@ -206,7 +206,10 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     expect(validateEnv(testEnvBindings(vars)).mcpOwnerOAuth).toBe(false);
     expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(false);
     const flagOn={...vars,RELEASE_FLAGS:'{"agent.mcp_oauth":true}'};
-    expect(()=>validateProductionWranglerConfig({...real,vars:{...real.vars,RELEASE_FLAGS:flagOn.RELEASE_FLAGS}},ids)).toThrow(BindingError);
+    const { ratelimits, ...unlimited } = real;
+    expect(ratelimits?.map(x=>x.name)).toEqual(["SHOP_MCP_OAUTH_IP_LIMIT","SHOP_MCP_OAUTH_GLOBAL_LIMIT"]);
+    expect(()=>validateProductionWranglerConfig(unlimited,ids)).toThrow(BindingError);
+    expect(()=>validateProductionWranglerConfig({...unlimited,vars:{...real.vars,RELEASE_FLAGS:"{}"}},ids)).not.toThrow();
     expect(validateEnv(testEnvBindings({ ...flagOn, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} }, SHOP_MCP_OAUTH_GLOBAL_LIMIT:{limit(){}} })).mcpOwnerOAuth).toBe(true);
     expect(validateEnv(testEnvBindings({ ...flagOn, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(false);
     expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} }, RELEASE_FLAGS: "{}" })).mcpOwnerOAuth).toBe(false);
