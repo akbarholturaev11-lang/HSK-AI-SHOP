@@ -36,7 +36,7 @@
   ],
   "vars": {
     "SHOP_ENV": "production",
-    "RELEASE_FLAGS": "{\"catalog.laklak\":true,\"parent.snapshot\":true,\"agent.mcp_oauth\":true}",
+    "RELEASE_FLAGS": "{\"catalog.laklak\":true,\"parent.snapshot\":true,\"agent.mcp_oauth\":true,\"customer.signin\":true}",
     "SHOP_ORIGIN": "https://shop.hskai.app"
   }
 }
