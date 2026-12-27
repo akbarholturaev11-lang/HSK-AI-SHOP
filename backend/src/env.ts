@@ -60,6 +60,7 @@ export interface Env {
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
   // Bounds anonymous calls to the OAuth endpoints; without it they stay closed.
   SHOP_MCP_OAUTH_IP_LIMIT?: OAuthRateLimit;
+  SHOP_MCP_OAUTH_GLOBAL_LIMIT?: OAuthRateLimit;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -220,11 +221,11 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
-  const limiter = record.SHOP_MCP_OAUTH_IP_LIMIT as Partial<OAuthRateLimit> | undefined;
-  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && typeof limiter?.limit === "function";
+  const hasLimiter = (v:unknown) => !!v && typeof (v as OAuthRateLimit).limit === "function";
+  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
@@ -448,15 +449,21 @@ export function validateProductionWranglerConfig(
     throw new BindingError("wrong production SHOP_MEDIA");
   }
   allowKeys(media, ["binding", "bucket_name"], "production R2 setting");
-  const limit = config.ratelimits?.[0];
-  if (config.ratelimits !== undefined && (config.ratelimits.length !== 1 || limit?.name !== "SHOP_MCP_OAUTH_IP_LIMIT")) {
-    throw new BindingError("wrong production rate limit");
+  if(config.ratelimits !== undefined) {
+    const limits=config.ratelimits;
+    if(limits.length!==2 || new Set(limits.map(x=>x.name)).size!==2 || !limits.some(x=>x.name==="SHOP_MCP_OAUTH_IP_LIMIT") || !limits.some(x=>x.name==="SHOP_MCP_OAUTH_GLOBAL_LIMIT") || new Set(limits.map(x=>x.namespace_id)).size!==2) throw new BindingError("wrong production rate limits");
+    for(const limit of limits) {
+      allowKeys(limit,["name","namespace_id","simple"],"production rate limit setting");
+      const simple=limit.simple as {limit?:number;period?:number}|undefined;
+      if(typeof limit.namespace_id!=="string"||!/^\d+$/.test(limit.namespace_id)||!simple||simple.period!==60||simple.limit!==(limit.name==="SHOP_MCP_OAUTH_IP_LIMIT"?30:300)) throw new BindingError("wrong production rate limit values");
+      allowKeys(simple,["limit","period"],"production rate limit value");
+    }
   }
-  allowKeys(limit ?? {}, ["name", "namespace_id", "simple"], "production rate limit setting");
   const vars = config.vars;
   if (vars?.SHOP_ENV !== "production" || vars.SHOP_ORIGIN !== SHOP_PRODUCTION_ORIGIN) {
     throw new BindingError("wrong production environment variables");
   }
   allowKeys(vars, ["SHOP_ENV", "SHOP_ORIGIN", "RELEASE_FLAGS"], "production variable");
-  parseReleaseFlags(vars.RELEASE_FLAGS, "production_guest");
+  const {switches}=parseReleaseFlags(vars.RELEASE_FLAGS, "production_guest");
+  if(switches.has(MCP_OWNER_OAUTH_FLAG)&&config.ratelimits===undefined) throw new BindingError("OAuth requires both production rate limits");
 }

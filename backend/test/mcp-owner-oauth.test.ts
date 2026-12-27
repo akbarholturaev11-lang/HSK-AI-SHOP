@@ -6,7 +6,7 @@ import { submitIntake } from "../src/intake";
 import { guardedWrite } from "../src/db";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, disableOperator, finishLogin, finishRegistration, payloadHash } from "../src/auth/operator";
-import { challengeFor, randomSecret, ROTATION_OVERLAP_SECONDS } from "../src/auth/mcp-oauth";
+import { challengeFor, randomSecret } from "../src/auth/mcp-oauth";
 import { FakePasskey } from "./fake-authenticator";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
 
@@ -15,14 +15,14 @@ const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/own
 const client="https://chatgpt.com/oauth/client.json", callback="https://chatgpt.com/connector_platform_oauth_redirect", resource=origin+endpoint;
 const rpc={jsonrpc:"2.0",id:1,method:"tools/list"};
 let flags:Record<string,boolean>={},callerIp:string|undefined,limitKeys:string[]=[];
-let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"error"="ok";
+let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"global"|"error"="ok";
 
 beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";flags={};callerIp=undefined;limitKeys=[];});
 afterEach(async()=>{vi.unstubAllGlobals();vi.useRealTimers();await mf?.dispose();});
 function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
   return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,...(callerIp===undefined?{}:{"CF-Connecting-IP":callerIp}),"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
     ...(body===undefined?{}:{body:body instanceof Uint8Array?body as Uint8Array<ArrayBuffer>:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
-  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(i:{key:string}){limitKeys.push(i.key);if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live,...flags}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
+  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(i:{key:string}){limitKeys.push(i.key);if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}},SHOP_MCP_OAUTH_GLOBAL_LIMIT:{async limit(){return {success:rateMode!=="global"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live,...flags}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
 }
 async function operator(){
  const ref=await createOperator(db,"Fixture operator"); const passkey=await FakePasskey.create();
@@ -62,9 +62,6 @@ function codeExchange(s:Setup,code:string,more:Record<string,string>={}){
 function refresh(token:string,more:Record<string,string>={}) {
  return request(base+"/token",{client_id:client,grant_type:"refresh_token",refresh_token:token,resource,...more},{},true);
 }
-// Pretend the last refresh happened long enough ago that reuse means theft.
-const afterOverlap=()=>db.prepare("UPDATE mcp_oauth_refresh_tokens SET consumed_at=? WHERE consumed_at IS NOT NULL")
- .bind(new Date(Date.now()-(ROTATION_OVERLAP_SECONDS+1)*1000).toISOString()).run();
 const bearer=(token:string)=>({Authorization:"Bearer "+token});
 const callTool=async(token:string,name:string,args:Record<string,unknown>)=>
  (await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},bearer(token))).json() as {result:{isError?:boolean;structuredContent:Record<string,unknown>}}).result;
@@ -131,11 +128,7 @@ it("rotates refresh atomically, replay and revocation fence all tokens; legacy w
  const second=await good.json() as Tokens;
  expect(second.refresh_token).not.toBe(t.refresh_token);
  expect((await resolveCredential(db,second.access_token))?.ref).toBe(p?.ref);
- // A call already running may finish on the old access token, but not for long.
- expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
- expect(await resolveCredential(db,t.access_token,new Date(Date.now()+(ROTATION_OVERLAP_SECONDS+1)*1000))).toBeNull();
- expect(await resolveCredential(db,second.access_token,new Date(Date.now()+(ROTATION_OVERLAP_SECONDS+1)*1000))).not.toBeNull();
- await afterOverlap();
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
  expect((await refresh(t.refresh_token)).status).toBe(400);
  expect((await request(endpoint,rpc,bearer(second.access_token))).status).toBe(401);
  expect((await refresh(second.refresh_token)).status).toBe(400);
@@ -194,17 +187,10 @@ it("expires authorization code, rate-bounds bad verifiers, rejects duplicate/ove
  const large=await request(base+"/register",{redirect_uris:[callback],client_name:"a".repeat(5000)});expect(large.status).toBe(400);
  const x=await setup(),y=await grant(o,x);
  const t=await (await codeExchange(x,y.code)).json() as Tokens;
- // Two workers of one host refresh at once: one wins, the other is told to try
- // again, and the owner is not asked to approve the same agent twice.
  const [r1,r2]=await Promise.all([refresh(t.refresh_token),refresh(t.refresh_token)]);
- expect([r1.status,r2.status].sort()).toEqual([200,503]);
- const lost=r1.status===200?r2:r1;expect(lost.headers.get("Retry-After")).toBe("2");expect(await lost.json()).toEqual({error:"temporarily_unavailable"});
+ expect([r1.status,r2.status].sort()).toEqual([200,400]);
  const winner=await (r1.status===200?r1:r2).json() as Tokens;
  expect(await count("mcp_oauth_refresh_tokens")).toBe(2);
- expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(200);
- // The same used token later is theft: everything from this approval ends.
- await afterOverlap();
- expect((await refresh(t.refresh_token)).status).toBe(400);
  expect(await lastRevoke()).toBe('{"reason":"refresh_reused"}');
  expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(401);
  expect((await refresh(winner.refresh_token)).status).toBe(400);
@@ -223,6 +209,9 @@ it("ends an approval whose code is presented again, but only by the holder of th
  const x=await setup(),y=await grant(o,x);
  const results=await Promise.all([codeExchange(x,y.code),codeExchange(x,y.code)]);
  expect(results.map(r=>r.status).sort()).toEqual([200,400]);
+ const successful=results.find(r=>r.status===200);if(!successful)throw Error("missing winning exchange");
+ const winner=await successful.json() as Tokens;
+ expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(401);
 });
 
 it("accepts what real hosts send: unknown fields, an omitted resource, a narrower scope, mixed registration",async()=>{
@@ -250,26 +239,26 @@ it("accepts what real hosts send: unknown fields, an omitted resource, a narrowe
  expect((await resolveCredential(db,n.access_token))?.scopes).toEqual(["jobs.run"]);
  // Empty fields count as omitted (RFC 6749 §3.1).
  expect((await request(base+"/authorize?"+new URLSearchParams({...s.body,resource:"",response_mode:"",state:""}))).status).toBe(200);
- // Asking for less once does not shrink what the owner approved.
- expect(((await (await refresh(n.refresh_token)).json()) as Tokens).scope).toBe("catalog.prepare jobs.run offline_access");
+ // A narrow token never re-expands its family.
+ expect((await refresh(n.refresh_token,{scope:"catalog.prepare jobs.run"})).status).toBe(400);
+ expect(((await (await refresh(n.refresh_token)).json()) as Tokens).scope).toBe("jobs.run offline_access");
 });
 
-it("lets Claude Code use a loopback callback on any port and nothing else",async()=>{
- const o=await operator(),id="https://claude.ai/oauth/claude-code-client-metadata";
- for(const redirect of ["http://localhost:3118/callback","http://127.0.0.1:54123/callback"]){
-  const s=await setup(id,redirect);
-  const consent=await (await request(base+"/authorize?"+new URLSearchParams(s.body))).text();
-  expect(consent).toContain("<h1>Claude Code</h1>");expect(consent).toContain("шу компьютердаги дастурга");expect(consent).toContain(new URL(redirect).host);
-  const g=await grant(o,s);
-  expect((await codeExchange(s,g.code,{redirect_uri:"http://localhost:9/callback"})).status).toBe(400);
-  expect((await codeExchange(s,g.code)).status).toBe(200);
- }
- for(const redirect of ["http://localhost/callback","http://localhost:70000/callback","http://localhost:80/callback","https://localhost:3118/callback","http://localhost:3118/other","http://localhost:3118/callback?x=1","http://localhost.evil.example:3118/callback","http://user@localhost:3118/callback",callback]){
+it("persists scope narrowed at the first code exchange",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const first=await codeExchange(s,g.code,{scope:"jobs.run"});expect(first.status).toBe(200);
+ const t=await first.json() as Tokens;expect(t.scope).toBe("jobs.run offline_access");
+ expect((await refresh(t.refresh_token,{scope:"catalog.prepare jobs.run"})).status).toBe(400);
+ const rotated=await refresh(t.refresh_token);expect(rotated.status).toBe(200);
+ expect((await rotated.json() as Tokens).scope).toBe("jobs.run offline_access");
+});
+
+it("rejects unapproved Claude Code and any loopback callback",async()=>{
+ const id="https://claude.ai/oauth/claude-code-client-metadata";
+ for(const redirect of ["http://localhost:3118/callback","http://127.0.0.1:54123/callback",callback]){
   const refused=await request(base+"/authorize?"+new URLSearchParams((await setup(id,redirect)).body));
   expect([redirect,refused.status,refused.headers.get("Location")]).toEqual([redirect,400,null]);
-  expect(await refused.text()).toContain("Бу дастурни улаб бўлмайди");
  }
- // A host with its own web callback can never be sent to a loopback address.
  expect((await request(base+"/authorize?"+new URLSearchParams((await setup(client,"http://localhost:3118/callback")).body))).status).toBe(400);
  expect((await request(base+"/register",{redirect_uris:["http://localhost:3118/callback"]})).status).toBe(400);
 });
@@ -384,12 +373,14 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
  // A host must read this as "later", not as a reason to ask the owner again.
  rateMode="limited";const slow=await codeExchange(s,g.code);expect(slow.status).toBe(429);expect(await slow.json()).toEqual({error:"temporarily_unavailable"});
+ rateMode="global";expect((await codeExchange(s,g.code)).status).toBe(429);
  rateMode="error";expect((await codeExchange(s,g.code)).status).toBe(503);
  rateMode="ok";
  const good=await codeExchange(s,g.code);expect(good.status).toBe(200);
  const t=await good.json() as Tokens;
- // Work itself is not counted: agents of one host share a few addresses.
- rateMode="limited";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
+ rateMode="limited";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(429);
+ rateMode="global";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(429);
+ rateMode="error";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(503);
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
 });
 
@@ -400,6 +391,8 @@ it("counts one IPv6 network as one caller",async()=>{
 
 it("lets the owner's short term stand when the host repeats its wish for renewal",async()=>{
  const o=await operator(),s=await setup();s.body.scope="catalog.prepare jobs.run";
+ const consent=await (await request(base+"/authorize?"+new URLSearchParams(s.body))).text();
+ expect(consent).not.toContain('value="long"');expect(consent).toContain('value="short" checked');
  const g=await grant(o,s);
  const res=await codeExchange(s,g.code,{scope:"catalog.prepare jobs.run offline_access"});
  expect(res.status).toBe(200);
@@ -415,16 +408,19 @@ it("lets the owner's short term stand when the host repeats its wish for renewal
  expect((await refresh(lasting.refresh_token)).status).toBe(200);
 });
 
-it("shows and ends every connection for any owner, live ones first",async()=>{
+it("shows and ends only the approving owner’s connections, live ones first",async()=>{
  const first=await operator(),second=await operator();
  const s=await setup(),g=await grant(first,s);
  const t=await (await codeExchange(s,g.code)).json() as Tokens;
  const day=86_400_000,at=(ms:number)=>new Date(Date.now()+ms).toISOString();
  await db.batch(Array.from({length:101},(_,i)=>db.prepare(`INSERT INTO mcp_oauth_grants (id,last_operation_key,owner_ref,client_id,platform,redirect_uri,resource,scope,code_digest,code_challenge,code_expires_at,code_used_at,issued_at,expires_at)
   VALUES (?,?,?,?,'claude','r',?,'jobs.run',?,?,?,?,?,?)`).bind("old-"+i,"op-old-"+i,first.ref,client,resource,String(i).padStart(64,"0"),"c".repeat(43),at(-1000),at(-1000),at(day),at(-1000))));
- const {grants}=await (await request(owner+"/grants",undefined,second.headers)).json() as {grants:{id:string;name:string;revision:number}[]};
+ expect((await (await request(owner+"/grants",undefined,second.headers)).json() as {grants:unknown[]}).grants).toEqual([]);
+ const {grants}=await (await request(owner+"/grants",undefined,first.headers)).json() as {grants:{id:string;name:string;revision:number}[]};
  expect(grants[0]?.name).toBe("ChatGPT");
- expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...second.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
+ expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...second.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(404);
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
+ expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...first.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
  expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
 });
 
@@ -464,7 +460,7 @@ it("lets a remote agent send one photo with a one-time permit and nothing else",
  expect((await p.send(new TextEncoder().encode("<svg onload=alert(1)>"))).status).toBe(415);
  // A refresh meanwhile does not cut the permit short.
  const next=await (await refresh(t.refresh_token)).json() as Tokens;
- vi.useFakeTimers({toFake:["Date"],now:Date.now()+(ROTATION_OVERLAP_SECONDS+5)*1000});
+ vi.useFakeTimers({toFake:["Date"],now:Date.now()+65_000});
  const first=await p.send(PNG);expect(first.status).toBe(201);
  const {id}=await first.json() as {id:string};
  // A lost answer can be asked for again; a second file needs a second permit.
@@ -474,6 +470,8 @@ it("lets a remote agent send one photo with a one-time permit and nothing else",
  expect((await callTool(next.access_token,"evidence_view",{evidence_id:id})).isError).toBe(false);
  expect(await db.prepare("SELECT DISTINCT owner_kind,owner_ref LIKE 'shop-mcp:%' own FROM evidence_objects").all().then(r=>r.results)).toEqual([{owner_kind:"agent",own:1}]);
  expect(JSON.stringify((await db.prepare("SELECT * FROM auth_credentials").all()).results)).not.toContain("hsku_");
+ // Counted like every other call of a remote agent.
+ const counted=await permit(next.access_token);rateMode="limited";expect((await counted.send(PNG)).status).toBe(429);rateMode="ok";expect(limitKeys).toContain("upload:unknown");
  // It ends by time, with the switch and with the connection.
  const late=await permit(next.access_token),off=await permit(next.access_token);
  live=false;expect((await off.send(PNG)).status).toBe(401);live=true;

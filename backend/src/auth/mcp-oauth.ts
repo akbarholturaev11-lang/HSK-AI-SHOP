@@ -15,12 +15,6 @@ export const FAMILY_SECONDS = 90 * 86400;
 const MAX_ROTATIONS = 100000;
 export const UPLOAD_SECONDS = 600;
 const UPLOAD_ID = "upload-";
-// Remote hosts refresh from several workers at once. For this long after a
-// rotation the used refresh token is refused as "try again" instead of being
-// treated as stolen, and calls already running may finish on the old access
-// token. No second token is ever issued for it, so nothing is gained by a thief.
-export const ROTATION_OVERLAP_SECONDS = 60;
-
 function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -38,9 +32,8 @@ type Family = {
 };
 type RefreshRow = Family & { consumed_at: string | null };
 type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token?: string; scope: string };
-type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" | "temporarily_unavailable" };
+type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" };
 const failed = { ok: false, error: "invalid_grant" } as const;
-const busy = { ok: false, error: "temporarily_unavailable" } as const;
 const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')" +
   " AND NOT " + WORKERS_LOCKED_SQL +
   " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_kind='agent' AND ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
@@ -119,13 +112,17 @@ export async function exchangeCode(db: D1Database, input: {
   if (pair.response.expires_in < 1) return failed;
   const marker = crypto.randomUUID();
   const result = await db.batch([
-    db.prepare(`UPDATE mcp_oauth_grants AS g SET code_used_at=?, exchange_marker=?, last_rotated_at=?
+    db.prepare(`UPDATE mcp_oauth_grants AS g SET code_used_at=?, exchange_marker=?, last_rotated_at=?, scope=?
       WHERE g.id=? AND g.code_digest=? AND g.client_id=? AND g.redirect_uri=? AND g.resource=?
       AND g.code_used_at IS NULL AND g.code_attempts<5 AND g.code_expires_at>? AND ${familyActive}`)
-      .bind(now.toISOString(), marker, now.toISOString(), family.id, digest, input.client, input.redirect, input.resource, now.toISOString(), now.toISOString()),
+      .bind(now.toISOString(), marker, now.toISOString(), scope, family.id, digest, input.client, input.redirect, input.resource, now.toISOString(), now.toISOString()),
     ...insertPair(db, family, pair, marker, now),
   ]);
-  if ((result[0]?.meta.changes ?? 0) !== 1) return failed;
+  if ((result[0]?.meta.changes ?? 0) !== 1) {
+    const used=await db.prepare("SELECT code_used_at FROM mcp_oauth_grants WHERE id=?").bind(family.id).first<{code_used_at:string|null}>();
+    if(used?.code_used_at) await revokeFamily(db,family.id,"code_reused",now);
+    return failed;
+  }
   return { ok: true, tokens: pair.response };
 }
 
@@ -153,7 +150,6 @@ export async function exchangeRefresh(db: D1Database, input: {
     .bind(digest, input.client, input.resource, now.toISOString()).first<RefreshRow>();
   if (!row) return failed;
   if (row.consumed_at !== null) {
-    if (now.getTime() < Date.parse(row.consumed_at) + ROTATION_OVERLAP_SECONDS * 1000) return busy;
     await revokeFamily(db,row.id,"refresh_reused",now);
     return failed;
   }
@@ -167,15 +163,18 @@ export async function exchangeRefresh(db: D1Database, input: {
     db.prepare(`UPDATE mcp_oauth_refresh_tokens SET consumed_at=?, exchange_marker=?
       WHERE digest=? AND consumed_at IS NULL AND grant_id=? AND EXISTS (SELECT 1 FROM mcp_oauth_grants g WHERE g.id=? AND g.client_id=? AND g.resource=? AND g.rotation_count<? AND ${familyActive})`)
       .bind(now.toISOString(), marker, digest, row.id, row.id, input.client, input.resource, MAX_ROTATIONS, now.toISOString()),
-    db.prepare("UPDATE mcp_oauth_grants SET exchange_marker=?, last_rotated_at=?, rotation_count=rotation_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
-      .bind(marker,now.toISOString(),row.id,digest,marker),
-    // Upload permits end on their own; a refresh in between must not cut them short.
-    db.prepare("UPDATE auth_credentials SET expires_at=?1 WHERE principal_kind='agent' AND principal_ref=?2 AND id NOT LIKE '" + UPLOAD_ID + "%' AND revoked_at IS NULL AND expires_at>?1 AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=?3 AND exchange_marker=?4)")
-      .bind(timeAfter(now,ROTATION_OVERLAP_SECONDS), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
+    db.prepare("UPDATE mcp_oauth_grants SET exchange_marker=?, last_rotated_at=?, scope=?, rotation_count=rotation_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
+      .bind(marker,now.toISOString(),scope,row.id,digest,marker),
+    // Upload permits end on their own; a refresh in between must not end them.
+    db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE principal_kind='agent' AND principal_ref=? AND id NOT LIKE '" + UPLOAD_ID + "%' AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
+      .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
     ...insertPair(db, row, pair, marker, now),
   ]);
-  // Lost to a parallel refresh, or the grant ended meanwhile: the next attempt tells.
-  if ((result[0]?.meta.changes ?? 0) !== 1) return busy;
+  if ((result[0]?.meta.changes ?? 0) !== 1) {
+    const used=await db.prepare("SELECT consumed_at FROM mcp_oauth_refresh_tokens WHERE digest=?").bind(digest).first<{consumed_at:string|null}>();
+    if(used?.consumed_at) await revokeFamily(db,row.id,"refresh_reused",now);
+    return failed;
+  }
   return {ok:true,tokens:pair.response};
 }
 

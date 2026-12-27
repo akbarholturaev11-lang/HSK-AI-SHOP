@@ -27,19 +27,21 @@ function network(ip:string):string {
   const [head="",tail]=ip.split("::"), first=head.split(":").filter(Boolean), last=(tail??"").split(":").filter(Boolean);
   return [...first,...(tail===undefined?[]:Array<string>(Math.max(0,8-first.length-last.length)).fill("0")),...last].slice(0,4).join(":");
 }
-// Bounds anonymous OAuth traffic per caller address. Counters are approximate
-// and per Cloudflare location. MCP calls are not counted here: many of one
-// host's agents share a few addresses, and a token is checked like any other.
-async function limited(c:AppContext, route:string):Promise<Response|null> {
-  const limiter=c.env.SHOP_MCP_OAUTH_IP_LIMIT;
+// Bounds OAuth routes and shape-valid MCP tokens by caller/IPv6 network and
+// a shared budget key, before database access. Counters are approximate and
+// per Cloudflare location. Legacy API-key clients do not use this limiter.
+export async function mcpOAuthRateLimit(c:AppContext, route:string):Promise<Response|null> {
+  const limiter=c.env.SHOP_MCP_OAUTH_IP_LIMIT,global=c.env.SHOP_MCP_OAUTH_GLOBAL_LIMIT;
   const busy=(status:429|503,error:string)=>c.json({error},status,{...NO_STORE,"Retry-After":status===429?"60":"5"});
-  if(!limiter) return busy(503,"temporarily_unavailable");
+  if(!limiter||!global) return busy(503,"temporarily_unavailable");
   // Cloudflare overwrites CF-Connecting-IP on a proxied request; never use an
   // arbitrary forwarded header. Missing/malformed values share a single bin.
   const ip=c.req.header("CF-Connecting-IP")??"unknown";
   const key=/^[0-9a-fA-F:.]{1,45}$/.test(ip)?network(ip):"unknown";
   try {
-    return (await limiter.limit({key:route+":"+key})).success ? null : busy(429,"temporarily_unavailable");
+    if(!(await limiter.limit({key:route+":"+key})).success) return busy(429,"temporarily_unavailable");
+    if(!(await global.limit({key:"shop-owner-oauth"})).success) return busy(429,"temporarily_unavailable");
+    return null;
   } catch { return busy(503,"temporarily_unavailable"); }
 }
 function origin(c: AppContext) { return c.get("config").origin; }
@@ -75,7 +77,7 @@ mcpOAuth.get("/.well-known/oauth-authorization-server", (c) => {
 
 mcpOAuth.post(OAUTH_BASE + "/register", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const refused=await limited(c,"register"); if(refused) return refused;
+  const refused=await mcpOAuthRateLimit(c,"register"); if(refused) return refused;
   const raw = /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type") ?? "") ? await boundedBody(c,4096) : null;
   let parsed: unknown;
   try { parsed = raw === null ? null : JSON.parse(raw); } catch { parsed = null; }
@@ -105,7 +107,7 @@ function uniqueParams(p: URLSearchParams): Record<string,string> | null {
 
 mcpOAuth.get(OAUTH_BASE + "/authorize", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const refused=await limited(c,"authorize"); if(refused) return refused;
+  const refused=await mcpOAuthRateLimit(c,"authorize"); if(refused) return refused;
   if (c.req.url.length > 8192) return oauthError(c,"invalid_request");
   const query = uniqueParams(new URL(c.req.url).searchParams);
   if (!query) return oauthError(c,"invalid_request");
@@ -145,7 +147,7 @@ async function boundedBody(c:AppContext,limit:number):Promise<string|null>{
 }
 mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   if (!enabled(c)) return fail(c,"not_found");
-  const refused=await limited(c,"token"); if(refused) return refused;
+  const refused=await mcpOAuthRateLimit(c,"token"); if(refused) return refused;
   const data = await form(c);
   if (!data) return oauthError(c,"invalid_request");
   if (!data.client_id || !knownClient(data.client_id)) return oauthError(c,"invalid_client",401);
@@ -164,13 +166,12 @@ mcpOAuth.post(OAUTH_BASE + "/token", async c => {
     result = await exchangeRefresh(c.env.SHOP_DB,{refresh:data.refresh_token,client:data.client_id,resource,...scope});
   } else return oauthError(c,"unsupported_grant_type");
   if (result.ok) return c.json(result.tokens,200,NO_STORE);
-  if (result.error === "temporarily_unavailable") return c.json({error:result.error},503,{...NO_STORE,"Retry-After":"2"});
   return oauthError(c,result.error);
 });
 mcpOAuth.post(OAUTH_BASE + "/revoke", async c => {
   // Public revocation remains possible after disabling new access, provided
   // edge protection is available. Owner revocation works independently.
-  const refused=await limited(c,"revoke"); if(refused) return refused;
+  const refused=await mcpOAuthRateLimit(c,"revoke"); if(refused) return refused;
   const data=await form(c);
   if (!data || !data.client_id || !knownClient(data.client_id) || !data.token) return oauthError(c,"invalid_request");
   if(enabled(c) || await hasGrantTable(c)) await revokeToken(c.env.SHOP_DB,data.token,data.client_id,origin(c));
@@ -182,6 +183,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grant", async c => {
   if (!enabled(c)) return fail(c,"not_found");
   const principal=c.get("principal");
   if (principal.via === "bridge") return fail(c,"forbidden");
+  const refused=await mcpOAuthRateLimit(c,"grant"); if(refused) return refused;
   const raw=await jsonBody(c,8192);
   const parsed=parseAuthorization(raw,origin(c));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
@@ -218,9 +220,9 @@ ownerMcpOAuth.get(OWNER_ROUTE + "/grants", async c => {
   if(p.via==="bridge") return fail(c,"forbidden");
   if(!enabled(c) && !await hasGrantTable(c)) return c.json({grants:[]});
   // An approval the host never collected gives no access, so it is not listed.
-  // Like API keys, every connection is visible to and can be ended by any owner.
+  // Each direct owner can list and revoke only their own grants.
   const {results}=await c.env.SHOP_DB.prepare(`SELECT id,revision,platform,scope,issued_at,expires_at,revoked_at,last_rotated_at FROM mcp_oauth_grants
-    WHERE code_used_at IS NOT NULL ORDER BY revoked_at IS NOT NULL OR expires_at<=?, issued_at DESC LIMIT 100`).bind(new Date().toISOString()).all<{platform:string}>();
+    WHERE owner_ref=? AND code_used_at IS NOT NULL ORDER BY revoked_at IS NOT NULL OR expires_at<=?, issued_at DESC LIMIT 100`).bind(p.ref,new Date().toISOString()).all<{platform:string}>();
   return c.json({grants:results.map(g=>({...g,name:platformName(g.platform)}))});
 });
 ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
@@ -232,7 +234,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   const revision=(body as {expected_revision:number}).expected_revision;
   if(revision<1) return fail(c,"invalid_request");
   if(!enabled(c) && !await hasGrantTable(c)) return fail(c,"not_found");
-  const row=await c.env.SHOP_DB.prepare("SELECT revoked_at FROM mcp_oauth_grants WHERE id=?").bind(id).first<{revoked_at:string|null}>();
+  const row=await c.env.SHOP_DB.prepare("SELECT revoked_at FROM mcp_oauth_grants WHERE id=? AND owner_ref=?").bind(id,p.ref).first<{revoked_at:string|null}>();
   if(!row) return fail(c,"not_found");
   if(row.revoked_at) return c.json({revoked:true});
   const decision=authorize(p,{action:"credential.revoke",resource:{type:"credential"},operationKey:key.data,expectedRevision:revision,fields:[]});
@@ -241,7 +243,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   const r=await runUpdate(c.env.SHOP_DB,{
     table:"mcp_oauth_grants",id,expectedRevision:revision,resourceType:"credential",
     operation:{key:key.data,actor:actorLabel(p),action:"credential.revoke",payloadHash:await payloadHash("credential.revoke",id,body)},
-    credentialId:p.credentialId,conditions:[{column:"revoked_at",op:"is_null"}],
+    credentialId:p.credentialId,conditions:[{column:"owner_ref",op:"=",value:p.ref},{column:"revoked_at",op:"is_null"}],
     set:{revoked_at:now},updates:[{table:"auth_credentials",set:{revoked_at:now},where:[{column:"principal_ref",op:"=",value:MCP_OAUTH_PRINCIPAL_PREFIX+id},{column:"principal_kind",op:"=",value:"agent"},{column:"revoked_at",op:"is_null"}]}]
   });
   if(r.outcome==="applied"||r.outcome==="replayed") return c.json({revoked:true});

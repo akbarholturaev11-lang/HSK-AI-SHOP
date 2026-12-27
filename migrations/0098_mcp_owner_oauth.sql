@@ -7,7 +7,7 @@ CREATE TABLE mcp_oauth_grants (
   last_operation_key TEXT NOT NULL,
   owner_ref TEXT NOT NULL REFERENCES operators(id),
   client_id TEXT NOT NULL,
-  platform TEXT NOT NULL CHECK (platform IN ('chatgpt','claude','claude_code','antigravity','antigravity_remote')),
+  platform TEXT NOT NULL CHECK (platform IN ('chatgpt','claude','antigravity','antigravity_remote')),
   redirect_uri TEXT NOT NULL,
   resource TEXT NOT NULL,
   scope TEXT NOT NULL,
