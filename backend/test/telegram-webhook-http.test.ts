@@ -293,25 +293,69 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect((await browser("/api/v1/customer/inbox", owner.token)).status).toBe(200);
   });
 
-  it("checks signed Mini App launch at the Worker and refuses to switch an existing browser owner", async () => {
-    const owner = await customer("mini", 9993);
-    const other = await customer("browser");
-    const init = async () => {
-      const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 9993 }),
-        query_id: crypto.randomUUID(), start_param: "orders" });
-      p.set("hash", await computeTelegramWebAppHash(p, TOKEN));
+  it("checks signed Mini App launch at the Worker and refuses any unresolved existing owner", async () => {
+    const alias="a".repeat(64);
+    const mapped=await resolveOrCreateLocalOwner(db,{
+      issuerSub:"shop_mini",verifiedTelegramSub:alias,revocationEpoch:1,accountStatus:"active",
+      activeShopCustomerId:null,explicitSwitchConfirmed:false,acknowledgementsAccepted:true,
+      termsVersion:"2026-12-17",privacyVersion:"2026-12-17",
+    });
+    if (!mapped.customerId) throw new Error("test account missing");
+    const ownerToken=(await issueCredential(db,{kind:"customer",ref:mapped.customerId,ttlSeconds:3600})).token;
+    const other=await customer("browser");
+    const productionOrigin="https://shop.hskai.app";
+    const productionToken="12345678"+":"+"X".repeat(40);
+    const prod=testEnvBindings({
+      SHOP_ENV:"production",SHOP_ORIGIN:productionOrigin,SHOP_DB:db,SHOP_MEDIA:{get:async()=>null},
+      ASSETS:{fetch:async()=>new Response("shell")},RELEASE_FLAGS:JSON.stringify({"customer.signin":true}),
+      SHOP_TELEGRAM_BOT_TOKEN:productionToken,SHOP_TELEGRAM_WEBHOOK_SECRET:SECRET,SHOP_TELEGRAM_BOT_USERNAME:USERNAME,
+      SHOP_CUSTOMER_ISSUER:"https://parent.hskai.example",SHOP_CUSTOMER_CLIENT_ID:"fixture-shop-client",
+      SHOP_CUSTOMER_AUDIENCE:"fixture-shop-audience",SHOP_CUSTOMER_CLIENT_CREDENTIAL:"fixture-".repeat(6),
+      SHOP_CUSTOMER_SIGNING_KID:"fixture-kid",SHOP_CUSTOMER_SIGNING_PUBLIC_KEY:"A".repeat(43),
+    });
+    const init=async (id=9993,token=productionToken)=>{
+      const p=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id}),
+        query_id:crypto.randomUUID(),start_param:"orders"});
+      p.set("hash",await computeTelegramWebAppHash(p,token));
       return p;
     };
-    const path = "/api/v1/auth/miniapp/launch";
-    const ownerProof = await init();
-    expect((await browser(path, other.token, { init_data: ownerProof.toString() })).status).toBe(409);
-    const own = await init();
-    const launched = await browser(path, owner.token, { init_data: own.toString() });
+    const path="/api/v1/auth/miniapp/launch";
+    // Legacy/no-signin configuration cannot preserve the cookie of an
+    // unresolved existing account and cannot issue any fresh session.
+    expect((await browser(path,ownerToken,{init_data:(await init(9993,TOKEN)).toString()})).status).toBe(409);
+    let unavailable=false;
+    const parent=vi.fn(async (input:string|URL|Request, options?:RequestInit)=>{
+      expect(String(input)).toBe("https://parent.hskai.example/oauth/shop-telegram-subject");
+      if (unavailable) return new Response(null,{status:503});
+      const id=JSON.parse(String(options?.body)).telegram_id;
+      return Response.json({subject:id==="9993"?alias:"b".repeat(64)});
+    });
+    vi.stubGlobal("fetch",parent);
+    const post=(token:string|null,proof:URLSearchParams,extraCookie="")=>app.request(productionOrigin+path,{
+      method:"POST",headers:{Origin:productionOrigin,"Content-Type":"application/json",
+        ...(token||extraCookie?{Cookie:[token?`${CUSTOMER_SESSION_COOKIE}=${token}`:"",extraCookie].filter(Boolean).join("; ")}:{})},
+      body:JSON.stringify({init_data:proof.toString()}),
+    },prod);
+    const mismatch=await post(other.token,await init());
+    expect(mismatch.status).toBe(409);expect(mismatch.headers.get("Set-Cookie")).toBeNull();
+    expect((await post(ownerToken,await init(9994))).status).toBe(409);
+    unavailable=true;
+    const outage=await post(ownerToken,await init());
+    expect(outage.status).toBe(409);expect(outage.headers.get("Set-Cookie")).toBeNull();
+    expect(await (await post(null,await init())).json()).toEqual({authenticated:false,destination:"/orders"});
+    unavailable=false;
+    const own=await init();
+    const launched=await post(ownerToken,own);
     expect(launched.status).toBe(200);
     expect(launched.headers.get("Set-Cookie")).toContain("HttpOnly");
-    expect(await launched.json()).toEqual({ authenticated: true, destination: "/orders" });
+    expect(await launched.json()).toEqual({authenticated:true,destination:"/orders"});
     own.sort();
-    expect((await browser(path, owner.token, { init_data: own.toString() })).status).toBe(401);
+    expect((await post(ownerToken,own)).status).toBe(401);
+    const logout=await app.request(productionOrigin+"/api/v1/auth/logout",{
+      method:"POST",headers:{Origin:productionOrigin,Cookie:`${CUSTOMER_SESSION_COOKIE}=${ownerToken}`},
+    },prod);
+    expect(logout.headers.getSetCookie().some(v=>v.startsWith("shop_signed_out=1;")&&v.includes("HttpOnly"))).toBe(true);
+    expect(await (await post(null,await init(),"shop_signed_out=1")).json()).toEqual({authenticated:false,destination:"/orders"});
   });
 
   it("keeps a paired buyer's question as a support case and tells anyone else where to write", async () => {

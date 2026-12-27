@@ -56,10 +56,10 @@ export const SYNTHETIC_ISSUER_CONFIG: PinnedIssuerConfig = {
   maxCodeAgeSeconds: 300,
 };
 
-const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
+const RAW_SHARED_AUTH_FIXTURES_V2: SharedAuthFixtureSet = {
   contractVersion: SHARED_AUTH_CONTRACT_VERSION,
   fixtureSetVersion: SHARED_AUTH_FIXTURE_VERSION,
-  frozenAt: "2026-12-18T12:00:00Z",
+  frozenAt: "2026-12-27T12:37:00Z",
   repositories: ["HSK-AI-SHOP", "HSK-AI-Bot"],
   issuerConfig: SYNTHETIC_ISSUER_CONFIG,
   cases: [
@@ -85,7 +85,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
         accountStatus: "active",
         hasLearnerProfile: true,
         verifiedMethod: "existing_session",
-        verifiedTelegramSub: "tg_verified_learner_001",
+        verifiedTelegramSub: null,
         kid: "kid_hsk_2026_ec_01",
         alg: "ES256",
         extraClaims: [],
@@ -107,7 +107,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
           {
             customerId: "cust_shop_001",
             issuerSub: "sub_shop_opaque_learner_001",
-            verifiedTelegramSub: "tg_verified_learner_001",
+            verifiedTelegramSub: "ae0f21d9885f796cae4270e0ec3587baa6a6029c1c79ede9037a5b745399c9c5",
             status: "active",
             minRevocationEpoch: 3,
           },
@@ -211,7 +211,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
         accountStatus: "active",
         hasLearnerProfile: false,
         verifiedMethod: "telegram",
-        verifiedTelegramSub: "tg_verified_only_003",
+        verifiedTelegramSub: "1efc2fa8c0eb9f5da22904cd85fdf31b3a4750c3f7cbcde9cab19c7ee2dbfb73",
         kid: "kid_hsk_2026_ec_01",
         alg: "ES256",
         extraClaims: [],
@@ -233,7 +233,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
           {
             customerId: "cust_shop_003",
             issuerSub: null,
-            verifiedTelegramSub: "tg_verified_only_003",
+            verifiedTelegramSub: "1efc2fa8c0eb9f5da22904cd85fdf31b3a4750c3f7cbcde9cab19c7ee2dbfb73",
             status: "active",
             minRevocationEpoch: 2,
           },
@@ -404,7 +404,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
         accountStatus: "active",
         hasLearnerProfile: true,
         verifiedMethod: "telegram",
-        verifiedTelegramSub: "tg_verified_col_006",
+        verifiedTelegramSub: "391e62594ad565eb08c6e753110f537800e5e8cb490b0c82e2ce63d66d994842",
         kid: "kid_hsk_2026_ec_01",
         alg: "ES256",
         extraClaims: [],
@@ -433,7 +433,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
           {
             customerId: "cust_shop_col_b",
             issuerSub: null,
-            verifiedTelegramSub: "tg_verified_col_006",
+            verifiedTelegramSub: "391e62594ad565eb08c6e753110f537800e5e8cb490b0c82e2ce63d66d994842",
             status: "active",
             minRevocationEpoch: 1,
           },
@@ -474,7 +474,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
         accountStatus: "active",
         hasLearnerProfile: true,
         verifiedMethod: "telegram",
-        verifiedTelegramSub: "tg_verified_learner_001",
+        verifiedTelegramSub: "ae0f21d9885f796cae4270e0ec3587baa6a6029c1c79ede9037a5b745399c9c5",
         kid: "kid_hsk_2026_ec_01",
         alg: "ES256",
         extraClaims: [],
@@ -496,7 +496,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
           {
             customerId: "cust_shop_001",
             issuerSub: "sub_shop_opaque_learner_001",
-            verifiedTelegramSub: "tg_verified_learner_001",
+            verifiedTelegramSub: "ae0f21d9885f796cae4270e0ec3587baa6a6029c1c79ede9037a5b745399c9c5",
             status: "active",
             minRevocationEpoch: 3,
           },
@@ -890,7 +890,7 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
         accountStatus: "active",
         hasLearnerProfile: false,
         verifiedMethod: "telegram",
-        verifiedTelegramSub: "tg_verified_only_003",
+        verifiedTelegramSub: "1efc2fa8c0eb9f5da22904cd85fdf31b3a4750c3f7cbcde9cab19c7ee2dbfb73",
         kid: "kid_hsk_2026_ec_01",
         alg: "ES256",
         extraClaims: [],
@@ -925,5 +925,25 @@ const RAW_SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet = {
   ],
 };
 
-export const SHARED_AUTH_FIXTURES_V1: SharedAuthFixtureSet =
-  sharedAuthFixtureSetSchema.parse(RAW_SHARED_AUTH_FIXTURES_V1);
+// V1 was retained as a historical snapshot. V2 adds explicit rejection
+// fixtures while returning-learner continuity relies only on issuerSub.
+const returningLearner = RAW_SHARED_AUTH_FIXTURES_V2.cases[0];
+const syntheticAlias = returningLearner?.context.shopLocalBindings[0]?.verifiedTelegramSub;
+if (!returningLearner || !syntheticAlias) throw new Error("Missing synthetic returning learner fixture");
+const privacyCases = [
+  { id: "google_alias_disclosure", method: "google" as const, alias: syntheticAlias, error: "forbidden_claim_present" as const },
+  { id: "existing_session_alias_disclosure", method: "existing_session" as const, alias: syntheticAlias, error: "forbidden_claim_present" as const },
+  { id: "telegram_without_scoped_alias", method: "telegram" as const, alias: null, error: "missing_subject" as const },
+];
+export const SHARED_AUTH_FIXTURES_V2: SharedAuthFixtureSet =
+  sharedAuthFixtureSetSchema.parse({
+    ...RAW_SHARED_AUTH_FIXTURES_V2,
+    cases: [...RAW_SHARED_AUTH_FIXTURES_V2.cases, ...privacyCases.map(({ id, method, alias, error }) => ({
+      ...returningLearner, id, category: "compatibility_fail_closed",
+      title: "Verified method must match the alias disclosure",
+      description: "Privacy v2026-12-17 rejects a Telegram alias on another method or Telegram without a scoped alias.",
+      assertion: { ...returningLearner.assertion, verifiedMethod: method, verifiedTelegramSub: alias },
+      expected: { accepted: false, outcome: "deny", errorCode: error, resolvedShopCustomerId: null,
+        createsLearnerEnrollment: false, exposesOtherOwnerData: false, rotatesShopSession: false, requiresFreshProof: false },
+    }))],
+  });

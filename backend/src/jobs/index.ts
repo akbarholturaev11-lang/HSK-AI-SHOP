@@ -467,6 +467,13 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
       sql += " AND id = ?";
       params.push(input.jobId);
     }
+    if (principal.mcpOAuth) {
+      // It ends with a new screenshot and not every remote host can take one, so
+      // the screenshot comes first and the job is then claimed by its id.
+      sql += input.jobId === undefined ? " AND kind <> 'catalog.source_check'"
+        : " AND (kind <> 'catalog.source_check' OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.owner_kind = 'agent' AND e.owner_ref = ? AND e.created_at > agent_jobs.created_at))";
+      if (input.jobId !== undefined) params.push(principal.ref);
+    }
     if (tried.length > 0) {
       sql += ` AND id NOT IN (${tried.map(() => "?").join(", ")})`;
       params.push(...tried);

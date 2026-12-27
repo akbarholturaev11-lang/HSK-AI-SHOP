@@ -1256,6 +1256,9 @@ paths:
     post:
       operationId: uploadEvidence
       summary: Raw file body. The declared type must match the bytes; image metadata is removed.
+      description: >-
+        An OAuth agent sends an upload permit from evidence_upload as the Bearer token. It is valid
+        10 minutes for one file and needs neither Content-Type nor Idempotency-Key.
       security: [{ ownerSession: [] }, { bearerCredential: [] }]
       parameters:
         - $ref: "#/components/parameters/EvidenceGroup"
@@ -1700,7 +1703,9 @@ paths:
         Every tool runs the command of its REST route, with the path id and operation_key as
         arguments. A jobs.run agent gets the job_* tools. In production and loopback local/test a
         catalog.prepare agent also gets products, intake, offers, media, sources and
-        evidence_view (a linked photo up to 3 MB). Uploads stay on REST. The owner's price, stock
+        evidence_view (a linked photo up to 3 MB). An API-key agent uploads over REST. An agent
+        connected by OAuth gets evidence_upload instead of catalog_publish_offer: it stores a
+        ChatGPT conversation file, or answers a one-time address of the evidence route. The owner's price, stock
         and finance records are not tool arguments. A refusal adds fields (refused input names)
         or reason (which rule refused) to error.code.
       security: [{ bearerCredential: [] }]

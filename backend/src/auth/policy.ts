@@ -30,6 +30,9 @@ export interface Principal {
   // Step 4.5. "bridge" for an owner credential issued from a verified parent
   // admin assertion; absent for every other credential.
   via?: "bridge";
+  // OAuth access tokens are confined to the canonical MCP resource.
+  mcpOAuth?: true;
+  mcpOAuthResource?: string;
 }
 
 export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox" | "support" | "account";
@@ -630,6 +633,13 @@ export const POLICY = {
     resource: "credential",
     actors: ["owner"],
     fields: ["name", "digest", "ttl_days"],
+    write: "create",
+    stepUp: true,
+  },
+  "credential.grant_mcp_oauth": {
+    resource: "credential",
+    actors: ["owner"],
+    fields: ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "resource"],
     write: "create",
     stepUp: true,
   },

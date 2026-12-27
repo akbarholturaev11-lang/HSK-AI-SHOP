@@ -120,6 +120,11 @@ export function createParentCodeExchange(
           Object.keys(protectedHeader).some((key) => !["alg", "kid", "typ"].includes(key))) return null;
       const parsed = parentClaims.safeParse(payload);
       if (!parsed.success || parsed.data.nonce !== request.nonce || parsed.data.exp - parsed.data.iat !== 300) return null;
+      // Protect approved privacy v2026-12-17 even against stale issuer
+      // versions: only explicit verified Telegram login can transmit an alias.
+      if (parsed.data.verifiedMethod === "telegram"
+          ? !/^[0-9a-f]{64}$/.test(parsed.data.verifiedTelegramSub ?? "")
+          : parsed.data.verifiedTelegramSub !== null) return null;
       const assertion = { ...parsed.data, alg: "EdDSA" as const, kid: protectedHeader.kid, extraClaims: [] };
       return verifyIssuerAndKeyCompatibility(config, assertion, Math.floor(now.getTime() / 1000)) === null ? assertion : null;
     } catch {

@@ -43,7 +43,7 @@ authorization to open the storefront or turn on a feature.
    before checking public HTTPS health and the rendered store shell. No
    Worker route, DNS, Cron, D1/R2 data or preview is changed by the release
    workflow; `shop.hskai.app` remains Cloudflare-managed and
-   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on only `catalog.laklak` and `parent.snapshot`;
+   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on only `catalog.laklak`, `parent.snapshot` and `agent.mcp_oauth` (`docs/shop-mcp-owner-oauth.md`);
    parent SSO or other integrations do not activate through this workflow.
 6. A smoke failure after deployment means the Worker might already be
    running the candidate. Disable the repository switch, inspect the exact
@@ -105,6 +105,13 @@ To take the access back, set that operator's `status` to `disabled`.
 | `SHOP_CUSTOMER_SIGNING_KID`: any short id | `SHOP_CUSTOMER_SIGNING_KID` |
 | `SHOP_CUSTOMER_SIGNING_PUBLIC_KEY`: public raw | `SHOP_CUSTOMER_SIGNING_KEY`: private PEM |
 | | `SHOP_CUSTOMER_REDIRECTS=["https://shop.hskai.app/api/v1/auth/callback"]`, `SHOP_CUSTOMER_AUTH_ENABLED=true` |
+
+The protected GitHub `production` environment may supply the six exact Shop
+identity bindings as JSON secret `SHOP_CUSTOMER_CONNECTION_SECRETS`. The CI
+release alone validates the binding allowlist and uploads it additively via
+Wrangler `versions upload --secrets-file` with temporary owner-only permissions;
+no secret values appear in source, arguments or logs. Other Worker secrets are
+retained. This bundle cannot enable a release flag or the parent issuer.
 
 Follow `docs/SHOP_SHARED_AUTH.md` in HSK AI first: its account backfill has a
 dry run of its own. Google must know the callback

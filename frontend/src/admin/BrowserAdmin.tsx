@@ -32,14 +32,21 @@ export default function BrowserAdmin({ initialPath }: { initialPath: string }) {
     setEnrollmentReady(true);
   }, [initialPath]);
   useEffect(() => {
-    if (initialPath !== SETTINGS_PATH) return;
-    const params = new URLSearchParams(window.location.hash.slice(1));
-    if (!params.has("agent") || !params.has("pair")) return;
-    const parsed = catalogAgentGrantSchema.safeParse({ name: params.get("agent"), digest: params.get("pair") });
-    if (!parsed.success) return;
-    setAgentGrant(parsed.data);
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  }, [initialPath]);
+    // Also when the link is pasted into a tab that already shows the settings:
+    // then only the fragment changes and the page is not loaded again.
+    const read = () => {
+      if (window.location.pathname !== SETTINGS_PATH) return;
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      if (!params.has("agent") || !params.has("pair")) return;
+      const parsed = catalogAgentGrantSchema.safeParse({ name: params.get("agent"), digest: params.get("pair") });
+      if (!parsed.success) return;
+      setAgentGrant(parsed.data);
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
   const client = useMemo(
     () =>
       createClient({

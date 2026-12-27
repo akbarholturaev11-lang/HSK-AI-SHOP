@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-export const SHARED_AUTH_CONTRACT_VERSION = "hsk-ai-shop-auth-contract/v1" as const;
-export const SHARED_AUTH_FIXTURE_VERSION = "2026-12-18.v1" as const;
+export const SHARED_AUTH_CONTRACT_VERSION = "hsk-ai-shop-auth-contract/v2" as const;
+export const SHARED_AUTH_FIXTURE_VERSION = "2026-12-27.v2" as const;
 
 export const PINNED_OIDC_SCOPE = "openid" as const;
 export const SHOP_SIGNIN_PURPOSE = "shop_customer_signin" as const;
@@ -280,6 +280,15 @@ export function verifyIssuerAndKeyCompatibility(
     return "invalid_scope";
   }
   if (!assertion.sub || assertion.sub.trim().length === 0) {
+    return "missing_subject";
+  }
+
+  // Legal v2026-12-17 permits a Shop-scoped alias only after explicit
+  // verified Telegram sign-in. No linked alias from Google/continuity.
+  if (assertion.verifiedMethod !== "telegram" && assertion.verifiedTelegramSub !== null) {
+    return "forbidden_claim_present";
+  }
+  if (assertion.verifiedMethod === "telegram" && !/^[0-9a-f]{64}$/.test(assertion.verifiedTelegramSub ?? "")) {
     return "missing_subject";
   }
 

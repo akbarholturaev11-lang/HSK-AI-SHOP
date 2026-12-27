@@ -11,6 +11,9 @@ export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
 export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 // PLAN §3A. Customer sign-in with the shared HSK AI account. Off by default.
 export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
+export const MCP_OWNER_OAUTH_FLAG = "agent.mcp_oauth";
+
+export interface OAuthRateLimit { limit(input: {key:string}): Promise<{success:boolean}> }
 
 export interface Env {
   SHOP_DB: D1Database;
@@ -55,6 +58,9 @@ export interface Env {
   SHOP_TEST_REVIEWED_CARRIER_DELIVERY?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
+  // Bounds anonymous calls to the OAuth endpoints; without it they stay closed.
+  SHOP_MCP_OAUTH_IP_LIMIT?: OAuthRateLimit;
+  SHOP_MCP_OAUTH_GLOBAL_LIMIT?: OAuthRateLimit;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -96,6 +102,8 @@ export interface ValidatedEnv {
   parentSnapshot: ParentSnapshotSettings | null;
   // null unless the customer.signin switch is on and all its settings are valid.
   customerSignIn: CustomerSignInSettings | null;
+  // Separate owner-approved OAuth transport, no change to legacy agent credentials.
+  mcpOwnerOAuth: boolean;
 }
 
 export interface CustomerSignInSettings {
@@ -213,18 +221,20 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
+  const hasLimiter = (v:unknown) => !!v && typeof (v as OAuthRateLimit).limit === "function";
+  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn };
+    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -301,7 +311,7 @@ function parseReleaseFlags(
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
-    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG) && on === true && laklakMode) {
+    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG) && on === true && laklakMode) {
       // Not ambient: each is read only by its own part, together with its settings.
       switches.add(flag);
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {
@@ -332,6 +342,7 @@ export interface WranglerConfig {
     binding?: unknown; database_name?: unknown; database_id?: unknown; migrations_dir?: unknown;
   }[];
   r2_buckets?: { binding?: unknown; bucket_name?: unknown }[];
+  ratelimits?: { name?: unknown; namespace_id?: unknown; simple?: unknown }[];
   vars?: Record<string, unknown>;
   assets?: {
     directory?: unknown;
@@ -406,7 +417,7 @@ export function validateProductionWranglerConfig(
 ): void {
   allowKeys(config, [
     "$schema", "name", "main", "compatibility_date", "account_id", "workers_dev",
-    "preview_urls", "assets", "d1_databases", "r2_buckets", "vars",
+    "preview_urls", "assets", "d1_databases", "r2_buckets", "ratelimits", "vars",
   ], "production Wrangler property");
   if (
     config.name !== "hsk-ai-shop-api" || config.main !== "src/index.ts" ||
@@ -438,10 +449,21 @@ export function validateProductionWranglerConfig(
     throw new BindingError("wrong production SHOP_MEDIA");
   }
   allowKeys(media, ["binding", "bucket_name"], "production R2 setting");
+  if(config.ratelimits !== undefined) {
+    const limits=config.ratelimits;
+    if(limits.length!==2 || new Set(limits.map(x=>x.name)).size!==2 || !limits.some(x=>x.name==="SHOP_MCP_OAUTH_IP_LIMIT") || !limits.some(x=>x.name==="SHOP_MCP_OAUTH_GLOBAL_LIMIT") || new Set(limits.map(x=>x.namespace_id)).size!==2) throw new BindingError("wrong production rate limits");
+    for(const limit of limits) {
+      allowKeys(limit,["name","namespace_id","simple"],"production rate limit setting");
+      const simple=limit.simple as {limit?:number;period?:number}|undefined;
+      if(typeof limit.namespace_id!=="string"||!/^\d+$/.test(limit.namespace_id)||!simple||simple.period!==60||simple.limit!==(limit.name==="SHOP_MCP_OAUTH_IP_LIMIT"?30:300)) throw new BindingError("wrong production rate limit values");
+      allowKeys(simple,["limit","period"],"production rate limit value");
+    }
+  }
   const vars = config.vars;
   if (vars?.SHOP_ENV !== "production" || vars.SHOP_ORIGIN !== SHOP_PRODUCTION_ORIGIN) {
     throw new BindingError("wrong production environment variables");
   }
   allowKeys(vars, ["SHOP_ENV", "SHOP_ORIGIN", "RELEASE_FLAGS"], "production variable");
-  parseReleaseFlags(vars.RELEASE_FLAGS, "production_guest");
+  const {switches}=parseReleaseFlags(vars.RELEASE_FLAGS, "production_guest");
+  if(switches.has(MCP_OWNER_OAUTH_FLAG)&&config.ratelimits===undefined) throw new BindingError("OAuth requires both production rate limits");
 }

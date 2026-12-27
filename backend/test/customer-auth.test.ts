@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { Hono } from "hono";
 import {
-  SHARED_AUTH_FIXTURES_V1,
+  SHARED_AUTH_FIXTURES_V2,
   SYNTHETIC_ISSUER_CONFIG,
   type IssuerAssertion,
 } from "@hsk-ai-shop/shared";
@@ -565,7 +565,7 @@ describe("7.6 replay, two-browser, fail-closed issuer checks, and session rotati
     expect(exchangeCode).not.toHaveBeenCalled();
 
     // Unsupported issuer fixture from 7.1
-    const badIssFixture = SHARED_AUTH_FIXTURES_V1.cases.find((c) => c.id === "unsupported_issuer");
+    const badIssFixture = SHARED_AUTH_FIXTURES_V2.cases.find((c) => c.id === "unsupported_issuer");
     if (!badIssFixture) throw new Error("missing unsupported_issuer");
     const txBadIss = await startCustomerAuth(
       db,
