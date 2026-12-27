@@ -39,7 +39,7 @@ const failed = { ok: false, error: "invalid_grant" } as const;
 const busy = { ok: false, error: "temporarily_unavailable" } as const;
 const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')" +
   " AND NOT " + WORKERS_LOCKED_SQL +
-  " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
+  " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_kind='agent' AND ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
 
 function scopes(scope: string): string {
   return JSON.stringify(MCP_SCOPES.filter(s => scope.split(" ").includes(s)));
@@ -47,7 +47,8 @@ function scopes(scope: string): string {
 // A client may ask for less than the owner approved, never for more.
 function narrowed(approved: string, requested: string | undefined): string | null {
   if (requested === undefined) return approved;
-  const wanted = requested.split(" "), have = approved.split(" ");
+  // The owner may have chosen the short term; repeating the wish is no error.
+  const wanted = requested.split(" ").filter(s => s !== "offline_access"), have = approved.split(" ");
   if (wanted.some(s => !have.includes(s))) return null;
   return have.filter(s => wanted.includes(s) || s === "offline_access").join(" ");
 }
@@ -100,7 +101,7 @@ export async function exchangeCode(db: D1Database, input: {
   // Only the holder of the verifier can do that, so a leaked code alone cannot
   // disconnect the agent.
   if (family.code_used_at !== null) {
-    if (proven) await revokeFamily(db,family.id,now);
+    if (proven) await revokeFamily(db,family.id,"code_reused",now);
     return failed;
   }
   if (family.code_expires_at <= now.toISOString() || family.code_attempts >= 5) return failed;
@@ -127,15 +128,15 @@ export async function exchangeCode(db: D1Database, input: {
 // On confirmed refresh-token reuse or explicit RFC7009 revocation, fence the
 // grant and every access credential atomically. The grant guard also blocks
 // an in-flight business write that has not yet committed.
-async function revokeFamily(db: D1Database, id: string, now: Date) {
+async function revokeFamily(db: D1Database, id: string, reason: "code_reused" | "refresh_reused" | "host_request", now: Date) {
   const marker = crypto.randomUUID();
   await db.batch([
     db.prepare("UPDATE mcp_oauth_grants SET revoked_at=?, exchange_marker=?, revision=revision+1 WHERE id=? AND revoked_at IS NULL")
       .bind(now.toISOString(), marker, id),
     db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE principal_ref=? AND principal_kind='agent' AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
       .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + id, id, marker),
-    db.prepare("INSERT INTO audit_events (actor,action,resource_type,resource_id,outcome,detail) SELECT ?, 'credential.revoke', 'credential', ?, 'applied', '{}' WHERE EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
-      .bind("agent:" + MCP_OAUTH_PRINCIPAL_PREFIX + id, id, id, marker),
+    db.prepare("INSERT INTO audit_events (actor,action,resource_type,resource_id,outcome,detail) SELECT ?, 'credential.revoke', 'credential', ?, 'applied', json_object('reason', ?) WHERE EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
+      .bind("agent:" + MCP_OAUTH_PRINCIPAL_PREFIX + id, id, reason, id, marker),
   ]);
 }
 
@@ -149,7 +150,7 @@ export async function exchangeRefresh(db: D1Database, input: {
   if (!row) return failed;
   if (row.consumed_at !== null) {
     if (now.getTime() < Date.parse(row.consumed_at) + ROTATION_OVERLAP_SECONDS * 1000) return busy;
-    await revokeFamily(db,row.id,now);
+    await revokeFamily(db,row.id,"refresh_reused",now);
     return failed;
   }
   const scope = narrowed(row.scope, input.scope);
@@ -180,5 +181,5 @@ export async function revokeToken(db: D1Database, token: string, client: string,
     ? "SELECT g.id FROM mcp_oauth_grants g JOIN mcp_oauth_refresh_tokens r ON r.grant_id=g.id WHERE r.digest=? AND g.client_id=? AND g.resource=?"
     : "SELECT g.id FROM mcp_oauth_grants g JOIN auth_credentials a ON a.principal_ref='shop-mcp:' || g.id AND a.principal_kind='agent' WHERE a.token_digest=? AND g.client_id=? AND g.resource=?";
   const row = await db.prepare(sql).bind(digest,client,resourceUrl(origin)).first<{id:string}>();
-  if (row) await revokeFamily(db,row.id,now);
+  if (row) await revokeFamily(db,row.id,"host_request",now);
 }

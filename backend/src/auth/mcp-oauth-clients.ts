@@ -45,7 +45,8 @@ export function isLoopback(client: Client): boolean {
 export function acceptsRedirect(client: Client, uri: unknown): uri is string {
   if (typeof uri !== "string") return false;
   if (!isLoopback(client)) return uri === client.redirect;
-  return Number(LOOPBACK.exec(uri)?.[1] ?? 65_536) <= 65_535;
+  // An address the URL parser would rewrite could not be matched on the way back.
+  return LOOPBACK.test(uri) && URL.canParse(uri) && new URL(uri).href === uri;
 }
 
 // Dynamic registration (RFC 7591) without storage: a host that registers an

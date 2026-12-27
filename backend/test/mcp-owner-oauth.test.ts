@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
 import { createJob } from "../src/jobs";
+import { submitIntake } from "../src/intake";
 import { guardedWrite } from "../src/db";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
-import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, finishLogin, finishRegistration, payloadHash } from "../src/auth/operator";
+import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, disableOperator, finishLogin, finishRegistration, payloadHash } from "../src/auth/operator";
 import { challengeFor, randomSecret, ROTATION_OVERLAP_SECONDS } from "../src/auth/mcp-oauth";
 import { FakePasskey } from "./fake-authenticator";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
@@ -13,14 +14,15 @@ const origin="https://shop.hskai.app", rp={origin,rpId:"shop.hskai.app"};
 const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/owner/mcp-oauth";
 const client="https://chatgpt.com/oauth/client.json", callback="https://chatgpt.com/connector_platform_oauth_redirect", resource=origin+endpoint;
 const rpc={jsonrpc:"2.0",id:1,method:"tools/list"};
+let flags:Record<string,boolean>={},callerIp:string|undefined,limitKeys:string[]=[];
 let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"error"="ok";
 
-beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";});
+beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";flags={};callerIp=undefined;limitKeys=[];});
 afterEach(async()=>{await mf?.dispose();});
 function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
-  return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
+  return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,...(callerIp===undefined?{}:{"CF-Connecting-IP":callerIp}),"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
     ...(body===undefined?{}:{body:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
-  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(){if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
+  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(i:{key:string}){limitKeys.push(i.key);if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live,...flags}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
 }
 async function operator(){
  const ref=await createOperator(db,"Fixture operator"); const passkey=await FakePasskey.create();
@@ -64,6 +66,9 @@ function refresh(token:string,more:Record<string,string>={}) {
 const afterOverlap=()=>db.prepare("UPDATE mcp_oauth_refresh_tokens SET consumed_at=? WHERE consumed_at IS NOT NULL")
  .bind(new Date(Date.now()-(ROTATION_OVERLAP_SECONDS+1)*1000).toISOString()).run();
 const bearer=(token:string)=>({Authorization:"Bearer "+token});
+const callTool=async(token:string,name:string,args:Record<string,unknown>)=>
+ (await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},bearer(token))).json() as {result:{isError?:boolean;structuredContent:Record<string,unknown>}}).result;
+const lastRevoke=async()=>(await db.prepare("SELECT detail FROM audit_events WHERE action='credential.revoke' ORDER BY id DESC LIMIT 1").first<{detail:string}>())?.detail;
 const count=async(table:string)=>(await db.prepare("SELECT count(*) n FROM "+table).first<{n:number}>())?.n;
 
 it("publishes discovery and exact stateless host registration, accepts no anonymous grant",async()=>{
@@ -200,6 +205,7 @@ it("expires authorization code, rate-bounds bad verifiers, rejects duplicate/ove
  // The same used token later is theft: everything from this approval ends.
  await afterOverlap();
  expect((await refresh(t.refresh_token)).status).toBe(400);
+ expect(await lastRevoke()).toBe('{"reason":"refresh_reused"}');
  expect((await request(endpoint,rpc,bearer(winner.access_token))).status).toBe(401);
  expect((await refresh(winner.refresh_token)).status).toBe(400);
 });
@@ -210,6 +216,7 @@ it("ends an approval whose code is presented again, but only by the holder of th
  expect((await codeExchange(s,g.code,{code_verifier:randomSecret()})).status).toBe(400);
  expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
  expect((await codeExchange(s,g.code)).status).toBe(400);
+ expect(await lastRevoke()).toBe('{"reason":"code_reused"}');
  expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
  expect((await refresh(t.refresh_token)).status).toBe(400);
  // Only one of two simultaneous exchanges can win.
@@ -241,6 +248,8 @@ it("accepts what real hosts send: unknown fields, an omitted resource, a narrowe
  const n=await narrow.json() as Tokens;
  expect(n.scope).toBe("jobs.run offline_access");
  expect((await resolveCredential(db,n.access_token))?.scopes).toEqual(["jobs.run"]);
+ // Empty fields count as omitted (RFC 6749 §3.1).
+ expect((await request(base+"/authorize?"+new URLSearchParams({...s.body,resource:"",response_mode:"",state:""}))).status).toBe(200);
  // Asking for less once does not shrink what the owner approved.
  expect(((await (await refresh(n.refresh_token)).json()) as Tokens).scope).toBe("catalog.prepare jobs.run offline_access");
 });
@@ -255,7 +264,7 @@ it("lets Claude Code use a loopback callback on any port and nothing else",async
   expect((await codeExchange(s,g.code,{redirect_uri:"http://localhost:9/callback"})).status).toBe(400);
   expect((await codeExchange(s,g.code)).status).toBe(200);
  }
- for(const redirect of ["http://localhost/callback","http://localhost:70000/callback","https://localhost:3118/callback","http://localhost:3118/other","http://localhost:3118/callback?x=1","http://localhost.evil.example:3118/callback","http://user@localhost:3118/callback",callback]){
+ for(const redirect of ["http://localhost/callback","http://localhost:70000/callback","http://localhost:80/callback","https://localhost:3118/callback","http://localhost:3118/other","http://localhost:3118/callback?x=1","http://localhost.evil.example:3118/callback","http://user@localhost:3118/callback",callback]){
   const refused=await request(base+"/authorize?"+new URLSearchParams((await setup(id,redirect)).body));
   expect([redirect,refused.status,refused.headers.get("Location")]).toEqual([redirect,400,null]);
   expect(await refused.text()).toContain("Бу дастурни улаб бўлмайди");
@@ -271,8 +280,7 @@ it("keeps every connection a separate agent: one cannot touch another's job, tok
  const chatgpt=await connect(client,callback),claude=await connect("shop-claude","https://claude.ai/api/mcp/auth_callback");
  const refs=await Promise.all([chatgpt,claude].map(async a=>(await resolveCredential(db,a.tokens.access_token))?.ref));
  expect(new Set(refs).size).toBe(2);
- const call=async(token:string,name:string,args:Record<string,unknown>)=>
-  (await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},bearer(token))).json() as {result:{isError?:boolean;structuredContent:Record<string,unknown>}}).result;
+ const call=callTool;
  const session=await resolveCredential(db,o.headers.Cookie.slice(o.headers.Cookie.indexOf("=")+1));if(!session)throw Error("fixture");
  const made=await createJob(db,session,{key:"oauth-separate-agents-0",kind:"catalog.fixture",
   targetKind:"fixture",targetRef:"fixture-1",businessKey:"fixture:separate-agents",runner:"agent",agentScope:"catalog.prepare",priority:"intake"});
@@ -374,7 +382,8 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
  expect((await request("/.well-known/oauth-authorization-server")).status).toBe(404);
  expect((await codeExchange(s,g.code)).status).toBe(404);
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
- rateMode="limited";expect((await codeExchange(s,g.code)).status).toBe(429);
+ // A host must read this as "later", not as a reason to ask the owner again.
+ rateMode="limited";const slow=await codeExchange(s,g.code);expect(slow.status).toBe(429);expect(await slow.json()).toEqual({error:"temporarily_unavailable"});
  rateMode="error";expect((await codeExchange(s,g.code)).status).toBe(503);
  rateMode="ok";
  const good=await codeExchange(s,g.code);expect(good.status).toBe(200);
@@ -382,4 +391,78 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
  // Work itself is not counted: agents of one host share a few addresses.
  rateMode="limited";expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(200);
  expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
+});
+
+it("counts one IPv6 network as one caller",async()=>{
+ for(const ip of ["2001:db8:1:2::1","2001:db8:1:2:ffff:1:2:3","2001:db8::9","198.51.100.7","not an address"]){callerIp=ip;await request(base+"/register",{});}
+ expect(limitKeys).toEqual(["register:2001:db8:1:2","register:2001:db8:1:2","register:2001:db8:0:0","register:198.51.100.7","register:unknown"]);
+});
+
+it("lets the owner's short term stand when the host repeats its wish for renewal",async()=>{
+ const o=await operator(),s=await setup();s.body.scope="catalog.prepare jobs.run";
+ const g=await grant(o,s);
+ const res=await codeExchange(s,g.code,{scope:"catalog.prepare jobs.run offline_access"});
+ expect(res.status).toBe(200);
+ const t=await res.json() as Tokens;
+ expect(t.scope).toBe("catalog.prepare jobs.run");expect(t.refresh_token).toBeUndefined();
+});
+
+it("shows and ends every connection for any owner, live ones first",async()=>{
+ const first=await operator(),second=await operator();
+ const s=await setup(),g=await grant(first,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const day=86_400_000,at=(ms:number)=>new Date(Date.now()+ms).toISOString();
+ await db.batch(Array.from({length:101},(_,i)=>db.prepare(`INSERT INTO mcp_oauth_grants (id,last_operation_key,owner_ref,client_id,platform,redirect_uri,resource,scope,code_digest,code_challenge,code_expires_at,code_used_at,issued_at,expires_at)
+  VALUES (?,?,?,?,'claude','r',?,'jobs.run',?,?,?,?,?,?)`).bind("old-"+i,"op-old-"+i,first.ref,client,resource,String(i).padStart(64,"0"),"c".repeat(43),at(-1000),at(-1000),at(day),at(-1000))));
+ const {grants}=await (await request(owner+"/grants",undefined,second.headers)).json() as {grants:{id:string;name:string;revision:number}[]};
+ expect(grants[0]?.name).toBe("ChatGPT");
+ expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...second.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
+});
+
+it("reports a disabled operator as disabled even when its agents end with it",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ await codeExchange(s,g.code);
+ expect(await disableOperator(db,o.ref)).toBe(true);
+ expect(await disableOperator(db,o.ref)).toBe(false);
+});
+
+it("does not hand a remote agent the job it has no way to finish",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const session=await resolveCredential(db,o.headers.Cookie.slice(o.headers.Cookie.indexOf("=")+1));if(!session)throw Error("fixture");
+ const add=(kind:string,n:number)=>createJob(db,session,{key:"oauth-kinds-fixture-"+n,kind,targetKind:"source",targetRef:"src-"+n,businessKey:"fixture:kinds:"+n,runner:"agent",agentScope:"catalog.prepare",priority:"price_check"});
+ expect((await add("catalog.source_check",1)).outcome).toBe("applied");
+ expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0001"})).structuredContent).toMatchObject({job:null});
+ expect((await add("catalog.fixture",2)).outcome).toBe("applied");
+ expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0002"})).structuredContent).toMatchObject({work:{kind:"catalog.fixture"}});
+ // An API-key agent can upload, so nothing changes for it.
+ const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-kinds",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
+ expect((await callTool(legacy.token,"job_claim",{operation_key:"oauth-kinds-claim-0003"})).structuredContent).toMatchObject({work:{kind:"catalog.source_check"}});
+ const hello=async(token:string)=>(await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"x",version:"1"}}},bearer(token))).json() as {result:{instructions:string}}).result.instructions;
+ expect(await hello(t.access_token)).toContain("leave it to another agent");expect(await hello(legacy.token)).toContain("source_observe with a new screenshot");
+});
+
+it("cannot put a new variant on a public product page by preparing it",async()=>{
+ flags={"catalog.laklak":true};
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const past=new Date(Date.now()-300_000).toISOString(),fresh=new Date(Date.now()+3_600_000).toISOString(),id=(k:string)=>k+"_livexxxxxxxxxxxxxxxxxx";
+ await db.batch([
+  db.prepare(`INSERT INTO products (id,slug,title_tj,title_ru,scope,category_ids,status,created_by,created_at,updated_at,last_operation_key) VALUES (?,'live-item','Live','Live','educational','["cat_writing"]','PUBLISHED','fixture',?,?,'op_p')`).bind(id("prd"),past,past),
+  db.prepare("INSERT INTO product_categories (product_id,category_id) VALUES (?,'cat_writing')").bind(id("prd")),
+  db.prepare(`INSERT INTO skus (id,product_id,variant_key,pack_qty,status,created_by,created_at,updated_at,last_operation_key) VALUES (?,?,'pack=5',5,'ACTIVE','fixture',?,?,'op_s')`).bind(id("sku"),id("prd"),past,past),
+  db.prepare(`INSERT INTO offers (id,sku_id,channel,status,price_tjs_minor,availability_state,available_qty,destination_ref,observed_at,expires_at,created_by,created_at,updated_at,last_operation_key) VALUES (?,?,'laklak','PUBLISHED',3900,'in_stock',2,'https://laklak.tj/tg/products/900000000001',?,?,'fixture',?,?,'op_o')`).bind(id("ofr"),id("sku"),past,fresh,past,past),
+  db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,created_at,last_operation_key) VALUES (?,'listing_capture','owner',?,'image/png',3,?,'evidence/live',?,'op_e')`).bind(id("ev"),o.ref,"a".repeat(64),past),
+ ]);
+ const session=await resolveCredential(db,o.headers.Cookie.slice(o.headers.Cookie.indexOf("=")+1));if(!session)throw Error("fixture");
+ expect((await submitIntake(db,session,{key:"oauth-public-intake-1",channel:"laklak",query:"notebook",evidenceIds:[id("ev")]})).outcome).toBe("created");
+ const page=async()=>({...await (await request("/api/v1/catalog/products/live-item")).json() as {skus:unknown[]},generated_at:null});
+ const before=await page();expect(before.skus).toHaveLength(1);
+ const draft=((await callTool(t.access_token,"intake_list",{})).structuredContent.drafts as {job_id:string;revision:number}[])[0];
+ const done=await callTool(t.access_token,"intake_resume",{operation_key:"oauth-public-resume-1",job_id:draft?.job_id,expected_revision:draft?.revision,product_id:id("prd"),pack_qty:1,
+  attributes:{note:"text chosen by an agent"},price_minor:1,currency:"TJS",price_basis:"normal_payable",availability_state:"in_stock",available_qty:1});
+ expect(done.isError).not.toBe(true);
+ expect(await count("skus")).toBe(2);
+ expect(await page()).toEqual(before);
 });

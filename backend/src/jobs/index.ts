@@ -466,6 +466,9 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
     if (input.jobId !== undefined) {
       sql += " AND id = ?";
       params.push(input.jobId);
+    } else if (principal.mcpOAuth) {
+      // It ends with a new screenshot, and a remote host has no way to upload one.
+      sql += " AND kind <> 'catalog.source_check'";
     }
     if (tried.length > 0) {
       sql += ` AND id NOT IN (${tried.map(() => "?").join(", ")})`;

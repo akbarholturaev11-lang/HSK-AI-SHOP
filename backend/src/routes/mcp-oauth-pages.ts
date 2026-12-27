@@ -83,7 +83,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
   const callback=new URL(req.redirect_uri).host;
   const rights=[
     req.scope.includes("jobs.run")?"Каталог вазифаларини олиш ва бажариш":"",
-    req.scope.includes("catalog.prepare")?"Товар қораламаси, манба ва расмларни тайёрлаш":"",
+    req.scope.includes("catalog.prepare")?"Товар қораламаси ва манбаларни тайёрлаш":"",
   ].filter(Boolean).map(text=>`<li>${text}</li>`).join("");
   const target=loopback
     ? `<p class="warn">Жавоб шу компьютердаги дастурга қайтади: ${htmlEscape(callback)}. Уланишни ўзингиз бошламаган бўлсангиз, рад этинг.</p>`

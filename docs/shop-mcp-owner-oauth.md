@@ -2,7 +2,7 @@
 
 MCP address for every host: `https://shop.hskai.app/api/v1/agent/mcp`
 
-A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take and finish catalog jobs and prepare products, sources and photos. It cannot publish on the site or see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
+A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, finish intakes from the photos you attached, and prepare products and sources. It cannot publish on the site or see orders, payments, customers or admin data. It also cannot upload a new screenshot, so the 12/24-hour source checks stay with an API-key agent or with you. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
 
 API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no OAuth.
 
@@ -22,7 +22,7 @@ Menu names follow the hosts' documentation on 2026-12-27 and may move. Which pla
 
 ## Disconnect
 
-Admin → Settings → "ChatGPT, Claude ва Antigravity уланишлари" → "Узиш". It takes effect at once, for that connection only.
+Admin → Settings → "ChatGPT, Claude ва Antigravity уланишлари" → "Узиш". It takes effect at once, for that connection only. Look there too after a lost phone or a removed passkey: an approval given with that passkey stays until you end it.
 
 ## If a host cannot connect
 

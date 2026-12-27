@@ -167,7 +167,8 @@ export async function buildSitemapXml(db: D1Database, origin: string): Promise<s
 
   for (const product of products) {
     const firstSku = await db
-      .prepare("SELECT id FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key LIMIT 1")
+      .prepare(`SELECT id FROM skus WHERE product_id = ? AND status = 'ACTIVE'
+        ORDER BY EXISTS (SELECT 1 FROM offers o WHERE o.sku_id = skus.id AND o.status <> 'DRAFT') DESC, pack_qty, variant_key LIMIT 1`)
       .bind(product.id)
       .first<SkuIdRow>();
 

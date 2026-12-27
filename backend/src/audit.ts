@@ -12,7 +12,8 @@ export type AuditOutcome = "applied" | "read" | "denied";
 const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "credential.grant_catalog": {},
   "credential.grant_mcp_oauth": {},
-  "credential.revoke": {},
+  // Why remote agent access ended by itself: code_reused, refresh_reused, host_request.
+  "credential.revoke": { reason: "enum" },
   // S04.01k–m, S15.03a. The buyer's own account. Never a name, phone or text.
   "support.create": { channel: "enum" },
   "support.answer": { status: "enum", replied: "int" },

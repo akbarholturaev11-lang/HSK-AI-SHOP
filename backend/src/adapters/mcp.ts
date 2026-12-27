@@ -46,6 +46,9 @@ const INSTRUCTIONS = [
   "Every write needs its own operation_key; after a lost answer repeat the same call with the same key. revision_conflict or lease_lost: read the job again before the next write.",
   "Never invent a price, pack size, stock or link. Unknown facts stay out and the owner sees them as missing.",
 ].join("\n");
+// Uploading is a REST call for API-key agents; this connection has only the tools.
+const REMOTE_INSTRUCTIONS = INSTRUCTIONS.replace(/^3\..*$/m,
+  "3. kind catalog.source_check needs a new screenshot, which this connection cannot upload: leave it to another agent. job_claim without job_id skips it.");
 const IMAGE_BYTES = 3 * 1024 * 1024;
 
 type RpcId = string | number;
@@ -114,7 +117,7 @@ mcp.post("/", async (c) => {
   switch (message.method) {
     case "initialize":
       return reply(id, {
-        result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS },
+        result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: oauth ? REMOTE_INSTRUCTIONS : INSTRUCTIONS },
       });
     case "ping":
       return reply(id, { result: {} });

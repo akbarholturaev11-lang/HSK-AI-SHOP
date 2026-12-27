@@ -53,6 +53,10 @@ OAuth credentials SHALL reuse the existing preparation and jobs APIs only throug
 - **WHEN** a direct legacy agent token is used
 - **THEN** its existing authorization is unchanged, while OAuth credentials cannot be accepted on any non-MCP path.
 
+#### Scenario: Preparing is not publishing
+- **WHEN** an agent prepares a new variant or a draft offer for a product that is already public
+- **THEN** the public product page, lists and snapshot stay as they were.
+
 #### Scenario: Feature remains disabled
 - **WHEN** the OAuth release switch is disabled
 - **THEN** discovery, consent, exchange and OAuth access fail while existing Bearer clients remain unaffected and owner revocation remains available.

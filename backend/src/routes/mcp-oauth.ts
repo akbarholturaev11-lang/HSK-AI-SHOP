@@ -19,6 +19,12 @@ function oauthError(c: AppContext, error: string, status: 400 | 401 = 400) {
   return c.json({ error }, status, NO_STORE);
 }
 function enabled(c: AppContext) { return c.get("config").mcpOwnerOAuth; }
+// One IPv6 customer owns at least a /64, so the whole network is one caller.
+function network(ip:string):string {
+  if(!ip.includes(":")) return ip;
+  const [head="",tail]=ip.split("::"), first=head.split(":").filter(Boolean), last=(tail??"").split(":").filter(Boolean);
+  return [...first,...(tail===undefined?[]:Array<string>(Math.max(0,8-first.length-last.length)).fill("0")),...last].slice(0,4).join(":");
+}
 // Bounds anonymous OAuth traffic per caller address. Counters are approximate
 // and per Cloudflare location. MCP calls are not counted here: many of one
 // host's agents share a few addresses, and a token is checked like any other.
@@ -29,9 +35,9 @@ async function limited(c:AppContext, route:string):Promise<Response|null> {
   // Cloudflare overwrites CF-Connecting-IP on a proxied request; never use an
   // arbitrary forwarded header. Missing/malformed values share a single bin.
   const ip=c.req.header("CF-Connecting-IP")??"unknown";
-  const key=/^[0-9a-fA-F:.]{1,45}$/.test(ip)?ip:"unknown";
+  const key=/^[0-9a-fA-F:.]{1,45}$/.test(ip)?network(ip):"unknown";
   try {
-    return (await limiter.limit({key:route+":"+key})).success ? null : busy(429,"slow_down");
+    return (await limiter.limit({key:route+":"+key})).success ? null : busy(429,"temporarily_unavailable");
   } catch { return busy(503,"temporarily_unavailable"); }
 }
 function origin(c: AppContext) { return c.get("config").origin; }
@@ -85,10 +91,12 @@ function redirectFor(req: Pick<AuthorizationRequest,"redirect_uri"|"state">, iss
   return url.href;
 }
 function uniqueParams(p: URLSearchParams): Record<string,string> | null {
-  const o: Record<string,string> = Object.create(null);
+  const o: Record<string,string> = Object.create(null), seen = new Set<string>();
   for (const [k,v] of p) {
-    if (Object.hasOwn(o,k) || k.length > 64 || v.length > 4096) return null;
-    o[k]=v;
+    if (seen.has(k) || k.length > 64 || v.length > 4096) return null;
+    seen.add(k);
+    // RFC 6749 §3.1: a parameter sent without a value counts as omitted.
+    if (v !== "") o[k]=v;
   }
   return o;
 }
@@ -142,7 +150,7 @@ mcpOAuth.post(OAUTH_BASE + "/token", async c => {
   // Every grant is for this one resource; a different one is refused.
   const resource = data.resource ?? resourceUrl(origin(c));
   if (resource !== resourceUrl(origin(c))) return oauthError(c,"invalid_target");
-  const requested = data.scope === undefined || data.scope === "" ? undefined : parseScopes(data.scope);
+  const requested = data.scope === undefined ? undefined : parseScopes(data.scope);
   if (requested === null) return oauthError(c,"invalid_scope");
   const scope = requested === undefined ? {} : {scope:requested.join(" ")};
   let result;
@@ -208,8 +216,9 @@ ownerMcpOAuth.get(OWNER_ROUTE + "/grants", async c => {
   if(p.via==="bridge") return fail(c,"forbidden");
   if(!enabled(c) && !await hasGrantTable(c)) return c.json({grants:[]});
   // An approval the host never collected gives no access, so it is not listed.
+  // Like API keys, every connection is visible to and can be ended by any owner.
   const {results}=await c.env.SHOP_DB.prepare(`SELECT id,revision,platform,scope,issued_at,expires_at,revoked_at,last_rotated_at FROM mcp_oauth_grants
-    WHERE owner_ref=? AND code_used_at IS NOT NULL ORDER BY revoked_at IS NOT NULL, issued_at DESC LIMIT 100`).bind(p.ref).all<{platform:string}>();
+    WHERE code_used_at IS NOT NULL ORDER BY revoked_at IS NOT NULL OR expires_at<=?, issued_at DESC LIMIT 100`).bind(new Date().toISOString()).all<{platform:string}>();
   return c.json({grants:results.map(g=>({...g,name:platformName(g.platform)}))});
 });
 ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
@@ -221,7 +230,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   const revision=(body as {expected_revision:number}).expected_revision;
   if(revision<1) return fail(c,"invalid_request");
   if(!enabled(c) && !await hasGrantTable(c)) return fail(c,"not_found");
-  const row=await c.env.SHOP_DB.prepare("SELECT revoked_at FROM mcp_oauth_grants WHERE id=? AND owner_ref=?").bind(id,p.ref).first<{revoked_at:string|null}>();
+  const row=await c.env.SHOP_DB.prepare("SELECT revoked_at FROM mcp_oauth_grants WHERE id=?").bind(id).first<{revoked_at:string|null}>();
   if(!row) return fail(c,"not_found");
   if(row.revoked_at) return c.json({revoked:true});
   const decision=authorize(p,{action:"credential.revoke",resource:{type:"credential"},operationKey:key.data,expectedRevision:revision,fields:[]});
@@ -230,7 +239,7 @@ ownerMcpOAuth.post(OWNER_ROUTE + "/grants/:id/revoke", async c => {
   const r=await runUpdate(c.env.SHOP_DB,{
     table:"mcp_oauth_grants",id,expectedRevision:revision,resourceType:"credential",
     operation:{key:key.data,actor:actorLabel(p),action:"credential.revoke",payloadHash:await payloadHash("credential.revoke",id,body)},
-    credentialId:p.credentialId,conditions:[{column:"owner_ref",op:"=",value:p.ref},{column:"revoked_at",op:"is_null"}],
+    credentialId:p.credentialId,conditions:[{column:"revoked_at",op:"is_null"}],
     set:{revoked_at:now},updates:[{table:"auth_credentials",set:{revoked_at:now},where:[{column:"principal_ref",op:"=",value:MCP_OAUTH_PRINCIPAL_PREFIX+id},{column:"principal_kind",op:"=",value:"agent"},{column:"revoked_at",op:"is_null"}]}]
   });
   if(r.outcome==="applied"||r.outcome==="replayed") return c.json({revoked:true});
