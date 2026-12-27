@@ -1,7 +1,8 @@
 // OAuth-only transport credentials. Business commands still use the existing
 // auth_credentials/guarded-write/lease layer. Secret values never enter logs,
 // journals, browser storage or the database in plaintext.
-import { digestToken, MCP_OAUTH_PRINCIPAL_PREFIX, MCP_OAUTH_TOKEN_PREFIX } from "./credentials";
+import { digestToken, MCP_OAUTH_PRINCIPAL_PREFIX, MCP_OAUTH_TOKEN_PREFIX, MCP_UPLOAD_TOKEN_PREFIX } from "./credentials";
+import type { Principal } from "./policy";
 import { MCP_SCOPES, resourceUrl, type AuthorizationRequest } from "./mcp-oauth-clients";
 import { WORKERS_LOCKED_SQL, quarantinedSql } from "../recovery/gates";
 
@@ -9,8 +10,11 @@ const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER_SHAPE = /^[A-Za-z0-9._~-]{43,128}$/;
 export const CODE_SECONDS = 120;
 export const ACCESS_SECONDS = 900;
-export const FAMILY_SECONDS = 30 * 86400;
-const MAX_ROTATIONS = 10000;
+// As long as the longest API key (shared/src/agent-access.ts).
+export const FAMILY_SECONDS = 90 * 86400;
+const MAX_ROTATIONS = 100000;
+export const UPLOAD_SECONDS = 600;
+const UPLOAD_ID = "upload-";
 // Remote hosts refresh from several workers at once. For this long after a
 // rotation the used refresh token is refused as "try again" instead of being
 // treated as stolen, and calls already running may finish on the old access
@@ -165,7 +169,8 @@ export async function exchangeRefresh(db: D1Database, input: {
       .bind(now.toISOString(), marker, digest, row.id, row.id, input.client, input.resource, MAX_ROTATIONS, now.toISOString()),
     db.prepare("UPDATE mcp_oauth_grants SET exchange_marker=?, last_rotated_at=?, rotation_count=rotation_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
       .bind(marker,now.toISOString(),row.id,digest,marker),
-    db.prepare("UPDATE auth_credentials SET expires_at=?1 WHERE principal_kind='agent' AND principal_ref=?2 AND revoked_at IS NULL AND expires_at>?1 AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=?3 AND exchange_marker=?4)")
+    // Upload permits end on their own; a refresh in between must not cut them short.
+    db.prepare("UPDATE auth_credentials SET expires_at=?1 WHERE principal_kind='agent' AND principal_ref=?2 AND id NOT LIKE '" + UPLOAD_ID + "%' AND revoked_at IS NULL AND expires_at>?1 AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=?3 AND exchange_marker=?4)")
       .bind(timeAfter(now,ROTATION_OVERLAP_SECONDS), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
     ...insertPair(db, row, pair, marker, now),
   ]);
@@ -182,4 +187,17 @@ export async function revokeToken(db: D1Database, token: string, client: string,
     : "SELECT g.id FROM mcp_oauth_grants g JOIN auth_credentials a ON a.principal_ref='shop-mcp:' || g.id AND a.principal_kind='agent' WHERE a.token_digest=? AND g.client_id=? AND g.resource=?";
   const row = await db.prepare(sql).bind(digest,client,resourceUrl(origin)).first<{id:string}>();
   if (row) await revokeFamily(db,row.id,"host_request",now);
+}
+
+// A remote agent has no token it could send a file with: the host keeps the
+// access token to itself. So it asks for a permit that only opens the evidence
+// upload, for one file. Ending the connection ends its permits too, because
+// they are credentials of the same agent.
+export async function issueUploadPermit(db: D1Database, p: Principal, now = new Date()): Promise<{ token: string; expires_at: string } | null> {
+  const token = MCP_UPLOAD_TOKEN_PREFIX + randomSecret(), expires_at = timeAfter(now, UPLOAD_SECONDS);
+  const made = await db.prepare(`INSERT INTO auth_credentials (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via)
+    SELECT ?, 'agent', ?, ?, '["catalog.prepare"]', ?, ?, 'direct'
+    WHERE EXISTS (SELECT 1 FROM auth_credentials WHERE id=? AND revoked_at IS NULL AND expires_at>?)`)
+    .bind(UPLOAD_ID + crypto.randomUUID(), p.ref, await digestToken(token), now.toISOString(), expires_at, p.credentialId, now.toISOString()).run();
+  return made.meta.changes === 1 ? { token, expires_at } : null;
 }

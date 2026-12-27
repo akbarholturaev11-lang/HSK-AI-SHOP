@@ -13,6 +13,9 @@ const TOKEN_PREFIX: Record<PrincipalKind, string> = {
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
 export const MCP_OAUTH_TOKEN_PREFIX = "hskm_";
 export const MCP_OAUTH_PRINCIPAL_PREFIX = "shop-mcp:";
+// Lets a remote agent send one file to the evidence route and nothing else.
+export const MCP_UPLOAD_TOKEN_PREFIX = "hsku_";
+export const isMcpUploadToken = (token: string) => token.startsWith(MCP_UPLOAD_TOKEN_PREFIX) && TOKEN_BODY.test(token.slice(MCP_UPLOAD_TOKEN_PREFIX.length));
 export const isMcpOAuthToken = (token: string) => token.startsWith(MCP_OAUTH_TOKEN_PREFIX) && TOKEN_BODY.test(token.slice(MCP_OAUTH_TOKEN_PREFIX.length));
 
 function base64url(bytes: Uint8Array): string {
@@ -29,7 +32,7 @@ export async function digestToken(token: string): Promise<string> {
 
 // Cheap shape check so a malformed header never reaches the database.
 export function tokenKind(token: string): PrincipalKind | null {
-  if (isMcpOAuthToken(token)) return "agent";
+  if (isMcpOAuthToken(token) || isMcpUploadToken(token)) return "agent";
   for (const kind of PRINCIPAL_KINDS) {
     const prefix = TOKEN_PREFIX[kind];
     if (token.startsWith(prefix) && TOKEN_BODY.test(token.slice(prefix.length))) return kind;
@@ -97,7 +100,7 @@ export async function resolveCredential(
 ): Promise<Principal | null> {
   const prefixKind = tokenKind(token);
   if (prefixKind === null) return null;
-  const oauth = isMcpOAuthToken(token);
+  const oauth = isMcpOAuthToken(token) || isMcpUploadToken(token);
   // Legacy resolution never queries the new schema (safe while switched off
   // or before the additive OAuth migration during a release).
   const row = oauth ? await db.prepare(
@@ -114,7 +117,7 @@ export async function resolveCredential(
        WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}
        AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`
     ).bind(await digestToken(token),now.toISOString()).first<CredentialRow>();
-  if (row === null || row.principal_kind !== prefixKind || isMcpOAuthToken(token) !== row.principal_ref.startsWith(MCP_OAUTH_PRINCIPAL_PREFIX)) return null;
+  if (row === null || row.principal_kind !== prefixKind || oauth !== row.principal_ref.startsWith(MCP_OAUTH_PRINCIPAL_PREFIX)) return null;
   const scopes = JSON.parse(row.scopes) as unknown;
   return {
     kind: row.principal_kind,

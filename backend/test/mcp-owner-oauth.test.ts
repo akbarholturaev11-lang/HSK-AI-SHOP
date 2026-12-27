@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { app } from "../src/index";
 import { createJob } from "../src/jobs";
@@ -18,10 +18,10 @@ let flags:Record<string,boolean>={},callerIp:string|undefined,limitKeys:string[]
 let mf:Miniflare,db:D1Database,media:R2Bucket,live=true, rateMode:"ok"|"absent"|"limited"|"error"="ok";
 
 beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;rateMode="ok";flags={};callerIp=undefined;limitKeys=[];});
-afterEach(async()=>{await mf?.dispose();});
+afterEach(async()=>{vi.unstubAllGlobals();vi.useRealTimers();await mf?.dispose();});
 function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
   return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,...(callerIp===undefined?{}:{"CF-Connecting-IP":callerIp}),"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
-    ...(body===undefined?{}:{body:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
+    ...(body===undefined?{}:{body:body instanceof Uint8Array?body as Uint8Array<ArrayBuffer>:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
   testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,...(rateMode==="absent"?{}:{SHOP_MCP_OAUTH_IP_LIMIT:{async limit(i:{key:string}){limitKeys.push(i.key);if(rateMode==="error")throw Error("unavailable");return {success:rateMode!=="limited"};}}}),RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live,...flags}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
 }
 async function operator(){
@@ -405,6 +405,14 @@ it("lets the owner's short term stand when the host repeats its wish for renewal
  expect(res.status).toBe(200);
  const t=await res.json() as Tokens;
  expect(t.scope).toBe("catalog.prepare jobs.run");expect(t.refresh_token).toBeUndefined();
+ const term=async()=>{const g=await db.prepare("SELECT issued_at,expires_at FROM mcp_oauth_grants ORDER BY rowid DESC LIMIT 1").first<{issued_at:string;expires_at:string}>();return (Date.parse(g?.expires_at??"")-Date.parse(g?.issued_at??""))/1000;};
+ expect(await term()).toBeLessThanOrEqual(1020);
+ // The long term is 90 days, and a host that refreshes early lasts all of it.
+ const long=await setup(),h=await grant(o,long);
+ expect(await term()).toBe(90*86_400);
+ const lasting=await (await codeExchange(long,h.code)).json() as Tokens;
+ await db.prepare("UPDATE mcp_oauth_grants SET rotation_count=90*24*20").run();
+ expect((await refresh(lasting.refresh_token)).status).toBe(200);
 });
 
 it("shows and ends every connection for any owner, live ones first",async()=>{
@@ -427,7 +435,101 @@ it("reports a disabled operator as disabled even when its agents end with it",as
  expect(await disableOperator(db,o.ref)).toBe(false);
 });
 
-it("does not hand a remote agent the job it has no way to finish",async()=>{
+const PNG=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),c=>c.charCodeAt(0));
+const other=()=>{const b=PNG.slice();b[b.length-20]=(b[b.length-20]??0)^1;return b;};
+type Permit={upload:{method:string;url:string;headers:{Authorization:string};expires_at:string;max_bytes:number}};
+async function connected(){
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ return {o,s,t:await (await codeExchange(s,g.code)).json() as Tokens};
+}
+async function permit(token:string,args:Record<string,unknown>={}){
+ const r=await callTool(token,"evidence_upload",args);expect(r.isError).toBe(false);
+ const {upload}=r.structuredContent as Permit;expect(upload.method).toBe("POST");expect(upload.url.startsWith(origin+"/")).toBe(true);
+ expect(upload.url).not.toContain("hsku_");
+ // Exactly what curl --data-binary sends.
+ return {upload,send:(body:Uint8Array,path=upload.url.slice(origin.length))=>request(path,body,{...upload.headers,"Content-Type":"application/x-www-form-urlencoded"})};
+}
+async function upload(token:string){return (await (await (await permit(token)).send(PNG)).json() as {id:string}).id;}
+
+it("lets a remote agent send one photo with a one-time permit and nothing else",async()=>{
+ const {o,t}=await connected();
+ const p=await permit(t.access_token);
+ expect(Date.parse(p.upload.expires_at)-Date.now()).toBeLessThanOrEqual(600_000);
+ // The permit opens no other door, and the access token does not open this one.
+ for(const [path,body] of [[endpoint,rpc],["/api/v1/agent/jobs",undefined],["/api/v1/agent/evidence/ev_"+"a".repeat(22),undefined],["/api/v1/agent/evidence?kind=listing_capture",undefined],["/api/v1/agent/evidence/ev_"+"a".repeat(22)+"/ticket",{}],["/api/v1/owner/me",undefined],["/api/v1/customer/settings",undefined]] as const)
+  expect((await request(path,body,p.upload.headers)).status,path).toBe(401);
+ expect((await request("/api/v1/agent/evidence?kind=listing_capture",PNG,{...bearer(t.access_token),"Content-Type":"image/png","Idempotency-Key":"oauth-rest-upload-1"})).status).toBe(401);
+ // Only what an agent may file, and only real files.
+ expect((await p.send(PNG,"/api/v1/agent/evidence?kind=payment_receipt")).status).toBe(403);
+ expect((await p.send(new TextEncoder().encode("<svg onload=alert(1)>"))).status).toBe(415);
+ // A refresh meanwhile does not cut the permit short.
+ const next=await (await refresh(t.refresh_token)).json() as Tokens;
+ vi.useFakeTimers({toFake:["Date"],now:Date.now()+(ROTATION_OVERLAP_SECONDS+5)*1000});
+ const first=await p.send(PNG);expect(first.status).toBe(201);
+ const {id}=await first.json() as {id:string};
+ // A lost answer can be asked for again; a second file needs a second permit.
+ const again=await p.send(PNG);expect(again.status).toBe(200);expect(await again.json()).toMatchObject({id});
+ expect((await p.send(other())).status).toBe(409);
+ expect(await upload(next.access_token)).not.toBe(id);
+ expect((await callTool(next.access_token,"evidence_view",{evidence_id:id})).isError).toBe(false);
+ expect(await db.prepare("SELECT DISTINCT owner_kind,owner_ref LIKE 'shop-mcp:%' own FROM evidence_objects").all().then(r=>r.results)).toEqual([{owner_kind:"agent",own:1}]);
+ expect(JSON.stringify((await db.prepare("SELECT * FROM auth_credentials").all()).results)).not.toContain("hsku_");
+ // It ends by time, with the switch and with the connection.
+ const late=await permit(next.access_token),off=await permit(next.access_token);
+ live=false;expect((await off.send(PNG)).status).toBe(401);live=true;
+ const {grants}=await (await request(owner+"/grants",undefined,o.headers)).json() as {grants:{id:string;revision:number}[]};
+ vi.setSystemTime(Date.now()+601_000);expect((await late.send(PNG)).status).toBe(401);
+ const fresh=await callTool(next.access_token,"evidence_upload",{});const last=(fresh.structuredContent as Permit).upload;
+ expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...o.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
+ expect((await request("/api/v1/agent/evidence?kind=listing_capture",PNG,last.headers)).status).toBe(401);
+});
+
+it("stores a ChatGPT conversation file, fetched from OpenAI's file domain only",async()=>{
+ const {t}=await connected();
+ const asked:string[]=[];let answer=()=>new Response(PNG,{headers:{"Content-Type":"application/octet-stream"}});
+ vi.stubGlobal("fetch",(url:string,init:RequestInit)=>{asked.push(url);expect(init.redirect).toBe("manual");return Promise.resolve(answer());});
+ const send=(download_url:string,file_id="file_1")=>callTool(t.access_token,"evidence_upload",{file:{download_url,file_id,mime_type:"image/png",file_name:"p.png"}});
+ for(const url of ["http://files.oaiusercontent.com/a","https://oaiusercontent.com.evil.example/a","https://evil-oaiusercontent.com/a","https://files.oaiusercontent.com:8443/a","https://user@files.oaiusercontent.com/a","https://127.0.0.1/a","https://shop.hskai.app/api/v1/health","file:///etc/passwd","x"])
+  expect((await send(url)).structuredContent,url).toEqual({error:{code:"invalid_request",fields:["file"],reason:"file_unavailable"}});
+ expect(asked).toEqual([]);
+ const good="https://files.oaiusercontent.com/file-abc?se=1&sig=x";
+ answer=()=>new Response(null,{status:302,headers:{Location:"https://127.0.0.1/"}});expect((await send(good)).isError).toBe(true);
+ answer=()=>{throw Error("network");};expect((await send(good)).isError).toBe(true);
+ answer=()=>new Response("<html>",{headers:{"Content-Type":"image/png"}});expect((await send(good)).structuredContent).toMatchObject({error:{code:"unsupported_media_type"}});
+ answer=()=>new Response(PNG,{headers:{"Content-Length":"99999999"}});expect((await send(good)).structuredContent).toMatchObject({error:{code:"payload_too_large"}});
+ expect(await count("evidence_objects")).toBe(0);
+ answer=()=>new Response(PNG);
+ const first=await send(good);expect(first.isError).toBe(false);
+ expect((await send(good+"&again=1")).structuredContent).toEqual(first.structuredContent);
+ expect((await send(good,"file_2")).structuredContent.id).not.toBe(first.structuredContent.id);
+ // The address itself carries access, so it is kept nowhere.
+ for(const table of ["evidence_objects","operation_journal","audit_events"]) expect(JSON.stringify((await db.prepare("SELECT * FROM "+table).all()).results)).not.toContain("oaiusercontent");
+ // ChatGPT finds the file field by this contract; an API-key agent has no such tool.
+ const list=async(token:string)=>(await (await request(endpoint,rpc,bearer(token))).json() as {result:{tools:{name:string;_meta?:Record<string,unknown>;inputSchema:{properties?:Record<string,{required?:string[]}>}}[]}}).result.tools;
+ const tool=(await list(t.access_token)).find(x=>x.name==="evidence_upload");
+ expect(tool?._meta).toMatchObject({"openai/fileParams":["file"],securitySchemes:[{type:"oauth2"}]});expect(tool?.inputSchema.properties?.file?.required).toEqual(["download_url","file_id"]);
+ const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-upload",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
+ expect((await list(legacy.token)).some(x=>x.name==="evidence_upload")).toBe(false);
+ expect(await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"evidence_upload",arguments:{}}},bearer(legacy.token))).json()).toMatchObject({error:{code:-32602}});
+});
+
+it("carries a product from the agent's own photo to a finished source check",async()=>{
+ const {t}=await connected();let n=0;const operation_key=()=>"oauth-whole-flow-"+String(++n).padStart(4,"0");
+ const ok=async(name:string,args:Record<string,unknown>)=>{const r=await callTool(t.access_token,name,args);expect(r.structuredContent.error,name).toBeUndefined();return r.structuredContent;};
+ const {product_id}=await ok("catalog_create_product_draft",{operation_key:operation_key(),slug:"oauth-flow",title_tj:"Дафтари HSK",title_ru:"Прописи HSK",categories:["writing"]});
+ const {draft}=await ok("intake_submit",{operation_key:operation_key(),channel:"china",product_id,source_url:"https://1688.example/offer/701.html",listing_ref:"701",exact_variant_ref:"a5-10",evidence_ids:[await upload(t.access_token)],
+  pack_qty:10,attributes:{size:"A5"},price_minor:2500,currency:"CNY",price_basis:"normal_payable",cargo_cost_minor:600,availability_state:"in_stock",available_qty:40}) as {draft:{state:string;source_id:string}};
+ expect(draft).toMatchObject({state:"SUCCEEDED"});
+ await db.prepare("UPDATE supplier_sources SET monitor_interval_hours=12, observed_at='2026-01-01T00:00:00.000Z', expires_at='2026-01-02T00:00:00.000Z' WHERE id=?").bind(draft.source_id).run();
+ const {scheduled}=await ok("source_schedule_checks",{operation_key:operation_key()}) as {scheduled:{job_id:string}[]};
+ const {source}=await ok("source_get",{source_id:draft.source_id}) as {source:{revision:number;attributes:object;terms:object}};
+ const {job}=await ok("job_claim",{operation_key:operation_key(),job_id:scheduled[0]?.job_id}) as {job:{id:string;lease_generation:number;revision:number}};
+ await ok("source_observe",{operation_key:operation_key(),source_id:draft.source_id,expected_revision:source.revision,pack_qty:10,attributes:source.attributes,evidence_id:await upload(t.access_token),observed_at:new Date(Date.now()-1000).toISOString(),terms:{...source.terms,price_basis:"normal_payable",price_minor:2700}});
+ await ok("job_complete",{operation_key:operation_key(),job_id:job.id,generation:job.lease_generation,expected_revision:job.revision,result_ref:draft.source_id});
+ expect(await ok("source_get",{source_id:draft.source_id})).toMatchObject({source:{usable:true,terms:{price_minor:2700}}});
+});
+
+it("gives source checks only to a remote agent that has shown it can send files",async()=>{
  const o=await operator(),s=await setup(),g=await grant(o,s);
  const t=await (await codeExchange(s,g.code)).json() as Tokens;
  const session=await resolveCredential(db,o.headers.Cookie.slice(o.headers.Cookie.indexOf("=")+1));if(!session)throw Error("fixture");
@@ -437,13 +539,18 @@ it("does not hand a remote agent the job it has no way to finish",async()=>{
  const check=await db.prepare("SELECT id FROM agent_jobs WHERE kind='catalog.source_check'").first<{id:string}>();
  expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0004",job_id:check?.id})).structuredContent).toMatchObject({error:{code:"state_conflict"}});
  expect(await db.prepare("SELECT state,attempts FROM agent_jobs WHERE id=?").bind(check?.id??"").first()).toEqual({state:"QUEUED",attempts:0});
+ await upload(t.access_token);
+ const taken=(await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0005",job_id:check?.id})).structuredContent.job as {lease_generation:number;revision:number};
+ expect(taken).toMatchObject({state:"RUNNING"});
+ expect((await callTool(t.access_token,"job_release",{operation_key:"oauth-kinds-release-01",job_id:check?.id,generation:taken.lease_generation,expected_revision:taken.revision})).isError).toBe(false);
+ await db.prepare("DELETE FROM evidence_objects").run();
  expect((await add("catalog.fixture",2)).outcome).toBe("applied");
  expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0002"})).structuredContent).toMatchObject({work:{kind:"catalog.fixture"}});
  // An API-key agent can upload, so nothing changes for it.
  const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-kinds",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
  expect((await callTool(legacy.token,"job_claim",{operation_key:"oauth-kinds-claim-0003"})).structuredContent).toMatchObject({work:{kind:"catalog.source_check"}});
  const hello=async(token:string)=>(await (await request(endpoint,{jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"x",version:"1"}}},bearer(token))).json() as {result:{instructions:string}}).result.instructions;
- expect(await hello(t.access_token)).toContain("leave it to another agent");expect(await hello(legacy.token)).toContain("source_observe with a new screenshot");
+ expect(await hello(t.access_token)).toContain("evidence_upload a new screenshot");expect(await hello(legacy.token)).toContain("source_observe with a new screenshot");
 });
 
 it("cannot put a new variant on a public product page by preparing it",async()=>{

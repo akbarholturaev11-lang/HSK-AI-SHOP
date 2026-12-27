@@ -9,7 +9,8 @@ import { Hono } from "hono";
 import { evidenceKindSchema, EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { authorize, type Principal } from "../auth/policy";
 import { fail, type AppContext, type AppEnv } from "../http";
-import { inspectEvidence, MAX_EVIDENCE_BYTES } from "../evidence/sniff";
+import { readCapped } from "../evidence/receive";
+import { detectType, inspectEvidence, MAX_EVIDENCE_BYTES } from "../evidence/sniff";
 import {
   auditDenied,
   canReadEvidence,
@@ -30,38 +31,13 @@ const EXTENSION: Record<string, string> = {
   "application/pdf": "pdf",
 };
 
-// Reads the body but stops as soon as it passes the limit, so an oversized
-// upload is never held in memory whole.
-async function readCapped(c: AppContext, max: number): Promise<Uint8Array | "too_large"> {
-  const declared = Number(c.req.header("Content-Length") ?? "0");
-  if (Number.isFinite(declared) && declared > max) return "too_large";
-  const body = c.req.raw.body;
-  if (body === null) return new Uint8Array();
-  const reader = body.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > max) {
-      await reader.cancel().catch(() => undefined);
-      return "too_large";
-    }
-    parts.push(value);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const p of parts) {
-    out.set(p, offset);
-    offset += p.length;
-  }
-  return out;
-}
-
 evidence.post("/", async (c) => {
   const principal = c.get("principal");
-  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  // A remote agent's upload permit is for one file: its own id is the
+  // operation key, so a repeat answers the first result and a second file is
+  // refused. The bytes alone decide the type, plain curl sends no useful one.
+  const permit = principal.mcpOAuth === true;
+  const key = operationKeySchema.safeParse(permit ? principal.credentialId : c.req.header(OPERATION_KEY_HEADER));
   const kind = evidenceKindSchema.safeParse(c.req.query("kind"));
   if (!key.success || !kind.success) return fail(c, "invalid_request");
   const decision = authorize(principal, {
@@ -82,9 +58,9 @@ evidence.post("/", async (c) => {
     customReference = { intentKey: intent.data, expiresAt: new Date(Date.now() + fixtureTtl * 1_000).toISOString() };
   } else if (!UPLOAD_KINDS[principal.kind].includes(kind.data)) return fail(c, "forbidden");
 
-  const declared = (c.req.header("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  const bytes = await readCapped(c, MAX_EVIDENCE_BYTES);
+  const bytes = await readCapped(c.req.raw, MAX_EVIDENCE_BYTES);
   if (bytes === "too_large") return fail(c, "payload_too_large");
+  const declared = permit ? detectType(bytes) ?? "" : (c.req.header("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const checked = inspectEvidence(bytes, declared);
   if (!checked.ok || (isReference && !checked.type.startsWith("image/"))) return fail(c, "unsupported_media_type");
 

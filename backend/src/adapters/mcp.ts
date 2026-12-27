@@ -14,18 +14,24 @@
 // REST returns, plus the refused field names or the rule that refused;
 // JSON-RPC errors are only for malformed protocol messages.
 import { Hono } from "hono";
-import { OAUTH_RESOURCE_METADATA } from "../auth/mcp-oauth-clients";
+import { issueUploadPermit } from "../auth/mcp-oauth";
+import { MCP_UPLOAD_PATH, OAUTH_RESOURCE_METADATA } from "../auth/mcp-oauth-clients";
 import {
   CATALOG_COMMANDS,
   MCP_CATALOG_TOOLS,
   MCP_EVIDENCE_TOOL,
   MCP_JOB_TOOLS,
+  MCP_UPLOAD_TOOL,
   mcpCatalogToolList,
   mcpEvidenceArgsSchema,
   mcpEvidenceTool,
   mcpJobToolList,
+  mcpUploadArgsSchema,
+  mcpUploadTool,
   type McpJobToolName,
 } from "@hsk-ai-shop/shared";
+import { uploadChatGptFile } from "../evidence/receive";
+import { MAX_EVIDENCE_BYTES } from "../evidence/sniff";
 import { readEvidenceImage } from "../evidence/store";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { issueFields, runCatalogCommand } from "./catalog-commands";
@@ -46,9 +52,9 @@ const INSTRUCTIONS = [
   "Every write needs its own operation_key; after a lost answer repeat the same call with the same key. revision_conflict or lease_lost: read the job again before the next write.",
   "Never invent a price, pack size, stock or link. Unknown facts stay out and the owner sees them as missing.",
 ].join("\n");
-// Uploading is a REST call for API-key agents; this connection has only the tools.
+// An API-key agent uploads over REST; a remote one has evidence_upload.
 const REMOTE_INSTRUCTIONS = INSTRUCTIONS.replace(/^3\..*$/m,
-  "3. kind catalog.source_check needs a new screenshot, which this connection cannot upload: leave it to another agent. job_claim never returns it here.");
+  "3. A photo or screenshot: evidence_upload. kind catalog.source_check: source_get on target_ref, open the supplier page, evidence_upload a new screenshot, only then job_claim by its id, source_observe with that evidence, job_complete. If you cannot send files, leave these jobs to another agent.");
 const IMAGE_BYTES = 3 * 1024 * 1024;
 
 type RpcId = string | number;
@@ -125,7 +131,13 @@ mcp.post("/", async (c) => {
       const schema = (scope: string) => ({securitySchemes:[{type:"oauth2",scopes:[scope]}]});
       const jobs = jobTools ? mcpJobToolList().map(t => oauth ? {...t,securitySchemes:schema("jobs.run").securitySchemes,_meta:schema("jobs.run")} : t) : [];
       const catalog = catalogSurface && principal.scopes.includes("catalog.prepare")
-        ? [...mcpCatalogToolList().filter(t => !oauth || t.name !== "catalog_publish_offer"),mcpEvidenceTool()].map(t => oauth ? {...t,securitySchemes:schema("catalog.prepare").securitySchemes,_meta:schema("catalog.prepare")} : t) : [];
+        ? oauth
+          ? [...mcpCatalogToolList().filter(t => t.name !== "catalog_publish_offer"),mcpEvidenceTool(),mcpUploadTool()].map(t => {
+              const own = schema("catalog.prepare");
+              return {...t,...own,_meta:{...own,...("_meta" in t ? t._meta as object : {})}};
+            })
+          : [...mcpCatalogToolList(),mcpEvidenceTool()]
+        : [];
       return reply(id,{result:{tools:[...jobs,...catalog]}});
     }
     case "tools/call": {
@@ -136,12 +148,13 @@ mcp.post("/", async (c) => {
       const catalogTool = catalogSurface && Object.hasOwn(MCP_CATALOG_TOOLS, params.name) ? MCP_CATALOG_TOOLS[params.name] : undefined;
       if (oauth && catalogTool?.command === "offer.publish") return reply(id,{result:refusal({code:"forbidden"})});
       const evidenceTool = catalogSurface && params.name === MCP_EVIDENCE_TOOL;
-      const required = catalogTool || evidenceTool ? "catalog.prepare" : Object.hasOwn(MCP_JOB_TOOLS,params.name) ? "jobs.run" : null;
+      const uploadTool = catalogSurface && oauth && params.name === MCP_UPLOAD_TOOL;
+      const required = catalogTool || evidenceTool || uploadTool ? "catalog.prepare" : Object.hasOwn(MCP_JOB_TOOLS,params.name) ? "jobs.run" : null;
       if (oauth && required && !principal.scopes.includes(required)) {
         const challenge = `Bearer resource_metadata="${config.origin}${OAUTH_RESOURCE_METADATA}", error="insufficient_scope", scope="${required}", error_description="Owner approval required for this scope"`;
         return c.json({jsonrpc:"2.0",id,result:{...refusal({code:"forbidden"}),_meta:{"mcp/www_authenticate":[challenge]}}},403,{"WWW-Authenticate":challenge});
       }
-      if (catalogTool === undefined && !evidenceTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
+      if (catalogTool === undefined && !evidenceTool && !uploadTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
       const args = params.arguments === undefined ? {} : params.arguments;
@@ -153,6 +166,21 @@ mcp.post("/", async (c) => {
         if (!image.ok) return reply(id, { result: refusal(image) });
         const result = toolResult(image.record, false);
         return reply(id, { result: { ...result, content: [...result.content, { type: "image", data: base64(image.bytes), mimeType: image.record.content_type }] } });
+      }
+      if (uploadTool) {
+        const parsed = mcpUploadArgsSchema.safeParse(args);
+        if (!parsed.success) return reply(id, { result: refusal({ code: "invalid_request", fields: issueFields(parsed.error.issues) }) });
+        const { kind, file } = parsed.data;
+        if (file !== undefined) {
+          const stored = await uploadChatGptFile(c.env.SHOP_DB, c.env.SHOP_MEDIA, principal, kind, file);
+          return reply(id, { result: stored.ok ? toolResult(stored.record, false) : refusal(stored) });
+        }
+        const permit = await issueUploadPermit(c.env.SHOP_DB, principal);
+        if (permit === null) return reply(id, { result: refusal({ code: "unauthorized" }) });
+        return reply(id, { result: toolResult({
+          upload: { method: "POST", url: `${config.origin}${MCP_UPLOAD_PATH}?kind=${kind}`, headers: { Authorization: `Bearer ${permit.token}` }, expires_at: permit.expires_at, max_bytes: MAX_EVIDENCE_BYTES },
+          next: "Send the raw file as the body: curl --data-binary @photo.jpg -H 'Authorization: Bearer ...' '<url>'. The id in the answer is the evidence_id. One file per address: call evidence_upload again for the next one.",
+        }, false) });
       }
       if (catalogTool !== undefined) {
         const { operation_key, ...body } = args;

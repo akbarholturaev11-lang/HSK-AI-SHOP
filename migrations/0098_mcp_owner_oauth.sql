@@ -21,7 +21,7 @@ CREATE TABLE mcp_oauth_grants (
   revoked_at TEXT,
   exchange_marker TEXT,
   last_rotated_at TEXT,
-  rotation_count INTEGER NOT NULL DEFAULT 0 CHECK (rotation_count BETWEEN 0 AND 10000)
+  rotation_count INTEGER NOT NULL DEFAULT 0 CHECK (rotation_count BETWEEN 0 AND 100000)
 );
 CREATE INDEX mcp_oauth_grants_owner ON mcp_oauth_grants(owner_ref, issued_at);
 CREATE TABLE mcp_oauth_refresh_tokens (

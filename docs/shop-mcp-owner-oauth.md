@@ -2,7 +2,7 @@
 
 MCP address for every host: `https://shop.hskai.app/api/v1/agent/mcp`
 
-A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, finish intakes from the photos you attached, and prepare products and sources. It cannot publish on the site or see orders, payments, customers or admin data. It also cannot upload a new screenshot, so the 12/24-hour source checks stay with an API-key agent or with you. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
+A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, add photos and screenshots, finish intakes, and prepare products and sources. It cannot publish on the site or see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
 
 API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no OAuth.
 
@@ -16,9 +16,17 @@ API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no O
 | Antigravity, on the computer | `~/.gemini/config/mcp_config.json`: `{"mcpServers":{"hsk-shop":{"serverUrl":"<address>"}}}` | sign in when asked |
 | Antigravity Remote Agents | the MCP settings of Remote Agents, separate from the computer's file | sign in when asked |
 
-Then on the Shop page: sign in, check the host's name and the callback address, choose 30 days or 15 minutes, approve. Approve only what you started yourself a moment ago.
+Then on the Shop page: sign in, check the host's name and the callback address, choose 90 days or 15 minutes, approve. Approve only what you started yourself a moment ago.
 
 Menu names follow the hosts' documentation on 2026-12-27 and may move. Which plans allow custom servers is decided by each host.
+
+## Photos and screenshots
+
+The agent calls `evidence_upload`; you do nothing.
+
+- In a ChatGPT conversation it passes the photo you attached. The Shop fetches it from OpenAI's file domain only.
+- Everywhere else it gets a one-time address for one file, valid 10 minutes, and sends the file from its own shell. The environment it runs in must allow `shop.hskai.app`. A chat without a shell cannot do this: attach the photo in the admin panel instead.
+- The 12/24-hour source checks need a new screenshot, so a connection gets them only after it has uploaded a first file.
 
 ## Disconnect
 

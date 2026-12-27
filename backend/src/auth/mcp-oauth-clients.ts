@@ -3,6 +3,7 @@
 // sends ever decides where the server fetches from or redirects to. A client
 // identity is public and proves nothing about the user; the owner's passkey does.
 export const MCP_PATH = "/api/v1/agent/mcp";
+export const MCP_UPLOAD_PATH = "/api/v1/agent/evidence";
 export const OAUTH_BASE = "/api/v1/mcp-oauth";
 export const OAUTH_RESOURCE_METADATA = "/.well-known/oauth-protected-resource" + MCP_PATH;
 export const MCP_SCOPES = ["catalog.prepare", "jobs.run"] as const;

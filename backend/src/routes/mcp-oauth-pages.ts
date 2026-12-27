@@ -83,7 +83,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
   const callback=new URL(req.redirect_uri).host;
   const rights=[
     req.scope.includes("jobs.run")?"Каталог вазифаларини олиш ва бажариш":"",
-    req.scope.includes("catalog.prepare")?"Товар қораламаси ва манбаларни тайёрлаш":"",
+    req.scope.includes("catalog.prepare")?"Товар қораламаси, манба ва расмларни тайёрлаш":"",
   ].filter(Boolean).map(text=>`<li>${text}</li>`).join("");
   const target=loopback
     ? `<p class="warn">Жавоб шу компьютердаги дастурга қайтади: ${htmlEscape(callback)}. Уланишни ўзингиз бошламаган бўлсангиз, рад этинг.</p>`
@@ -91,7 +91,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
   const body=`<h1>${htmlEscape(name)}</h1><p class="lead">HSK AI SHOP’га уланмоқчи. Уланишни ҳозир ўзингиз бошлаган бўлсангизгина рухсат беринг.</p>
 <section><h2>Рухсат берилади</h2><ul>${rights}</ul></section>
 <section><h2>Берилмайди</h2><p>Сайтда нашр қилиш, буюртма, тўлов, мижоз ва админ маълумотлари.</p></section>
-<fieldset id="terms"><legend>Муддат</legend><label><input type="radio" name="term" value="long" checked>30 кун, ўзи янгиланади</label><label><input type="radio" name="term" value="short">15 дақиқа, бир марта</label></fieldset>
+<fieldset id="terms"><legend>Муддат</legend><label><input type="radio" name="term" value="long" checked>90 кун, ўзи янгиланади</label><label><input type="radio" name="term" value="short">15 дақиқа, бир марта</label></fieldset>
 <section>${target}</section>
 <button id="login" hidden>Кириш</button><button id="approve" hidden>Рухсат бериш</button><a class="deny" href="${htmlEscape(deny)}">Рад этиш</a>`;
   // The owner, not the host, decides how long access lasts; a fresh operation

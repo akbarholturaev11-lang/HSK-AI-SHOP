@@ -468,8 +468,10 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
       params.push(input.jobId);
     }
     if (principal.mcpOAuth) {
-      // It ends with a new screenshot, and a remote host has no way to upload one.
-      sql += " AND kind <> 'catalog.source_check'";
+      // It ends with a new screenshot. Not every remote host can send one, so a
+      // connection gets these jobs only after it has uploaded something.
+      sql += " AND (kind <> 'catalog.source_check' OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.owner_kind = 'agent' AND e.owner_ref = ?))";
+      params.push(principal.ref);
     }
     if (tried.length > 0) {
       sql += ` AND id NOT IN (${tried.map(() => "?").join(", ")})`;

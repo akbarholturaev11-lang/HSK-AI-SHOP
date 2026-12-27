@@ -8,7 +8,7 @@ The Shop SHALL expose optional remote OAuth discovery and authorization for the 
 - **THEN** consent displays the client and scope, and only the owner's exact direct Passkey approval issues one short-lived code.
 
 #### Scenario: Owner chooses the term
-- **WHEN** the owner approves with the 30-day term, or with the 15-minute term
+- **WHEN** the owner approves with the 90-day term, or with the 15-minute term
 - **THEN** a rotating refresh token is issued only for the first, whichever the host asked for.
 
 #### Scenario: Loopback callback
@@ -52,6 +52,18 @@ OAuth credentials SHALL reuse the existing preparation and jobs APIs only throug
 #### Scenario: Legacy clients and OAuth separation
 - **WHEN** a direct legacy agent token is used
 - **THEN** its existing authorization is unchanged, while OAuth credentials cannot be accepted on any non-MCP path.
+
+#### Scenario: One file per permit
+- **WHEN** a connected agent asks to upload and sends a file with the permit it got
+- **THEN** one private evidence object of that agent is stored, the same file again answers the same object, and a second file, another path, another kind of evidence, an ended connection or a permit older than 10 minutes is refused.
+
+#### Scenario: File from a ChatGPT conversation
+- **WHEN** the tool names a file address
+- **THEN** it is fetched only from OpenAI's file domain over HTTPS, without redirects and within the size limit, and the address is not stored.
+
+#### Scenario: Source check needs a file
+- **WHEN** a connected agent that never uploaded a file claims a `catalog.source_check` job, by id or not
+- **THEN** it does not get the job and no attempt is used.
 
 #### Scenario: Preparing is not publishing
 - **WHEN** an agent prepares a new variant or a draft offer for a product that is already public
