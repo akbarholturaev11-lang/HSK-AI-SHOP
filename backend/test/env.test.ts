@@ -204,7 +204,11 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     // The switch alone opens nothing.
     const vars = { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, RELEASE_FLAGS: String(real.vars?.RELEASE_FLAGS), SHOP_DB: { prepare() {} }, SHOP_MEDIA: { get() {} }, ASSETS: { fetch() {} } };
     expect(validateEnv(testEnvBindings(vars)).mcpOwnerOAuth).toBe(false);
-    expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(true);
+    expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(false);
+    const flagOn={...vars,RELEASE_FLAGS:'{"agent.mcp_oauth":true}'};
+    expect(()=>validateProductionWranglerConfig({...real,vars:{...real.vars,RELEASE_FLAGS:flagOn.RELEASE_FLAGS}},ids)).toThrow(BindingError);
+    expect(validateEnv(testEnvBindings({ ...flagOn, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} }, SHOP_MCP_OAUTH_GLOBAL_LIMIT:{limit(){}} })).mcpOwnerOAuth).toBe(true);
+    expect(validateEnv(testEnvBindings({ ...flagOn, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} } })).mcpOwnerOAuth).toBe(false);
     expect(validateEnv(testEnvBindings({ ...vars, SHOP_MCP_OAUTH_IP_LIMIT: { limit() {} }, RELEASE_FLAGS: "{}" })).mcpOwnerOAuth).toBe(false);
   });
 

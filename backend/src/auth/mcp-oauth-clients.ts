@@ -7,7 +7,7 @@ export const OAUTH_BASE = "/api/v1/mcp-oauth";
 export const OAUTH_RESOURCE_METADATA = "/.well-known/oauth-protected-resource" + MCP_PATH;
 export const MCP_SCOPES = ["catalog.prepare", "jobs.run"] as const;
 export const OAUTH_SCOPES = [...MCP_SCOPES, "offline_access"] as const;
-export type Platform = "chatgpt" | "claude" | "claude_code" | "antigravity" | "antigravity_remote";
+export type Platform = "chatgpt" | "claude" | "antigravity" | "antigravity_remote";
 
 interface Client {
   platform: Platform;
@@ -23,7 +23,6 @@ interface Client {
 const clients: readonly Client[] = [
   { platform: "chatgpt", name: "ChatGPT", id: "https://chatgpt.com/oauth/client.json", registrationId: "shop-chatgpt", redirect: "https://chatgpt.com/connector_platform_oauth_redirect" },
   { platform: "claude", name: "Claude", id: "https://claude.ai/oauth/mcp-oauth-client-metadata", registrationId: "shop-claude", redirect: "https://claude.ai/api/mcp/auth_callback" },
-  { platform: "claude_code", name: "Claude Code", id: "https://claude.ai/oauth/claude-code-client-metadata" },
   { platform: "antigravity", name: "Google Antigravity", id: "https://antigravity.google/oauth/client-metadata.json", registrationId: "shop-antigravity", redirect: "https://antigravity.google/oauth-callback" },
   { platform: "antigravity_remote", name: "Google Antigravity Remote", id: "shop-antigravity-remote", registrationId: "shop-antigravity-remote", redirect: "https://antigravity.google.com/oauth/callback" },
 ];
