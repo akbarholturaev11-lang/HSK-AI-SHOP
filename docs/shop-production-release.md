@@ -106,6 +106,13 @@ To take the access back, set that operator's `status` to `disabled`.
 | `SHOP_CUSTOMER_SIGNING_PUBLIC_KEY`: public raw | `SHOP_CUSTOMER_SIGNING_KEY`: private PEM |
 | | `SHOP_CUSTOMER_REDIRECTS=["https://shop.hskai.app/api/v1/auth/callback"]`, `SHOP_CUSTOMER_AUTH_ENABLED=true` |
 
+The protected GitHub `production` environment may supply the six exact Shop
+identity bindings as JSON secret `SHOP_CUSTOMER_CONNECTION_SECRETS`. The CI
+release alone validates the binding allowlist and uploads it additively via
+Wrangler `versions upload --secrets-file` with temporary owner-only permissions;
+no secret values appear in source, arguments or logs. Other Worker secrets are
+retained. This bundle cannot enable a release flag or the parent issuer.
+
 Follow `docs/SHOP_SHARED_AUTH.md` in HSK AI first: its account backfill has a
 dry run of its own. Google must know the callback
 `<issuer>/oauth/google/callback`. The Shop switch `customer.signin` stays off

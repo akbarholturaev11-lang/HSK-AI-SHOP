@@ -6,6 +6,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AUTH_TX_COOKIE, CUSTOMER_SESSION_COOKIE } from "../src/auth/exchange";
 import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
 import { createTelegramClient } from "../src/bot/telegram";
+import { computeTelegramWebAppHash } from "../src/bot/launch";
 import { CUSTOMER_SIGN_IN_FLAG, SHOP_PRODUCTION_ORIGIN, validateEnv } from "../src/env";
 import { app } from "../src/index";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
@@ -48,13 +49,13 @@ const cookieOf = (res: Response, name: string) =>
   res.headers.getSetCookie().find((line) => line.startsWith(name + "="))?.split(";")[0] ?? "";
 
 // Stands in for HSK AI's POST /oauth/token.
-function parentToken(nonce: string, sub: string) {
+function parentToken(nonce: string, sub: string, method: "google" | "existing_session" | "telegram" = "google", alias: string | null = null) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
     const iat = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({
       iss: PARENT, sub, aud: "hsk-ai-shop-customers", azp: "hsk-ai-shop", purpose: "shop_customer_signin", scope: "openid",
       nonce, iat, exp: iat + 300, authTime: iat - 5, revocationEpoch: 1, accountStatus: "active",
-      hasLearnerProfile: false, verifiedMethod: "google", verifiedTelegramSub: null,
+      hasLearnerProfile: false, verifiedMethod: method, verifiedTelegramSub: alias,
     }).setProtectedHeader({ alg: "EdDSA", kid: KID, typ: "JWT" }).sign(privateKey);
     return Response.json({ id_token: token, token_type: "Bearer", expires_in: 300 });
   });
@@ -101,7 +102,7 @@ describe("customer sign-in opens from the validated settings only", () => {
       client_id: "hsk-ai-shop", redirect_uri: SHOP_PRODUCTION_ORIGIN + "/api/v1/auth/callback", scope: "openid",
       method_hint: "telegram", code_challenge_method: "S256",
     });
-    const send = parentToken(flow.nonce, "sub_first_buyer");
+    const send = parentToken(flow.nonce, "sub_first_buyer", "telegram", "b".repeat(64));
     try {
       const res = await comeBack(bindings, flow.state, flow.cookie);
       expect([res.status, res.headers.get("Location")]).toEqual([303, "/ru/favorites?auth=complete"]);
@@ -111,6 +112,67 @@ describe("customer sign-in opens from the validated settings only", () => {
       const session = await call(bindings, "/api/v1/auth/session", { headers: { Cookie: cookieOf(res, CUSTOMER_SESSION_COOKIE) } });
       expect(await session.json()).toMatchObject({ authenticated: true, acknowledgements_accepted: true, status: "active" });
     } finally { send.mockRestore(); }
+  });
+
+  it("rejects linked Telegram alias disclosure on Google/existing-session and requires a scoped alias on Telegram", async () => {
+    for (const [method, alias] of [["google", "a".repeat(64)], ["existing_session", "a".repeat(64)], ["telegram",null]] as const) {
+      const flow=await begin(production(),{method_hint:method==="existing_session"?"google":method,acknowledgements_accepted:true,...docs});
+      const send=parentToken(flow.nonce,"sub_privacy_denied_"+method,method,alias);
+      try {
+        const res=await comeBack(production(),flow.state,flow.cookie);
+        expect(res.headers.get("Location")).toBe("/auth?auth=failed");
+        expect(cookieOf(res,CUSTOMER_SESSION_COOKIE)).toBe("");
+      } finally {send.mockRestore();}
+    }
+  });
+
+  it("uses one owner for Google then explicit Telegram then verified Shop Mini App without duplicate accounts", async () => {
+    // Non-routable synthetic token built in test only.
+    const botToken="12345678"+":"+"X".repeat(40);
+    const bindings=production({SHOP_TELEGRAM_BOT_TOKEN:botToken,SHOP_TELEGRAM_WEBHOOK_SECRET:"s".repeat(32),SHOP_TELEGRAM_BOT_USERNAME:"fixture_shop_bot"});
+    const alias="d".repeat(64), sub="sub_roundtrip_buyer";
+    const before=await db.prepare("SELECT COUNT(*) AS n FROM customers").first<{n:number}>();
+    let owner="";
+    for (const method of ["google","telegram"] as const) {
+      const flow=await begin(bindings,{method_hint:method,acknowledgements_accepted:true,...docs});
+      const send=parentToken(flow.nonce,sub,method,method==="telegram"?alias:null);
+      try {
+        const res=await comeBack(bindings,flow.state,flow.cookie);
+        expect(res.status).toBe(303);
+        const session=await call(bindings,"/api/v1/auth/session",{headers:{Cookie:cookieOf(res,CUSTOMER_SESSION_COOKIE)}});
+        const data=await session.json<{customer_id:string,authenticated:boolean}>();
+        expect(data.authenticated).toBe(true);
+        if (owner) expect(data.customer_id).toBe(owner);
+        owner=data.customer_id;
+      } finally {send.mockRestore();}
+    }
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM customers").first()).toEqual({n:(before?.n??0)+1});
+    expect(await db.prepare("SELECT subject FROM customer_identities WHERE customer_id = ? AND kind='verified_telegram'").bind(owner).first()).toEqual({subject:alias});
+    const params=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),query_id:"roundtrip",user:JSON.stringify({id:717001})});
+    params.set("hash",await computeTelegramWebAppHash(params,botToken));
+    const send=vi.spyOn(globalThis,"fetch").mockImplementation(async () => Response.json({subject:alias}));
+    const launch=(initData:string)=>call(bindings,"/api/v1/auth/miniapp/launch",{
+      method:"POST",headers:{Origin:SHOP_PRODUCTION_ORIGIN,"Content-Type":"application/json"},
+      body:JSON.stringify({init_data:initData}),
+    });
+    try {
+      const tampered=await launch(params.toString().replace("717001","717002"));
+      expect(tampered.status).toBe(401);
+      expect(send).not.toHaveBeenCalled();
+      const res=await launch(params.toString());
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({authenticated:true});
+      expect(send).toHaveBeenCalledTimes(1);
+      const [url,init]=send.mock.calls[0]??[];
+      expect(String(url)).toBe(PARENT+"/oauth/shop-telegram-subject");
+      expect(init?.redirect).toBe("manual");
+      expect(init?.body).toBe(JSON.stringify({purpose:"shop_telegram_subject",telegram_id:"717001"}));
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Basic "+btoa("hsk-ai-shop:"+CREDENTIAL));
+      const session=await call(bindings,"/api/v1/auth/session",{headers:{Cookie:cookieOf(res,CUSTOMER_SESSION_COOKIE)}});
+      expect(await session.json()).toMatchObject({authenticated:true,customer_id:owner});
+      expect((await launch(params.toString())).status).toBe(401);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {send.mockRestore();}
   });
 
   it("refuses an acceptance of other document versions before any transaction exists", async () => {
