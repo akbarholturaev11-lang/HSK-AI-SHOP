@@ -47,6 +47,7 @@ import {
 import { ownerVideo } from "./owner-video";
 import { catalogError, intakeError, mediaError } from "./errors";
 import { ownerAgentAccess } from "./owner-agent-access";
+import { ownerMcpOAuth } from "./mcp-oauth";
 import { ownerRead } from "./owner-read";
 import { ownerCarrierDirectory } from "./owner-carrier-directory";
 import { ownerLogistics } from "./owner-logistics";
@@ -73,6 +74,7 @@ export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 export const owner = new Hono<AppEnv>();
 owner.route("/", ownerRead);
 owner.route("/", ownerAgentAccess);
+owner.route("/", ownerMcpOAuth);
 owner.route("/", ownerCarrierDirectory);
 owner.route("/", ownerLogistics);
 owner.route("/", ownerCatalogJobs);

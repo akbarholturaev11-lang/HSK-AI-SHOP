@@ -7,7 +7,9 @@ import { projectCommittedShopOrderNotices } from "./notifications/order-projecto
 import { dispatchShopBotNotifications } from "./bot/notification-sender";
 import { BindingError, validateEnv, type Env, type ValidatedEnv } from "./env";
 import { health } from "./health";
-import { resolveCredential, tokenKind } from "./auth/credentials";
+import { isMcpOAuthToken, resolveCredential, tokenKind } from "./auth/credentials";
+import { mcpOAuth, mcpChallenge } from "./routes/mcp-oauth";
+import { MCP_PATH, resourceUrl } from "./auth/mcp-oauth-clients";
 import type { PrincipalKind } from "./auth/policy";
 import { fail, responseHeaders, sameOriginWrite, type AppContext, type AppEnv } from "./http";
 import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
@@ -81,6 +83,7 @@ app.use("*", async (c, next) => {
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 app.route("/api/v1/catalog", publicCatalog);
+app.route("/", mcpOAuth);
 app.route("/", seoRoutes);
 app.route("/api/v1/auth", customerAuth);
 app.route("/api/v1/webhooks", telegramWebhooks);
@@ -137,9 +140,15 @@ function requireKind(kind: PrincipalKind) {
     } else {
       token = bearer(c.req.header("Authorization"));
     }
-    if (token === null || tokenKind(token) === null) return fail(c, "unauthorized");
+    const config = c.get("config");
+    const mcpResource = kind === "agent" && c.req.path === MCP_PATH;
+    const unauthorized = () => fail(c, "unauthorized", mcpResource && config.mcpOwnerOAuth
+      ? { "WWW-Authenticate": mcpChallenge(config.origin, token !== null) } : undefined);
+    if (token === null || tokenKind(token) === null) return unauthorized();
+    if (isMcpOAuthToken(token) && (!mcpResource || !config.mcpOwnerOAuth)) return unauthorized();
     const principal = await resolveCredential(c.env.SHOP_DB, token);
-    if (principal === null) return fail(c, "unauthorized");
+    if (principal === null) return unauthorized();
+    if (isMcpOAuthToken(token) && (!principal.mcpOAuth || principal.mcpOAuthResource !== resourceUrl(config.origin))) return unauthorized();
     if (principal.kind !== kind) return fail(c, "forbidden");
     // A bridge credential never works as a cookie, nor a session as a Bearer.
     if (kind === "owner" && (principal.via === "bridge") !== viaBridge) return fail(c, "unauthorized");

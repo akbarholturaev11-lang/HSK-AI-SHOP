@@ -103,6 +103,12 @@ mcp.post("/", async (c) => {
   // a catalog-write surface; production uses the same scoped catalog service.
   const catalogSurface = config.envName === "production" || ["localhost", "127.0.0.1", "[::1]"].includes(config.rpId);
   const jobTools = principal.scopes.includes("jobs.run");
+  // OAuth is a preparation-only surface. Direct Bearer clients retain their
+  // existing tool contracts; the new transport cannot publish public offers.
+  const oauth = principal.mcpOAuth === true;
+  const oauthOrigin = c.req.header("Origin");
+  if (oauth && oauthOrigin !== undefined && !["https://chatgpt.com","https://claude.ai","https://antigravity.google","https://antigravity.google.com",config.origin].includes(oauthOrigin)) return fail(c,"forbidden");
+  if (oauth && (c.req.query("access_token") !== undefined || c.req.query("token") !== undefined)) return fail(c,"invalid_request");
 
   switch (message.method) {
     case "initialize":
@@ -114,7 +120,7 @@ mcp.post("/", async (c) => {
     case "tools/list":
       return reply(id, { result: { tools: [
         ...(jobTools ? mcpJobToolList() : []),
-        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [...mcpCatalogToolList(), mcpEvidenceTool()] : []),
+        ...(catalogSurface && principal.scopes.includes("catalog.prepare") ? [...mcpCatalogToolList().filter(t => !oauth || t.name !== "catalog_publish_offer"), mcpEvidenceTool()] : []),
       ] } });
     case "tools/call": {
       const params = message.params;
@@ -122,6 +128,7 @@ mcp.post("/", async (c) => {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });
       }
       const catalogTool = catalogSurface && Object.hasOwn(MCP_CATALOG_TOOLS, params.name) ? MCP_CATALOG_TOOLS[params.name] : undefined;
+      if (oauth && catalogTool?.command === "offer.publish") return reply(id,{result:refusal({code:"forbidden"})});
       const evidenceTool = catalogSurface && params.name === MCP_EVIDENCE_TOOL;
       if (catalogTool === undefined && !evidenceTool && !Object.hasOwn(MCP_JOB_TOOLS, params.name)) {
         return reply(id, { error: { code: INVALID_PARAMS, message: "unknown tool" } });

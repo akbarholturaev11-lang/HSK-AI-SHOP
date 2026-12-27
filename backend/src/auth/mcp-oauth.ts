@@ -1,0 +1,155 @@
+// OAuth-only transport credentials. Business commands still use the existing
+// auth_credentials/guarded-write/lease layer. Secret values never enter logs,
+// journals, browser storage or the database in plaintext.
+import { digestToken, MCP_OAUTH_PRINCIPAL_PREFIX, MCP_OAUTH_TOKEN_PREFIX } from "./credentials";
+import { MCP_SCOPES, resourceUrl, type AuthorizationRequest } from "./mcp-oauth-clients";
+
+const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+const VERIFIER_SHAPE = /^[A-Za-z0-9._~-]{43,128}$/;
+export const CODE_SECONDS = 120;
+export const ACCESS_SECONDS = 900;
+export const FAMILY_SECONDS = 30 * 86400;
+const MAX_ROTATIONS = 10000;
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+export function randomSecret(): string { return base64url(crypto.getRandomValues(new Uint8Array(32))); }
+export async function challengeFor(verifier: string): Promise<string> {
+  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+}
+export const timeAfter = (now: Date, seconds: number) => new Date(now.getTime() + seconds * 1000).toISOString();
+
+type Family = {
+  id: string; owner_ref: string; client_id: string; redirect_uri: string;
+  resource: string; scope: string; code_challenge: string; code_expires_at: string;
+  code_used_at: string | null; code_attempts: number; expires_at: string;
+  revoked_at: string | null; rotation_count: number;
+};
+type RefreshRow = Family & { consumed_at: string | null };
+type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string; scope: string };
+type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" };
+const failed = { ok: false, error: "invalid_grant" } as const;
+const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')";
+
+function scopes(scope: string): string {
+  return JSON.stringify(MCP_SCOPES.filter(s => scope.split(" ").includes(s)));
+}
+
+export function grantFields(req: AuthorizationRequest, owner: string, platform: string, digest: string, now: Date) {
+  return {
+    owner_ref: owner, client_id: req.client_id, platform, redirect_uri: req.redirect_uri,
+    resource: req.resource, scope: req.scope, code_digest: digest, code_challenge: req.code_challenge,
+    code_expires_at: timeAfter(now, CODE_SECONDS), issued_at: now.toISOString(),
+    expires_at: timeAfter(now, FAMILY_SECONDS),
+  };
+}
+
+async function tokenPair(family: Family, now: Date) {
+  const access = MCP_OAUTH_TOKEN_PREFIX + randomSecret();
+  const refresh = "hskr_" + randomSecret();
+  const expiry = new Date(Math.min(Date.parse(family.expires_at), now.getTime() + ACCESS_SECONDS * 1000)).toISOString();
+  return {
+    access, refresh, accessDigest: await digestToken(access), refreshDigest: await digestToken(refresh),
+    id: crypto.randomUUID(), expiry,
+    response: { access_token: access, token_type: "Bearer" as const, expires_in: Math.floor((Date.parse(expiry) - now.getTime()) / 1000), refresh_token: refresh, scope: family.scope },
+  };
+}
+type Pair = Awaited<ReturnType<typeof tokenPair>>;
+
+// Both statements are conditioned on a fresh random winning marker inside
+// the same D1 batch. A failed guard cannot issue any credential or refresh.
+function insertPair(db: D1Database, family: Family, pair: Pair, marker: string, now: Date) {
+  const won = "EXISTS (SELECT 1 FROM mcp_oauth_grants g WHERE g.id=? AND g.exchange_marker=? AND g.revoked_at IS NULL)";
+  return [
+    db.prepare(`INSERT INTO auth_credentials
+      (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via)
+      SELECT ?, 'agent', ?, ?, ?, ?, ?, 'direct' WHERE ${won}`)
+      .bind(pair.id, MCP_OAUTH_PRINCIPAL_PREFIX + family.id, pair.accessDigest, scopes(family.scope), now.toISOString(), pair.expiry, family.id, marker),
+    db.prepare(`INSERT INTO mcp_oauth_refresh_tokens (digest, grant_id, issued_at)
+      SELECT ?, ?, ? WHERE ${won}`).bind(pair.refreshDigest, family.id, now.toISOString(), family.id, marker),
+  ];
+}
+
+export async function exchangeCode(db: D1Database, input: {
+  code: string; client: string; redirect: string; verifier: string; resource: string;
+}, now = new Date()): Promise<Exchange> {
+  if (!TOKEN_SHAPE.test(input.code) || !VERIFIER_SHAPE.test(input.verifier)) return failed;
+  const digest = await digestToken(input.code);
+  const family = await db.prepare(`SELECT g.* FROM mcp_oauth_grants g WHERE g.code_digest=? AND g.client_id=? AND g.redirect_uri=? AND g.resource=? AND ${familyActive}`)
+    .bind(digest, input.client, input.redirect, input.resource, now.toISOString()).first<Family>();
+  if (!family || family.code_used_at !== null || family.code_expires_at <= now.toISOString() || family.code_attempts >= 5) return failed;
+  if (await challengeFor(input.verifier) !== family.code_challenge) {
+    await db.prepare("UPDATE mcp_oauth_grants SET code_attempts=code_attempts+1 WHERE id=? AND code_attempts<5 AND code_used_at IS NULL AND code_expires_at>?").bind(family.id,now.toISOString()).run();
+    return failed;
+  }
+  const pair = await tokenPair(family, now);
+  const marker = crypto.randomUUID();
+  const result = await db.batch([
+    db.prepare(`UPDATE mcp_oauth_grants AS g SET code_used_at=?, exchange_marker=?, last_rotated_at=?
+      WHERE g.id=? AND g.code_digest=? AND g.client_id=? AND g.redirect_uri=? AND g.resource=?
+      AND g.code_used_at IS NULL AND g.code_attempts<5 AND g.code_expires_at>? AND ${familyActive}`)
+      .bind(now.toISOString(), marker, now.toISOString(), family.id, digest, input.client, input.redirect, input.resource, now.toISOString(), now.toISOString()),
+    ...insertPair(db, family, pair, marker, now),
+  ]);
+  if ((result[0]?.meta.changes ?? 0) !== 1) return failed;
+  return { ok: true, tokens: pair.response };
+}
+
+// On confirmed refresh-token reuse or explicit RFC7009 revocation, fence the
+// grant and every access credential atomically. The grant guard also blocks
+// an in-flight business write that has not yet committed.
+async function revokeFamily(db: D1Database, id: string, now: Date) {
+  const marker = crypto.randomUUID();
+  await db.batch([
+    db.prepare("UPDATE mcp_oauth_grants SET revoked_at=?, exchange_marker=?, revision=revision+1 WHERE id=? AND revoked_at IS NULL")
+      .bind(now.toISOString(), marker, id),
+    db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE principal_ref=? AND principal_kind='agent' AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
+      .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + id, id, marker),
+    db.prepare("INSERT INTO audit_events (actor,action,resource_type,resource_id,outcome,detail) SELECT ?, 'credential.revoke', 'credential', ?, 'applied', '{}' WHERE EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
+      .bind("agent:" + MCP_OAUTH_PRINCIPAL_PREFIX + id, id, id, marker),
+  ]);
+}
+
+export async function exchangeRefresh(db: D1Database, input: {
+  refresh: string; client: string; resource: string; scope?: string;
+}, now = new Date()): Promise<Exchange> {
+  if (!/^hskr_[A-Za-z0-9_-]{43}$/.test(input.refresh)) return failed;
+  const digest = await digestToken(input.refresh);
+  const row = await db.prepare(`SELECT g.*,r.consumed_at FROM mcp_oauth_refresh_tokens r JOIN mcp_oauth_grants g ON g.id=r.grant_id WHERE r.digest=? AND g.client_id=? AND g.resource=? AND ${familyActive}`)
+    .bind(digest, input.client, input.resource, now.toISOString()).first<RefreshRow>();
+  if (!row) return failed;
+  if (row.consumed_at !== null) { await revokeFamily(db,row.id,now); return failed; }
+  // Refresh never adds scopes; exact canonical value or omitted. A client
+  // wanting narrower privileges obtains a new owner-approved grant.
+  if (input.scope !== undefined && input.scope !== row.scope) return {ok:false,error:"invalid_scope"};
+  if (row.rotation_count >= MAX_ROTATIONS) return failed;
+  const pair = await tokenPair(row, now);
+  const marker = crypto.randomUUID();
+  const result = await db.batch([
+    db.prepare(`UPDATE mcp_oauth_refresh_tokens SET consumed_at=?, exchange_marker=?
+      WHERE digest=? AND consumed_at IS NULL AND grant_id=? AND EXISTS (SELECT 1 FROM mcp_oauth_grants g WHERE g.id=? AND g.client_id=? AND g.resource=? AND g.rotation_count<? AND ${familyActive})`)
+      .bind(now.toISOString(), marker, digest, row.id, row.id, input.client, input.resource, MAX_ROTATIONS, now.toISOString()),
+    db.prepare("UPDATE mcp_oauth_grants SET exchange_marker=?, last_rotated_at=?, rotation_count=rotation_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
+      .bind(marker,now.toISOString(),row.id,digest,marker),
+    db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE principal_kind='agent' AND principal_ref=? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
+      .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
+    ...insertPair(db, row, pair, marker, now),
+  ]);
+  if ((result[0]?.meta.changes ?? 0) !== 1) {
+    const used = await db.prepare("SELECT consumed_at FROM mcp_oauth_refresh_tokens WHERE digest=?").bind(digest).first<{consumed_at:string|null}>();
+    if (used?.consumed_at) await revokeFamily(db,row.id, now);
+    return failed;
+  }
+  return {ok:true,tokens:pair.response};
+}
+
+export async function revokeToken(db: D1Database, token: string, client: string, origin: string, now = new Date()) {
+  if (!/^(?:hskr_|hskm_)[A-Za-z0-9_-]{43}$/.test(token)) return;
+  const digest = await digestToken(token);
+  const sql = token.startsWith("hskr_")
+    ? "SELECT g.id FROM mcp_oauth_grants g JOIN mcp_oauth_refresh_tokens r ON r.grant_id=g.id WHERE r.digest=? AND g.client_id=? AND g.resource=?"
+    : "SELECT g.id FROM mcp_oauth_grants g JOIN auth_credentials a ON a.principal_ref='shop-mcp:' || g.id AND a.principal_kind='agent' WHERE a.token_digest=? AND g.client_id=? AND g.resource=?";
+  const row = await db.prepare(sql).bind(digest,client,resourceUrl(origin)).first<{id:string}>();
+  if (row) await revokeFamily(db,row.id,now);
+}

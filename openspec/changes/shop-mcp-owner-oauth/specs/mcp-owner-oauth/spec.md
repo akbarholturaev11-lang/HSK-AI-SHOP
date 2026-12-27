@@ -1,0 +1,38 @@
+## ADDED Requirements
+
+### Requirement: Owner-approved bounded OAuth
+The Shop SHALL expose optional remote OAuth discovery and authorization for the exact MCP resource only after a dedicated release switch is enabled.
+
+#### Scenario: Recognized public host obtains access
+- **WHEN** an exact registered client and redirect supply the canonical resource, S256 challenge and allowed scopes
+- **THEN** consent displays the client and scope, and only the owner's exact direct Passkey approval issues one short-lived code.
+
+#### Scenario: Unknown or hostile registration and request
+- **WHEN** a callback is unregistered, a scope is excessive, a parameter duplicates, PKCE is missing, or resource is wrong
+- **THEN** no grant or token is issued and invalid callbacks do not receive a redirect.
+
+### Requirement: Atomic expiring credentials
+The Shop SHALL issue opaque resource-bound access credentials with short expiry and store digests only, and rotate bounded family refresh tokens in one guarded D1 batch.
+
+#### Scenario: Concurrent or replayed code
+- **WHEN** a code is exchanged twice or its verifier/client/redirect/resource does not match
+- **THEN** at most one matching exchange issues credentials and invalid requests fail closed.
+
+#### Scenario: Reused refresh
+- **WHEN** an already consumed refresh token for the same client/resource is reused
+- **THEN** the family and all its access tokens are revoked and its future writes fail.
+
+#### Scenario: Owner revocation or disabled owner
+- **WHEN** the owner revokes the family or is disabled
+- **THEN** all access and refresh use fails, including guarded writes not yet committed.
+
+### Requirement: Preserve existing isolated agent contract
+OAuth credentials SHALL reuse the existing preparation and jobs APIs only through the exact MCP resource and SHALL NOT publish website offers, authorize finance, expose unrelated REST, or grant credentials.
+
+#### Scenario: Legacy clients and OAuth separation
+- **WHEN** a direct legacy agent token is used
+- **THEN** its existing authorization is unchanged, while OAuth credentials cannot be accepted on any non-MCP path.
+
+#### Scenario: Feature remains disabled
+- **WHEN** the OAuth release switch is disabled
+- **THEN** discovery, consent, exchange and OAuth access fail while existing Bearer clients remain unaffected and owner revocation remains available.

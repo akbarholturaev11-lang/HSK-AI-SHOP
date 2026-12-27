@@ -11,6 +11,7 @@ export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
 export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 // PLAN §3A. Customer sign-in with the shared HSK AI account. Off by default.
 export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
+export const MCP_OWNER_OAUTH_FLAG = "agent.mcp_oauth";
 
 export interface Env {
   SHOP_DB: D1Database;
@@ -96,6 +97,8 @@ export interface ValidatedEnv {
   parentSnapshot: ParentSnapshotSettings | null;
   // null unless the customer.signin switch is on and all its settings are valid.
   customerSignIn: CustomerSignInSettings | null;
+  // Separate owner-approved OAuth transport, no change to legacy agent credentials.
+  mcpOwnerOAuth: boolean;
 }
 
 export interface CustomerSignInSettings {
@@ -213,6 +216,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
+  const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
     allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY"], "production binding");
@@ -221,10 +225,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn };
+    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -301,7 +305,7 @@ function parseReleaseFlags(
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
-    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG) && on === true && laklakMode) {
+    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG) && on === true && laklakMode) {
       // Not ambient: each is read only by its own part, together with its settings.
       switches.add(flag);
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {

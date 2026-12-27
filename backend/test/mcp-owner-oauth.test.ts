@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import { app } from "../src/index";
+import { issueCredential, resolveCredential } from "../src/auth/credentials";
+import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, finishLogin, finishRegistration } from "../src/auth/operator";
+import { challengeFor, randomSecret } from "../src/auth/mcp-oauth";
+import { FakePasskey } from "./fake-authenticator";
+import { applyMigrations, localStack, testEnvBindings } from "./helpers";
+
+const origin="https://shop.hskai.app", rp={origin,rpId:"shop.hskai.app"};
+const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/owner/mcp-oauth";
+const client="https://chatgpt.com/oauth/client.json", callback="https://chatgpt.com/connector_platform_oauth_redirect", resource=origin+endpoint;
+const rpc={jsonrpc:"2.0",id:1,method:"tools/list"};
+let mf:Miniflare,db:D1Database,media:R2Bucket,live=true;
+
+beforeEach(async()=>{({mf,db,media}=await localStack());await applyMigrations(db);live=true;});
+afterEach(async()=>{await mf?.dispose();});
+function request(path:string,body?:unknown,headers:Record<string,string>={},asForm=false) {
+  return app.request(origin+path,{method:body===undefined?"GET":"POST",headers:{Origin:origin,"Content-Type":asForm?"application/x-www-form-urlencoded":"application/json",...headers},
+    ...(body===undefined?{}:{body:asForm?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body)})},
+  testEnvBindings({SHOP_DB:db,SHOP_MEDIA:media,SHOP_ENV:"production",SHOP_ORIGIN:origin,RELEASE_FLAGS:JSON.stringify({"agent.mcp_oauth":live}),ASSETS:{fetch:()=>Promise.resolve(new Response(null,{status:404}))}}));
+}
+async function operator(){
+ const ref=await createOperator(db,"Fixture operator"); const passkey=await FakePasskey.create();
+ const enrollment=await createEnrollmentGrant(db,ref);const registration=await beginRegistration(db,rp,enrollment.token);
+ if(!registration) throw Error("missing registration");expect(await finishRegistration(db,rp,enrollment.token,await passkey.register(registration,origin))).toBe(true);
+ const login=await finishLogin(db,rp,await passkey.assert(await beginLogin(db,rp),origin));if(!login)throw Error("missing login");
+ return {headers:{Cookie:`__Host-hsk_shop_owner=${login.token}`},passkey,ref};
+}
+type Owner=Awaited<ReturnType<typeof operator>>;
+async function setup(client_id=client,redirect_uri=callback){
+ const verifier=randomSecret();
+ const body={client_id,redirect_uri,response_type:"code",code_challenge:await challengeFor(verifier),code_challenge_method:"S256",state:"csrf_fixture_313",scope:"catalog.prepare jobs.run",resource};
+ return {verifier,body};
+}
+type Setup=Awaited<ReturnType<typeof setup>>;
+async function approve(o:Owner,s:Setup){
+ const key=crypto.randomUUID();
+ const options=await request("/api/v1/owner/step-up/options",{action:"credential.grant_mcp_oauth",resource_id:s.body.client_id,body:{purpose:"guarded_create",operation_key:key,body:s.body}},o.headers);
+ expect(options.status).toBe(200);
+ const {public_key}=await options.json() as {public_key:Parameters<FakePasskey["assert"]>[0]};
+ const proof=await request("/api/v1/owner/step-up/verify",{response:await o.passkey.assert(public_key,origin)},o.headers);
+ expect(proof.status).toBe(200);
+ const {receipt_id}=await proof.json() as {receipt_id:string};
+ return {...o.headers,"Idempotency-Key":key,"X-Step-Up-Receipt":receipt_id};
+}
+async function grant(o:Owner,s:Setup){
+ const h=await approve(o,s);const res=await request(owner+"/grant",s.body,h);
+ expect(res.status).toBe(201);const {redirect}=await res.json() as {redirect:string};const url=new URL(redirect);
+ expect(url.origin+url.pathname).toBe(s.body.redirect_uri);expect(url.searchParams.get("state")).toBe(s.body.state);expect(url.searchParams.get("iss")).toBe(origin);
+ expect(url.searchParams.has("access_token")).toBe(false);const code=url.searchParams.get("code");if(!code)throw Error("missing code");
+ return {code,h};
+}
+type Tokens={access_token:string;refresh_token:string;token_type:string;expires_in:number;scope:string};
+function codeExchange(s:Setup,code:string,more:Record<string,string>={}){
+ return request(base+"/token",{client_id:s.body.client_id,grant_type:"authorization_code",code,code_verifier:s.verifier,redirect_uri:s.body.redirect_uri,resource,...more},{},true);
+}
+function refresh(token:string,more:Record<string,string>={}) {
+ return request(base+"/token",{client_id:client,grant_type:"refresh_token",refresh_token:token,resource,...more},{},true);
+}
+const bearer=(token:string)=>({Authorization:"Bearer "+token});
+const count=async(table:string)=>(await db.prepare("SELECT count(*) n FROM "+table).first<{n:number}>())?.n;
+
+it("publishes discovery and exact stateless host registration, accepts no anonymous grant",async()=>{
+ const unauthorized=await request(endpoint,rpc);expect(unauthorized.status).toBe(401);expect(unauthorized.headers.get("WWW-Authenticate")).toContain("resource_metadata");
+ const prm=await request("/.well-known/oauth-protected-resource"+endpoint);expect(await prm.json()).toMatchObject({resource,authorization_servers:[origin],scopes_supported:["catalog.prepare","jobs.run"]});
+ const metadata=await request("/.well-known/oauth-authorization-server");expect(await metadata.json()).toMatchObject({issuer:origin,code_challenge_methods_supported:["S256"],authorization_response_iss_parameter_supported:true});
+ for(const callback of ["https://claude.ai/api/mcp/auth_callback","https://antigravity.google/oauth-callback","https://antigravity.google.com/oauth/callback","https://chatgpt.com/connector_platform_oauth_redirect"]){
+ const r=await request(base+"/register",{redirect_uris:[callback],token_endpoint_auth_method:"none",grant_types:["authorization_code","refresh_token"]});expect(r.status).toBe(201);expect(await r.json()).toMatchObject({redirect_uris:[callback],token_endpoint_auth_method:"none"});
+ }
+ for(const uri of ["https://claude.ai.evil.example/api/mcp/auth_callback","https://claude.ai/api/mcp/auth_callback?evil=1","http://127.0.0.1/callback"]){
+ expect((await request(base+"/register",{redirect_uris:[uri],token_endpoint_auth_method:"none"})).status).toBe(400);
+ }
+ const s=await setup();expect((await request(owner+"/grant",s.body,{"Idempotency-Key":crypto.randomUUID()})).status).toBe(401);
+ expect(await count("mcp_oauth_grants")).toBe(0);
+ const consent=await request(base+"/authorize?"+new URLSearchParams(s.body));
+ expect(consent.status).toBe(200);expect(await consent.text()).toContain("ChatGPT / OpenAI");expect(consent.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+ const malicious=await request(base+"/authorize?"+new URLSearchParams({...s.body,redirect_uri:"https://evil.example"}));expect(malicious.status).toBe(400);expect(malicious.headers.get("Location")).toBeNull();
+ const wrong=await request(base+"/authorize?"+new URLSearchParams({...s.body,scope:"owner"}));expect(wrong.status).toBe(303);expect(wrong.headers.get("Location")).toContain("error=invalid_request");
+});
+
+it("binds exact native owner passkey, PKCE and audience; OAuth cannot publish or use REST",async()=>{
+ const o=await operator(),s=await setup(),other=await operator();
+ const h=await approve(o,s);
+ expect((await request(owner+"/grant",{...s.body,state:"changed"},h)).status).toBe(403);
+ expect((await request(owner+"/grant",s.body,{...h,...other.headers})).status).toBe(403);
+ expect((await request(owner+"/grant",s.body,{...h,Origin:"https://evil.example"})).status).toBe(403);
+ const good=await request(owner+"/grant",s.body,h);expect(good.status).toBe(201);
+ const response=await good.json() as {redirect:string};
+ const code=new URL(response.redirect).searchParams.get("code");if(!code)throw Error("missing code");
+ expect((await request(owner+"/grant",s.body,h)).status).toBe(409);
+ expect((await codeExchange(s,code,{code_verifier:randomSecret()})).status).toBe(400);
+ expect((await codeExchange(s,code,{resource:origin+"/api/v1/owner"})).status).toBe(400);
+ expect((await codeExchange(s,code,{client_id:"shop-claude"})).status).toBe(400);
+ expect((await codeExchange(s,code,{redirect_uri:"https://evil.example"})).status).toBe(400);
+ const [a,b]=await Promise.all([codeExchange(s,code), codeExchange(s,code)]);
+ expect([a.status,b.status].sort()).toEqual([200,400]);
+ const t=await (a.status===200?a:b).json() as Tokens;
+ expect(t).toMatchObject({token_type:"Bearer",scope:"catalog.prepare jobs.run",expires_in:900});
+ expect(await resolveCredential(db,t.access_token)).toMatchObject({kind:"agent",mcpOAuth:true,scopes:["catalog.prepare","jobs.run"],mcpOAuthResource:resource});
+ expect(await count("mcp_oauth_refresh_tokens")).toBe(1);
+ const tools=await request(endpoint,rpc,bearer(t.access_token));expect(tools.status).toBe(200);
+ const names=(await tools.json() as {result:{tools:{name:string}[]}}).result.tools.map(x=>x.name);
+ expect(names).toContain("job_list");expect(names).toContain("catalog_create_product_draft");expect(names).not.toContain("catalog_publish_offer");
+ const publish=await request(endpoint,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"catalog_publish_offer",arguments:{}}},bearer(t.access_token));
+ expect(await publish.json()).toMatchObject({result:{isError:true,structuredContent:{error:{code:"forbidden"}}}});
+ expect((await request("/api/v1/agent/jobs",undefined,bearer(t.access_token))).status).toBe(401);
+ expect((await request("/api/v1/owner/me",undefined,bearer(t.access_token))).status).toBe(401);
+ expect((await request(endpoint+"?access_token="+t.access_token,rpc,bearer(t.access_token))).status).toBe(400);
+ expect((await request(endpoint,rpc,{...bearer(t.access_token),Origin:"https://evil.example"})).status).toBe(403);
+ const grants=await db.prepare("SELECT * FROM mcp_oauth_grants").all(), tokens=await db.prepare("SELECT * FROM mcp_oauth_refresh_tokens").all();
+ for(const secret of [t.access_token,t.refresh_token,code,s.verifier]) expect(JSON.stringify([grants,tokens])).not.toContain(secret);
+});
+
+it("rotates refresh atomically, replay and revocation fence all tokens; legacy works with switch off",async()=>{
+ const o=await operator(),s=await setup(),g=await grant(o,s);
+ const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ const p=await resolveCredential(db,t.access_token);
+ expect((await refresh(t.refresh_token,{scope:"catalog.prepare jobs.run owner"})).status).toBe(400);
+ const good=await refresh(t.refresh_token);expect(good.status).toBe(200);
+ const second=await good.json() as Tokens;
+ expect(second.refresh_token).not.toBe(t.refresh_token);
+ expect((await resolveCredential(db,second.access_token))?.ref).toBe(p?.ref);
+ expect((await request(endpoint,rpc,bearer(t.access_token))).status).toBe(401);
+ expect((await refresh(t.refresh_token)).status).toBe(400);
+ expect((await request(endpoint,rpc,bearer(second.access_token))).status).toBe(401);
+ expect((await refresh(second.refresh_token)).status).toBe(400);
+ const legacy=await issueCredential(db,{kind:"agent",ref:"legacy-fixture",ttlSeconds:120,scopes:["catalog.prepare","jobs.run"]});
+ const newSetup=await setup(),fresh=await grant(o,newSetup);
+ const freshTokens=await (await codeExchange(newSetup,fresh.code)).json() as Tokens;
+ const owners=await request(owner+"/grants",undefined,o.headers);
+ expect(owners.status).toBe(200);
+ const row=(await owners.json() as {grants:{id:string;revision:number;revoked_at:string|null}[]}).grants.find(x=>x.revoked_at===null);
+ if(!row) throw Error("missing grant");
+ expect(row).toBeDefined();
+ live=false;
+ expect((await request("/.well-known/oauth-authorization-server")).status).toBe(404);
+ expect((await request(endpoint,rpc,bearer(freshTokens.access_token))).status).toBe(401);
+ expect((await request(endpoint,rpc,bearer(legacy.token))).status).toBe(200);
+ expect((await request(owner+"/grants/"+row.id+"/revoke",{expected_revision:row.revision},{...o.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
+ live=true;
+ expect((await request(endpoint,rpc,bearer(freshTokens.access_token))).status).toBe(401);
+ expect((await refresh(freshTokens.refresh_token)).status).toBe(400);
+});

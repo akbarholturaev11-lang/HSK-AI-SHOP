@@ -11,6 +11,9 @@ const TOKEN_PREFIX: Record<PrincipalKind, string> = {
   service: "hsks_",
 };
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
+export const MCP_OAUTH_TOKEN_PREFIX = "hskm_";
+export const MCP_OAUTH_PRINCIPAL_PREFIX = "shop-mcp:";
+export const isMcpOAuthToken = (token: string) => token.startsWith(MCP_OAUTH_TOKEN_PREFIX) && TOKEN_BODY.test(token.slice(MCP_OAUTH_TOKEN_PREFIX.length));
 
 function base64url(bytes: Uint8Array): string {
   let s = "";
@@ -26,6 +29,7 @@ export async function digestToken(token: string): Promise<string> {
 
 // Cheap shape check so a malformed header never reaches the database.
 export function tokenKind(token: string): PrincipalKind | null {
+  if (isMcpOAuthToken(token)) return "agent";
   for (const kind of PRINCIPAL_KINDS) {
     const prefix = TOKEN_PREFIX[kind];
     if (token.startsWith(prefix) && TOKEN_BODY.test(token.slice(prefix.length))) return kind;
@@ -75,12 +79,16 @@ interface CredentialRow {
   scopes: string;
   expires_at: string;
   via: "direct" | "bridge";
+  mcp_resource: string | null;
 }
 
 // An owner credential is live only while its operator is active, so
 // disabling an operator ends its sessions even before they are revoked.
 export const OWNER_ACTIVE =
-  "(principal_kind <> 'owner' OR EXISTS (SELECT 1 FROM operators WHERE operators.id = principal_ref AND operators.status = 'active'))";
+  "(principal_kind <> 'owner' OR EXISTS (SELECT 1 FROM operators WHERE operators.id = principal_ref AND operators.status = 'active'))" +
+  " AND (principal_ref NOT GLOB 'shop-mcp:*' OR (principal_kind = 'agent' AND EXISTS (" +
+  " SELECT 1 FROM mcp_oauth_grants g JOIN operators o ON o.id = g.owner_ref " +
+  " WHERE 'shop-mcp:' || g.id = auth_credentials.principal_ref AND g.revoked_at IS NULL AND g.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND o.status = 'active')))";
 
 // Returns the live principal for a token, or null when the token is unknown,
 // malformed, revoked, expired or belongs to a disabled operator. The kind comes from the stored row; the
@@ -94,13 +102,13 @@ export async function resolveCredential(
   if (prefixKind === null) return null;
   const row = await db
     .prepare(
-      `SELECT id, principal_kind, principal_ref, scopes, expires_at, via FROM auth_credentials
+      `SELECT id, principal_kind, principal_ref, scopes, expires_at, via, (SELECT resource FROM mcp_oauth_grants WHERE 'shop-mcp:' || id = auth_credentials.principal_ref) AS mcp_resource FROM auth_credentials
        WHERE token_digest = ? AND revoked_at IS NULL AND expires_at > ? AND ${OWNER_ACTIVE}
        AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`,
     )
     .bind(await digestToken(token), now.toISOString())
     .first<CredentialRow>();
-  if (row === null || row.principal_kind !== prefixKind) return null;
+  if (row === null || row.principal_kind !== prefixKind || isMcpOAuthToken(token) !== row.principal_ref.startsWith(MCP_OAUTH_PRINCIPAL_PREFIX)) return null;
   const scopes = JSON.parse(row.scopes) as unknown;
   return {
     kind: row.principal_kind,
@@ -109,6 +117,7 @@ export async function resolveCredential(
     expiresAt: row.expires_at,
     scopes: Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === "string") : [],
     ...(row.via === "bridge" ? { via: "bridge" as const } : {}),
+    ...(isMcpOAuthToken(token) && row.mcp_resource !== null ? { mcpOAuth: true as const, mcpOAuthResource: row.mcp_resource } : {}),
   };
 }
 

@@ -11,6 +11,7 @@ export type AuditOutcome = "applied" | "read" | "denied";
 // Allowed detail keys per action, with the value shape each may hold.
 const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "credential.grant_catalog": {},
+  "credential.grant_mcp_oauth": {},
   "credential.revoke": {},
   // S04.01k–m, S15.03a. The buyer's own account. Never a name, phone or text.
   "support.create": { channel: "enum" },

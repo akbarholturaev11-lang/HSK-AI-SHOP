@@ -287,7 +287,7 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
               <AccessView
                 copy={copy}
                 me={screen.me}
-                agentAccess={<AgentAccessRow client={client} lang={lang} pendingGrant={agentGrant} uzbek />}
+                agentAccess={<><AgentAccessRow client={client} lang={lang} pendingGrant={agentGrant} uzbek /><a className="block py-3 text-sm font-semibold text-cinnabar-dark underline" href="/api/v1/mcp-oauth/manage">MCP OAuth уланишлари</a></>}
                 presentationSettings={<label className="flex min-h-11 items-center gap-3">
                   <input type="checkbox" checked={showAgentDetails} onChange={(event) => setShowAgentDetails(event.target.checked)} />
                   Агент вазифаларида техник маълумотларни кўрсатиш
