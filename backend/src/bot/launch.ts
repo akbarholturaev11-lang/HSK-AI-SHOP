@@ -10,6 +10,7 @@
 // - Respects explicit signed-out state without silent re-entry.
 import { digestToken, issueCredential } from "../auth/credentials";
 import { CUSTOMER_SESSION_TTL_SECONDS } from "../auth/exchange";
+import type { TelegramSubjectResolver } from "../auth/parent-telegram-subject";
 
 export const MAX_LAUNCH_AGE_SECONDS = 300;
 export const MAX_FUTURE_SKEW_SECONDS = 30;
@@ -95,6 +96,8 @@ export interface VerifyMiniAppLaunchInput {
   rawInitData: string;
   /** Shop-specific bot verification secret (NEVER the parent HSK AI bot token). */
   shopBotSecret: string;
+  /** Confidential issuer adapter, called only after verified single-use initData. */
+  resolveTelegramSubject?: TelegramSubjectResolver;
   /** Optional explicit signed-out flag from the host surface. */
   respectSignedOut?: boolean;
   activeShopCustomerId?: string | null;
@@ -215,7 +218,7 @@ export async function verifyMiniAppLaunch(
     }
     if (typeof parsedUser.id === "number" && !Number.isSafeInteger(parsedUser.id)) return failLaunch("malformed_init_data", destination);
     const idStr = String(parsedUser.id);
-    if (!/^\d{1,20}$/.test(idStr)) {
+    if (!/^[1-9][0-9]{0,19}$/.test(idStr)) {
       return failLaunch("malformed_init_data", destination);
     }
     verifiedTelegramUserId = idStr;
@@ -254,8 +257,17 @@ export async function verifyMiniAppLaunch(
     };
   }
 
-  // Resolve existing local Shop owner via the verified Telegram subject.
-  const verifiedTelegramSub = `tg_verified_${verifiedTelegramUserId}`;
+  // Match the very same Shop-scoped alias that the parent emits on
+  // explicit Telegram sign-in. A raw-ID or old prefixed-ID fallback would
+  // split owners across surfaces. Missing/unavailable issuer stays guest.
+  let verifiedTelegramSub: string | null = null;
+  try {
+    verifiedTelegramSub = await input.resolveTelegramSubject?.(verifiedTelegramUserId) ?? null;
+  } catch { /* Guest fallback is fail-closed. */ }
+  if (verifiedTelegramSub === null || !/^[0-9a-f]{64}$/.test(verifiedTelegramSub)) {
+    return { ok: true, authenticated: false, customerId: null, sessionToken: null,
+      sessionCredentialId: null, expiresAt: null, destination, signedOutPreserved: false, errorCode: null };
+  }
   const rows = (
     await db
       .prepare(
@@ -277,7 +289,9 @@ export async function verifyMiniAppLaunch(
     }
   }
 
-  const active = rows.find((r) => r.status === "active") ?? null;
+  const activeRows = rows.filter((r) => r.status === "active");
+  if (new Set(activeRows.map((r) => r.customer_id)).size > 1) return failLaunch("owner_switch_required", destination);
+  const active = activeRows[0] ?? null;
 
   // Public launch alone creates NO customer (S05.04a).
   if (active === null) {

@@ -21,6 +21,7 @@ import {
   type CodeExchangeAdapter,
 } from "../auth/exchange";
 import { createParentCodeExchange } from "../auth/parent-code-exchange";
+import { createParentTelegramSubjectResolver } from "../auth/parent-telegram-subject";
 import {
   CURRENT_LEGAL_DOCS,
   recordCustomerAcknowledgements,
@@ -141,9 +142,15 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     const body = miniAppLaunchBody.safeParse(await jsonBody(c, 16_384));
     if (!body.success) return fail(c, "invalid_request");
     const activeSession = await lookupCustomerSession(c.env.SHOP_DB, getCookie(c, CUSTOMER_SESSION_COOKIE) ?? null);
+    const signIn = c.get("config").customerSignIn;
+    const resolveTelegramSubject = signIn
+      ? createParentTelegramSubjectResolver(signIn.issuer.issuer, signIn.issuer.clientId,
+        signIn.clientCredential, (url, init) => fetch(url, init))
+      : undefined;
     const result = await verifyMiniAppLaunch(c.env.SHOP_DB, {
       rawInitData: body.data.init_data,
       shopBotSecret: telegram.token,
+      ...(resolveTelegramSubject ? { resolveTelegramSubject } : {}),
       respectSignedOut: body.data.respect_signed_out === true,
       activeShopCustomerId: activeSession?.customerId ?? null,
     });
