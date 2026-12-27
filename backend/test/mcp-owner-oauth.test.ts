@@ -394,8 +394,8 @@ it("fails closed without optional limit bindings or when runtime rate checks fai
 });
 
 it("counts one IPv6 network as one caller",async()=>{
- for(const ip of ["2001:db8:1:2::1","2001:db8:1:2:ffff:1:2:3","2001:db8::9","198.51.100.7","not an address"]){callerIp=ip;await request(base+"/register",{});}
- expect(limitKeys).toEqual(["register:2001:db8:1:2","register:2001:db8:1:2","register:2001:db8:0:0","register:198.51.100.7","register:unknown"]);
+ for(const ip of ["2001:db8:1:2::1","2001:db8:1:2:ffff:1:2:3","2001:db8::9","198.51.100.7","::ffff:198.51.100.7","not an address"]){callerIp=ip;await request(base+"/register",{});}
+ expect(limitKeys).toEqual(["register:2001:db8:1:2","register:2001:db8:1:2","register:2001:db8:0:0","register:198.51.100.7","register:198.51.100.7","register:unknown"]);
 });
 
 it("lets the owner's short term stand when the host repeats its wish for renewal",async()=>{
@@ -434,6 +434,9 @@ it("does not hand a remote agent the job it has no way to finish",async()=>{
  const add=(kind:string,n:number)=>createJob(db,session,{key:"oauth-kinds-fixture-"+n,kind,targetKind:"source",targetRef:"src-"+n,businessKey:"fixture:kinds:"+n,runner:"agent",agentScope:"catalog.prepare",priority:"price_check"});
  expect((await add("catalog.source_check",1)).outcome).toBe("applied");
  expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0001"})).structuredContent).toMatchObject({job:null});
+ const check=await db.prepare("SELECT id FROM agent_jobs WHERE kind='catalog.source_check'").first<{id:string}>();
+ expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0004",job_id:check?.id})).structuredContent).toMatchObject({error:{code:"state_conflict"}});
+ expect(await db.prepare("SELECT state,attempts FROM agent_jobs WHERE id=?").bind(check?.id??"").first()).toEqual({state:"QUEUED",attempts:0});
  expect((await add("catalog.fixture",2)).outcome).toBe("applied");
  expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0002"})).structuredContent).toMatchObject({work:{kind:"catalog.fixture"}});
  // An API-key agent can upload, so nothing changes for it.

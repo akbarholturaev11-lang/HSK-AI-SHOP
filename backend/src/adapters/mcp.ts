@@ -48,7 +48,7 @@ const INSTRUCTIONS = [
 ].join("\n");
 // Uploading is a REST call for API-key agents; this connection has only the tools.
 const REMOTE_INSTRUCTIONS = INSTRUCTIONS.replace(/^3\..*$/m,
-  "3. kind catalog.source_check needs a new screenshot, which this connection cannot upload: leave it to another agent. job_claim without job_id skips it.");
+  "3. kind catalog.source_check needs a new screenshot, which this connection cannot upload: leave it to another agent. job_claim never returns it here.");
 const IMAGE_BYTES = 3 * 1024 * 1024;
 
 type RpcId = string | number;

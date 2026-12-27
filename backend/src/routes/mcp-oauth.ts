@@ -21,6 +21,8 @@ function oauthError(c: AppContext, error: string, status: 400 | 401 = 400) {
 function enabled(c: AppContext) { return c.get("config").mcpOwnerOAuth; }
 // One IPv6 customer owns at least a /64, so the whole network is one caller.
 function network(ip:string):string {
+  // Also an IPv4 address written as ::ffff:198.51.100.7.
+  if(ip.includes(".")) return ip.slice(ip.lastIndexOf(":")+1);
   if(!ip.includes(":")) return ip;
   const [head="",tail]=ip.split("::"), first=head.split(":").filter(Boolean), last=(tail??"").split(":").filter(Boolean);
   return [...first,...(tail===undefined?[]:Array<string>(Math.max(0,8-first.length-last.length)).fill("0")),...last].slice(0,4).join(":");
