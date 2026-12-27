@@ -28,9 +28,15 @@
       "bucket_name": "hsk-ai-shop-media"
     }
   ],
+  // Sign-in calls of remote agents per minute: per address, and together
+  // (docs/shop-mcp-owner-oauth.md). The numbers only name the counters.
+  "ratelimits": [
+    { "name": "SHOP_MCP_OAUTH_IP_LIMIT", "namespace_id": "980001", "simple": { "limit": 30, "period": 60 } },
+    { "name": "SHOP_MCP_OAUTH_GLOBAL_LIMIT", "namespace_id": "980002", "simple": { "limit": 300, "period": 60 } }
+  ],
   "vars": {
     "SHOP_ENV": "production",
-    "RELEASE_FLAGS": "{\"catalog.laklak\":true,\"parent.snapshot\":true}",
+    "RELEASE_FLAGS": "{\"catalog.laklak\":true,\"parent.snapshot\":true,\"agent.mcp_oauth\":true}",
     "SHOP_ORIGIN": "https://shop.hskai.app"
   }
 }

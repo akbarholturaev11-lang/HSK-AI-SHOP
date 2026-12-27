@@ -108,3 +108,27 @@ export function mcpEvidenceTool() {
   delete inputSchema.$schema;
   return { name: MCP_EVIDENCE_TOOL, description: "Look at a supplier photo linked to an intake or job in your scope, or one you uploaded. Images up to 3 MB.", inputSchema };
 }
+
+// Only for a remote (OAuth) connection; an API-key agent uploads over REST.
+// ChatGPT fills `file` itself with a file from the conversation, as its
+// "openai/fileParams" contract says; every other host leaves it out.
+export const MCP_UPLOAD_TOOL = "evidence_upload";
+export const mcpUploadArgsSchema = z.object({
+  kind: z.enum(["listing_capture", "supplier_document"]).default("listing_capture"),
+  file: z.object({
+    download_url: z.string().min(1).max(4096),
+    file_id: z.string().min(1).max(256),
+    mime_type: z.string().optional(),
+    file_name: z.string().optional(),
+  }).optional(),
+}).strict();
+export function mcpUploadTool() {
+  const inputSchema = z.toJSONSchema(mcpUploadArgsSchema, { io: "input" }) as Record<string, unknown>;
+  delete inputSchema.$schema;
+  return {
+    name: MCP_UPLOAD_TOOL,
+    description: "Add one photo, screenshot or PDF as private evidence and get its evidence_id. In ChatGPT pass the conversation file as `file`. Anywhere else call it without `file`: it answers a one-time address, valid 10 minutes, to send the file to from your own shell. JPEG, PNG, WebP or PDF up to 10 MB.",
+    inputSchema,
+    _meta: { "openai/fileParams": ["file"] },
+  };
+}

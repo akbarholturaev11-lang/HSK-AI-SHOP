@@ -8,6 +8,8 @@ const PATTERNS = [
   [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/, "GitHub token"],
   [/\bsk-[A-Za-z0-9_-]{20,}\b/, "API secret key"],
   [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key"],
+  // Shop credentials: agent, owner, customer, service, OAuth access, refresh and upload permit.
+  [/\bhsk[aocsmru]_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/, "Shop token"],
   [/CLOUDFLARE_API_TOKEN\s*[=:]\s*["']?[A-Za-z0-9_-]{20,}/, "Cloudflare token"],
 ];
 const SKIP = /\.(zip|png|jpe?g|gif|webp|ico|pdf|lock)$|package-lock\.json$/;

@@ -223,6 +223,9 @@ export async function publicProduct(db: D1Database, slug: string, options: Proje
         .bind(s.id)
         .all<OfferRow>()
     ).results;
+    // Preparing a variant must not show it: its name and attributes become
+    // public only with an offer that was published through the offer gate.
+    if (!rows.some((r) => r.status !== "DRAFT")) continue;
     out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, paused, now, options.laklakLinks) });
   }
   return {

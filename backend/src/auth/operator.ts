@@ -441,5 +441,6 @@ export async function disableOperator(db: D1Database, operatorId: string, now: D
       .prepare("UPDATE auth_credentials SET revoked_at = ? WHERE principal_kind = 'owner' AND principal_ref = ? AND revoked_at IS NULL")
       .bind(iso(now), operatorId),
   ]);
-  return (disabled?.meta.changes ?? 0) === 1;
+  // Triggers that end the operator's remote agents are counted here as well.
+  return (disabled?.meta.changes ?? 0) >= 1;
 }

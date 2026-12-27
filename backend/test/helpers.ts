@@ -5,11 +5,10 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, "../../migrations");
-export const WRANGLER_CONFIG = join(here, "../wrangler.jsonc");
 
 // Minimal JSONC reader for our own config: full-line // comments only.
-export function readWranglerConfig(): Record<string, unknown> {
-  const text = readFileSync(WRANGLER_CONFIG, "utf8")
+export function readWranglerConfig(file = "wrangler.jsonc"): Record<string, unknown> {
+  const text = readFileSync(join(here, "..", file), "utf8")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("//"))
     .join("\n");
