@@ -458,6 +458,19 @@ async function permit(token:string,args:Record<string,unknown>={}){
 }
 async function upload(token:string){return (await (await (await permit(token)).send(PNG)).json() as {id:string}).id;}
 
+it("stops a connection whose credential a restore put into quarantine",async()=>{
+ const {t}=await connected(),now=new Date().toISOString();
+ const next=await (await refresh(t.refresh_token)).json() as Tokens;
+ const ended=await db.prepare("SELECT id FROM auth_credentials WHERE principal_kind='agent' AND revoked_at IS NOT NULL").first<{id:string}>();
+ await db.batch([
+  db.prepare("INSERT INTO recovery_runs (id,fixture_sha256,fixture_version,backup_at,restored_at,restored_by,state,unlocked_by,unlocked_at) VALUES ('rcv_fixture0001',?,1,?,?,'x','UNLOCKED','x',?)").bind("a".repeat(64),now,now,now),
+  db.prepare("INSERT INTO recovery_quarantine (id,run_id,kind,ref_type,ref_id,created_at) VALUES ('rq_fixture00001','rcv_fixture0001','credential_unverified','credential',?,?)").bind(ended?.id,now),
+ ]);
+ expect((await refresh(next.refresh_token)).status).toBe(400);
+ await db.prepare("UPDATE recovery_quarantine SET state='RESOLVED',resolution='ok',resolved_by='x',resolved_at=?").bind(now).run();
+ expect((await refresh(next.refresh_token)).status).toBe(200);
+});
+
 it("lets a remote agent send one photo with a one-time permit and nothing else",async()=>{
  const {o,t}=await connected();
  const p=await permit(t.access_token);
@@ -530,15 +543,18 @@ it("carries a product from the agent's own photo to a finished source check",asy
  await db.prepare("UPDATE supplier_sources SET monitor_interval_hours=12, observed_at='2026-01-01T00:00:00.000Z', expires_at='2026-01-02T00:00:00.000Z' WHERE id=?").bind(draft.source_id).run();
  const {scheduled}=await ok("source_schedule_checks",{operation_key:operation_key()}) as {scheduled:{job_id:string}[]};
  const {source}=await ok("source_get",{source_id:draft.source_id}) as {source:{revision:number;attributes:object;terms:object}};
+ const evidence_id=await upload(t.access_token);
  const {job}=await ok("job_claim",{operation_key:operation_key(),job_id:scheduled[0]?.job_id}) as {job:{id:string;lease_generation:number;revision:number}};
- await ok("source_observe",{operation_key:operation_key(),source_id:draft.source_id,expected_revision:source.revision,pack_qty:10,attributes:source.attributes,evidence_id:await upload(t.access_token),observed_at:new Date(Date.now()-1000).toISOString(),terms:{...source.terms,price_basis:"normal_payable",price_minor:2700}});
+ await ok("source_observe",{operation_key:operation_key(),source_id:draft.source_id,expected_revision:source.revision,pack_qty:10,attributes:source.attributes,evidence_id,observed_at:new Date(Date.now()-1000).toISOString(),terms:{...source.terms,price_basis:"normal_payable",price_minor:2700}});
  await ok("job_complete",{operation_key:operation_key(),job_id:job.id,generation:job.lease_generation,expected_revision:job.revision,result_ref:draft.source_id});
  expect(await ok("source_get",{source_id:draft.source_id})).toMatchObject({source:{usable:true,terms:{price_minor:2700}}});
 });
 
-it("gives source checks only to a remote agent that has shown it can send files",async()=>{
+it("gives a source check to a remote agent only by id and after a screenshot for it",async()=>{
  const o=await operator(),s=await setup(),g=await grant(o,s);
  const t=await (await codeExchange(s,g.code)).json() as Tokens;
+ // A photo sent before the job existed says nothing about this job.
+ await upload(t.access_token);
  const session=await resolveCredential(db,o.headers.Cookie.slice(o.headers.Cookie.indexOf("=")+1));if(!session)throw Error("fixture");
  const add=(kind:string,n:number)=>createJob(db,session,{key:"oauth-kinds-fixture-"+n,kind,targetKind:"source",targetRef:"src-"+n,businessKey:"fixture:kinds:"+n,runner:"agent",agentScope:"catalog.prepare",priority:"price_check"});
  expect((await add("catalog.source_check",1)).outcome).toBe("applied");
@@ -547,6 +563,7 @@ it("gives source checks only to a remote agent that has shown it can send files"
  expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0004",job_id:check?.id})).structuredContent).toMatchObject({error:{code:"state_conflict"}});
  expect(await db.prepare("SELECT state,attempts FROM agent_jobs WHERE id=?").bind(check?.id??"").first()).toEqual({state:"QUEUED",attempts:0});
  await upload(t.access_token);
+ expect((await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0006"})).structuredContent).toMatchObject({job:null});
  const taken=(await callTool(t.access_token,"job_claim",{operation_key:"oauth-kinds-claim-0005",job_id:check?.id})).structuredContent.job as {lease_generation:number;revision:number};
  expect(taken).toMatchObject({state:"RUNNING"});
  expect((await callTool(t.access_token,"job_release",{operation_key:"oauth-kinds-release-01",job_id:check?.id,generation:taken.lease_generation,expected_revision:taken.revision})).isError).toBe(false);

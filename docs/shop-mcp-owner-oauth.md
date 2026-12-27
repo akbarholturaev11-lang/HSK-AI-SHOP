@@ -21,7 +21,7 @@ The agent calls `evidence_upload`; you do nothing.
 
 - In a ChatGPT conversation it passes the photo you attached. The Shop fetches it from OpenAI's file domain only.
 - Everywhere else it gets a one-time address for one file, valid 10 minutes, and sends the file from its own shell. The environment it runs in must allow `shop.hskai.app`. A chat without a shell cannot do this: attach the photo in the admin panel instead.
-- The 12/24-hour source checks need a new screenshot, so a connection gets them only after it has uploaded a first file.
+- The 12/24-hour source checks need a new screenshot, so the agent uploads it first and then takes the job.
 
 ## Rollout gates (not completed)
 
@@ -49,4 +49,4 @@ After account/plan verification, choose two distinct, unused numeric namespaces 
 
 Do not add this to production config or toggle the flag based solely on local mocks. Verify live binding operation in an isolated environment and ensure no additional charges or upgrade.
 
-Useful follow-up behavior retained: a remote agent gets catalog.source_check only after it has uploaded a file, new unpublished variants remain hidden, and replayed authorization codes with correct PKCE verifier end the family. Narrower token scopes persist in the family and never re-expand. The owner can choose the 90-day term for every host; the default UI is 15 minutes. A direct owner can list/revoke only their own grants. Claude Code loopback OAuth remains unapproved; do not activate it.
+Useful follow-up behavior retained: a remote agent gets catalog.source_check only by id and after it has uploaded a screenshot for it, new unpublished variants remain hidden, and replayed authorization codes with correct PKCE verifier end the family. Narrower token scopes persist in the family and never re-expand. The owner can choose the 90-day term for every host; the default UI is 15 minutes. A direct owner can list/revoke only their own grants. Claude Code loopback OAuth remains unapproved; do not activate it.

@@ -4,7 +4,7 @@
 import { digestToken, MCP_OAUTH_PRINCIPAL_PREFIX, MCP_OAUTH_TOKEN_PREFIX, MCP_UPLOAD_TOKEN_PREFIX } from "./credentials";
 import type { Principal } from "./policy";
 import { MCP_SCOPES, resourceUrl, type AuthorizationRequest } from "./mcp-oauth-clients";
-import { WORKERS_LOCKED_SQL, quarantinedSql } from "../recovery/gates";
+import { WORKERS_LOCKED_SQL } from "../recovery/gates";
 
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER_SHAPE = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -14,7 +14,6 @@ export const ACCESS_SECONDS = 900;
 export const FAMILY_SECONDS = 90 * 86400;
 const MAX_ROTATIONS = 100000;
 export const UPLOAD_SECONDS = 600;
-const UPLOAD_ID = "upload-";
 // Remote hosts refresh from several workers at once. For this long after a
 // rotation the used refresh token is refused as "try again" instead of being
 // treated as stolen. No second token is ever issued for it, so a thief gains
@@ -41,9 +40,11 @@ type Tokens = { access_token: string; token_type: "Bearer"; expires_in: number; 
 type Exchange = { ok: true; tokens: Tokens } | { ok: false; error: "invalid_grant" | "invalid_scope" | "temporarily_unavailable" };
 const failed = { ok: false, error: "invalid_grant" } as const;
 const busy = { ok: false, error: "temporarily_unavailable" } as const;
+// The same rule as quarantinedSql, asked from the open quarantine rows: a
+// family collects thousands of ended credentials in 90 days.
 const familyActive = "g.revoked_at IS NULL AND g.expires_at > ? AND EXISTS (SELECT 1 FROM operators o WHERE o.id=g.owner_ref AND o.status='active')" +
   " AND NOT " + WORKERS_LOCKED_SQL +
-  " AND NOT EXISTS (SELECT 1 FROM auth_credentials ac WHERE ac.principal_kind='agent' AND ac.principal_ref='shop-mcp:' || g.id AND " + quarantinedSql("credential","ac.id") + ")";
+  " AND NOT EXISTS (SELECT 1 FROM recovery_quarantine q CROSS JOIN auth_credentials ac ON ac.id=q.ref_id WHERE q.state='OPEN' AND q.ref_type='credential' AND ac.principal_kind='agent' AND ac.principal_ref='shop-mcp:' || g.id)";
 
 function scopes(scope: string): string {
   return JSON.stringify(MCP_SCOPES.filter(s => scope.split(" ").includes(s)));
@@ -87,8 +88,8 @@ function insertPair(db: D1Database, family: Family, pair: Pair, marker: string, 
       (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via)
       SELECT ?, 'agent', ?, ?, ?, ?, ?, 'direct' WHERE ${won}`)
       .bind(pair.id, MCP_OAUTH_PRINCIPAL_PREFIX + family.id, pair.accessDigest, scopes(pair.response.scope), now.toISOString(), pair.expiry, family.id, marker),
-    ...(pair.refreshDigest === null ? [] : [db.prepare(`INSERT INTO mcp_oauth_refresh_tokens (digest, grant_id, issued_at)
-      SELECT ?, ?, ? WHERE ${won}`).bind(pair.refreshDigest, family.id, now.toISOString(), family.id, marker)]),
+    ...(pair.refreshDigest === null ? [] : [db.prepare(`INSERT INTO mcp_oauth_refresh_tokens (digest, grant_id, access_id, issued_at)
+      SELECT ?, ?, ?, ? WHERE ${won}`).bind(pair.refreshDigest, family.id, pair.id, now.toISOString(), family.id, marker)]),
   ];
 }
 
@@ -173,9 +174,9 @@ export async function exchangeRefresh(db: D1Database, input: {
       .bind(now.toISOString(), marker, digest, row.id, row.id, input.client, input.resource, MAX_ROTATIONS, now.toISOString()),
     db.prepare("UPDATE mcp_oauth_grants SET exchange_marker=?, last_rotated_at=?, scope=?, rotation_count=rotation_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
       .bind(marker,now.toISOString(),scope,row.id,digest,marker),
-    // Upload permits end on their own; a refresh in between must not end them.
-    db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE principal_kind='agent' AND principal_ref=? AND id NOT LIKE '" + UPLOAD_ID + "%' AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE id=? AND exchange_marker=?)")
-      .bind(now.toISOString(), MCP_OAUTH_PRINCIPAL_PREFIX + row.id,row.id,marker),
+    // Upload permits are not touched, they end on their own.
+    db.prepare("UPDATE auth_credentials SET revoked_at=? WHERE revoked_at IS NULL AND id=(SELECT access_id FROM mcp_oauth_refresh_tokens WHERE digest=? AND exchange_marker=?)")
+      .bind(now.toISOString(),digest,marker),
     ...insertPair(db, row, pair, marker, now),
   ]);
   // Lost to a parallel refresh, or the grant ended meanwhile: the next attempt tells.
@@ -202,6 +203,6 @@ export async function issueUploadPermit(db: D1Database, p: Principal, now = new 
   const made = await db.prepare(`INSERT INTO auth_credentials (id, principal_kind, principal_ref, token_digest, scopes, issued_at, expires_at, via)
     SELECT ?, 'agent', ?, ?, '["catalog.prepare"]', ?, ?, 'direct'
     WHERE EXISTS (SELECT 1 FROM auth_credentials WHERE id=? AND revoked_at IS NULL AND expires_at>?)`)
-    .bind(UPLOAD_ID + crypto.randomUUID(), p.ref, await digestToken(token), now.toISOString(), expires_at, p.credentialId, now.toISOString()).run();
+    .bind(crypto.randomUUID(), p.ref, await digestToken(token), now.toISOString(), expires_at, p.credentialId, now.toISOString()).run();
   return made.meta.changes === 1 ? { token, expires_at } : null;
 }

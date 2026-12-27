@@ -54,7 +54,7 @@ const INSTRUCTIONS = [
 ].join("\n");
 // An API-key agent uploads over REST; a remote one has evidence_upload.
 const REMOTE_INSTRUCTIONS = INSTRUCTIONS.replace(/^3\..*$/m,
-  "3. A photo or screenshot: evidence_upload. kind catalog.source_check: source_get on target_ref, open the supplier page, evidence_upload a new screenshot, only then job_claim by its id, source_observe with that evidence, job_complete. If you cannot send files, leave these jobs to another agent.");
+  "3. A photo or screenshot: evidence_upload, the one write without operation_key. kind catalog.source_check: source_get on target_ref, open the supplier page, evidence_upload a new screenshot, only then job_claim by its job_id (without one it is never given), source_observe with that evidence, job_complete. If you cannot take and send a screenshot, leave these jobs to another agent.");
 const IMAGE_BYTES = 3 * 1024 * 1024;
 
 type RpcId = string | number;

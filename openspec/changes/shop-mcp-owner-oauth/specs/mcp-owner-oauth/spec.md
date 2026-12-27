@@ -35,7 +35,7 @@ OAuth credentials SHALL reuse the existing preparation and jobs APIs only throug
 
 #### Scenario: Legacy clients and OAuth separation
 - **WHEN** a direct legacy agent token is used
-- **THEN** its existing authorization is unchanged, while OAuth credentials cannot be accepted on any non-MCP path.
+- **THEN** its existing authorization is unchanged, while OAuth credentials are accepted on the MCP path only. The one exception is the upload permit, on `POST /api/v1/agent/evidence` only.
 
 #### Scenario: Feature remains disabled
 - **WHEN** the OAuth release switch is disabled
@@ -54,8 +54,8 @@ OAuth credentials SHALL reuse the existing preparation and jobs APIs only throug
 - **THEN** it is fetched only from OpenAI's file domain over HTTPS, without redirects and within the size limit, and the address is not stored.
 
 #### Scenario: Source check needs a file
-- **WHEN** a connected agent that never uploaded a file claims a `catalog.source_check` job, by id or not
-- **THEN** it does not get the job and no attempt is used.
+- **WHEN** a connected agent claims without naming a job, or names a `catalog.source_check` job without having uploaded a file since that job was created
+- **THEN** it does not get a source check and no attempt is used.
 
 #### Scenario: Preparing remains private
 - **WHEN** a remote agent receives a queue or prepares a draft variant

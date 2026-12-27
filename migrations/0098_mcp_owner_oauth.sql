@@ -27,6 +27,9 @@ CREATE INDEX mcp_oauth_grants_owner ON mcp_oauth_grants(owner_ref, issued_at);
 CREATE TABLE mcp_oauth_refresh_tokens (
   digest TEXT PRIMARY KEY NOT NULL CHECK (length(digest) = 64),
   grant_id TEXT NOT NULL REFERENCES mcp_oauth_grants(id),
+  -- The access credential issued together with it, the only one still live
+  -- when it is used: a rotation ends that row without walking the family.
+  access_id TEXT NOT NULL REFERENCES auth_credentials(id),
   issued_at TEXT NOT NULL,
   consumed_at TEXT,
   exchange_marker TEXT

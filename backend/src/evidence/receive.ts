@@ -60,7 +60,8 @@ async function fetchChatGptFile(address: string, max: number): Promise<Uint8Arra
   }
 }
 
-// A repeat with the same conversation file answers the first result.
+// A repeat with the same conversation file answers the first result, while
+// its address still works.
 export async function uploadChatGptFile(db: D1Database, media: R2Bucket, p: Principal, kind: EvidenceKind, file: { download_url: string; file_id: string }):
 Promise<{ ok: true; record: EvidenceRecord } | { ok: false; code: ErrorCode; fields?: string[]; reason?: string }> {
   const operationKey = "chatgpt-" + await digestToken(JSON.stringify([p.ref, kind, file.file_id]));
