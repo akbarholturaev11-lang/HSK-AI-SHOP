@@ -11,6 +11,7 @@ import { prefixedHexId } from "../lib/ids";
 import { convertToTjsMinor, getLatestVerifiedFxRate } from "../pricing/quote";
 import { newShopOrderAllowed } from "../quotes/checkout-authority";
 import { recoverableFxGate } from "../quotes/checkout-fx-gate";
+import { CHECKOUT_TERMS_LIVE } from "../quotes/checkout-terms";
 import { openDraft, quotableOrder } from "../quotes/owner-draft";
 import { quarantinedSql } from "../recovery/gates";
 
@@ -24,8 +25,10 @@ const QUOTE_HOURS = 24;
 const LIVE_REVIEW = `EXISTS (SELECT 1 FROM quote_drafts d JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision
   WHERE d.order_id = o.id AND d.${openDraft} AND julianday(r.valid_until) > julianday('now'))`;
 // What comes next, and whose turn it is. An agent acts on "quote" and "cargo".
+// Before the contract terms are recorded no price can be sent, so none is asked for.
 const TODO = `CASE WHEN o.order_status IN ('completed', 'cancelled') THEN 'closed'
-  WHEN o.order_status IN ('inquiry_submitted', 'quote_pending') THEN CASE WHEN ${LIVE_REVIEW} THEN 'owner_sends_quote' ELSE 'quote' END
+  WHEN o.order_status IN ('inquiry_submitted', 'quote_pending') THEN CASE WHEN ${LIVE_REVIEW} THEN 'owner_sends_quote'
+    WHEN ${CHECKOUT_TERMS_LIVE} THEN 'quote' ELSE 'owner_records_terms' END
   WHEN o.order_status IN ('quote_ready', 'expired') THEN 'buyer_answers'
   WHEN o.procurement_state = 'purchased' AND o.logistics_state IN ('not_started', 'cargo_accepted', 'in_transit') THEN 'cargo'
   WHEN o.procurement_state = 'purchased' AND o.logistics_state = 'arrived_tj'
@@ -102,7 +105,8 @@ Promise<{ outcome: "saved"; quote: PreparedQuote } | Denied | Blocked> {
 
   const now = new Date();
   const at = now.toISOString(), until = new Date(now.getTime() + REVIEW_LIFE_MS).toISOString();
-  const [orders, grants, proofs] = await db.batch<Record<string, unknown>>([
+  const [terms, orders, grants, proofs] = await db.batch<Record<string, unknown>>([
+    db.prepare(`SELECT ${CHECKOUT_TERMS_LIVE} AS live`),
     db.prepare(`SELECT o.id, o.revision, i.quantity, d.id AS draft_id, COALESCE(d.revision, 0) AS draft_revision
       FROM orders o JOIN order_items i ON i.order_id = o.id AND i.line_no = 1
       LEFT JOIN quote_drafts d ON d.id = (SELECT id FROM quote_drafts WHERE order_id = o.id AND ${openDraft} ORDER BY updated_at DESC, id DESC LIMIT 1)
@@ -118,6 +122,7 @@ Promise<{ outcome: "saved"; quote: PreparedQuote } | Denied | Blocked> {
   const owner = grants?.results[0]?.id as string | undefined;
   if (order === undefined) return { outcome: "not_found" };
   if (owner === undefined) return { outcome: "unauthorized" };
+  if (terms?.results[0]?.live !== 1) return { outcome: "state_conflict", reason: "owner_records_contract_terms" };
   if (proofs?.results[0] === undefined || proofs.results[0].used === 1) return { outcome: "state_conflict", reason: "needs_new_supplier_document" };
   if (v.available_qty < order.quantity) return { outcome: "state_conflict", reason: "not_enough_stock" };
 

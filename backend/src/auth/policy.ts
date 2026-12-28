@@ -231,6 +231,9 @@ export const POLICY = {
   "order.move_shipment": { resource: "order", actors: ["agent"], write: "claim", obligation: true, agentScope: ROUTINE_SCOPE },
   "order.read_work": { resource: "order", actors: ["agent"], write: false, agentScope: ROUTINE_SCOPE },
   "order.prepare_quote": { resource: "order", actors: ["agent"], write: "claim", pauseScope: "automation", agentScope: ROUTINE_SCOPE },
+  // The reviewed contract terms a buyer accepts with a price from China.
+  "checkout_terms.record": { resource: "order", actors: ["owner"], write: "update", stepUp: true },
+  "checkout_terms.end": { resource: "order", actors: ["owner"], write: "update", obligation: true, stepUp: true },
   // The rate a China price is calculated with (S01.04). The price itself goes
   // out only with the owner's passkey.
   "fx.record": { resource: "payment", actors: ["owner"], write: "create" },

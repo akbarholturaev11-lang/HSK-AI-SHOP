@@ -5,6 +5,7 @@ import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerOrdersSchema, ownerOrderViewSchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
+import { endCheckoutTerms, readCheckoutTerms, recordCheckoutTerms } from "../quotes/checkout-terms";
 import { recordPurchaseResult } from "../procurement/paid-order";
 import { isOwner, panelApproval } from "../auth/owner-guard";
 import { authorize } from "../auth/policy";
@@ -182,6 +183,16 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
   const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
 });
+
+// Panel plan 3.4. The reviewed terms, and an end to them.
+ownerCommerce.get("/checkout-terms", async (c) =>
+  c.json({ terms: await readCheckoutTerms(c.env.SHOP_DB, c.get("principal")) }, 200, { "Cache-Control": "private, no-store" }));
+for (const [path, act] of [["/checkout-terms", recordCheckoutTerms], ["/checkout-terms/end", endCheckoutTerms]] as const) {
+  ownerCommerce.post(path, async (c) => {
+    const r = await act(c.env.SHOP_DB, c.get("principal"), c.req.header(OPERATION_KEY_HEADER) ?? "", await jsonBody(c, 65_536), c.req.header("X-Step-Up-Receipt"));
+    return r.outcome === "saved" ? c.json({ version: r.version }, 200, { "Cache-Control": "private, no-store" }) : fail(c, r.outcome);
+  });
+}
 
 // Panel plan 4.1. What the owner bought, for how much and with which proof.
 ownerCommerce.post("/custom-commerce/purchases/:ref", async (c) => {
