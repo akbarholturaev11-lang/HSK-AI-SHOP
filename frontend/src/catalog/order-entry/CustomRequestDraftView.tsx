@@ -191,7 +191,7 @@ export function CustomRequestDraftView({
             <span className="text-[15px] font-semibold text-ink">{copy.descriptionLabel}</span>
             <textarea
               name="query"
-              rows={1}
+              rows={3}
               maxLength={2000}
               required
               disabled={editingLocked}
@@ -199,7 +199,7 @@ export function CustomRequestDraftView({
               value={draft.query}
               placeholder={copy.descriptionPlaceholder}
               onChange={(e) => onChangeDraft({ query: e.target.value })}
-              className="min-h-12 w-full field-sizing-content resize-y rounded-md bg-card-surface px-3.5 py-3 text-[15px] text-ink placeholder:text-ink-secondary"
+              className="block min-h-18 w-full field-sizing-content resize-none rounded-md bg-card-surface px-3.5 py-3 text-base leading-6 text-ink placeholder:text-ink-secondary"
             />
             {validation.missingDescription && draft.query.length > 0 && (
               <span className="text-xs text-cinnabar-dark">{copy.descriptionRequired}</span>
@@ -293,7 +293,7 @@ export function CustomRequestDraftView({
                 value={draft.sourceUrl}
                 placeholder={copy.linkPlaceholder}
                 onChange={(e) => onChangeDraft({ sourceUrl: e.target.value })}
-                className="min-h-12 w-full rounded-md bg-card-surface px-3.5 text-[15px] text-ink placeholder:text-ink-secondary"
+                className="min-h-12 w-full rounded-md bg-card-surface px-3.5 text-base text-ink placeholder:text-ink-secondary"
               />
               {validation.invalidUrl && (
                 <span data-testid="custom-draft-url-error" className="text-xs text-cinnabar-dark">
@@ -307,12 +307,12 @@ export function CustomRequestDraftView({
               <textarea
                 maxLength={1000}
                 name="notes"
-                rows={1}
+                rows={3}
                 data-testid="custom-draft-notes"
                 value={draft.notes}
                 placeholder={copy.specsPlaceholder}
                 onChange={(e) => onChangeDraft({ notes: e.target.value })}
-                className="min-h-12 w-full field-sizing-content resize-y rounded-md bg-card-surface px-3.5 py-3 text-[15px] text-ink placeholder:text-ink-secondary"
+                className="block min-h-18 w-full field-sizing-content resize-none rounded-md bg-card-surface px-3.5 py-3 text-base leading-6 text-ink placeholder:text-ink-secondary"
               />
             </label>
           </fieldset>
@@ -326,12 +326,13 @@ export function CustomRequestDraftView({
 
           {channelVerified && !offline && <p role="status" data-testid="custom-draft-channel-ready" className="rounded-md bg-jade-soft px-3 py-2 text-sm text-jade-ink">{copy.channelVerified}</p>}
           {onRetrySession && <Button onClick={onRetrySession}>{t.states.retry}</Button>}
-          <div className="fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          <div className="form-action-bar fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             <div className="mx-auto flex max-w-[528px] flex-col gap-2 [&>div]:w-full">
               {/* Next to the button that was pressed, never below the fold. */}
               {submissionNotice && <p role="alert" className="rounded-md bg-cinnabar-soft px-3 py-2 text-sm">{submissionNotice}</p>}
-              {onConfigureChannel && !offline && <Button onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
-              <Button id="custom-draft-submit" type="submit" variant="primary" data-testid="custom-draft-submit"
+              {onConfigureChannel && !offline && <Button onMouseDown={(e) => e.preventDefault()} onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
+              {/* Keeps the field focused, so the bar does not move under the finger. */}
+              <Button id="custom-draft-submit" type="submit" onMouseDown={(e) => e.preventDefault()} variant="primary" data-testid="custom-draft-submit"
                 disabled={Boolean(disabledReason) || offline || draftHidden}
                 pending={submitting || checkingSession}
                 {...(disabledReason ? { disabledReason } : {})}

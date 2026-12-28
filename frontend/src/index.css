@@ -33,6 +33,20 @@
   outline-offset: 2px;
 }
 
+/* An iPhone zooms the whole page in when a field with text under 16px is
+   tapped. Unlayered, so no text-sm on a field can bring the zoom back. */
+@media (width < 64rem) {
+  :is(input:not([type=checkbox], [type=radio], [type=submit]), select, textarea) {
+    font-size: max(1rem, 1em);
+  }
+}
+
+/* A bar fixed to the bottom floats up with the phone's keyboard and covers the
+   next field. While the buyer types it waits at the end of the form instead. */
+@media (pointer: coarse) {
+  form:has(:is(input:not([type=file]), textarea):focus) .form-action-bar { position: static; padding-inline: 0; }
+}
+
 /* Safe-area padding helper for fixed customer chrome on notched phones. */
 .safe-bottom-spacer {
   padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
