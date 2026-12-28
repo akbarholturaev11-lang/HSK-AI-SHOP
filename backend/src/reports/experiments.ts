@@ -1,3 +1,4 @@
+import { settleCommerce, type CommerceFact } from "../analytics/recognition";
 // Step 16.8: Evidence-led marketing iteration & phased growth experiments
 // (S17.03d, S17.03i).
 //
@@ -25,13 +26,17 @@ export type ExperimentOutcomeStatus =
   | "unknown_insufficient_evidence";
 
 export interface WindowAttributionMetrics {
+  readonly visits: number;
   readonly views: number;
+  readonly refunds: number;
+  readonly requests: number;
+  readonly returnedTjsMinor: number | null;
   readonly qrScans: number;
   readonly externalClicks: number;
   readonly verifiedSales: number;
-  readonly verifiedRevenueTjsMinor: number;
-  readonly boundedCostTjsMinor: number;
-  readonly netContributionTjsMinor: number;
+  readonly verifiedRevenueTjsMinor: number | null;
+  readonly boundedCostTjsMinor: number | null;
+  readonly netContributionTjsMinor: number | null;
 }
 
 export interface EvaluateExperimentInput {
@@ -79,6 +84,7 @@ export type EvaluateExperimentResult =
         | "automatic_spend_forbidden"
         | "owner_approval_required_for_cost"
         | "invalid_experiment_kind"
+        | "invalid_measurement"
         | "invalid_revision_order"
         | "material_not_approved";
     }
@@ -92,51 +98,55 @@ const ALLOWED_KINDS = new Set<AllowedExperimentKind>([
   "repeat_referral_check",
 ]);
 
-async function queryWindowMetrics(
+export async function queryWindowMetrics(
   db: D1Database,
   materialId: string,
   windowStart: string,
   windowEnd: string,
-  boundedCostTjsMinor: number,
+  boundedCostTjsMinor: number | null,
+  asOf: string,
 ): Promise<WindowAttributionMetrics> {
-  const rows = await db
-    .prepare(
-      `SELECT
-         event_kind,
-         COUNT(*) AS cnt,
-         COALESCE(SUM(CASE WHEN event_kind = 'valid_contract_sale' THEN amount_tjs_minor ELSE 0 END), 0) AS rev
-       FROM analytics_canonical_events
-       WHERE cohort_domain = 'shop_commerce'
-         AND material_id = ?1
-         AND observed_at >= ?2 AND observed_at < ?3
-       GROUP BY event_kind`,
-    )
-    .bind(materialId, windowStart, windowEnd)
-    .all<{ event_kind: string; cnt: number; rev: number }>();
-
-  const counts = new Map<string, number>();
-  let verifiedRevenueTjsMinor = 0;
-  for (const r of rows.results) {
-    counts.set(r.event_kind, Number(r.cnt));
-    if (r.event_kind === "valid_contract_sale") {
-      verifiedRevenueTjsMinor = Number(r.rev);
-    }
-  }
-
-  const views = (counts.get("visit") ?? 0) + (counts.get("product_view") ?? 0);
-  const qrScans = counts.get("qr_scan") ?? 0;
-  const externalClicks = counts.get("external_click") ?? 0;
-  const verifiedSales = counts.get("valid_contract_sale") ?? 0;
-  const netContributionTjsMinor = verifiedRevenueTjsMinor - boundedCostTjsMinor;
-
+  // A publication can prove one immutable material. A link shared by two
+  // versions cannot. Explicit contradictory references suspend attribution.
+  const rows = await db.prepare(
+    `WITH eligible AS (
+       SELECT e.* FROM analytics_canonical_events e
+       JOIN marketing_materials m ON m.id = ?1 AND m.state IN ('READY','PUBLISHED')
+       LEFT JOIN marketing_publications p ON p.id = e.publication_id
+       WHERE e.cohort_domain = 'shop_commerce' AND e.observed_at < ?4
+       AND (e.material_id IS NULL OR e.material_id = m.id)
+       AND (e.publication_id IS NULL OR (p.material_id = m.id AND p.state = 'PUBLISHED' AND p.published_at <= e.observed_at))
+       AND (e.public_link_id IS NULL OR e.public_link_id = m.public_link_id)
+       AND (e.material_id = m.id OR p.material_id = m.id OR
+          (e.public_link_id = m.public_link_id AND m.state = 'PUBLISHED'
+          AND NOT EXISTS (SELECT 1 FROM marketing_materials other
+            WHERE other.public_link_id = m.public_link_id AND other.id <> m.id)))
+     ), cohort AS (
+       SELECT * FROM eligible WHERE observed_at >= ?2 AND observed_at < ?3 AND event_kind <> 'refunded'
+     )
+     SELECT event_kind, direction,
+       CASE WHEN event_kind = 'valid_contract_sale' AND EXISTS (
+         SELECT 1 FROM analytics_canonical_events other WHERE other.event_kind = 'valid_contract_sale'
+         AND other.cohort_domain = 'shop_commerce' AND other.order_ref = cohort.order_ref
+         AND other.id <> cohort.id AND other.observed_at < ?4
+       ) THEN NULL ELSE order_ref END AS order_ref, amount_tjs_minor, agency_fee_tjs_minor FROM cohort
+     UNION ALL
+     SELECT r.event_kind, r.direction, r.order_ref, r.amount_tjs_minor, r.agency_fee_tjs_minor
+     FROM analytics_canonical_events r WHERE r.cohort_domain = 'shop_commerce' AND r.event_kind = 'refunded'
+       AND r.observed_at < ?4 AND (EXISTS (SELECT 1 FROM cohort s WHERE s.event_kind = 'valid_contract_sale'
+         AND s.order_ref = r.order_ref AND s.observed_at <= r.observed_at)
+         OR (r.order_ref IS NULL AND r.material_id = ?1 AND r.observed_at >= ?2 AND r.observed_at < ?3))
+    `,
+  ).bind(materialId, windowStart, windowEnd, asOf).all<CommerceFact>();
+  const count = (name: string) => rows.results.filter(r => r.event_kind === name).length;
+  const ledger = settleCommerce(rows.results);
+  const net = ledger.net === null || boundedCostTjsMinor === null ? null : ledger.net - boundedCostTjsMinor;
   return {
-    views,
-    qrScans,
-    externalClicks,
-    verifiedSales,
-    verifiedRevenueTjsMinor,
-    boundedCostTjsMinor,
-    netContributionTjsMinor,
+    visits: count("visit"), views: count("product_view"), qrScans: count("qr_scan"),
+    externalClicks: count("external_click"), requests: count("request_created"),
+    verifiedSales: count("valid_contract_sale"), refunds: count("refunded"),
+    verifiedRevenueTjsMinor: ledger.gross, returnedTjsMinor: ledger.returned,
+    boundedCostTjsMinor, netContributionTjsMinor: net,
   };
 }
 
@@ -160,35 +170,32 @@ export async function evaluateApprovedRevisionExperiment(
     return { ok: false, reason: "invalid_revision_order" };
   }
 
-  const variantCost = input.variantCostTjsMinor ?? 0;
-  const baselineCost = input.baselineCostTjsMinor ?? 0;
-  if (variantCost > 0 && (!input.ownerApprovalRef || input.ownerApprovalRef.trim().length === 0)) {
+  const variantCost = input.variantCostTjsMinor ?? null;
+  const baselineCost = input.baselineCostTjsMinor ?? null;
+  const nowIso = (input.now ?? new Date()).toISOString();
+  const times = [input.baselineStart, input.baselineEnd, input.variantStart, input.variantEnd];
+  if ([variantCost,baselineCost].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) ||
+      times.some(s => !Number.isFinite(Date.parse(s)) || new Date(s).toISOString() !== s) ||
+      input.baselineStart >= input.baselineEnd || input.variantStart >= input.variantEnd ||
+      input.baselineEnd > nowIso || input.variantEnd > nowIso) {
+    return { ok: false, reason: "invalid_measurement" };
+  }
+  if (((variantCost ?? 0) > 0 || (baselineCost ?? 0) > 0) && (!input.ownerApprovalRef || input.ownerApprovalRef.trim().length === 0)) {
     return { ok: false, reason: "owner_approval_required_for_cost" };
   }
 
   // Verify the material exists and is approved/published (never an unapproved draft).
-  const materialRow = await db
-    .prepare(`SELECT id, state FROM marketing_materials WHERE id = ?1`)
-    .bind(input.materialId)
-    .first<{ id: string; state: string }>();
-  if (!materialRow || (materialRow.state !== "READY" && materialRow.state !== "PUBLISHED")) {
-    return { ok: false, reason: "material_not_approved" };
-  }
-
-  const baseline = await queryWindowMetrics(
-    db,
-    input.materialId,
-    input.baselineStart,
-    input.baselineEnd,
-    baselineCost,
-  );
-  const variant = await queryWindowMetrics(
-    db,
-    input.materialId,
-    input.variantStart,
-    input.variantEnd,
-    variantCost,
-  );
+  const pair = await db.prepare(
+    `SELECT a.id AS baseline, b.id AS variant
+       FROM marketing_materials b JOIN marketing_materials a
+       ON a.creative_key = b.creative_key AND a.locale = b.locale
+       WHERE b.id = ? AND b.version = ? AND a.version = ?
+         AND a.state IN ('READY','PUBLISHED') AND b.state IN ('READY','PUBLISHED')`,
+  ).bind(input.materialId, input.variantRevision, input.baselineRevision)
+    .first<{ baseline: string; variant: string }>();
+  if (!pair) return { ok: false, reason: "material_not_approved" };
+  const baseline = await queryWindowMetrics(db, pair.baseline, input.baselineStart, input.baselineEnd, baselineCost, nowIso);
+  const variant = await queryWindowMetrics(db, pair.variant, input.variantStart, input.variantEnd, variantCost, nowIso);
 
   const minSampleViews = Math.max(1, input.minSampleViews ?? 10);
   let outcomeStatus: ExperimentOutcomeStatus;
@@ -199,7 +206,11 @@ export async function evaluateApprovedRevisionExperiment(
   // 1. Unsupported reach or external clicks NEVER justify a sale.
   // 2. Views rising while verified contribution falls -> revert/revise, never retain.
   // 3. Insufficient sample or zero verified sales in both windows -> unknown_insufficient_evidence.
-  if (variant.verifiedSales === 0 && baseline.verifiedSales === 0) {
+  if (variant.netContributionTjsMinor === null || baseline.netContributionTjsMinor === null) {
+    outcomeStatus = "unknown_insufficient_evidence";
+    limitationsNote = "Cost, order link or recognized refund evidence is incomplete.";
+    nextAdjustment = "Reconcile canonical facts before comparing the two versions.";
+  } else if (variant.verifiedSales === 0 && baseline.verifiedSales === 0) {
     outcomeStatus = "unknown_insufficient_evidence";
     limitationsNote =
       variant.externalClicks > 0 || variant.views > 0
@@ -240,7 +251,6 @@ export async function evaluateApprovedRevisionExperiment(
       "Revise a single concrete element (e.g., offer clarity or HSK level pairing) and re-measure on a comparable window.";
   }
 
-  const nowIso = (input.now ?? new Date()).toISOString();
   const id = `exp_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
   const experimentKind = input.experimentKind as AllowedExperimentKind;
 
@@ -264,7 +274,7 @@ export async function evaluateApprovedRevisionExperiment(
       input.baselineEnd,
       input.variantStart,
       input.variantEnd,
-      variantCost,
+      variantCost ?? 0, // No authorized new spend. Unknown measurement stays null in actual_outcome_json.
       input.ownerApprovalRef ?? null,
       outcomeStatus,
       JSON.stringify({ baseline, variant }),
