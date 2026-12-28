@@ -3,6 +3,7 @@
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import { actorLabel, authorize, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { prefixedHexId } from "../lib/ids";
@@ -47,12 +48,11 @@ const quoteReview = `JOIN custom_checkout_source_reviews review ON review.draft_
   JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document' AND se.owner_kind = 'owner'
     AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}`;
 const reviewLive = `julianday(review.observed_at) <= julianday('now') AND julianday(review.valid_until) > julianday('now')`;
-function isDirect(p: Principal) { return p.kind === "owner" && p.via !== "bridge"; }
 
 export async function recordOwnerQuoteSourceReview(db: D1Database, p: Principal, ref: string, key: string, raw: unknown) {
   const parsed = sourceBody.safeParse(raw);
   if (!parsed.success || !operationKeySchema.safeParse(key).success) return { outcome: "invalid_request" } as const;
-  if (!isDirect(p)) return { outcome: "forbidden" } as const;
+  if (!isOwner(p)) return { outcome: "forbidden" } as const;
   const v = parsed.data;
   const auth = authorize(p, { action: REVIEW, resource: { type: "order" }, operationKey: key, expectedRevision: v.expected_order_revision });
   if (!auth.allow) return { outcome: auth.code } as const;
@@ -108,7 +108,7 @@ type ReadyRoute = CustomCheckoutCostInput & { policy_version: number; coverage_i
   carrier_version: number; delivery_locality_id: string; locality_link_revision: number; pickup_point_name: string; locality_tj: string; locality_ru: string };
 
 export async function readOwnerQuoteCheckoutReadiness(db: D1Database, p: Principal, ref: string) {
-  if (!isDirect(p)) return null;
+  if (!isOwner(p)) return null;
   const current = await db.prepare(`SELECT o.revision AS order_revision, o.active_quote_revision AS quote_revision, draft.revision AS draft_revision,
     review.id AS source_review, (${validDraftAmounts}) AS has_amounts ${localDraft}
     LEFT JOIN custom_checkout_source_reviews review ON review.draft_id = draft.id AND review.draft_revision = draft.revision
@@ -140,7 +140,7 @@ export async function readOwnerQuoteCheckoutReadiness(db: D1Database, p: Princip
 export async function issueOwnerReviewedQuote(db: D1Database, p: Principal, ref: string, key: string, raw: unknown) {
   const parsed = issueBody.safeParse(raw);
   if (!parsed.success || !operationKeySchema.safeParse(key).success) return { outcome: "invalid_request" } as const;
-  if (!isDirect(p)) return { outcome: "forbidden" } as const;
+  if (!isOwner(p)) return { outcome: "forbidden" } as const;
   const v = parsed.data;
   const auth = authorize(p, { action: SEND, resource: { type: "order" }, operationKey: key, expectedRevision: v.expected_order_revision });
   if (!auth.allow) return { outcome: auth.code } as const;

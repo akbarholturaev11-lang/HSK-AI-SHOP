@@ -2,6 +2,7 @@
 // kit completeness, and verified tracking vs schematic ETA (S09.03a, S09.03b, S07.01a).
 import { customerNoticeSource } from "../notifications/sources";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
 
@@ -448,7 +449,7 @@ export async function recordParcelMilestone(
   if (parcel === null) return { outcome: "not_found" };
 
   if (input.verifiedTrackingProof !== undefined &&
-      (input.kind !== "tracking_update" || principal.kind !== "owner" || principal.via === "bridge" ||
+      (input.kind !== "tracking_update" || !isOwner(principal) ||
         input.verifiedTrackingProof !== parcel.evidence_ref || input.verifiedTrackingBatch !== parcel.batch_id ||
         input.evidenceRef !== undefined || input.revisedEtaAt !== undefined || input.freezeEstimate !== undefined)) {
     return { outcome: "conflict" };

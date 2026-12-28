@@ -165,6 +165,26 @@ const RECEIPT_WHERE =
   "id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ? AND consumed_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const RECEIPT_SQL = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE}`;
 
+// Spends one passkey approval that the write itself does not carry
+// (auth/owner-guard.ts). A spent approval passes again only for the operation
+// it already completed, so a retry after a lost answer gets the first result.
+export async function spendStepUpReceipt(
+  db: D1Database,
+  r: { receiptId: string; credentialId: string; action: string; payloadHash: string; operationKey: string },
+): Promise<boolean> {
+  const exact = [r.receiptId, r.credentialId, r.action, r.payloadHash] as const;
+  const spent = await db
+    .prepare(`UPDATE step_up_receipts SET consumed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE ${RECEIPT_WHERE}`)
+    .bind(...exact)
+    .run();
+  if (spent.meta.changes === 1) return true;
+  return (await db
+    .prepare(`SELECT 1 FROM step_up_receipts WHERE id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ?
+      AND consumed_at IS NOT NULL AND EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`)
+    .bind(...exact, r.operationKey)
+    .first()) !== null;
+}
+
 const CREATE_CREDENTIAL_UNQUARANTINED = ` AND NOT ${quarantinedSql("credential", "auth_credentials.id")}`;
 
 async function credentialLive(db: D1Database, id: string, sensitiveCreate = false): Promise<boolean> {
@@ -271,23 +291,28 @@ export async function guardedStepUpCreate(db: D1Database, w: GuardedStepUpCreate
   return create(db, { ...write, operation: { ...operation, payloadHash: hash } }, stepUpReceiptId);
 }
 
-// This path starts in the Shop's own Passkey-authenticated owner session.
-// Use the same receipt binding as guardedWrite, with an added actor binding
-// (the canonical actorLabel), and do not admit bridge or non-owner sessions.
-const DIRECT_CREATE_ACTOR = `EXISTS (SELECT 1 FROM auth_credentials
+// This path starts in a Passkey-authenticated owner session. Use the same
+// receipt binding as guardedWrite, with an added actor binding (the canonical
+// actorLabel). A new agent connection is made only in the Shop's own session,
+// never through the admin panel.
+const createActor = (ownSessionOnly: boolean) => `EXISTS (SELECT 1 FROM auth_credentials
   WHERE auth_credentials.id = step_up_receipts.session_credential_id
-    AND principal_kind = 'owner' AND via = 'direct' AND 'owner:' || principal_ref = ?
+    AND principal_kind = 'owner'${ownSessionOnly ? " AND via = 'direct'" : ""} AND 'owner:' || principal_ref = ?
     AND revoked_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     AND ${OWNER_ACTIVE}${CREATE_CREDENTIAL_UNQUARANTINED})`;
-const CREATE_RECEIPT_CHECK = `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE} AND ${DIRECT_CREATE_ACTOR}`;
-const CONSUMED_CREATE_RECEIPT_CHECK = `SELECT 1 FROM step_up_receipts
+const createReceiptCheck = (ownSessionOnly: boolean) =>
+  `SELECT 1 FROM step_up_receipts WHERE ${RECEIPT_WHERE} AND ${createActor(ownSessionOnly)}`;
+const consumedCreateReceiptCheck = (ownSessionOnly: boolean) => `SELECT 1 FROM step_up_receipts
   WHERE id = ? AND session_credential_id = ? AND action = ? AND payload_hash = ?
-    AND consumed_at IS NOT NULL AND ${DIRECT_CREATE_ACTOR}`;
+    AND consumed_at IS NOT NULL AND ${createActor(ownSessionOnly)}`;
 
 function create(db: D1Database, w: GuardedCreate): Promise<CreateResult>;
 function create(db: D1Database, w: GuardedCreate, receiptId: string): Promise<StepUpCreateResult>;
 async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Promise<StepUpCreateResult> {
   const table = ident(w.table);
+  const credentialGrant = table === "auth_credentials";
+  // Both kinds of agent connection: a catalog credential and an OAuth grant.
+  const ownSessionOnly = w.operation.action.startsWith("credential.");
   const receiptParams = receiptId === undefined
     ? []
     : [receiptId, w.credentialId, w.operation.action, w.operation.payloadHash, w.operation.actor];
@@ -297,7 +322,7 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
     // The same live session can recover its response after the one-use
     // receipt is spent, even after the receipt's issuance window ends.
     if (!(await credentialLive(db, w.credentialId, true))) return { outcome: "revoked" };
-    const bound = await db.prepare(CONSUMED_CREATE_RECEIPT_CHECK).bind(...receiptParams).first();
+    const bound = await db.prepare(consumedCreateReceiptCheck(ownSessionOnly)).bind(...receiptParams).first();
     return bound === null ? { outcome: "step_up_required" } : prior;
   };
   const prior = await readPrior();
@@ -311,7 +336,6 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
   // Auth credentials are immutable and do not have a revision column. Only
   // the owning session's exact, single-use Passkey approval may create one
   // through this path; its new random ID anchors the D1 batch and journal.
-  const credentialGrant = table === "auth_credentials";
   if (credentialGrant && (receiptId === undefined || w.operation.action !== "credential.grant_catalog" ||
       w.values.principal_kind !== "agent" || w.values.scopes !== CATALOG_AGENT_SCOPES || w.values.via !== "direct" ||
       typeof w.values.token_digest !== "string" || !/^[a-f0-9]{64}$/.test(w.values.token_digest))) {
@@ -321,7 +345,7 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
   const cols = [...(credentialGrant ? ["id"] : ["id", "revision", "last_operation_key"]), ...entries.map(([c]) => ident(c))];
   const pauses = w.pauseScopes ?? [];
   const guard = guardClauses(w.credentialId, pauses);
-  const receiptCheck = receiptId === undefined ? "" : ` AND EXISTS (${CREATE_RECEIPT_CHECK})`;
+  const receiptCheck = receiptId === undefined ? "" : ` AND EXISTS (${createReceiptCheck(ownSessionOnly)})`;
   // A digest cannot be reused, even after revocation or expiry.
   const unique = credentialGrant ? " AND NOT EXISTS (SELECT 1 FROM auth_credentials WHERE token_digest = ?)" : "";
   const uniqueParams = credentialGrant ? [w.values.token_digest as string] : [];
@@ -376,7 +400,7 @@ async function create(db: D1Database, w: GuardedCreate, receiptId?: string): Pro
   }
   if (await pauseActive(db, pauses)) return { outcome: "paused" };
   if (receiptId !== undefined &&
-      (await db.prepare(CREATE_RECEIPT_CHECK).bind(...receiptParams).first()) === null) {
+      (await db.prepare(createReceiptCheck(ownSessionOnly)).bind(...receiptParams).first()) === null) {
     return { outcome: "step_up_required" };
   }
   if (credentialGrant &&

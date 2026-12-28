@@ -3,6 +3,7 @@
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { payloadHash } from "../auth/operator";
+import { isOwner } from "../auth/owner-guard";
 import { actorLabel, authorize, type Principal } from "../auth/policy";
 import { loadEvidence } from "../evidence/store";
 import { prefixedHexId } from "../lib/ids";
@@ -41,7 +42,7 @@ export async function changeReviewedReceivingMethod(
 ) {
   const parsed = bodySchema.safeParse(raw);
   if (!parsed.success || !operationKeySchema.safeParse(key).success) return { outcome:"invalid_request" } as const;
-  if (p.kind !== "owner" || p.via === "bridge") return { outcome:"forbidden" } as const;
+  if (!isOwner(p)) return { outcome:"forbidden" } as const;
   const v = parsed.data;
   const action = v.state === "active" ? activate : deactivate;
   const allowed = authorize(p, { action, resource: { type: "payment" }, operationKey: key, expectedRevision: v.expected_revision });

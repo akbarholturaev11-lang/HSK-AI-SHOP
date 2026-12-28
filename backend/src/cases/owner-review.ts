@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { runUpdate } from "../operations";
@@ -22,7 +23,7 @@ export async function readOwnerReturnReview(db:D1Database, id:string) {
 }
 
 export async function saveOwnerReturnReview(db:D1Database,p:Principal,id:string,key:string,raw:unknown){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   const value=disposition.safeParse(raw);
   if(!value.success)return {outcome:"invalid_request"} as const;
   const body=value.data,action="cases.owner_review";

@@ -15,6 +15,7 @@
 // - Exactly one eligible route => requiresSelector: false.
 
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
 import { journalEntry } from "../db";
@@ -391,7 +392,7 @@ export async function updateCarrierService(
   const verifiedHash = verified ? await digestToken(JSON.stringify(["carrier.reviewed_state",input.carrierServiceId,input.expectedRevision,
     input.status,input.evidenceRef,input.supportsLastMile,input.verifiedApplicability])) : null;
   if (verified) {
-    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    if(!isOwner(principal))return {outcome:"forbidden"};
     const prior=await journalEntry(db,input.key);
     if(prior) {
       if(prior.action!=="carrier.update"||prior.actor!==principal.ref||prior.resource_type!=="carrier_services"||

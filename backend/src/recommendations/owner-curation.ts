@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { loadEvidence } from "../evidence/store";
@@ -13,7 +14,7 @@ const schema=z.discriminatedUnion("state",[
     evidence_ref:z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/),confirmed_learning_relevance:z.literal(true)}).strict(),
   z.object({state:z.literal("inactive"),source:product,complement:product,expected_revision:rev.min(1)}).strict(),
 ]);
-export function directCurator(p:Principal){return p.kind==="owner"&&p.via!=="bridge"&&p.credentialId!==null;}
+export function directCurator(p:Principal){return isOwner(p);}
 const TABLE="complementary_product_links";
 export async function curateComplement(db:D1Database,p:Principal,key:string,raw:unknown){
   if(!directCurator(p))return {outcome:"forbidden"} as const;

@@ -4,9 +4,9 @@
 
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
+import { LIVE_OWNER_SQL, isOwner } from "../auth/owner-guard";
 import { actorLabel, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
-import { quarantinedSql } from "../recovery/gates";
 
 export type OwnerAlertCategory =
   | "payment_exception"
@@ -513,7 +513,7 @@ export async function reviewOwnerAlert(
   db: D1Database, principal: Principal, id: string, expectedRevision: number,
   action: "acknowledge" | "resolve", key: string,
 ) {
-  if (principal.kind !== "owner" || principal.via === "bridge") return { outcome: "forbidden" } as const;
+  if (!isOwner(principal)) return { outcome: "forbidden" } as const;
   if (!operationKeySchema.safeParse(key).success || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
     return { outcome: "invalid_request" } as const;
   }
@@ -522,10 +522,7 @@ export async function reviewOwnerAlert(
   const old = action === "acknowledge" ? "OPEN" : "ACKNOWLEDGED";
   const state = action === "acknowledge" ? "ACKNOWLEDGED" : "RESOLVED";
   const hash = await digestToken(JSON.stringify([name, id, expectedRevision]));
-  const session = `EXISTS (SELECT 1 FROM auth_credentials a JOIN operators p ON p.id = a.principal_ref
-    WHERE a.id = ? AND a.principal_ref = ? AND a.principal_kind = 'owner' AND a.via = 'direct' AND p.status = 'active'
-    AND a.revoked_at IS NULL AND julianday(a.expires_at) > julianday('now') AND NOT ${quarantinedSql("credential", "a.id")})`;
-  if (!await db.prepare(`SELECT 1 WHERE ${session}`).bind(principal.credentialId, principal.ref).first()) return { outcome: "unauthorized" } as const;
+  if (!await db.prepare(`SELECT 1 WHERE ${LIVE_OWNER_SQL}`).bind(principal.credentialId, principal.ref).first()) return { outcome: "unauthorized" } as const;
   const prior = async () => {
     const recorded = await journalEntry(db, key);
     if (!recorded) return null;
@@ -543,7 +540,7 @@ export async function reviewOwnerAlert(
   const next = expectedRevision + 1;
   const [change] = await db.batch([
     db.prepare(`UPDATE owner_alerts SET state = ?, ${actorColumn} = ?, ${timeColumn} = ?, updated_at = ?, revision = ?
-      WHERE id = ? AND state = ? AND revision = ? AND ${session}
+      WHERE id = ? AND state = ? AND revision = ? AND ${LIVE_OWNER_SQL}
       AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`)
       .bind(state, actor, now, now, next, id, old, expectedRevision, principal.credentialId, principal.ref, key),
     db.prepare(`INSERT INTO operation_journal (operation_key,actor,action,payload_hash,resource_type,resource_id,expected_revision,result_revision)

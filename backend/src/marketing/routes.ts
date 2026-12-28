@@ -16,6 +16,7 @@ import {
   listPublicationsForMaterial,
   queueMarketingPublication,
 } from "./publish";
+import { panelApproval } from "../auth/owner-guard";
 
 const destinationBodySchema = z
   .object({
@@ -225,6 +226,7 @@ ownerMarketing.post("/publications", async (c) => {
   const parsed = queuePublicationSchema.safeParse(raw);
   if (!parsed.success) return fail(c, "invalid_request");
   const d = parsed.data;
+  if (!(await panelApproval(c, "marketing.publish", d.material_id, d))) return fail(c, "step_up_required");
   const res = await queueMarketingPublication(c.env.SHOP_DB, c.get("principal"), {
     materialId: d.material_id,
     destinationIds: d.destination_ids,
@@ -272,6 +274,7 @@ ownerMarketing.post("/publications/:id/continue", async (c) => {
   const parsed = continuePublicationSchema.safeParse(raw);
   if (!parsed.success) return fail(c, "invalid_request");
   const d = parsed.data;
+  if (d.action === "resume_held" && !(await panelApproval(c, "marketing.publish", c.req.param("id"), d))) return fail(c, "step_up_required");
   const res = await continuePublicationByOwner(c.env.SHOP_DB, c.get("principal"), {
     publicationId: c.req.param("id"),
     action: d.action,

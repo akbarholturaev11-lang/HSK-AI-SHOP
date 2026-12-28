@@ -340,7 +340,7 @@ export async function reconcileActualBankReceipt(
   const custom = inst.screen_code === "C07";
   const proof = input.customBankProof;
   const approval = input.ownerApproval;
-  if (approval && (!custom || principal.via === "bridge")) return {outcome:"forbidden"};
+  if (approval && !custom) return {outcome:"forbidden"};
   const exactApprovalHash = approval ? await stepUpPayloadHash("payment.reconcile_bank",inst.id,approval.body) : null;
   if (custom) {
     if (principal.credentialId === null) return { outcome: "forbidden" };

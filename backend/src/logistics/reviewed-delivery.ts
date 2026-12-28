@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { carrierDeliveryBuyerCommand, carrierDeliveryOwnerCommand, reviewedDeliveryActionSchema,
   type OwnerReviewedCarrierDelivery, type ReviewedCarrierDelivery } from "@hsk-ai-shop/shared";
+import { isOwner } from "../auth/owner-guard";
 import { actorLabel, type Principal } from "../auth/policy";
 import { digestToken } from "../auth/credentials";
 import { journalEntry, type Condition, type DependentInsert, type SqlValue } from "../db";
@@ -123,7 +124,7 @@ export async function readBuyerReviewedDelivery(db: D1Database, p: Principal, or
   return {phase:"awaiting_consent",carrier_name:b.carrier_name,intent_revision:b.intent_revision,address_label:a.label,quote:quoteView(q)};
 }
 export async function readOwnerReviewedDelivery(db: D1Database, p: Principal, batch: string, parcel: string): Promise<OwnerReviewedCarrierDelivery | null> {
-  if(p.kind!=="owner" || p.via==="bridge")return null;
+  if(!isOwner(p))return null;
   const ref={batch,parcel};
   const history=await attempt(db,ref);
   if(history){
@@ -155,7 +156,7 @@ export async function readOwnerReviewedDelivery(db: D1Database, p: Principal, ba
 export async function reviewedDeliveryCommand(db:D1Database,p:Principal,ref:Ref,key:string,v:Buyer|Owner):Promise<Outcome>{
   const buyer=v.action==="request" || v.action==="accept" || v.action==="choose_pickup";
   if (p.credentialId===null || (buyer ? p.kind!=="customer" || !("customer" in ref) || ref.customer!==p.ref
-    : p.kind!=="owner" || p.via==="bridge" || !("batch" in ref))) return {outcome:"forbidden"};
+    : !isOwner(p) || !("batch" in ref))) return {outcome:"forbidden"};
   const action=`logistics.carrier_${v.action}`, actor=actorLabel(p);
   const hash=await digestToken(JSON.stringify([ref,v]));
   const replay=async ():Promise<Outcome|null>=>{

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { priorCreate } from "../db";
 import { runCreate,storedResult } from "../operations";
@@ -11,7 +12,7 @@ const mutation=z.object({
   hourly_value_tjs_minor:z.number().int().min(0).max(100_000_000).nullable(),
 }).strict();
 const table="shop_owner_work_time_versions";
-export const directTimeOwner=(p:Principal)=>p.kind==="owner"&&p.via!=="bridge"&&p.credentialId!==null;
+export const directTimeOwner=(p:Principal)=>isOwner(p);
 function currentWeek(now:Date){
   const day=new Date(now.getTime()+5*3600_000);
   day.setUTCHours(0,0,0,0);

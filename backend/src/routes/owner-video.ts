@@ -39,7 +39,6 @@ ownerVideo.get("/products/:id/video", async (c) => {
 // The body goes to storage as it arrives, so it needs a length up front.
 ownerVideo.post("/products/:id/video", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKey(c);
   const sha256 = digestHex(c.req.header(CONTENT_DIGEST_HEADER));
   const length = c.req.header("Content-Length") ?? "";
@@ -61,7 +60,6 @@ ownerVideo.post("/products/:id/video", async (c) => {
 
 ownerVideo.post("/videos/:id/review", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKey(c);
   const body = reviewProductVideoRequestSchema.safeParse(await jsonBody(c));
   if (!key.success || !body.success) return fail(c, "invalid_request");
@@ -74,7 +72,6 @@ ownerVideo.post("/videos/:id/review", async (c) => {
 
 ownerVideo.post("/videos/:id/retire", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKey(c);
   const body = retireProductVideoRequestSchema.safeParse(await jsonBody(c));
   if (!key.success || !body.success) return fail(c, "invalid_request");

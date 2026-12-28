@@ -1,4 +1,5 @@
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { journalEntry, priorCreate, type DependentInsert } from "../db";
 import { loadEvidence } from "../evidence/store";
@@ -16,7 +17,7 @@ export const currentCoverageReview = (coverage: "cov" | "v", service: "cs" | "p"
 type CoverageInput = { key:string; carrierId:string; carrierVersion:number; localityId:string; destinationId:string;
   proof:string; pickupName:string;pickupAddress:string;lastMile:boolean;expectedRevision:number;effectiveAt:string;validUntil:string|null };
 export async function createReviewedCoverage(db:D1Database,p:Principal,v:CoverageInput){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   const hash=await digestToken(JSON.stringify(["carrier.coverage_verified",v.carrierId,v.carrierVersion,v.localityId,v.destinationId,
     v.proof,v.pickupName,v.pickupAddress,v.lastMile,v.expectedRevision,v.effectiveAt,v.validUntil]));
   const id=`clc_${(await digestToken(`clc:${v.carrierId}:${v.localityId}`)).slice(0,20)}`;

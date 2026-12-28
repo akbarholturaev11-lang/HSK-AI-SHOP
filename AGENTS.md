@@ -48,6 +48,9 @@ Set `WRANGLER_SEND_METRICS=false` when running wrangler locally.
   - A screen that is not Home, search or a product is a `laterView`, fetched in the background after the first page.
   - Check a change to any of this in Safari on an iOS simulator with the script held back; Chromium and Playwright's WebKit do not show the problem.
 - Every API route lives under `/api/v1`. New route groups deny by default.
+- The owner has two doors: the Shop's own passkey session and the admin panel in HSK AI. Both use `backend/src/auth/owner-guard.ts`;
+  do not test `via` in a route. Through the panel, what publishes or removes, or touches money, a limit or a receiving account needs a
+  passkey for that exact content. `owner-guard.test.ts` lists every owner write and fails until a new one is sorted. Agent connections stay in the Shop.
 - Every state write goes through `guardedWrite` with an expected revision and an
   `Idempotency-Key`.
 - Customer storefront and listing content: TJ first, RU second. The owner-approved standalone admin redesign uses Uzbek Cyrillic for operator UI; do not change the customer locale, listing data contract, or auth.

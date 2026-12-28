@@ -1,6 +1,7 @@
 // Step 13.1. Shop-owned stock lots by SKU, location and custody, atomic FIFO reserve/consume,
 // shared idempotent movement paths, and A02.4 stock position summary (S09.04a, S09.04b).
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate } from "../operations";
 import { journalEntry, priorCreate, type DependentInsert } from "../db";
@@ -135,7 +136,7 @@ export async function postStockLot(
   const payloadHash = await digestToken(JSON.stringify(["stock.lot_post", input, ...(exactPack?[exactPack.fingerprint]:[])]));
   const operation={key:input.key,actor:principal.ref,action:"stock.lot_post",payloadHash};
   if(proof){
-    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    if(!isOwner(principal))return {outcome:"forbidden"};
     const past=await priorCreate(db,"stock_lots",operation);
     if(past?.outcome==="key_reused")return past;
     if(past?.outcome==="replayed"){
@@ -355,7 +356,7 @@ export async function freezeDisputedLot(
   const incident=input.exactIncident;
   const payloadHash = await digestToken(JSON.stringify(["stock.lot_freeze", input]));
   if(incident){
-    if(principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    if(!isOwner(principal))return {outcome:"forbidden"};
     const prior=await journalEntry(db,input.key);
     if(prior){
       if(prior.action!=="stock.lot_freeze"||prior.actor!==principal.ref||prior.payload_hash!==payloadHash||

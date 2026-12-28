@@ -635,28 +635,30 @@ export interface SourceView {
 // Internal read for the catalog service; routes that expose it check access.
 export async function listSources(db: D1Database, skuId: string, now: Date = new Date()): Promise<SourceView[]> {
   const rows = (await db.prepare("SELECT * FROM supplier_sources WHERE sku_id = ? ORDER BY created_at, id").bind(skuId).all<Record<string, unknown>>()).results;
-  return rows.map((r) => {
-    const expiresAt = (r.expires_at as string | null) ?? null;
-    return {
-      id: String(r.id),
-      skuId: String(r.sku_id),
-      provider: String(r.provider),
-      listingRef: String(r.listing_ref),
-      exactVariantRef: String(r.exact_variant_ref),
-      status: String(r.status),
-      verificationState: String(r.verification_state),
-      priceMinor: (r.source_price_minor as number | null) ?? null,
-      currency: (r.currency as string | null) ?? null,
-      moq: (r.moq as number | null) ?? null,
-      availability: r.availability_state as Availability,
-      qty: (r.source_qty as number | null) ?? null,
-      observedAt: (r.observed_at as string | null) ?? null,
-      expiresAt,
-      materialRevision: Number(r.material_revision),
-      revision: Number(r.revision),
-      usable: r.status === "ACTIVE" && r.verification_state === "VERIFIED" && expiresAt !== null && expiresAt > iso(now),
-    };
-  });
+  return rows.map((r) => sourceView(r, now));
+}
+
+export function sourceView(r: Record<string, unknown>, now: Date): SourceView {
+  const expiresAt = (r.expires_at as string | null) ?? null;
+  return {
+    id: String(r.id),
+    skuId: String(r.sku_id),
+    provider: String(r.provider),
+    listingRef: String(r.listing_ref),
+    exactVariantRef: String(r.exact_variant_ref),
+    status: String(r.status),
+    verificationState: String(r.verification_state),
+    priceMinor: (r.source_price_minor as number | null) ?? null,
+    currency: (r.currency as string | null) ?? null,
+    moq: (r.moq as number | null) ?? null,
+    availability: r.availability_state as Availability,
+    qty: (r.source_qty as number | null) ?? null,
+    observedAt: (r.observed_at as string | null) ?? null,
+    expiresAt,
+    materialRevision: Number(r.material_revision),
+    revision: Number(r.revision),
+    usable: r.status === "ACTIVE" && r.verification_state === "VERIFIED" && expiresAt !== null && expiresAt > iso(now),
+  };
 }
 
 // One source with the link and exact variant a fresh look must match. Routes

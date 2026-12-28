@@ -266,6 +266,8 @@ Design chosen by default (reversible; each line says what it changes):
 
 Open for the owner: building the Shop context needs code in HSK-AI-Bot (its own PR there, separate from Shop PR #2). Asked in the report of 2026-12-18.
 
+2026-12-28, approved by the owner with the panel plan (HSK-AI-Bot, `shop-workspace-and-agent-delegation`, decision 3): the panel's sign-in counts as the owner's, so the Shop stops turning the panel away from its owner sections. Texts, photos, stock, carriers and tracking need no second passkey. Row 5 covers money, limits, receiving accounts, publishing and removal. Agent connections stay in the Shop's own settings.
+
 ### Implementation defaults — task 4.4, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.

@@ -14,6 +14,7 @@ import { app } from "../src/index";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
 import { createOffer, createProduct, resolveSku } from "../src/catalog";
+import { getAdminProduct, listAdminProducts } from "../src/catalog/admin";
 import { attachSource } from "../src/catalog/sources";
 import { createJob } from "../src/jobs";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
@@ -423,4 +424,34 @@ it("reads exact Shop-owned SKU movement evidence without treating neighboring or
   expect((await app.request(`/api/v1/owner${path}`, { headers: { Cookie: `__Host-hsk_shop_owner=${agentToken}` } }, env())).status).toBe(403);
   expect((await ownerReq("GET", "/skus/sku_bbbbbbbbbbbbbbbbbbbbbb/stock-ledger")).status).toBe(404);
   expect((await ownerReq("POST", path, {}, key())).status).toBe(404);
+});
+
+it("reads the owner's list and one product in one database trip, however many products there are", async () => {
+  const first = await seedProductWithSku();
+  const made = (await ownerReq("POST", "/offers", { sku_id: first.skuId, channel: "laklak" }, key()));
+  const { offer_id } = (await made.json()) as { offer_id: string };
+  await ownerReq("POST", `/offers/${offer_id}`, { expected_revision: 1, price_tjs_minor: 8500 }, key());
+  const second = await createProduct(db, owner, {
+    key: key(), slug: "second", titleTj: "Дуюм", titleRu: "Второй", scope: "educational", categories: ["books"],
+  });
+  expect(second.outcome).toBe("applied");
+  let trips = 0;
+  const counted = new Proxy(db, { get(target, name) {
+    if (name === "batch") return (statements: D1PreparedStatement[]) => { trips += 1; return target.batch(statements); };
+    const value = Reflect.get(target, name) as unknown;
+    return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+  } });
+  const list = await listAdminProducts(counted, owner);
+  if (list.outcome !== "ok") throw new Error(list.outcome);
+  expect(trips).toBe(1);
+  expect(list.products).toHaveLength(2);
+  expect(list.products.find((p) => p.id === first.productId)).toMatchObject({
+    sku_count: 1, offer_count: 1, stale_offer_count: 1, pending_evidence_count: 2, photo_id: null, price_tjs_minor: 8500,
+  });
+  expect(list.products.find((p) => p.slug === "second")).toMatchObject({ sku_count: 0, offer_count: 0, pending_evidence_count: 0, price_tjs_minor: null });
+  const one = await getAdminProduct(counted, owner, first.productId);
+  expect(trips).toBe(2);
+  if (one.outcome !== "ok") throw new Error(one.outcome);
+  expect(one.product.skus[0]).toMatchObject({ id: first.skuId, offers: [{ id: offer_id, price_tjs_minor: 8500 }], sources: [{ id: first.sourceId }] });
+  expect(one.product.pending_jobs.map((job) => job.id)).toEqual([first.jobId]);
 });

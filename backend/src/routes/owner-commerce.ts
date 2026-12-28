@@ -5,6 +5,7 @@ import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerOrdersSchema, ownerOrderViewSchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
+import { isOwner, panelApproval } from "../auth/owner-guard";
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
 import { decideOwnerQuote, readOwnerQuoteDecision } from "../quotes/owner-decision";
@@ -119,7 +120,9 @@ ownerCommerce.post("/custom-commerce/quotes/:ref/issuance", async (c) => {
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!ref.success || !key.success) return fail(c, "invalid_request");
-  const r = await issueOwnerReviewedQuote(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c));
+  const body = await jsonBody(c);
+  if (!(await panelApproval(c, "order.issue_reviewed_quote", ref.data, body))) return fail(c, "step_up_required");
+  const r = await issueOwnerReviewedQuote(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, body);
   if (r.outcome === "applied" || r.outcome === "replayed") return c.json({ quote_revision: r.quote_revision }, 200);
   return fail(c, r.outcome);
 });
@@ -182,7 +185,6 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
 
 // A06.2: exact Custom instruction receipts; a customer attachment is not bank evidence.
 ownerCommerce.get("/custom-commerce/payments/:ref/receipts", async (c) => {
-  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   if (!ref.success) return fail(c, "invalid_request");
   const rows = await c.env.SHOP_DB.prepare(`SELECT r.id, r.revision, r.status, r.submitted_at, valid.id AS evidence_id,
@@ -206,12 +208,12 @@ const rejectEvidenceBody = z.object({
 
 ownerCommerce.post("/custom-commerce/payments/:ref/receipts/:id/reject", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   const id = z.string().regex(/^prs_[a-zA-Z0-9_-]{10,60}$/).safeParse(c.req.param("id"));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const body = rejectEvidenceBody.safeParse(await jsonBody(c));
   if (!ref.success || !id.success || !key.success || !body.success) return fail(c, "invalid_request");
+  if (!(await panelApproval(c, "payment.reject_receipt", id.data, body.data))) return fail(c, "step_up_required");
   const sameCustomer = await c.env.SHOP_DB.prepare(`SELECT 1 FROM payment_instruction_receipts r
     JOIN payment_instructions p ON p.id = r.instruction_id
     JOIN orders o ON o.order_ref = p.order_ref AND o.customer_id = r.submitted_by
@@ -243,7 +245,6 @@ const bankReconcileBody = z.object({
 }).strict();
 
 ownerCommerce.get("/custom-commerce/payments/:ref/bank-review", async (c) => {
-  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   if (!ref.success) return fail(c, "not_found");
   const instruction = await c.env.SHOP_DB.prepare(`SELECT p.id AS instruction_id, p.revision, p.receiving_method_version AS receiving_version,
@@ -256,7 +257,6 @@ ownerCommerce.get("/custom-commerce/payments/:ref/bank-review", async (c) => {
 
 ownerCommerce.post("/custom-commerce/payments/:ref/bank-review", async (c) => {
   const p = c.get("principal");
-  if (p.via === "bridge") return fail(c, "forbidden");
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const body = bankReconcileBody.safeParse(await jsonBody(c));
@@ -355,7 +355,7 @@ ownerCommerce.get("/custom-commerce/refunds", async (c) => {
 
 
 ownerCommerce.get("/return-cases/:case/review",async(c)=>{
-  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const p=c.get("principal");if(!isOwner(p))return fail(c,"forbidden");
   const ref=returnCaseRef.safeParse(c.req.param("case"));if(!ref.success)return fail(c,"not_found");
   const caseReview=await readOwnerReturnReview(c.env.SHOP_DB,ref.data);
   if(!caseReview)return fail(c,"not_found");
@@ -389,7 +389,9 @@ ownerCommerce.post("/return-cases/:case/refunds/:intent/transfer",async(c)=>{
 ownerCommerce.post("/return-cases/:case/refund-destination-review",async(c)=>{
   const ref=returnCaseRef.safeParse(c.req.param("case")),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if(!ref.success||!key.success)return fail(c,"invalid_request");
-  const r=await certifyOwnerRefundDestination(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,await jsonBody(c),refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
+  const body=await jsonBody(c);
+  if(!(await panelApproval(c,"refunds.destination_review",ref.data,body)))return fail(c,"step_up_required");
+  const r=await certifyOwnerRefundDestination(c.env.SHOP_DB,c.get("principal"),ref.data,key.data,body,refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY));
   if(r.outcome!=="saved")return fail(c,r.outcome);
   return c.json({revision:r.revision},200,{"Cache-Control":"private, no-store"});
 });
