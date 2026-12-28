@@ -51,9 +51,6 @@
 
 @media (width < 64rem) {
   .shop-admin .shop-admin-body { padding-bottom: calc(4rem + env(safe-area-inset-bottom)); }
-  .shop-admin :is(input:not([type=checkbox], [type=radio], [type=submit]), select, textarea) {
-    font-size: max(1rem, 1em);
-  }
 }
 
 .shop-admin {
