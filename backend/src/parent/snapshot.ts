@@ -5,8 +5,9 @@
 //     the Shop, and the Shop reads nothing about learners.
 //   - Only public facts of published educational products leave: names, the
 //     seller's own product page, learning tags, whether a channel sells now,
-//     and the approved video. Never a price, cost, supplier, stock count or
-//     customer.
+//     the approved video and, while it is on sale, the public price and the
+//     approved photo (owner, 2026-12-28). Never a cost, supplier, stock count
+//     or customer.
 //   - A buyer goes straight to the seller (owner, 2026-12-28): the address of a
 //     LakLak offer is its page at LakLak, that of a China preorder its page in
 //     the Shop. HSK AI puts no button on an address of the other seller.
@@ -19,6 +20,7 @@ import type { ParentSnapshotOutcome } from "@hsk-ai-shop/shared";
 import { MAX_LEARNING_TAGS, videoLanguageSchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import { enabledChannels, isDirectLaklakProductUrl, projectSku, type LaklakLinkPolicy, type OfferRow, type PublicOffer } from "../catalog/offers";
+import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import { learningTags, PUBLIC_VIDEO_PREDICATE } from "../media/video";
 import { runUpdate } from "../operations";
 import { readSnapshotState } from "./state";
@@ -46,6 +48,9 @@ export interface SnapshotOffer {
   tags: string[];
   titles: { tj: string; ru: string };
   video?: { url: string; duration_seconds: number; languages: string[] };
+  // Of the variant the address leads to; both only while it is on sale.
+  photo_url?: string;
+  price_tjs_minor?: number;
 }
 
 export interface SnapshotCatalogOptions {
@@ -63,20 +68,29 @@ function shortTitle(title: string): string {
 
 type CatalogRow = OfferRow & {
   product_id: string; slug: string; title_tj: string; title_ru: string; tags: string;
-  video_id: string | null; duration_seconds: number | null; languages: string | null;
+  video_id: string | null; duration_seconds: number | null; languages: string | null; photo_id: string | null;
   new_orders_paused: number;
 };
 
 // Most useful first, so a cut at the size limit drops what HSK AI needs least:
-// it shows a video only for a product with a learning tag.
+// it uses only a product with a learning tag, and only while it is on sale.
 const usefulness = (o: SnapshotOffer) =>
-  (o.video !== undefined && o.tags.length > 0 ? 4 : 0) + (o.available ? 2 : 0) + (o.video !== undefined ? 1 : 0);
+  (o.tags.length > 0 ? 4 : 0) + (o.available ? 2 : 0) + (o.video !== undefined ? 1 : 0);
 
 // The page where this offer is sold now, or null when nobody can buy it there:
 // a LakLak listing without LakLak's own product page counts as not on sale.
 function sellerPage(offer: PublicOffer, shopPage: string): string | null {
   if (offer.action?.kind === "link_out") return isDirectLaklakProductUrl(offer.action.url) ? offer.action.url : null;
   return offer.action === null ? null : shopPage;
+}
+
+// What a buyer sees of the variant on sale: its address, price and photo.
+function onSale(offer: PublicOffer, url: string, photoId: string | null, shopOrigin: string): Pick<SnapshotOffer, "available" | "url" | "photo_url" | "price_tjs_minor"> {
+  return {
+    available: true, url,
+    ...(photoId === null ? {} : { photo_url: `${shopOrigin}/api/v1/catalog/media/${photoId}.webp` }),
+    ...(offer.price_tjs_minor === null ? {} : { price_tjs_minor: offer.price_tjs_minor }),
+  };
 }
 
 export async function snapshotOffers(db: D1Database, options: SnapshotCatalogOptions): Promise<SnapshotOffer[]> {
@@ -87,6 +101,7 @@ export async function snapshotOffers(db: D1Database, options: SnapshotCatalogOpt
            o.observed_at, o.expires_at, o.eta_min_days, o.eta_max_days, o.destination_ref,
            p.id AS product_id, p.slug, p.title_tj, p.title_ru, p.tags,
            v.id AS video_id, v.duration_seconds, v.languages,
+           (SELECT id FROM sku_media WHERE sku_id = s.id AND ${PUBLIC_SKU_MEDIA_PREDICATE} ORDER BY sort_order, id LIMIT 1) AS photo_id,
            EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1) AS new_orders_paused
     FROM products p
     JOIN skus s ON s.product_id = p.id AND s.status = 'ACTIVE'
@@ -112,14 +127,13 @@ export async function snapshotOffers(db: D1Database, options: SnapshotCatalogOpt
       const known = offers.get(key);
       if (known !== undefined) {
         // The address is that of a variant on sale, not of one that is sold out.
-        if (!known.available && url !== null) Object.assign(known, { available: true, url });
+        if (!known.available && url !== null) Object.assign(known, onSale(offer, url, p.photo_id, options.shopOrigin));
         continue;
       }
       offers.set(key, {
         ref: p.product_id,
         source,
-        available: url !== null,
-        url: url ?? shopPage,
+        ...(url === null ? { available: false, url: shopPage } : onSale(offer, url, p.photo_id, options.shopOrigin)),
         tags: learningTags(JSON.parse(p.tags) as string[]).slice(0, MAX_LEARNING_TAGS),
         titles: { tj: shortTitle(p.title_tj), ru: shortTitle(p.title_ru) },
         ...(p.video_id === null || p.duration_seconds === null || p.languages === null ? {} : {

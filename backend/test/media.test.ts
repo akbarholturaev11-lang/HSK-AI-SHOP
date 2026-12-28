@@ -442,7 +442,8 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     const rendered = await guest(advertisedUrl);
     expect(rendered.status).toBe(200);
     expect(rendered.headers.get("Content-Type")).toBe("image/webp");
-    expect(rendered.headers.get("Cache-Control")).toBe("no-store");
+    expect(rendered.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(rendered.headers.get("Cross-Origin-Resource-Policy")).toBe("cross-origin");
     expect(rendered.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect((await app.request(advertisedUrl, { method: "POST" }, catalogEnv())).status).toBe(405);
     expect(inspectWebpSquare(new Uint8Array(await rendered.arrayBuffer())))
