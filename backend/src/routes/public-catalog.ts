@@ -2,7 +2,7 @@
 // Worldwide public browsing without sign-in or IP blocking (S01.01, S04.01a, S04.01b).
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
-import { getPublicCatalogMedia, getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
+import { getPublicProductDetail, listHomeCatalog, publicMediaKey, searchPublicCatalog } from "../catalog/list";
 import { publicChannels, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
 import { publicVideoFile, videoResponse } from "../media/video";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -119,13 +119,34 @@ publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allo
 // Existing guest URL emitted by products, catalog cards and Favorites, and by
 // HSK AI, which shows the photo on its own origin. Another photo has another
 // id, so a copy may be cached, as with the video below.
+//
+// The store of pictures is far from the buyer and adds up to half a second. The
+// bytes of one id never change, so the edge next to the buyer keeps a copy.
+// Whether the picture may be shown is still asked every time, side by side.
 publicCatalog.get("/media/:file", async (c) => {
   const id = MEDIA_FILE.exec(c.req.param("file"))?.[1];
   if (id === undefined) return fail(c, "not_found");
-  const object = await getPublicCatalogMedia(c.env.SHOP_DB, c.env.SHOP_MEDIA, id, catalogOptions(c, "shop"));
-  if (object === null) return fail(c, "not_found");
+  const nearby = typeof caches === "undefined" ? null : caches.default;
+  const place = `${c.get("config").origin}/api/v1/catalog/media-copy/${id}`;
+  const [key, copy] = await Promise.all([
+    publicMediaKey(c.env.SHOP_DB, id, catalogOptions(c, "shop")),
+    nearby?.match(place).catch(() => undefined),
+  ]);
+  if (key === null) return fail(c, "not_found");
+  let bytes = await copy?.arrayBuffer();
+  if (bytes === undefined) {
+    const object = await c.env.SHOP_MEDIA.get(key);
+    if (object === null) return fail(c, "not_found");
+    bytes = await object.arrayBuffer();
+    if (nearby !== null) {
+      // A copy that could not be kept only costs the next buyer the same wait.
+      c.executionCtx.waitUntil(nearby.put(place, new Response(bytes.slice(0), {
+        headers: { "Content-Type": "image/webp", "Cache-Control": "public, max-age=2592000" },
+      })).catch(() => undefined));
+    }
+  }
   c.set("sharedCache", true);
-  return new Response(await object.arrayBuffer(), {
+  return new Response(bytes, {
     headers: {
       "Content-Type": "image/webp",
       "Content-Security-Policy": "sandbox",
