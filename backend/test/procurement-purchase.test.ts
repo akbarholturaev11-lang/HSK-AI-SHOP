@@ -359,6 +359,9 @@ describe("Step 11.1 A03.3 source comparison, owner-only manual purchase, timeout
     expect(src.outcome).toBe("applied");
     if (src.outcome !== "applied") return;
 
+    const buyFrom = async () => ((await (await app.request("/api/v1/owner/custom-commerce/purchases", { headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}` } },
+      testEnvBindings({ SHOP_DB: db }))).json()) as { items: { source_url: string | null }[] }).items[0]?.source_url;
+    expect(await buyFrom()).toMatch(/^supplier:\/\//);
     const started = await startOwnerPurchase(db, owner, {
       taskId,
       sourceId: src.sourceId,

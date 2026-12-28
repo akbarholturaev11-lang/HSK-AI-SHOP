@@ -15,7 +15,7 @@ const quote = z.object({
 }).strict();
 const purchase = z.object({
   order_ref: z.string(), task_status: z.enum(["prepared_pending_checks", "ready_to_purchase"]), contract_kind: z.enum(["salam", "custom_agency"]),
-  supplier_platform: text, exact_variant_spec: text, quantity: number,
+  supplier_platform: text, source_url: text.optional(), exact_variant_spec: text, quantity: number,
   attempt_status: z.enum(["in_progress", "outcome_unknown", "confirmed_purchased", "failed_not_purchased", "cancelled_before_purchase"]).nullable(),
   approved_ceiling_minor: number, approved_currency: currency, actual_cost_minor: number, actual_currency: currency, purchased_at: text,
 }).strict();

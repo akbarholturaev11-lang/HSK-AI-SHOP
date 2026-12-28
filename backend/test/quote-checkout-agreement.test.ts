@@ -157,6 +157,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   expect((await call(`${adminPath}/issuance/source`,ownerToken.token,{ ...sourceBody,evidence_ref:carrier },"fixture-source-wrong-kind")).status).toBe(409);
   const doc = await call(`${adminPath}/issuance/source`,ownerToken.token,sourceBody,"fixture-source-approved");
   expect(doc.status).toBe(200);
+  const prepared = async () => (await (await call("/api/v1/owner/orders",ownerToken.token)).json() as {items:{order_ref:string;quote_prepared:boolean}[]})
+    .items.find((item)=>item.order_ref===ref)?.quote_prepared;
+  expect(await prepared()).toBe(true);
   const sourceReview = (await doc.json() as {source_review:string}).source_review;
   expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[]}});
   const send = {expected_order_revision:1,expected_draft_revision:1,expected_quote_revision:0,source_review:sourceReview,
@@ -185,6 +188,7 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   const issued = await Promise.all([call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send"),
     call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-quote-send")]);
   expect(issued.map((r)=>r.status)).toEqual([200,200]);
+  expect(await prepared()).toBe(false);
   // The mounted owner-reviewed bound contract remains manual-only.
   expect((await db.prepare("SELECT quote_revision,auto_renew FROM quote_versions WHERE order_id = ?").bind(inquiry.order.id).all()).results)
     .toEqual([{quote_revision:1,auto_renew:0}]);

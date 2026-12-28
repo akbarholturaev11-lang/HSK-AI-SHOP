@@ -15,6 +15,8 @@ export const ownerOrderSchema = z.object({
   logistics_state: z.enum(["not_started", "cargo_accepted", "in_transit", "arrived_tj", "ready_for_collection", "delivery_requested", "out_for_delivery", "received", "exception"]),
   total_tjs_minor: z.number().int().min(0).nullable(),
   created_at: z.string(),
+  // The source and the amounts are checked: only the owner's yes is missing.
+  quote_prepared: z.boolean().optional(),
 }).strict();
 export type OwnerOrder = z.infer<typeof ownerOrderSchema>;
 
