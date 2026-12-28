@@ -22,7 +22,7 @@ import type {
 import { payloadHash } from "../auth/operator";
 import { auditInsert } from "../audit";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
-import { journalEntry, type Condition } from "../db";
+import { journalEntry, type Condition, type DependentInsert, type DependentUpdate } from "../db";
 import { createJob } from "../jobs";
 import { listPublicSkuMedia } from "../media";
 import { runUpdate, storedResult, type UpdateCommand } from "../operations";
@@ -307,6 +307,39 @@ export async function evaluateWebsitePublication(
   };
 }
 
+// ------------------------------------------------------------------ agents: daily number and the owner's word
+
+// O4, 2026-12-28. More than this waits for the next day; the owner has no limit.
+export const AGENT_DAILY_PUBLICATIONS = 20;
+export const somoni = (minor: number) => `${(minor / 100).toFixed(2).replace(".", ",")} сомони`;
+export const priceJumpKey = (offerId: string) => `price_jump:${offerId}`;
+export const productRecordPath = (productId: string) => `/admin/products?record=${productId}`;
+
+// A notice for the owner, written together with the fact it tells about.
+export function ownerNotice(n: {
+  id: string; dedupeKey: string; category: "report_digest" | "source_degraded"; severity: "routine" | "material";
+  title: string; summary: string; productId: string; actor: string; needsOwner: boolean; at: string;
+}): DependentInsert {
+  return {
+    table: "owner_alerts",
+    values: {
+      id: n.id, dedupe_key: n.dedupeKey, category: n.category, severity: n.severity, channel: "telegram",
+      title: n.title.slice(0, 200), summary: n.summary, canonical_action_path: productRecordPath(n.productId),
+      // News that asks for nothing is filed as settled, so it never counts as waiting.
+      state: n.needsOwner ? "OPEN" : "RESOLVED",
+      resolved_by: n.needsOwner ? null : n.actor, resolved_at: n.needsOwner ? null : n.at,
+      cooldown_until: n.at, delivery_status: "PENDING", created_at: n.at, updated_at: n.at,
+    },
+  };
+}
+
+// The Shop's day starts at midnight in Dushanbe (UTC+5, no daylight saving).
+const dayPrefix = (now: Date) => `alt_pub${new Date(now.getTime() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "")}_`;
+async function publishedToday(db: D1Database, now: Date): Promise<number> {
+  const row = await db.prepare("SELECT count(*) AS n FROM owner_alerts WHERE id GLOB ?").bind(`${dayPrefix(now)}*`).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 // ------------------------------------------------------------------ website publication execution
 
 export type SocialDispatchStatus = "not_dispatched" | "queued" | "failed_isolated";
@@ -396,6 +429,22 @@ export async function publishWebsiteOffer(
   });
   if (evalRes.outcome === "not_found") return { outcome: "not_found" };
 
+  // What was taken off the website goes back only by the owner's hand, whether
+  // the owner removed it or a sharp price change did.
+  const goesLive = evalRes.row.offer_status !== "PUBLISHED";
+  let today = 0;
+  if (principal.kind === "agent" && goesLive) {
+    today = await publishedToday(db, now);
+    const held: PublicationBlocker[] = [
+      ...(evalRes.row.offer_status === "UNPUBLISHED" || evalRes.row.product_status === "UNPUBLISHED" ? ["removed_by_owner" as const] : []),
+      ...(today >= AGENT_DAILY_PUBLICATIONS ? ["daily_limit" as const] : []),
+    ];
+    if (held.length > 0) {
+      evalRes.evaluation.blockers.push(...held);
+      evalRes.evaluation.eligible = false;
+    }
+  }
+
   const staleReview = (input.expectedProductRevision !== undefined && evalRes.row.product_revision !== input.expectedProductRevision)
     || (input.expectedSkuRevision !== undefined && evalRes.row.sku_revision !== input.expectedSkuRevision);
   if (input.dryRun === true) {
@@ -474,7 +523,26 @@ export async function publishWebsiteOffer(
       ],
     }]),
   ];
-  const offerUpdate = await runUpdate(db, {
+  // The notice id is the day's number, so two agents can never share one: the
+  // whole write of the slower one is undone and tried with the next number.
+  const notice = (number: number) => ownerNotice({
+    id: `${dayPrefix(now)}${String(number).padStart(2, "0")}`, dedupeKey: `published:${evalRes.row.offer_id}`,
+    category: "report_digest", severity: "routine", title: `Сайтга чиқди: ${evalRes.row.product_title_ru}`,
+    summary: `Нарх: ${somoni(evalRes.row.offer_price_tjs_minor ?? 0)}.${marginBps === null ? "" : ` Фойда: ${(marginBps / 100).toFixed(0)}%.`} Олиб ташлаш: товарни очиб, «Сотувдан олиб, ўзгартириш»ни босинг.`,
+    productId: evalRes.row.product_id, actor, needsOwner: false, at: nowIso,
+  });
+  const updates: DependentUpdate[] = [
+    ...(productChanged ? [{
+      table: "products", where: productCondition,
+      set: { status: "PUBLISHED", revision: productRevision, last_operation_key: input.key, updated_at: nowIso },
+    }] : []),
+    // The owner put it back, so nothing about its price waits any more.
+    ...(principal.kind === "owner" ? [{
+      table: "owner_alerts", where: [{ column: "dedupe_key", op: "=" as const, value: priceJumpKey(evalRes.row.offer_id) }, { column: "state", op: "<>" as const, value: "RESOLVED" }],
+      set: { state: "RESOLVED", resolved_by: actor, resolved_at: nowIso, updated_at: nowIso },
+    }] : []),
+  ];
+  const write = (rows: readonly DependentInsert[]) => runUpdate(db, {
     table: "offers",
     id: evalRes.row.offer_id,
     expectedRevision: input.expectedRevision,
@@ -484,18 +552,28 @@ export async function publishWebsiteOffer(
     requireExisting,
     conditions: [{ column: "sku_id", op: "=", value: evalRes.row.sku_id }],
     set: { status: "PUBLISHED", updated_at: nowIso },
-    ...(productChanged ? {
-      updates: [{
-        table: "products", where: productCondition,
-        set: { status: "PUBLISHED", revision: productRevision, last_operation_key: input.key, updated_at: nowIso },
-      }],
-      rows: [auditInsert({ actor, action: "product.publish", resourceType: "product",
-        resourceId: evalRes.row.product_id, outcome: "applied" })],
-    } : {}),
+    updates,
+    rows: [
+      ...(productChanged ? [auditInsert({ actor, action: "product.publish", resourceType: "product",
+        resourceId: evalRes.row.product_id, outcome: "applied" })] : []),
+      ...rows,
+    ],
     resourceType: "offer",
     audit: { channel: evalRes.row.offer_channel, ...(marginBps === null ? {} : { margin_bps: marginBps }) },
     result: baseReceipt,
   });
+  let offerUpdate;
+  for (let number = today + 1; ; number++) {
+    try {
+      offerUpdate = await write(principal.kind === "agent" && goesLive ? [notice(number)] : []);
+      break;
+    } catch (err) {
+      if (!/UNIQUE constraint failed: owner_alerts\.id/.test(String(err))) throw err;
+      if (number >= AGENT_DAILY_PUBLICATIONS) {
+        return { outcome: "blocked", evaluation: { ...evalRes.evaluation, eligible: false, blockers: ["daily_limit"] } };
+      }
+    }
+  }
 
   if (offerUpdate.outcome === "replayed") {
     const first = storedResult(offerUpdate, (v) => v as PublishedOfferReceipt);

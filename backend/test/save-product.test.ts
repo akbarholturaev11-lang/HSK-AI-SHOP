@@ -1,0 +1,327 @@
+// The one call that takes a LakLak product to the website (owner decisions
+// O1-O4, 2026-12-28), driven the way an agent drives it: over MCP.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Miniflare } from "miniflare";
+import type { SavedProduct } from "@hsk-ai-shop/shared";
+import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
+import type { Principal } from "../src/auth/policy";
+import { editOffer } from "../src/catalog/admin";
+import { AGENT_DAILY_PUBLICATIONS, createD1PricePolicy, publishWebsiteOffer } from "../src/catalog/publication";
+import { laklakListing, saveProduct } from "../src/catalog/save-product";
+import { uploadEvidence } from "../src/evidence/store";
+import { updateFinanceSettings } from "../src/finance/capacity";
+import { app } from "../src/index";
+import { reviewSkuMedia } from "../src/media";
+import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
+import { encodeSquareVp8lWebp } from "./webp-fixture";
+
+const ORIGIN = "http://localhost:5173";
+const URL_RU = "https://laklak.tj/ru/products/900000000101";
+const text = {
+  slug: "hsk-1-cards", title_tj: "Кортҳои HSK 1", title_ru: "Карточки HSK 1",
+  description_tj: "Кортҳои омӯзишӣ барои сатҳи HSK 1.", description_ru: "Учебные карточки для уровня HSK 1.",
+  categories: ["memorization"], tags: ["hsk1"],
+};
+const variant = { pack_qty: 150, attributes: { level: "hsk1" } };
+
+let mf: Miniflare, db: D1Database, media: R2Bucket;
+let owner: Principal, ownerToken: string, agent: Principal, token: string, seq = 0;
+const key = (tag = "op") => `save_${tag}_${String(++seq).padStart(14, "0")}`;
+
+async function issue(kind: "owner" | "agent", ref: string, scopes: string[] = []) {
+  const { token: secret } = await issueCredential(db, { kind, ref, ttlSeconds: 7 * 86400, scopes });
+  const p = await resolveCredential(db, secret);
+  if (p === null) throw new Error("no principal");
+  return { p, secret };
+}
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Uint8Array(32)]);
+async function upload(p: Principal, type: "image/png" | "image/webp", bytes: Uint8Array): Promise<string> {
+  const r = await uploadEvidence(db, media, p, { kind: "listing_capture", type, bytes, operationKey: key("ev") });
+  if (r.outcome !== "applied") throw new Error(r.outcome);
+  return r.record.id;
+}
+const shot = (p = agent) => upload(p, "image/png", new Uint8Array([...png, seq & 255, seq >> 8]));
+const square = (p = agent, r = 200) => upload(p, "image/webp", encodeSquareVp8lWebp(800, { r, g: 40, b: seq & 255 }));
+const listing = async (more: Record<string, unknown> = {}) => ({ url: URL_RU, price_tjs: 45.5, in_stock: true, evidence_id: await shot(), ...more });
+const photo = async (from: "owner" | "supplier" = "owner") => ({ evidence_id: await square(), from, alt_tj: "Кортҳои HSK", alt_ru: "Карточки HSK" });
+const complete = async () => ({ text, variant, laklak: await listing(), photo: await photo() });
+
+const env = () => testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media, RELEASE_FLAGS: '{"catalog.laklak":true}' });
+async function rpc(method: string, params?: unknown, secret = token) {
+  const res = await app.request("/api/v1/agent/mcp", {
+    method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method, ...(params === undefined ? {} : { params }) }),
+  }, env());
+  return ((await res.json()) as { result: Record<string, unknown> }).result;
+}
+async function call(args: Record<string, unknown>, operation_key = key(), secret = token) {
+  const r = await rpc("tools/call", { name: "product_save", arguments: { operation_key, ...args } }, secret) as { isError: boolean; structuredContent: SavedProduct & { error?: { code: string } } };
+  return { ...r.structuredContent, isError: r.isError };
+}
+const one = async <T>(sql: string, ...args: (string | number)[]) => (await db.prepare(sql).bind(...args).first<T>()) as T;
+const count = async (table: string, where = "1") => (await one<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${where}`)).n;
+async function ownerPublishes(offerId: string) {
+  const { revision } = await one<{ revision: number }>("SELECT revision FROM offers WHERE id = ?", offerId);
+  return publishWebsiteOffer(db, owner, { key: key("own"), offerId, expectedRevision: revision, pricePolicy: createD1PricePolicy(db) });
+}
+
+beforeEach(async () => {
+  ({ mf, db, media } = await localStack());
+  await applyMigrations(db);
+  await seedOperators(db, ["akbarshoh"]);
+  ({ p: owner, secret: ownerToken } = await issue("owner", "akbarshoh"));
+  ({ p: agent, secret: token } = await issue("agent", "claude", ["catalog.prepare", "jobs.run", "routine.work"]));
+});
+const withLimits = () => beforeEach(async () => {
+  const limits = await updateFinanceSettings(db, owner, {
+    key: key("fin"), expectedVersion: 0, budgetTjsMinor: null, protectedReserveTjsMinor: null,
+    minMarginBps: 2000, targetMarginBps: 3000, effectiveAt: new Date().toISOString(),
+  });
+  expect(limits.outcome).toBe("applied");
+});
+afterEach(async () => { await mf?.dispose(); });
+
+describe("from a link and a photo to the website", () => {
+  withLimits();
+  it("one call is enough, buyers see it, and the owner gets one notice that asks for nothing", async () => {
+    const args = await complete(), operation = key();
+    const saved = await call(args, operation);
+    expect(saved).toMatchObject({ isError: false, on_website: true, url: `${ORIGIN}/p/hsk-1-cards`, price_tjs: 45.5, to_fix: [], waits_for_owner: [] });
+    const page = await app.request("/api/v1/catalog/products/hsk-1-cards", {}, env());
+    expect(page.status).toBe(200);
+    expect(JSON.stringify(await page.json())).toContain(URL_RU);
+    expect(await one("SELECT title, summary, state, severity, canonical_action_path AS path FROM owner_alerts")).toMatchObject({
+      title: "Сайтга чиқди: Карточки HSK 1", summary: expect.stringContaining("45,50 сомони") as string,
+      state: "RESOLVED", severity: "routine", path: `/admin/products?record=${String(saved.product_id)}`,
+    });
+
+    const notices = await app.request("/api/v1/owner/operations/history?view=all", { headers: { Cookie: `__Host-hsk_shop_owner=${ownerToken}` } }, env());
+    expect(await notices.json()).toMatchObject({ items: [{ title: "Сайтга чиқди: Карточки HSK 1", action_path: `/admin/products?record=${String(saved.product_id)}` }] });
+
+    // The answer was lost: the same call, under the same or a new key, writes nothing.
+    const writes = await count("operation_journal");
+    expect(await call(args, operation)).toEqual(saved);
+    expect(await call(args)).toEqual(saved);
+    expect(await count("operation_journal")).toBe(writes);
+  });
+
+  it("names everything that is missing in one answer and keeps what was right", async () => {
+    const empty = await call({});
+    expect(empty.on_website).toBe(false);
+    expect(empty.to_fix.map((line) => line.split(":")[0])).toEqual(["text", "variant", "laklak", "photo"]);
+    expect(await count("products")).toBe(0);
+
+    const half = await call({ text, variant });
+    expect(half.to_fix.map((line) => line.split(":")[0])).toEqual(["laklak", "photo"]);
+    const png2 = await call({ product_id: half.product_id, laklak: await listing(), photo: { ...await photo(), evidence_id: await shot() } });
+    expect(png2.to_fix).toEqual(["photo: send it as a square WebP, 480-2048 px, up to 1.5 MB", "photo: a square WebP of this exact item"]);
+    // From here the listing link alone names the product.
+    const done = await call({ laklak: await listing(), photo: await photo() });
+    expect(done).toMatchObject({ product_id: half.product_id, on_website: true, to_fix: [] });
+  });
+
+  it("keeps it private when asked, and explains a wrong category or link", async () => {
+    const wrong = await call({ ...await complete(), text: { ...text, categories: ["toys"] } });
+    expect(wrong.to_fix).toEqual(["text: categories must be from: writing, memorization, books, sets"]);
+    const link = await call({ ...await complete(), laklak: await listing({ url: "https://laklak.tj/ru/search?q=hsk" }) });
+    expect(link.to_fix[0]).toContain("must be a product page");
+    const hidden = await call({ ...await complete(), publish: false });
+    expect(hidden).toMatchObject({ on_website: false, url: null, to_fix: [], waits_for_owner: [] });
+    expect(await count("offers", "status = 'PUBLISHED'")).toBe(0);
+  });
+
+  it("knows a listing by its number and never makes it twice", async () => {
+    const first = await call(await complete());
+    const again = await call({ ...await complete(), text: { ...text, slug: "other-address", title_ru: "Карточки HSK 1 (150 шт.)" }, laklak: await listing({ url: "https://www.laklak.tj/tg/products/900000000101?utm_source=chat" }) });
+    expect(again).toMatchObject({ product_id: first.product_id, sku_id: first.sku_id, on_website: true, url: first.url });
+    expect(await count("products")).toBe(1);
+    const other = await call({ text: { ...text, slug: "hsk-2-cards", title_ru: "Карточки HSK 2" }, variant, laklak: await listing({ url: "https://laklak.tj/ru/products/900000000102" }), photo: await photo() });
+    const clash = await call({ product_id: other.product_id, laklak: await listing() });
+    expect(clash.to_fix[0]).toContain(String(first.product_id));
+    const taken = await call({ text: { ...text, title_ru: "Совсем другое" }, variant });
+    expect(taken.to_fix[0]).toContain(`belongs to product ${String(first.product_id)}`);
+    expect(laklakListing("https://laklak.tj.evil.example/ru/products/1")).toBeNull();
+    expect(laklakListing("http://laklak.tj/ru/products/1")).toBeNull();
+  });
+});
+
+describe("price and stock", () => {
+  withLimits();
+  it("a new price or stock needs only the listing, and the website follows it", async () => {
+    const first = await call(await complete());
+    expect(await call({ laklak: await listing({ price_tjs: 59.15 }) })).toMatchObject({ on_website: true, price_tjs: 59.15, offer_id: first.offer_id }); // exactly 30 %
+    await call({ laklak: await listing({ price_tjs: 59.15, in_stock: false }) });
+    expect(await one("SELECT status, availability_state AS stock, available_qty AS qty FROM offers")).toEqual({ status: "PUBLISHED", stock: "out_of_stock", qty: 0 });
+    const history = await one<{ evidence_ref: string; actor: string }>("SELECT evidence_ref, actor FROM catalog_revisions WHERE entity_type = 'offer' ORDER BY material_revision DESC LIMIT 1");
+    expect(history.actor).toBe("agent:claude");
+    expect(history.evidence_ref).toMatch(/^ev_/);
+  });
+
+  it("a price that moved more than 30 % leaves the website until the owner puts it back", async () => {
+    const first = await call(await complete()), offerId = String(first.offer_id);
+    const jumped = await call({ laklak: await listing({ price_tjs: 59.61 }) });
+    expect(jumped).toMatchObject({ on_website: false, url: null, price_tjs: 59.61, to_fix: [] });
+    expect(jumped.waits_for_owner).toEqual([expect.stringContaining("from 45.5 to 59.61 somoni")]);
+    expect(await one("SELECT summary, state FROM owner_alerts WHERE dedupe_key = ?", `price_jump:${offerId}`)).toMatchObject({ state: "OPEN", summary: expect.stringContaining("45,50 сомони эди") as string });
+    // The agent cannot bring it back by asking again.
+    const again = await call({ laklak: await listing({ price_tjs: 59.61 }) });
+    expect(again).toMatchObject({ on_website: false, waits_for_owner: ["This product was taken off the website. Only the owner puts it back."] });
+
+    expect((await ownerPublishes(offerId)).outcome).toBe("published");
+    expect(await one("SELECT state FROM owner_alerts WHERE dedupe_key = ?", `price_jump:${offerId}`)).toEqual({ state: "RESOLVED" });
+    expect(await call({ laklak: await listing({ price_tjs: 60 }) })).toMatchObject({ on_website: true, price_tjs: 60 });
+  });
+
+  it("a misread price is put right by the agent alone, but never against the owner's word", async () => {
+    const first = await call(await complete()), offerId = String(first.offer_id);
+    const seen = await listing({ price_tjs: 455 });
+    expect((await call({ laklak: seen })).on_website).toBe(false);
+    expect(await call({ laklak: { ...seen, price_tjs: 46 } })).toMatchObject({ on_website: true, price_tjs: 46, waits_for_owner: [] });
+    expect(await one("SELECT state, resolved_by FROM owner_alerts WHERE dedupe_key = ?", `price_jump:${offerId}`)).toEqual({ state: "RESOLVED", resolved_by: "agent:claude" });
+    // Taken off by a jump, then decided by the owner: a near price changes nothing.
+    await call({ laklak: await listing({ price_tjs: 455 }) });
+    const { revision } = await one<{ revision: number }>("SELECT revision FROM offers");
+    const edit = { offerId, key: key("own"), expectedRevision: revision };
+    expect((await editOffer(db, owner, { ...edit, status: "DRAFT" })).outcome).toBe("applied");
+    expect((await editOffer(db, owner, { ...edit, key: key("own"), expectedRevision: revision + 1, status: "UNPUBLISHED" })).outcome).toBe("applied");
+    expect((await call({ laklak: await listing({ price_tjs: 46 }) })).on_website).toBe(false);
+  });
+
+  it("takes facts only from the agent's own new screenshot, and they last 72 hours", async () => {
+    const old = await shot();
+    await new Promise((done) => setTimeout(done, 5));
+    const first = await complete();
+    const stranger = (await issue("agent", "stranger", ["catalog.prepare"])).p;
+    expect((await call({ ...first, laklak: await listing({ evidence_id: await shot(stranger) }) })).to_fix[0]).toBe("laklak: evidence_id must be a screenshot you uploaded");
+    await call(first);
+    expect((await call({ laklak: await listing({ price_tjs: 46, evidence_id: old }) })).to_fix).toEqual(["laklak: this screenshot is older than the last check, take a new one"]);
+    // What was misread is corrected from the same screenshot.
+    const seen = await listing({ price_tjs: 46 });
+    await call({ laklak: seen });
+    expect(await call({ laklak: { ...seen, price_tjs: 47 } })).toMatchObject({ price_tjs: 47, on_website: true });
+    const row = await one<{ observed_at: string; expires_at: string }>("SELECT observed_at, expires_at FROM offers");
+    expect(Date.parse(row.expires_at) - Date.parse(row.observed_at)).toBe(72 * 3600_000);
+  });
+});
+
+describe("photos", () => {
+  withLimits();
+  it("a supplier's photo waits for the owner, and the agent cannot call it the owner's later", async () => {
+    const supplier = await photo("supplier");
+    const waits = await call({ ...await complete(), photo: supplier });
+    expect(waits).toMatchObject({ on_website: false, to_fix: [], waits_for_owner: [expect.stringContaining("comes from a supplier")] });
+    expect((await call({ laklak: await listing(), photo: { ...supplier, from: "owner" } })).on_website).toBe(false);
+    const row = await one<{ id: string; revision: number }>("SELECT id, revision FROM sku_media");
+    const attempt = (more: object) => reviewSkuMedia(db, media, agent, { key: key("rev"), mediaId: row.id, expectedRevision: row.revision, rightsState: "VERIFIED_OWNED", accuracyState: "APPROVED", ...more });
+    expect((await attempt({})).outcome).toBe("forbidden");
+    expect((await attempt({ rightsState: "VERIFIED_SUPPLIER_LICENSE" })).outcome).toBe("forbidden");
+    // The owner has a licence for it: one approval, and the next call publishes.
+    expect((await reviewSkuMedia(db, media, owner, { key: key("rev"), mediaId: row.id, expectedRevision: row.revision, rightsState: "VERIFIED_SUPPLIER_LICENSE", accuracyState: "APPROVED" })).outcome).toBe("applied");
+    expect(await call({ laklak: await listing() })).toMatchObject({ on_website: true });
+  });
+
+  it("a second photo comes after the first", async () => {
+    await call(await complete());
+    await call({ laklak: await listing(), photo: await photo() });
+    expect((await db.prepare("SELECT sort_order, status FROM sku_media ORDER BY created_at, sort_order").all()).results).toEqual([{ sort_order: 0, status: "APPROVED" }, { sort_order: 1, status: "APPROVED" }]);
+  });
+
+  it("a photo the owner blocked stays blocked", async () => {
+    const mine = await photo();
+    await call({ ...await complete(), photo: mine });
+    const row = await one<{ id: string; revision: number }>("SELECT id, revision FROM sku_media");
+    await reviewSkuMedia(db, media, owner, { key: key("rev"), mediaId: row.id, expectedRevision: row.revision, rightsState: "DENIED", accuracyState: "PENDING" });
+    await call({ laklak: await listing(), photo: mine });
+    expect(await one("SELECT status FROM sku_media")).toEqual({ status: "BLOCKED" });
+  });
+});
+
+describe("texts", () => {
+  withLimits();
+  it("refuses banned goods and promises before anything is written, and keeps the old text in history", async () => {
+    for (const [description_ru, reason] of [["Гарантия сдачи HSK за неделю.", "remove promises"], ["Набор для вина и водки.", "does not sell"]] as const) {
+      const r = await call({ ...await complete(), text: { ...text, description_ru } });
+      expect(r.to_fix[0]).toContain(reason);
+    }
+    expect(await count("products")).toBe(0);
+    const live = await call(await complete());
+    const bad = await call({ product_id: live.product_id, text: { ...text, description_ru: "Только сегодня!" } });
+    expect(bad).toMatchObject({ on_website: true, to_fix: [expect.stringContaining("false urgency")] });
+    expect(await one("SELECT description_ru FROM products")).toEqual({ description_ru: text.description_ru });
+    const corrected = { product_id: live.product_id, text: { ...text, title_ru: "Карточки HSK 1, 150 шт.", tags: ["#HSK1", "Flash cards"] } };
+    await call(corrected);
+    const { revision } = await one<{ revision: number }>("SELECT revision FROM products");
+    await call(corrected);
+    expect(await one("SELECT revision FROM products")).toEqual({ revision });
+    const history = await one<{ before_values: string }>("SELECT before_values FROM catalog_revisions WHERE entity_type = 'product'");
+    expect(JSON.parse(history.before_values)).toMatchObject({ title_ru: "Карточки HSK 1", tags: '["hsk1"]' });
+    expect(await one("SELECT tags FROM products")).toEqual({ tags: '["flash-cards","hsk1"]' });
+  });
+});
+
+describe("what still belongs to the owner", () => {
+  withLimits();
+  it("a product the owner took down stays down", async () => {
+    const live = await call(await complete());
+    const { revision } = await one<{ revision: number }>("SELECT revision FROM offers");
+    expect((await editOffer(db, owner, { key: key("down"), offerId: String(live.offer_id), expectedRevision: revision, status: "UNPUBLISHED" })).outcome).toBe("applied");
+    expect(await call({ laklak: await listing() })).toMatchObject({ on_website: false, url: null, waits_for_owner: ["This product was taken off the website. Only the owner puts it back."] });
+  });
+
+  it("at most 20 go live in a day, also when two agents publish at once; the owner has no limit", async () => {
+    const at = new Date().toISOString(), day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "");
+    const seed = (n: number, prefix = day) => db.prepare(`INSERT INTO owner_alerts (id, dedupe_key, category, severity, channel, title, summary, canonical_action_path, state, cooldown_until, created_at, updated_at)
+      VALUES (?, ?, 'report_digest', 'routine', 'telegram', 'fixture', 'fixture', '/admin/products', 'RESOLVED', ?, ?, ?)`).bind(`alt_pub${prefix}_${String(n).padStart(2, "0")}`, `fixture:${String(n)}`, at, at, at).run();
+    for (let n = 1; n <= 25; n++) await seed(n, "20260101");
+    for (let n = 1; n <= AGENT_DAILY_PUBLICATIONS - 2; n++) await seed(n);
+    const make = async (n: number) => ({ text: { ...text, slug: `cards-${String(n)}`, title_ru: `Карточки ${String(n)}` }, variant, laklak: await listing({ url: `https://laklak.tj/ru/products/${String(910 + n)}` }), photo: await photo() });
+    const [a, b, c] = [await make(1), await make(2), await make(3)];
+    const both = await Promise.all([call(a), call(b)]);
+    expect(both.map((r) => r.on_website)).toEqual([true, true]);
+    expect(await count("owner_alerts", `id GLOB 'alt_pub${day}_*'`)).toBe(20);
+    const waits = await call(c);
+    expect(waits).toMatchObject({ on_website: false, to_fix: [expect.stringContaining("repeat this call tomorrow")] });
+    expect((await ownerPublishes(String(waits.offer_id))).outcome).toBe("published");
+    // The next day the same product goes through.
+    const d = await call(await make(4));
+    expect(d.on_website).toBe(false);
+    const tomorrow = new Date(Date.now() + 24 * 3600_000);
+    expect(await saveProduct(db, agent, key(), { product_id: String(d.product_id) }, { media, origin: ORIGIN, now: tomorrow })).toMatchObject({ outcome: "ok", saved: { on_website: true } });
+  });
+
+  it("without the right nothing is written; a pause or an ended connection stops a running agent", async () => {
+    const args = await complete();
+    const before = await issue("agent", "before", ["catalog.prepare", "jobs.run"]);
+    expect(await call(args, key(), before.secret)).toMatchObject({ isError: true, error: { code: "forbidden" } });
+    expect(await count("products")).toBe(0);
+    await db.prepare("UPDATE shop_pauses SET active = 1 WHERE id = 'automation'").run();
+    expect(await call(args)).toMatchObject({ isError: true, error: { code: "paused" } });
+    await db.prepare("UPDATE shop_pauses SET active = 0 WHERE id = 'automation'").run();
+    expect((await call(args)).on_website).toBe(true);
+    const next = { laklak: await listing({ price_tjs: 46 }) };
+    await revokeCredential(db, agent.credentialId);
+    // The principal was read before the connection ended: the write still loses.
+    expect(await saveProduct(db, agent, key(), next, { media, origin: ORIGIN })).toEqual({ outcome: "revoked" });
+  });
+});
+
+describe("before the owner has set the profit limits", () => {
+  it("says so in plain words", async () => {
+    expect(await call(await complete())).toMatchObject({ on_website: false, to_fix: [], waits_for_owner: [expect.stringContaining("profit limits")] });
+  });
+});
+
+describe("what the agent is shown", () => {
+  it("fewer tools and one clear way with the right, the old ones without it", async () => {
+    const names = async (secret: string) => ((await rpc("tools/list", undefined, secret)).tools as { name: string }[]).map((t) => t.name);
+    const withRight = await names(token), without = await names((await issue("agent", "before", ["catalog.prepare", "jobs.run"])).secret);
+    expect(withRight).toContain("product_save");
+    for (const old of ["catalog_create_product_draft", "catalog_create_offer", "catalog_publish_offer", "media_bind"]) {
+      expect(withRight).not.toContain(old);
+      expect(without).toContain(old);
+    }
+    expect(without).not.toContain("product_save");
+    expect(withRight.length).toBeLessThan(without.length);
+    expect((await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} })).instructions).toMatch(/^HSK AI Shop.*\nLakLak product on the website: .*one product_save/);
+  });
+});

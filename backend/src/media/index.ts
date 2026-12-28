@@ -34,6 +34,8 @@ import { quarantinedSql } from "../recovery/gates";
 import { publicSquareSide } from "./webp";
 
 const TABLE = "sku_media";
+// Where an agent said the photo comes from (O3, 2026-12-28).
+export const PHOTO_FROM = { owner: "from: owner", supplier: "from: supplier" } as const;
 const SKU_ID = /^sku_[A-Za-z0-9_-]{22}$/;
 const EVIDENCE_ID = /^ev_[A-Za-z0-9_-]{22}$/;
 const SOURCE_ID = /^src_[A-Za-z0-9_-]{22}$/;
@@ -376,6 +378,12 @@ export async function reviewSkuMedia(
 
   const row = await db.prepare("SELECT * FROM sku_media WHERE id = ?").bind(input.mediaId).first<SkuMediaRow>();
   if (row === null) return { outcome: "not_found" };
+  // An agent approves the owner's own photo and nothing else: never a
+  // supplier's, and never one the owner already decided on.
+  if (principal.kind === "agent" && !(row.status === "PENDING" && row.source_id === null && row.rights_note !== PHOTO_FROM.supplier &&
+      input.rightsState === "VERIFIED_OWNED" && input.accuracyState === "APPROVED" && input.squareEvidenceId === undefined)) {
+    return { outcome: "forbidden" };
+  }
 
   const nextRightsNote = input.rightsNote === undefined ? row.rights_note : input.rightsNote;
   const nextExactColor = input.exactColor === undefined ? row.exact_color : input.exactColor;
@@ -466,6 +474,7 @@ export async function reviewSkuMedia(
       expectedRevision: input.expectedRevision,
       operation: { key: input.key, actor: actorLabel(principal), action: "media.review", payloadHash: hash },
       credentialId: principal.credentialId,
+      pauseScopes: pauseScopesFor(decision.rule, principal),
       set: {
         rights_state: afterRow.rights_state,
         rights_note: afterRow.rights_note,

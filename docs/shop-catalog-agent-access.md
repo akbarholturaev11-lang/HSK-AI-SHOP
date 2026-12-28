@@ -2,7 +2,7 @@
 
 An agent client (Claude Code, Codex or another client that can send a Bearer header) works on Shop catalog jobs over Remote MCP at `https://shop.hskai.app/api/v1/agent/mcp`. The client keeps its random bearer. The owner approves only the named client and its fingerprint with a Shop Passkey, chooses 1, 30 or 90 days, and can switch it off in the same settings row at any moment.
 
-The approval gives two scopes: `catalog.prepare` (products, intake, offers, photos, supplier sources) and `jobs.run` (take, continue and finish the jobs that carry this work). It gives no finance, order, customer or agent-administration rights. A client approved before `jobs.run` was added needs a new pairing link.
+The approval gives three scopes: `catalog.prepare` (products, intake, offers, photos, supplier sources), `jobs.run` (take, continue and finish the jobs that carry this work) and `routine.work` (finish a LakLak product by itself, `docs/shop-mcp-owner-oauth.md`). It gives no finance, order, customer or agent-administration rights. A client approved before a scope was added keeps what it had and needs a new pairing link for the rest.
 
 ## Connect
 
@@ -15,7 +15,7 @@ The approval gives two scopes: `catalog.prepare` (products, intake, offers, phot
    claude mcp add-json hsk-shop '{"type":"http","url":"https://shop.hskai.app/api/v1/agent/mcp","headersHelper":"node /abs/path/backend/scripts/catalog-agent.mjs headers /abs/path/private-state-file"}'
    ```
 
-   Web connectors on claude.ai need OAuth, which the Shop does not have.
+   Web connectors on claude.ai use OAuth instead: `docs/shop-mcp-owner-oauth.md`.
 5. «Узиш» in the same row revokes only that client, at once.
 
 ## Work

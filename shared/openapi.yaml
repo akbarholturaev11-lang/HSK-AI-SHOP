@@ -1608,6 +1608,53 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "423": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/products/save:
+    post:
+      operationId: agentSaveProduct
+      summary: Put a LakLak product on the website or correct it in one call. Needs the routine.work right. Saves what is right and answers what is missing.
+      security: [{ bearerCredential: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                product_id: { type: string }
+                sku_id: { type: string }
+                text: { type: object, required: [title_tj, title_ru, description_tj, description_ru, categories] }
+                variant: { type: object, required: [pack_qty] }
+                laklak: { type: object, required: [url, price_tjs, in_stock, evidence_id] }
+                photo: { type: object, required: [evidence_id, from, alt_tj, alt_ru] }
+                publish: { type: boolean }
+      responses:
+        "200":
+          description: What is saved now, what the agent sends next and what waits for the owner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [product_id, sku_id, offer_id, url, on_website, price_tjs, check_again_by, to_fix, waits_for_owner]
+                properties:
+                  product_id: { type: [string, "null"] }
+                  sku_id: { type: [string, "null"] }
+                  offer_id: { type: [string, "null"] }
+                  url: { type: [string, "null"] }
+                  on_website: { type: boolean }
+                  price_tjs: { type: [number, "null"] }
+                  check_again_by: { type: [string, "null"] }
+                  to_fix: { type: array, items: { type: string } }
+                  waits_for_owner: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
   /api/v1/agent/sources/schedule-checks:
     post:
       operationId: agentScheduleSourceChecks

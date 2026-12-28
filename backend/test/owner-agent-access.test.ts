@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
+import { MCP_CATALOG_DRAFT_TOOL, MCP_JOB_TOOLS, PRODUCT_SAVE_TOOL } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { digestToken, issueCredential, resolveCredential } from "../src/auth/credentials";
 import {
@@ -89,12 +89,12 @@ it("connects the named client by owner Passkey and revokes it on the mounted pro
   const newKey = "fixture-agent-grant-op-00002";
   expect((await call(base, input, { ...headers, "Idempotency-Key": newKey })).status).toBe(403);
   expect((await call(base, input, await approval(owner, input, newKey))).status).toBe(409);
-  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare", "jobs.run"], ref: "shop-catalog:bro-shop:" + row.id });
+  expect(await resolveCredential(db, bearer)).toMatchObject({ kind: "agent", scopes: ["catalog.prepare", "jobs.run", "routine.work"], ref: "shop-catalog:bro-shop:" + row.id });
   expect(await (await call(base, undefined, owner.headers)).json()).toEqual({ credentials: [row] });
   const tools = await call(agentPath, list, agent);
   expect(tools.status).toBe(200);
   const listed = await tools.text();
-  for (const name of [MCP_CATALOG_DRAFT_TOOL, "intake_resume", ...Object.keys(MCP_JOB_TOOLS)]) expect(listed).toContain(`"${name}"`);
+  for (const name of [PRODUCT_SAVE_TOOL, "intake_resume", ...Object.keys(MCP_JOB_TOOLS)]) expect(listed).toContain(`"${name}"`);
   const jobs = await call(agentPath, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "job_claim", arguments: { operation_key: "fixture-agent-claim-00001" } } }, agent);
   expect(await jobs.json()).toMatchObject({ result: { isError: false, structuredContent: { job: null } } });
   const draft = await call(agentPath, { jsonrpc: "2.0", id: 2, method: "tools/call", params: {

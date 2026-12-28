@@ -362,15 +362,19 @@ export interface EditTextInput {
   descriptionTj: string | null;
   descriptionRu: string | null;
   categories: readonly string[];
+  // Left out: the tags stay as they are.
+  tags?: readonly string[];
   now?: Date;
 }
 
-// Owner only. The slug and the public address stay as they are. A published
+// The owner or an agent with the routine-work right; the previous text stays
+// in catalog_revisions. The slug and the public address stay as they are. A published
 // product must still pass the text rules it was published under.
 export async function editProductText(db: D1Database, principal: Principal, input: EditTextInput): Promise<UpdateResult> {
   const now = input.now ?? new Date();
   const decision = allowed(principal, "product.edit_text", "product",
-    ["title_tj", "title_ru", "description_tj", "description_ru", "categories"], input.key, input.expectedRevision, now);
+    ["title_tj", "title_ru", "description_tj", "description_ru", "categories", ...(input.tags === undefined ? [] : ["tags"])],
+    input.key, input.expectedRevision, now);
   if (!decision.allow) return { outcome: decision.code };
   if (!ID.product.test(input.productId)) return { outcome: "not_found" };
   const product = await db
@@ -380,21 +384,24 @@ export async function editProductText(db: D1Database, principal: Principal, inpu
       & Record<"description_tj" | "description_ru", string | null>>();
   if (product === null) return { outcome: "not_found" };
   const ids = await activeCategories(db, input.categories);
-  if (ids === null || ids.length === 0 || product.scope !== "educational" || !text(input.titleTj, 160) || !text(input.titleRu, 160) ||
+  const tags = input.tags === undefined ? (JSON.parse(product.tags) as string[]) : normalTags(input.tags);
+  if (ids === null || ids.length === 0 || tags === null || product.scope !== "educational" || !text(input.titleTj, 160) || !text(input.titleRu, 160) ||
       !text(input.descriptionTj ?? undefined, 4000) || !text(input.descriptionRu ?? undefined, 4000)) return { outcome: "invalid_request" };
   const before = {
     title_tj: product.title_tj, title_ru: product.title_ru,
     description_tj: product.description_tj, description_ru: product.description_ru, category_ids: product.category_ids,
+    ...(input.tags === undefined ? {} : { tags: product.tags }),
   };
   const after: typeof before = {
     title_tj: input.titleTj.trim(), title_ru: input.titleRu.trim(),
     description_tj: input.descriptionTj?.trim() ?? null, description_ru: input.descriptionRu?.trim() ?? null,
     category_ids: JSON.stringify(ids),
+    ...(input.tags === undefined ? {} : { tags: JSON.stringify(tags) }),
   };
   const hash = await payloadHash("product.edit_text", product.id, { ...after, expected_revision: input.expectedRevision });
   if (product.status === "PUBLISHED" && (await journalEntry(db, input.key)) === null && listingTextProblems({
     titleTj: after.title_tj, titleRu: after.title_ru, descriptionTj: after.description_tj, descriptionRu: after.description_ru,
-    extra: JSON.parse(product.tags) as string[],
+    extra: tags,
   }).length > 0) return { outcome: "not_publishable" };
   const changed = (Object.keys(after) as (keyof typeof after)[]).filter((name) => before[name] !== after[name]);
   const actor = actorLabel(principal);

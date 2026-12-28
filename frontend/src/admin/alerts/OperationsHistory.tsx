@@ -6,6 +6,8 @@ import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 
 const actionPaths = ["/admin/queue", "/admin/payments", "/admin/products", "/admin/catalog-jobs", "/admin/marketplace", "/admin/settings", "/admin/finance", "/admin/marketing", "/admin/demand"] as const;
+// One product, opened directly from its notice.
+const productRecord = z.string().regex(/^\/admin\/products\?record=prd_[A-Za-z0-9_-]{22}$/);
 const kinds = ["payment_exception", "stock_reorder", "quota_limit", "job_failure", "agent_health", "source_degraded", "backup_health", "report_digest"] as const;
 const severities = ["critical", "material", "routine"] as const;
 const states = ["OPEN", "ACKNOWLEDGED", "RESOLVED"] as const;
@@ -20,7 +22,7 @@ const auditCopy=["Тўлов","Қайтариш","Товар","Етказиш","
 const dataSchema = z.discriminatedUnion("kind", [
   z.object({kind:z.literal("audit"),items:z.array(z.object({created_at:z.string(),outcome:z.string(),category:z.enum(auditCategories)}).strict()).max(50)}).strict(),
   z.object({ kind: z.literal("alerts"), items: z.array(z.object({ id: z.string().optional(), revision: z.number().int().positive().optional(), category: z.enum(kinds), severity: z.enum(severities),
-    channel: z.literal("telegram"), state: z.enum(states), delivery_status: z.enum(deliveries), created_at: z.string(), action_path: z.enum(actionPaths).nullable() }).strict()).max(50) }).strict(),
+    channel: z.literal("telegram"), title: z.string().optional(), summary: z.string().optional(), state: z.enum(states), delivery_status: z.enum(deliveries), created_at: z.string(), action_path: z.enum(actionPaths).or(productRecord).nullable() }).strict()).max(50) }).strict(),
   z.object({ kind: z.literal("reports"), items: z.array(z.object({ grain: z.enum(reportGrains), period_key: z.string(), timezone: z.string(),
     completeness: z.enum(completeness), telegram_delivery_status: z.enum(reportStates), generated_at: z.string() }).strict()).max(30) }).strict(),
   z.object({ kind: z.literal("quotas"), items: z.array(z.object({ resource_kind: z.enum(quotaKinds), utilization_pct: z.number().nullable(),
@@ -82,7 +84,8 @@ export function OperationsHistory({ lang, navigate, uzbek = false }: { lang: Lan
             date(item.created_at), auditCopy[auditCategories.indexOf(item.category)],
             item.outcome==="applied"?"Қайд этилган":item.outcome==="denied"?"Рухсат берилмаган":item.outcome==="failed"?"Бажарилмаган":"Кўриб чиқиш керак",
           ].map(td)}</tr>)}{data?.kind === "alerts" && data.items.map((item, i) => <tr key={item.id ?? i}>{[
-            <>{date(item.created_at)}<strong>{t.kinds[kinds.indexOf(item.category)]}</strong></>,
+            // The Shop writes its notices in Uzbek; other languages keep the general name.
+            <>{date(item.created_at)}<strong>{uzbek && item.title ? item.title : t.kinds[kinds.indexOf(item.category)]}</strong>{uzbek && item.summary && <p className="text-xs text-ink-secondary">{item.summary}</p>}</>,
             ...(!uzbek ? ["—"] : []), "Telegram",
             <><strong>{t.states[states.indexOf(item.state)]}</strong><p>{t.deliveries[deliveries.indexOf(item.delivery_status)]}</p><span className="text-xs text-ink-secondary">{t.severities[severities.indexOf(item.severity)]}</span></>,
             <>{item.action_path && show(item.action_path, t.open, "inline-flex min-h-11 items-center font-semibold text-cinnabar-dark")}
