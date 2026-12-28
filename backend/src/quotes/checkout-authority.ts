@@ -4,12 +4,11 @@ import { currentCoverageReview } from "../carriers/route-review";
 import { CURRENT_LEGAL_DOCS } from "../auth/terms";
 import { recoverableFxGate } from "./checkout-fx-gate";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
+import { LIVE_OWNER_SQL } from "../auth/owner-guard";
 
 export const newShopOrderAllowed = `NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1) AND NOT ${WORKERS_LOCKED_SQL}`;
 export const customCheckoutCurrentDocs = [CURRENT_LEGAL_DOCS.termsVersion, CURRENT_LEGAL_DOCS.privacyVersion];
-export const customCheckoutValidOwner = `EXISTS (SELECT 1 FROM auth_credentials cred JOIN operators op ON op.id = cred.principal_ref
-  WHERE cred.id = ? AND op.id = ? AND cred.principal_kind = 'owner' AND cred.via = 'direct' AND op.status = 'active'
-    AND cred.revoked_at IS NULL AND julianday(cred.expires_at) > julianday('now') AND NOT ${quarantinedSql("credential", "cred.id")})`;
+export const customCheckoutValidOwner = LIVE_OWNER_SQL;
 export const customCheckoutValidCustomer = `EXISTS (SELECT 1 FROM auth_credentials cred
   WHERE cred.id = ? AND cred.principal_ref = c.id AND cred.principal_kind = 'customer' AND cred.via = 'direct'
     AND cred.revoked_at IS NULL AND julianday(cred.expires_at) > julianday('now') AND NOT ${quarantinedSql("credential", "cred.id")})`;

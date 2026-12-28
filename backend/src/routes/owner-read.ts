@@ -5,8 +5,9 @@ import { z } from "zod";
 import { readOwnerWorkTime,saveOwnerWorkTime } from "../finance/owner-time";
 import { quarantinedSql } from "../recovery/gates";
 import { OPERATION_KEY_HEADER, operationKeySchema, type OwnerCustomRequestQueue, type OwnerLakLakSnapshot } from "@hsk-ai-shop/shared";
+import { isOwner } from "../auth/owner-guard";
 import { authorize } from "../auth/policy";
-import { fail, sameOriginWrite, type AppEnv } from "../http";
+import { fail, type AppEnv } from "../http";
 import { computeAvailableCapacity, getCurrentFinanceSettings } from "../finance/capacity";
 import { getLakLakReconciliationSummary } from "../laklak";
 import { CUSTOM_SOURCING_EVENT, prepareCustomSourcing } from "../outbox/custom-sourcing";
@@ -52,9 +53,8 @@ ownerRead.get("/queue/custom-requests", async (c) => {
   if (principal?.kind !== "owner") return fail(c, "forbidden");
   const decision = authorize(principal, { action: "order.read", resource: { type: "order" } });
   if (!decision.allow) return fail(c, decision.code);
-  // Photo IDs only for an open sourcing request and the owner signed in to the
-  // Shop itself. Actual bytes need a ticket.
-  const referencePhotos = c.get("config").customReferenceTtlSeconds !== null && principal.via !== "bridge"
+  // Photo IDs only for an open sourcing request. Actual bytes need a ticket.
+  const referencePhotos = c.get("config").customReferenceTtlSeconds !== null
     ? `, (SELECT json_group_array(a.id) FROM (
       SELECT DISTINCT e.id FROM json_each(i.attachment_evidence_ids) j JOIN evidence_objects e ON j.value=e.id
       WHERE e.owner_kind='customer' AND e.owner_ref=o.customer_id AND e.custom_reference_intent_key=o.intent_key
@@ -83,7 +83,6 @@ ownerRead.get("/queue/custom-requests", async (c) => {
 
 // Owner explicitly prepares one internal job; viewing the queue never starts it.
 ownerRead.post("/queue/custom-requests/:ref/prepare", async (c) => {
-  if (!sameOriginWrite(c)) return fail(c, "forbidden");
   const principal = c.get("principal");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const ref = c.req.param("ref");
@@ -99,7 +98,6 @@ ownerRead.get("/operations/history", async (c) => {
   if (c.get("principal")?.kind !== "owner") return fail(c, "forbidden");
   const view = c.req.query("view") ?? "important";
   if (view === "audit") {
-    if(c.get("principal").via==="bridge")return fail(c,"forbidden");
     const rows=await c.env.SHOP_DB.prepare(`SELECT at AS created_at, outcome,
       CASE WHEN action LIKE 'payment.%' OR action LIKE 'receiving.%' THEN 'payment'
         WHEN action LIKE 'refund.%' OR action LIKE 'refunds.%' OR action LIKE 'cases.%' THEN 'returns'
@@ -186,7 +184,7 @@ ownerRead.get("/finance/settings", async (c) => {
 // displayed separately; a receipt and its liability are not added as profit.
 ownerRead.get("/finance/shop-ledger",async(c)=>{
   const p=c.get("principal");
-  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  if(!isOwner(p))return fail(c,"forbidden");
   const v=z.object({days:z.enum(["7","30","90"]).default("30"),currency:z.enum(["TJS","CNY","USD"]).default("TJS"),
     filter:z.enum(["all","cash","liability","expense","adjustment"]).default("all"),
     offset:z.string().regex(/^\d{1,4}$/).default("0")}).strict().safeParse(c.req.query());
@@ -223,7 +221,6 @@ ownerRead.get("/finance/owner-work-time",async(c)=>{
   return c.json(r.value,200,{"Cache-Control":"private,no-store"});
 });
 ownerRead.post("/finance/owner-work-time",async(c)=>{
-  if(!sameOriginWrite(c))return fail(c,"forbidden");
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));if(!key.success)return fail(c,"invalid_request");
   const r=await saveOwnerWorkTime(c.env.SHOP_DB,c.get("principal"),key.data,await c.req.json().catch(()=>null));
   if(r.outcome!=="ok")return fail(c,r.outcome);

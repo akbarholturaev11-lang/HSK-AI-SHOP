@@ -3,10 +3,10 @@
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { LIVE_OWNER_SQL, isOwner } from "../auth/owner-guard";
 import { actorLabel, authorize, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { prefixedHexId } from "../lib/ids";
-import { quarantinedSql } from "../recovery/gates";
 
 const ACTION = "order.decide_quote";
 const GROUP = "orders";
@@ -18,9 +18,6 @@ const ownerQuoteDecisionBody = z.object({
   decision: z.enum(["hold", "reject"]), reason_code: reasons,
 }).strict().refine((value) => value.decision !== "reject" || value.reason_code !== "terms_unverified");
 
-const liveOwner = `EXISTS (SELECT 1 FROM auth_credentials a JOIN operators s ON s.id = a.principal_ref
-  WHERE a.id = ? AND a.principal_ref = ? AND a.principal_kind = 'owner' AND a.via = 'direct' AND s.status = 'active'
-    AND a.revoked_at IS NULL AND julianday(a.expires_at) > julianday('now') AND NOT ${quarantinedSql("credential", "a.id")})`;
 const unformed = `o.order_status IN ('inquiry_submitted', 'quote_pending', 'quote_ready', 'expired')
   AND o.payment_state = 'not_started' AND o.consent_revision = 0 AND o.logistics_state = 'not_started'
   AND o.procurement_state IN ('not_started', 'sourcing', 'quote_ready', 'quote_expired')
@@ -38,11 +35,10 @@ const latestDecision = `(SELECT ev.event_type FROM order_material_events ev WHER
 const currentSql = `SELECT o.id, o.revision, o.active_quote_revision AS quote_revision, o.order_status,
   (${unformed}) AS can_decide, ${latestDecision} AS last_event
   FROM orders o WHERE o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
-    AND ${liveOwner}`;
+    AND ${LIVE_OWNER_SQL}`;
 interface Current {
   id: string; revision: number; quote_revision: number; order_status: string; can_decide: 0 | 1; last_event: string | null;
 }
-const isDirect = (p: Principal) => p.kind === "owner" && p.via !== "bridge";
 function state(eventType: string | null) {
   if (eventType === "quote_held_by_owner") return "held" as const;
   if (eventType === "quote_rejected_by_owner") return "rejected" as const;
@@ -50,7 +46,7 @@ function state(eventType: string | null) {
 }
 
 export async function readOwnerQuoteDecision(db: D1Database, principal: Principal, ref: string) {
-  if (!isDirect(principal)) return null;
+  if (!isOwner(principal)) return null;
   const row = await db.prepare(currentSql).bind(ref, principal.credentialId, principal.ref).first<Current>();
   if (!row) return null;
   const status = state(row.last_event);
@@ -65,7 +61,7 @@ export async function readOwnerQuoteDecision(db: D1Database, principal: Principa
 export async function decideOwnerQuote(db: D1Database, principal: Principal, ref: string, key: string, raw: unknown) {
   const parsed = ownerQuoteDecisionBody.safeParse(raw);
   if (!parsed.success || !operationKeySchema.safeParse(key).success) return { outcome: "invalid_request" } as const;
-  if (!isDirect(principal)) return { outcome: "forbidden" } as const;
+  if (!isOwner(principal)) return { outcome: "forbidden" } as const;
   const v = parsed.data;
   const auth = authorize(principal, { action: ACTION, resource: { type: "order" }, operationKey: key, expectedRevision: v.expected_order_revision });
   if (!auth.allow) return { outcome: auth.code } as const;
@@ -95,7 +91,7 @@ export async function decideOwnerQuote(db: D1Database, principal: Principal, ref
   const results = await db.batch([
     db.prepare(`UPDATE orders AS o SET order_status = ?, procurement_state = ?, quoted_total_tjs_minor = NULL,
       revision = ?, last_operation_key = ?, updated_at = ${nowSql}
-      WHERE o.id = ? AND o.revision = ? AND o.active_quote_revision = ? AND (${unformed}) AND ${liveOwner}
+      WHERE o.id = ? AND o.revision = ? AND o.active_quote_revision = ? AND (${unformed}) AND ${LIVE_OWNER_SQL}
         AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`)
       .bind(nextStatus, v.decision === "hold" ? "sourcing" : "not_started", next, key,
         order.id, v.expected_order_revision, v.expected_quote_revision, principal.credentialId, principal.ref, key),

@@ -3,10 +3,10 @@
 import { z } from "zod";
 import { operationKeySchema } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
+import { LIVE_OWNER_SQL, isOwner } from "../auth/owner-guard";
 import { actorLabel, authorize, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { prefixedHexId } from "../lib/ids";
-import { quarantinedSql } from "../recovery/gates";
 
 const ACTION = "order.save_quote_draft";
 const TABLE = "quote_drafts";
@@ -50,10 +50,6 @@ const allowedOrder = `o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.
       AND json_extract(e.after_json, '$.withdrawn_quote_revision') = o.active_quote_revision)))
   AND NOT EXISTS (SELECT 1 FROM quote_versions q WHERE q.order_id = o.id AND q.accepted_at IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM payment_instructions p WHERE p.order_ref = o.order_ref)`;
-const liveSession = `EXISTS (SELECT 1 FROM auth_credentials a JOIN operators p ON p.id = a.principal_ref
-  WHERE a.id = ? AND a.principal_ref = ? AND a.principal_kind = 'owner' AND a.via = 'direct'
-  AND p.status = 'active' AND a.revoked_at IS NULL AND julianday(a.expires_at) > julianday('now')
-  AND NOT ${quarantinedSql("credential", "a.id")})`;
 const openDraft = "status IN ('draft', 'pending_evidence')";
 const currentSql = `SELECT o.id AS order_id, i.quantity, o.revision AS order_revision,
   d.id AS draft_id, COALESCE(d.revision, 0) AS draft_revision,
@@ -64,17 +60,13 @@ const currentSql = `SELECT o.id AS order_id, i.quantity, o.revision AS order_rev
   FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
   LEFT JOIN quote_drafts d ON d.id = (SELECT id FROM quote_drafts WHERE order_id = o.id AND ${openDraft}
     ORDER BY updated_at DESC, id DESC LIMIT 1)
-  WHERE ${allowedOrder} AND ${liveSession}`;
+  WHERE ${allowedOrder} AND ${LIVE_OWNER_SQL}`;
 const commitGate = `EXISTS (SELECT 1 FROM orders o WHERE ${allowedOrder} AND o.id = ? AND o.revision = ?)
-  AND ${liveSession} AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
+  AND ${LIVE_OWNER_SQL} AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
   AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`;
 
-function direct(principal: Principal) {
-  return principal.kind === "owner" && principal.via !== "bridge";
-}
-
 export async function readOwnerQuoteDraft(db: D1Database, principal: Principal, ref: string): Promise<OwnerQuoteDraft | null> {
-  if (!direct(principal)) return null;
+  if (!isOwner(principal)) return null;
   const row = await db.prepare(currentSql).bind(ref, principal.credentialId, principal.ref).first<Current>();
   if (row === null) return null;
   return {
@@ -97,7 +89,7 @@ function pendingReasons(row: Current, body: Body) {
 export async function saveOwnerQuoteDraft(db: D1Database, principal: Principal, ref: string, key: string, raw: unknown) {
   const body = ownerQuoteDraftBody.safeParse(raw);
   if (!body.success || !operationKeySchema.safeParse(key).success) return { outcome: "invalid_request" } as const;
-  if (!direct(principal)) return { outcome: "forbidden" } as const;
+  if (!isOwner(principal)) return { outcome: "forbidden" } as const;
   const v = body.data;
   const auth = authorize(principal, { action: ACTION, resource: { type: "order" }, operationKey: key, expectedRevision: v.expected_order_revision });
   if (!auth.allow) return { outcome: auth.code } as const;

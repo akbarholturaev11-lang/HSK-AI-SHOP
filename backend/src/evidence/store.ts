@@ -116,7 +116,6 @@ export async function canReadEvidence(db: D1Database, row: EvidenceRow, p: Princ
     return (await db.prepare("SELECT 1 FROM customers WHERE id = ? AND status = 'active'")
       .bind(p.ref).first()) !== null;
   }
-  if (p.via === "bridge") return false;
   return (await db.prepare(`SELECT 1 FROM orders o
     JOIN order_items i ON i.order_id=o.id AND i.customer_id=o.customer_id AND i.item_kind='custom_inquiry'
     JOIN json_each(i.attachment_evidence_ids) j ON j.value=?

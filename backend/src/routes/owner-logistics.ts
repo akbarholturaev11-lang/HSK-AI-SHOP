@@ -8,6 +8,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { confirmPhysicalHandover } from "../logistics/release";
 import { registerReviewedPickup,reviewedPickupBody } from "../logistics/owner-pickup";
 import { readOwnerReviewedDelivery, reviewedDeliveryCommand } from "../logistics/reviewed-delivery";
+import { isOwner } from "../auth/owner-guard";
 
 export const ownerLogistics = new Hono<AppEnv>();
 const batchRef = /^cb_[A-Za-z0-9_-]{22}$/;
@@ -117,7 +118,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
   if (!row) return fail(c, "not_found");
 
   const principal = c.get("principal");
-  const proof = typeof row.direct_evidence_ref === "string" && principal.via !== "bridge"
+  const proof = typeof row.direct_evidence_ref === "string"
     ? await loadEvidence(c.env.SHOP_DB, row.direct_evidence_ref) : null;
   const editable = proof?.kind === "delivery_proof" && proof.owner_kind === "owner" && proof.owner_ref === principal.ref;
   const releaseOnHold=row.release_state==="ready_for_pickup"&&row.pickup_currently_supported===0;
@@ -138,9 +139,9 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
       has_evidence: row.release_has_evidence === 1, seller_freight_paid: row.seller_freight_paid === 1,
     },
     tracking_edit_revision: editable ? row.parcel_revision : null,
-    ...(principal.via !== "bridge" && row.pickup_order_revision ?
+    ...(row.pickup_order_revision ?
       {pickup_edits:{order_revision:row.pickup_order_revision,parcel_revision:row.parcel_revision}}:{}),
-    ...(principal.via !== "bridge" && row.release_edit_revision && !releaseOnHold ? {handover_edits:{release_revision:row.release_edit_revision,parcel_revision:row.parcel_revision}}:{}),
+    ...(row.release_edit_revision && !releaseOnHold ? {handover_edits:{release_revision:row.release_edit_revision,parcel_revision:row.parcel_revision}}:{}),
     delivery: row.intent_state === null ? null : { state: row.intent_state, consent_confirmed: typeof acceptedFee==="number", accepted_fee_minor: typeof acceptedFee==="number"?acceptedFee:null },
     receipt: row.receipt_state === null ? null : {
       status: row.receipt_state, received: row.received_units, total: row.total_units, disputed: row.disputed_units, storage_exception: row.storage_exception_open === 1,
@@ -156,7 +157,7 @@ const trackingObservation = z.object({
 
 ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/tracking", async (c) => {
   const principal = c.get("principal");
-  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  if (!isOwner(principal)) return fail(c, "forbidden");
   const batch = c.req.param("batch"), parcel = c.req.param("parcel");
   const parsed = trackingObservation.safeParse(await jsonBody(c));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
@@ -194,7 +195,7 @@ const actualHandover=z.object({
 }).strict();
 ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/handover",async(c)=>{
   const p=c.get("principal");
-  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  if(!isOwner(p))return fail(c,"forbidden");
   const batch=c.req.param("batch"),parcel=c.req.param("parcel");
   const parsed=actualHandover.safeParse(await jsonBody(c)),key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if(!batchRef.test(batch)||!parcelRef.test(parcel)||!key.success||!parsed.success)return fail(c,"invalid_request");

@@ -3,6 +3,7 @@
 // and single handover intent (PLAN S07.01b, S07.01c).
 import { customerNoticeSource } from "../notifications/sources";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { runCreate, runUpdate, storedResult } from "../operations";
 import { journalEntry } from "../db";
@@ -614,7 +615,7 @@ export async function confirmPhysicalHandover(
   const verify = input.verifiedHandover;
   const payloadHash = await digestToken(JSON.stringify(["logistics.release_handover", input]));
   if(verify){
-    if(principal.kind!=="owner"||principal.via==="bridge"||principal.credentialId===null)return {outcome:"forbidden"};
+    if(!isOwner(principal))return {outcome:"forbidden"};
     const old=await journalEntry(db,input.key);
     if(old){
       if(old.actor!==principal.ref||old.action!=="logistics.release_handover"||old.resource_type!=="warehouse_releases"||

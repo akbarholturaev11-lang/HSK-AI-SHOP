@@ -69,8 +69,8 @@ app.use("*", async (c, next) => {
   if (c.req.method === "OPTIONS") {
     return c.body(null, 204, {
       ...cors,
-      "Access-Control-Allow-Methods": "GET, POST",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, X-Step-Up-Receipt",
+      "Access-Control-Allow-Methods": "GET, POST, PATCH",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, Content-Digest, Idempotency-Key, X-Step-Up-Receipt",
       "Access-Control-Max-Age": "600",
     });
   }

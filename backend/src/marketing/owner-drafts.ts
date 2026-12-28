@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { runCreate, runUpdate } from "../operations";
@@ -11,7 +12,7 @@ const draft=z.discriminatedUnion("kind",[
   z.object({kind:z.literal("edit"),...fields,id:z.string().regex(/^mat_[A-Za-z0-9_-]{10,68}$/),
     expected_revision:z.number().int().positive().max(Number.MAX_SAFE_INTEGER-1)}).strict(),
 ]);
-export function directMarketingOwner(p:Principal){return p.kind==="owner"&&p.via!=="bridge"&&p.credentialId!==null;}
+export function directMarketingOwner(p:Principal){return isOwner(p);}
 export async function savePrivateMaterial(db:D1Database,p:Principal,key:string,raw:unknown){
   if(!directMarketingOwner(p))return {outcome:"forbidden"} as const;
   const checked=draft.safeParse(raw);

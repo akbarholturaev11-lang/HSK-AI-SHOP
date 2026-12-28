@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import { customerInboxSchema } from "@hsk-ai-shop/shared";
+import { panelDoor } from "./panel-door";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import { beginLogin,beginRegistration,createEnrollmentGrant,finishLogin,finishRegistration } from "../src/auth/operator";
@@ -106,7 +107,11 @@ async function approveAlternativePickup() {
       ('fixture-kh-foreign',?,'Other','Other Khujand recipient','+992000000043','loc_khujand',NULL,NULL,0)`).bind(customer,stranger).run();
 }
 
-it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery","exact_carrier_delivery_expiry","exact_carrier_delivery_pickup"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixtureMode) => {
+it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery","exact_carrier_delivery_expiry","exact_carrier_delivery_pickup",
+  "panel exact","panel refund","panel exact_carrier_delivery"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixture) => {
+  // "panel": the owner does the same work from the single admin panel.
+  const throughPanel = fixture.startsWith("panel ");
+  const fixtureMode = fixture.replace("panel ", "");
   const pauseDuringPickup = fixtureMode === "exact_pickup_during_new_orders_pause";
   const carrierDelivery = fixtureMode.startsWith("exact_carrier_delivery");
   const expiryCarrier = fixtureMode === "exact_carrier_delivery_expiry";
@@ -120,7 +125,8 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   const inquiry = await submitCustomInquiry(db, { customerId: customer, intentKey: "inquiry-contract-checkout-fixture",
     originHost: "browser", description: "Isolated goods", quantity: 2 });
   if (!inquiry.ok) throw new Error(inquiry.errorCode);
-  const ownerToken = await issueCredential(db,{kind:"owner",ref:owner,ttlSeconds:3600});
+  const panel = throughPanel ? await panelDoor(db, owner) : null;
+  const ownerToken = panel ?? await issueCredential(db,{kind:"owner",ref:owner,ttlSeconds:3600});
   const customerToken = await issueCredential(db,{kind:"customer",ref:customer,ttlSeconds:3600});
   const strangerToken = await issueCredential(db,{kind:"customer",ref:stranger,ttlSeconds:3600});
   const ref = inquiry.order.orderRef, adminPath = `/api/v1/owner/custom-commerce/quotes/${ref}`;
@@ -129,7 +135,18 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   async function call(path: string, token: string, body?: unknown, key?: string, isOwner = true,extra:Record<string,string>={}) {
     const headers: Record<string,string> = { ...(isOwner ? { Cookie: `__Host-hsk_shop_owner=${token}` } : { Authorization: `Bearer ${token}` }) };
     if (body) Object.assign(headers,{ Origin:"http://localhost:5173", "Content-Type":"application/json", "Idempotency-Key":key });
-    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey,
+    if (panel && isOwner && token === panel.token) {
+      delete headers.Cookie;
+      Object.assign(headers, panel.headers);
+      const approve = body === undefined ? undefined : path.endsWith("/issuance") ? ["order.issue_reviewed_quote", path.split("/").at(-2) ?? ""]
+        : path.endsWith("/refund-destination-review") ? ["refunds.destination_review", path.split("/").at(-2) ?? ""] : undefined;
+      if (approve && !extra["X-Step-Up-Receipt"]) {
+        const refused = await call(path, token, body, key, true, { "X-Step-Up-Receipt": "not-a-receipt" });
+        expect([refused.status, (await refused.json() as { error: { code: string } }).error.code]).toEqual([403, "step_up_required"]);
+        extra = { ...extra, "X-Step-Up-Receipt": await panel.approval(approve[0] as string, approve[1] as string, key ?? "", body) };
+      }
+    }
+    return app.request(path,{method:body ? "POST" : "GET",...(body ? {body:JSON.stringify(body)} : {}),headers:{...headers,...extra}},testEnvBindings({SHOP_DB:db, ...panel?.bindings, SHOP_REFUND_DESTINATION_HMAC_KEY: bindingKey,
       ...(carrierDelivery?{SHOP_TEST_REVIEWED_CARRIER_DELIVERY:"true"}:{})}));
   }
   const draft = await call(`${adminPath}/draft`,ownerToken.token,{ expected_order_revision:1,expected_draft_revision:0,
@@ -240,11 +257,12 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
     const start=await beginRegistration(db,rp,grant.token);
     if(!start)throw new Error("fixture native options missing");
     expect(await finishRegistration(db,rp,grant.token,await passkey.register(start,origin))).toBe(true);
-    const login=await finishLogin(db,rp,await passkey.assert(await beginLogin(db,rp),origin));
+    const login=panel ?? await finishLogin(db,rp,await passkey.assert(await beginLogin(db,rp),origin));
     if(!login)throw new Error("fixture native session missing");
     const ownerP=await resolveCredential(db,login.token);
     if(!ownerP)throw new Error("fixture owner missing");
     async function proof(action:string,resource_id:string,body:object){
+      if(panel)return {"X-Step-Up-Receipt":await panel.receipt(action,resource_id,body)};
       const options=await call("/api/v1/owner/step-up/options",login?.token??"",{action,resource_id,body});
       expect(options.status).toBe(200);
       const option=await options.json() as {public_key:Parameters<FakePasskey["assert"]>[0]};
@@ -326,6 +344,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       receiving_version:2,account_suffix:"3141",actual_bank_entry_verified:true};
     expect((await call(reviewPath,login.token,partial,"fixture-no-match-native")).status).toBe(403);
     if(mode==="exact")expect((await readQueue()).queue.items.map((i)=>i.action_id)).toContain(queueId);
+    // An approval for another amount is not an approval for this one.
+    expect((await call(reviewPath,login.token,partial,"fixture-other-amount",true,
+      await proof("payment.reconcile_bank",bank.instruction.instruction_id,{...partial,amount_minor:partial.amount_minor+1}))).status).toBe(403);
     const bankApprovalHeader=await proof("payment.reconcile_bank",bank.instruction.instruction_id,partial);
     if(mode==="exact"){
       // Synthetic infrastructure fault at the last receipt-posting insert:
@@ -672,6 +693,8 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       expect(await (await call(prefix+"/review",login.token,undefined)).json()).toMatchObject({eligible:{amount_minor:8100,case_revision:3,destination_revision:2,account_suffix:"1141"}});
       const approve={expected_revision:3,destination_version:1,destination_revision:2,confirmed_customer_destination_and_whole_unused_deposit:true};
       expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-no-native")).status).toBe(403);
+      expect((await call(prefix+"/refund-approval",login.token,approve,"fixture-approve-other-target",true,
+        await proof("refund.approve_reviewed_return",caseId+"x",approve))).status).toBe(403);
       const refundApproval=await proof("refund.approve_reviewed_return",caseId,approve);
       for(const unavailable of [undefined,("abcdef0123456788").repeat(4)]){
         bindingKey=unavailable;

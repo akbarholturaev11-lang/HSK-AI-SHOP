@@ -22,6 +22,7 @@ import {
   type GenerateReportInput,
   type RecordQuotaCheckInput,
 } from "./reports";
+import { isOwner } from "../auth/owner-guard";
 
 const ReportGenerateSchema = z.object({
   grain: z.enum(["daily", "weekly", "monthly"]),
@@ -95,7 +96,7 @@ ownerReports.post("/generate", async (c) => {
 // completeness and costs cannot be overridden from this screen.
 ownerReports.post("/generate-reviewed",async(c)=>{
   const p=c.get("principal");
-  if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  if(!isOwner(p))return fail(c,"forbidden");
   const parsed=z.object({grain:z.enum(["daily","weekly","monthly"]),date:z.string().length(10)}).strict()
     .safeParse(await c.req.json().catch(()=>null));
   if(!parsed.success)return fail(c,"invalid_request");

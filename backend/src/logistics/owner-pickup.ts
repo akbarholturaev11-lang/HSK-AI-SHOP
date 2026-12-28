@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { digestToken } from "../auth/credentials";
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { loadEvidence } from "../evidence/store";
@@ -23,7 +24,7 @@ const action="logistics.reviewed_pickup",table="warehouse_releases";
 type Success={status:"ready_for_pickup";revision:number};
 
 export async function registerReviewedPickup(db:D1Database,p:Principal,batch:string,parcel:string,key:string,input:z.infer<typeof reviewedPickupBody>){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   const hash=await digestToken(JSON.stringify([batch,parcel,input]));
   const previous=await journalEntry(db,key);
   if(previous){

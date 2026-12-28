@@ -259,7 +259,7 @@ export async function createReceivingMethod(
   }
 
   const approval = input.ownerDraftApproval;
-  if (approval && (principal.via === "bridge" || input.active !== false || input.verified !== false ||
+  if (approval && (input.active !== false || input.verified !== false ||
       input.qrEvidenceRef !== undefined || input.bankLogoRef !== undefined ||
       approval.body.bank_name !== input.bankName.trim() || approval.body.recipient_name !== input.recipientName.trim() ||
       approval.body.account_or_card !== input.accountOrCard.trim())) return { outcome: "forbidden" };

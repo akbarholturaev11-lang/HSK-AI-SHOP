@@ -3,6 +3,7 @@
 // Neither endpoint initiates a real bank transaction or starts deletion.
 import { z } from "zod";
 import { payloadHash } from "../auth/operator";
+import { isOwner } from "../auth/owner-guard";
 import { authorize, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
 import { loadEvidence } from "../evidence/store";
@@ -55,7 +56,7 @@ async function checkedDestination(db:D1Database,b:Basis){
       WHERE q.ref_type='evidence' AND q.ref_id=e.id AND q.state='OPEN')`).bind(b.destination_id,b.destination_revision).first<{id:string}>();
 }
 export async function certifyOwnerRefundDestination(db:D1Database,p:Principal,id:string,key:string,raw:unknown,accountKey:string|null){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   if(!accountKey)return {outcome:"state_conflict"} as const;
   const parsed=certify.safeParse(raw);if(!parsed.success)return {outcome:"invalid_request"} as const;
   const {bank_account,bank_name,...row}=parsed.data,action="refunds.destination_review";
@@ -101,7 +102,7 @@ function refundError(e:unknown){
   return e instanceof Error && /owner_reviewed_refund_binding_exact|owner_actual_refund_transfer_exact|owner_refund_destination_checks_exact|UNIQUE constraint failed: (owner_reviewed_refund_bindings|owner_actual_refund_transfers|owner_refund_destination_checks|refund_intents.transfer_evidence_ref)/.test(e.message);
 }
 export async function approveReviewedReturnRefund(db:D1Database,p:Principal,id:string,key:string,raw:unknown,receipt:string|undefined,accountKey:string|null){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   if(!accountKey)return {outcome:"state_conflict"} as const;
   const parsed=approval.safeParse(raw);if(!parsed.success)return {outcome:"invalid_request"} as const;
   if(!receipt)return {outcome:"step_up_required"} as const;
@@ -140,7 +141,7 @@ export async function approveReviewedReturnRefund(db:D1Database,p:Principal,id:s
 }
 
 export async function recordReviewedRefundTransfer(db:D1Database,p:Principal,caseId:string,id:string,key:string,raw:unknown,receipt:string|undefined,accountKey:string|null){
-  if(p.kind!=="owner"||p.via==="bridge"||p.credentialId===null)return {outcome:"forbidden"} as const;
+  if(!isOwner(p))return {outcome:"forbidden"} as const;
   if(!accountKey)return {outcome:"state_conflict"} as const;
   const parsed=confirm.safeParse(raw);if(!parsed.success)return {outcome:"invalid_request"} as const;
   if(!receipt)return {outcome:"step_up_required"} as const;

@@ -183,7 +183,6 @@ ownerLinks.get("/:id/summary", async (c) => {
 
 ownerLinks.get("/:id/product-print", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const product = productRefSchema.safeParse(c.req.query("product"));
   const side = z.enum(["front", "back"]).safeParse(c.req.query("side"));
   if (!product.success || !side.success || c.req.queries("product")?.length !== 1 || c.req.queries("side")?.length !== 1) {

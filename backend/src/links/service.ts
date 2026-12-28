@@ -521,9 +521,7 @@ export async function exportLinkPrintAssets(
     };
   }
 
-  if (options.exactProductId !== undefined && (
-    principal.via === "bridge" || !(await hasPackagingDocument(db, principal, row))
-  )) {
+  if (options.exactProductId !== undefined && !(await hasPackagingDocument(db, principal, row))) {
     return { outcome: "packaging_rights_required", error: "recorded packaging rights evidence is required" };
   }
 
@@ -602,7 +600,7 @@ export async function listPublicLinks(
     ).bind(principal.ref, productId).all<PublicLinkRow & { has_packaging_document: number }>();
     return { ok: true, links: rows.results.map((row) => ({
       ...toView(row),
-      productPrintAvailable: principal.via !== "bridge" && row.state === "ACTIVE" &&
+      productPrintAvailable: row.state === "ACTIVE" &&
         row.packaging_rights_verified === 1 && row.has_packaging_document === 1,
     })) };
   }

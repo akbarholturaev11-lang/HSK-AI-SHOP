@@ -25,6 +25,7 @@ import {
   submitIntakeRequestSchema,
   type PauseState,
 } from "@hsk-ai-shop/shared";
+import { PANEL_APPROVED, STEP_UP_HEADER, isOwner, panelApproval } from "../auth/owner-guard";
 import { actorLabel, authorize, POLICY } from "../auth/policy";
 import { exchangeStepUpAssertion } from "../auth/bridge";
 import { beginStepUp, finishStepUp, payloadHash } from "../auth/operator";
@@ -69,7 +70,6 @@ import { updateFinanceSettings } from "../finance/capacity";
 import { readOverview } from "../overview";
 import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
-export const STEP_UP_HEADER = "X-Step-Up-Receipt";
 
 export const owner = new Hono<AppEnv>();
 owner.route("/", ownerRead);
@@ -206,13 +206,14 @@ owner.post("/pauses/:scope", async (c) => {
   }
 });
 
-// Actions that can carry a step-up receipt: every rule marked stepUp, plus
-// resuming a pause.
+// Actions that can carry a step-up receipt: every rule marked stepUp, resuming
+// a pause, and what the admin panel confirms with a passkey.
 const STEP_UP_ACTIONS = new Set<string>([
   ...Object.entries(POLICY)
     .filter(([, rule]) => "stepUp" in rule && rule.stepUp)
     .map(([action]) => action),
   "shop.set_pause",
+  ...PANEL_APPROVED,
 ]);
 
 owner.post("/step-up/options", async (c) => {
@@ -275,7 +276,7 @@ owner.get("/products", async (c) => {
 // operation. Sources, SKU, offers and publication are separate existing actions.
 owner.post("/products", async (c) => {
   const principal = c.get("principal");
-  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  if (!isOwner(principal)) return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!key.success) return fail(c, "invalid_request");
   const input = ownerCreateProductDraftRequestSchema.safeParse(await jsonBody(c, 36_864));
@@ -301,7 +302,7 @@ owner.get("/products/:id", async (c) => {
 
 owner.post("/products/:id", async (c) => {
   const principal = c.get("principal");
-  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  if (!isOwner(principal)) return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const input = ownerEditProductTextRequestSchema.safeParse(await jsonBody(c, 36_864));
   if (!key.success || !input.success) return fail(c, "invalid_request");
@@ -317,7 +318,7 @@ owner.post("/products/:id", async (c) => {
 // Exact SKU identity only: no offer, stock, cost, rights or publication.
 owner.post("/products/:id/variants", async (c) => {
   const principal = c.get("principal");
-  if (principal.kind !== "owner" || principal.via === "bridge") return fail(c, "forbidden");
+  if (!isOwner(principal)) return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const productId = c.req.param("id");
   const input = ownerResolveVariantRequestSchema.safeParse(await jsonBody(c, 4096));
@@ -355,6 +356,7 @@ owner.post("/offers/:id", async (c) => {
   const body = editOfferRequestSchema.safeParse(await jsonBody(c));
   if (!body.success) return fail(c, "invalid_request");
   const d = body.data;
+  if (d.status !== undefined && !(await panelApproval(c, "offer.set_status", c.req.param("id"), d))) return fail(c, "step_up_required");
   const r = await editOffer(c.env.SHOP_DB, c.get("principal"), {
     key: key.data,
     offerId: c.req.param("id"),
@@ -468,7 +470,6 @@ const receivingDraftSchema = z.object({
 }).strict();
 
 owner.get("/receiving-methods", async (c) => {
-  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
   const { results } = await c.env.SHOP_DB.prepare(`SELECT id, bank_name, CASE WHEN length(account_or_card) > 4 THEN substr(account_or_card, -4) ELSE '' END AS suffix,
       active, verified, version, revision FROM receiving_methods ORDER BY updated_at DESC, id DESC LIMIT 21`).all<{
       id: string; bank_name: string; suffix: string; active: number; verified: number; version: number; revision: number;
@@ -481,7 +482,6 @@ owner.get("/receiving-methods", async (c) => {
 
 owner.post("/receiving-methods/drafts", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const body = receivingDraftSchema.safeParse(await jsonBody(c));
   if (!key.success || !body.success) return fail(c, "invalid_request");
@@ -515,7 +515,6 @@ const financeSettingsSchema = z.object({
 
 owner.post("/finance/settings", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const body = financeSettingsSchema.safeParse(await jsonBody(c));
   if (!key.success || !body.success) return fail(c, "invalid_request");
@@ -541,7 +540,6 @@ owner.post("/finance/settings", async (c) => {
 });
 
 owner.get("/receiving-methods/activation-policy", async (c) => {
-  if (c.get("principal").via === "bridge") return fail(c, "forbidden");
   return c.json({ policy: await readReceivingPolicy(c.env.SHOP_DB) }, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -549,7 +547,11 @@ owner.post("/receiving-methods/:id/state", async (c) => {
   const id = z.string().regex(/^rm_[A-Za-z0-9_-]{10,60}$/).safeParse(c.req.param("id"));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!id.success || !key.success) return fail(c, "invalid_request");
-  const r = await changeReviewedReceivingMethod(c.env.SHOP_DB, c.get("principal"), id.data, key.data, await jsonBody(c), c.req.header(STEP_UP_HEADER));
+  // Opening an account spends its receipt inside the write; closing one has none there.
+  const body = await jsonBody(c);
+  if ((body as { state?: unknown } | undefined)?.state !== "active" &&
+      !(await panelApproval(c, "receiving.deactivate_method", id.data, body))) return fail(c, "step_up_required");
+  const r = await changeReviewedReceivingMethod(c.env.SHOP_DB, c.get("principal"), id.data, key.data, body, c.req.header(STEP_UP_HEADER));
   if (r.outcome === "saved") return c.json(r.method, 200, { "Cache-Control": "private, no-store" });
   if (r.outcome === "revoked") return fail(c, "unauthorized");
   if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
@@ -582,12 +584,11 @@ owner.get("/skus/:skuId/stock-ledger", async (c) => {
   const loans=c.env.SHOP_DB.prepare(`SELECT id,revision,qty_available AS quantity FROM stock_lots l
     WHERE sku=? AND ownership_kind='shop_owned' AND custody_state='sellable' AND qty_available>0
     ORDER BY l.intake_at DESC,l.id DESC LIMIT 20`).bind(sku.data);
-  const editable=c.get("principal").via!=="bridge";
-  const [agg, entries, candidates] = await c.env.SHOP_DB.batch(editable?[summary,movements,loans]:[summary,movements]);
+  const [agg, entries, candidates] = await c.env.SHOP_DB.batch([summary,movements,loans]);
   const counts = agg?.results[0];
   if (!counts) return fail(c, "internal_error");
   const rows = entries?.results ?? [];
-  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20, ...(editable?{freeze_candidates:candidates?.results??[]}:{}), }, 200, { "Cache-Control": "private, no-store" });
+  return c.json({ counts, movements: rows.slice(0, 20), more: rows.length > 20, freeze_candidates:candidates?.results??[] }, 200, { "Cache-Control": "private, no-store" });
 });
 
 const skuStockIntake=z.object({
@@ -596,7 +597,7 @@ const skuStockIntake=z.object({
   currency:z.enum(["TJS","CNY","USD"]),intake_at:z.string().datetime(),confirmed_shop_title_and_actual_sellable_custody:z.literal(true),
 }).strict();
 owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
-  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const p=c.get("principal");if(!isOwner(p))return fail(c,"forbidden");
   const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER)),body=skuStockIntake.safeParse(await jsonBody(c));
   if(!id.success||!key.success||!body.success)return fail(c,"invalid_request");
@@ -615,7 +616,7 @@ owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
 });
 
 owner.post("/skus/:skuId/stock-ledger/:lotId/freeze",async(c)=>{
-  const p=c.get("principal");if(p.kind!=="owner"||p.via==="bridge")return fail(c,"forbidden");
+  const p=c.get("principal");if(!isOwner(p))return fail(c,"forbidden");
   const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
   const lot=z.string().regex(/^lot_[A-Za-z0-9_-]{8,60}$/).safeParse(c.req.param("lotId"));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
@@ -644,7 +645,6 @@ owner.get("/skus/:skuId/media", async (c) => {
 const cardMediaDraftSchema = bindSkuMediaRequestSchema.pick({ evidence_id: true, alt_tj: true, alt_ru: true }).strict();
 owner.post("/skus/:skuId/media", async (c) => {
   const principal = c.get("principal");
-  if (principal.via === "bridge") return fail(c, "forbidden");
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   const sku = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
   const body = cardMediaDraftSchema.safeParse(await jsonBody(c));
@@ -807,6 +807,7 @@ owner.post("/offers/:id/publish", async (c) => {
   const body = ownerPublishWebsiteOfferRequestSchema.safeParse(await jsonBody(c));
   if (!body.success) return fail(c, "invalid_request");
   const d = body.data;
+  if (d.dry_run !== true && !(await panelApproval(c, "offer.publish_website", c.req.param("id"), d))) return fail(c, "step_up_required");
   const r = await publishWebsiteOffer(c.env.SHOP_DB, c.get("principal"), {
     key: key.data,
     offerId: c.req.param("id"),
