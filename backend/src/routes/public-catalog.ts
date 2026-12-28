@@ -116,18 +116,22 @@ publicCatalog.get("/products/:slug", async (c) => {
 
 publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
-// Existing guest URL emitted by products, catalog cards and Favorites.
+// Existing guest URL emitted by products, catalog cards and Favorites, and by
+// HSK AI, which shows the photo on its own origin. Another photo has another
+// id, so a copy may be cached, as with the video below.
 publicCatalog.get("/media/:file", async (c) => {
   const id = MEDIA_FILE.exec(c.req.param("file"))?.[1];
   if (id === undefined) return fail(c, "not_found");
   const object = await getPublicCatalogMedia(c.env.SHOP_DB, c.env.SHOP_MEDIA, id, catalogOptions(c, "shop"));
   if (object === null) return fail(c, "not_found");
+  c.set("sharedCache", true);
   return new Response(await object.arrayBuffer(), {
     headers: {
       "Content-Type": "image/webp",
       "Content-Security-Policy": "sandbox",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "no-store",
+      "Cache-Control": "public, max-age=3600",
+      "Cross-Origin-Resource-Policy": "cross-origin",
     },
   });
 });

@@ -9,7 +9,7 @@ import {
 import { readSnapshotState } from "../src/parent/state";
 import { app } from "../src/index";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
-import { id22, seedProduct, seedVideo } from "./video-fixtures";
+import { id22, seedPhoto, seedProduct, seedVideo } from "./video-fixtures";
 
 const PARENT = "https://parent.example";
 const NOW = new Date("2026-12-24T09:00:00.700Z");
@@ -37,10 +37,12 @@ function receiverAccepts(claims: SnapshotClaims, shop: string): void {
   expect(claims.offers.length).toBeLessThanOrEqual(500);
   expect(new Set(claims.offers.map((o) => o.ref + o.source)).size).toBe(claims.offers.length);
   for (const o of claims.offers) {
-    expect(Object.keys(o).filter((k) => !["ref", "source", "available", "url", "tags", "titles", "video"].includes(k))).toEqual([]);
+    expect(Object.keys(o).filter((k) => !["ref", "source", "available", "url", "tags", "titles", "video", "photo_url", "price_tjs_minor"].includes(k))).toEqual([]);
     expect(o.ref).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(["laklak", "china_preorder"]).toContain(o.source);
-    expect(o.url.startsWith(`${shop}/p/`) && o.url.length <= 500).toBe(true);
+    // Its own seller while it is on sale (HSK AI ``product_page``).
+    if (o.available) expect(o.url).toMatch(o.source === "laklak" ? /^https:\/\/laklak\.tj\/(tg|ru|en)\/products\/[1-9][0-9]{0,11}$/ : new RegExp(`^${shop}/p/`));
+    expect(o.url.startsWith("https://") && o.url.length <= 500).toBe(true);
     expect(o.tags.length <= 8 && o.tags.every((t) => TAGS.includes(t))).toBe(true);
     expect(Object.keys(o.titles).sort()).toEqual(["ru", "tj"]);
     for (const title of Object.values(o.titles)) expect([...title].length > 0 && [...title].length <= 120).toBe(true);
@@ -50,6 +52,8 @@ function receiverAccepts(claims: SnapshotClaims, shop: string): void {
       expect(o.video.duration_seconds >= 5 && o.video.duration_seconds <= 120).toBe(true);
       expect(o.video.languages.length).toBeGreaterThan(0);
     }
+    if (o.photo_url !== undefined) expect(o.photo_url).toMatch(new RegExp(`^${shop}/api/v1/catalog/media/med_[A-Za-z0-9_-]{22}\\.webp$`));
+    if (o.price_tjs_minor !== undefined) expect(Number.isInteger(o.price_tjs_minor) && o.price_tjs_minor >= 1 && o.price_tjs_minor <= 100_000_000).toBe(true);
   }
 }
 
@@ -68,6 +72,9 @@ beforeAll(async () => {
     ...seedProduct(db, { name: "custom", scope: "custom", status: "DRAFT" }, NOW),
     ...seedProduct(db, { name: "nooffer", url: null }, NOW),
     seedVideo(db, "best", "best"), seedVideo(db, "plain", "waits", "PENDING"), seedVideo(db, "draft", "draft"),
+    // The first approved photo in the owner's order; one that waits or belongs to a sold out product never leaves.
+    ...seedPhoto(db, "best", "second", "APPROVED", 2), ...seedPhoto(db, "best", "first", "APPROVED", 1), ...seedPhoto(db, "best", "waiting", "PENDING"),
+    ...seedPhoto(db, "plain", "pending", "PENDING"), ...seedPhoto(db, "sold", "soldphoto"), ...seedPhoto(db, "both", "bothphoto"),
   ]);
 }, 60_000);
 afterAll(() => mf.dispose());
@@ -81,17 +88,23 @@ describe("what leaves the Shop", () => {
     const by = new Map(offers.map((o) => [o.ref.replace(/^prd_a*/, ""), o]));
     expect([...by.keys()].sort()).toEqual(["best", "both", "plain", "sold", "stale", "wrongurl"].map((n) => n.replace(/^a+/, "")).sort());
     expect(offers[0]).toEqual({
-      ref: id22("prd", "best"), source: "laklak", available: true, url: `${SHOP_PRODUCTION_ORIGIN}/p/v-best`,
+      ref: id22("prd", "best"), source: "laklak", available: true, url: expect.stringMatching(/^https:\/\/laklak\.tj\/tg\/products\/9\d+$/) as unknown as string,
       tags: ["hsk1", "writing"], titles: { tj: "字".repeat(120), ru: `${"Ё".repeat(119)}…` },
       video: { url: `${SHOP_PRODUCTION_ORIGIN}/api/v1/catalog/video/${id22("vid", "best")}.mp4`, duration_seconds: 20, languages: ["tj", "ru"] },
+      photo_url: `${SHOP_PRODUCTION_ORIGIN}/api/v1/catalog/media/${id22("med", "first")}.webp`, price_tjs_minor: 3900,
     });
+    expect(by.get("plain")).toMatchObject({ available: true, price_tjs_minor: 3900 });
+    for (const [, o] of [...by].filter(([name, item]) => name === "plain" || !item.available)) expect(o).not.toHaveProperty("photo_url");
+    for (const o of offers.filter((item) => !item.available)) expect(o).not.toHaveProperty("price_tjs_minor");
     expect([...by].filter(([, o]) => !o.available).map(([n]) => n).sort()).toEqual(["sold", "stale", "wrongurl"]);
     expect(by.get("plain")).not.toHaveProperty("video");
     expect(by.get("plain")?.tags).toEqual([]);
     expect(by.get("both")?.tags).toHaveLength(8);
     const claims = snapshotClaims(offers, SHOP_PRODUCTION_ORIGIN, PARENT, NOW);
     receiverAccepts(claims, SHOP_PRODUCTION_ORIGIN);
-    expect(JSON.stringify(claims)).not.toMatch(/3900|4500|laklak\.tj|price|cost|qty|supplier|fixture/);
+    expect(JSON.stringify(claims)).not.toMatch(/cost|qty|supplier|fixture/);
+    // Sold out, stale or with a wrong address: no way to buy, so no way to LakLak either.
+    for (const name of ["sold", "stale", "wrongurl"]) expect(by.get(name)?.url).toBe(`${SHOP_PRODUCTION_ORIGIN}/p/v-${name}`);
   });
 
   it("follows the parent channel switches", async () => {
@@ -99,7 +112,19 @@ describe("what leaves the Shop", () => {
     expect((await catalog({ ...LAKLAK, "catalog.china": true })).some((o) => o.source === "china_preorder")).toBe(false);
     const all = await catalog({ ...LAKLAK, "catalog.china": true, "parent.china": true });
     expect(all.filter((o) => o.ref === id22("prd", "both")).map((o) => [o.source, o.available]).sort()).toEqual([["china_preorder", true], ["laklak", true]]);
+    // One product, two sellers, two addresses.
+    const both = new Map(all.filter((o) => o.ref === id22("prd", "both")).map((o) => [o.source, o.url]));
+    expect(both.get("china_preorder")).toBe(`${SHOP_PRODUCTION_ORIGIN}/p/v-both`);
+    expect(both.get("laklak")).toMatch(/^https:\/\/laklak\.tj\/tg\/products\/9\d+$/);
+    // And two prices with the same photo.
+    expect(all.filter((o) => o.ref === id22("prd", "both")).map((o) => [o.source, o.price_tjs_minor, o.photo_url?.slice(-27)]).sort()).toEqual([
+      ["china_preorder", 4500, `aaaaa${"a".repeat(8)}bothphoto.webp`], ["laklak", 3900, `aaaaa${"a".repeat(8)}bothphoto.webp`]]);
     receiverAccepts(snapshotClaims(all, SHOP_PRODUCTION_ORIGIN, PARENT, NOW), SHOP_PRODUCTION_ORIGIN);
+  });
+
+  it("puts what HSK AI can use before the rest", async () => {
+    const order = (await catalog(LAKLAK, "direct_product_only")).map((o) => [o.tags.length > 0, o.available]);
+    expect(order).toEqual([...order].sort((a, b) => Number(b[0]) - Number(a[0]) || Number(b[1]) - Number(a[1])));
   });
 
   it("cuts to 500 offers and to the token size, keeping the first ones", async () => {
@@ -239,5 +264,26 @@ describe("the switch and the settings", () => {
       await run(production({ SHOP_DB: { prepare() { throw new Error("secret detail"); } } }));
       expect(log.mock.calls).toEqual([["job lease turn failed"], ["account deletion turn failed"], ["parent snapshot turn failed"]]);
     } finally { spy.mockRestore(); log.mockRestore(); }
+  });
+});
+
+// Last: it adds a variant, and an offer is never deleted.
+describe("several variants of one product", () => {
+  it("leads to the variant on sale, not to the one that is sold out", async () => {
+    const at = NOW.toISOString(); const until = "2026-12-24T12:00:00.000Z";
+    const sku = id22("sku", "sold2");
+    // "sold" has one variant without stock; a second one, later in order, is on sale.
+    await db.batch([
+      db.prepare(`INSERT INTO skus (id,product_id,variant_key,pack_qty,status,created_by,created_at,updated_at,last_operation_key)
+        VALUES (?,?,'pack=5',5,'ACTIVE','fixture',?,?,'op_s_sold2')`).bind(sku, id22("prd", "sold"), at, at),
+      db.prepare(`INSERT INTO offers (id,sku_id,channel,status,price_tjs_minor,availability_state,available_qty,destination_ref,observed_at,expires_at,created_by,created_at,updated_at,last_operation_key)
+        VALUES (?,?,'laklak','PUBLISHED',9900,'in_stock',3,'https://laklak.tj/ru/products/777',?,?,'fixture',?,?,'op_l_sold2')`)
+        .bind(id22("ofr", "l-sold2"), sku, "2026-12-24T08:59:00.000Z", until, at, at),
+      ...seedPhoto(db, "sold2", "sold2photo"),
+    ]);
+    const sold = (await catalog(LAKLAK, "direct_product_only")).find((o) => o.ref === id22("prd", "sold"));
+    // Its own address, price and photo together: never one variant's price under another's picture.
+    expect(sold).toMatchObject({ available: true, url: "https://laklak.tj/ru/products/777", price_tjs_minor: 9900,
+      photo_url: `${SHOP_PRODUCTION_ORIGIN}/api/v1/catalog/media/${id22("med", "sold2photo")}.webp` });
   });
 });
