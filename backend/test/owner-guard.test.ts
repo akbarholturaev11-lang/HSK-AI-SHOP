@@ -168,6 +168,16 @@ it("a passkey from the panel cannot make an agent connection even inside the dat
   expect(await db.prepare("SELECT count(*) AS n FROM auth_credentials WHERE principal_kind = 'agent'").first("n")).toBe(0);
 });
 
+it("every section of the owner can be read from the panel, except agent connections", async () => {
+  const reads = [...new Set(app.routes.filter((r) => r.path.startsWith(API) && r.method === "GET").map((r) => r.path.slice(API.length)))];
+  expect(reads.length).toBeGreaterThan(50);
+  const refused: string[] = [];
+  for (const path of reads) {
+    if (await answer(await panel.send("GET", API + path.replace(/:[a-z]+/gi, "x"))) === "forbidden") refused.push(path);
+  }
+  expect(refused.filter((path) => !/^(agent-access|mcp-oauth)\//.test(path))).toEqual([]);
+});
+
 const id22 = "A".repeat(22);
 const ordinary = (operationKey: string, body: unknown) => ({ operationKey, body }).body;
 // Each action with a passkey: where it is sent, what the passkey covers, and
