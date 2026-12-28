@@ -18,6 +18,7 @@
 // Channel switches come from release flags (all off until an authorized
 // release), so nothing is purchasable by default.
 import type { Channel } from "./index";
+import { readCatalog, type CatalogRows } from "./read";
 
 export const CATALOG_FLAGS = {
   laklak: "catalog.laklak",
@@ -194,39 +195,21 @@ export function projectSku(rows: readonly OfferRow[], channels: ReadonlySet<Chan
 // The public product card: published educational product, active SKUs and
 // their eligible offers. null when the product is not public.
 export async function publicProduct(db: D1Database, slug: string, options: ProjectionOptions): Promise<PublicProduct | null> {
+  return projectProduct(await readCatalog(db, { where: "p.slug = ?", binds: [slug], limit: 1 }), options);
+}
+
+export function projectProduct(catalog: CatalogRows, options: ProjectionOptions): PublicProduct | null {
   const now = (options.now ?? new Date()).toISOString();
-  const product = await db
-    .prepare("SELECT id, slug, title_tj, title_ru, description_tj, description_ru, tags FROM products WHERE slug = ? AND status = 'PUBLISHED' AND scope = 'educational'")
-    .bind(slug)
-    .first<{ id: string; slug: string; title_tj: string; title_ru: string; description_tj: string | null; description_ru: string | null; tags: string }>();
-  if (product === null) return null;
-  const categories = (
-    await db
-      .prepare("SELECT c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id WHERE pc.product_id = ? AND c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug")
-      .bind(product.id)
-      .all<{ slug: string }>()
-  ).results.map((r) => r.slug);
-  const skus = (
-    await db
-      .prepare("SELECT id, pack_qty, variant_attributes FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key")
-      .bind(product.id)
-      .all<{ id: string; pack_qty: number; variant_attributes: string }>()
-  ).results;
-  const paused = (await db.prepare("SELECT active FROM shop_pauses WHERE id = 'new_orders'").first<{ active: number }>())?.active === 1;
+  const product = catalog.products[0];
+  if (product === undefined) return null;
+  const categories = catalog.categoriesOf(product.id);
   const out: PublicSku[] = [];
-  for (const s of skus) {
-    const rows = (
-      await db
-        .prepare(
-          "SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty, observed_at, expires_at, eta_min_days, eta_max_days, destination_ref FROM offers WHERE sku_id = ?",
-        )
-        .bind(s.id)
-        .all<OfferRow>()
-    ).results;
+  for (const s of catalog.skusOf(product.id)) {
+    const rows = catalog.offersOf(s.id);
     // Preparing a variant must not show it: its name and attributes become
     // public only with an offer that was published through the offer gate.
     if (!rows.some((r) => r.status !== "DRAFT")) continue;
-    out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, paused, now, options.laklakLinks) });
+    out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, catalog.newOrdersPaused, now, options.laklakLinks) });
   }
   return {
     product_id: product.id,

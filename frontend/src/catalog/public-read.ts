@@ -1,6 +1,6 @@
 /** A small storefront-only cache. No credentials, profile, drafts, or order data belong here. */
-export function createPublicReadCache<T>(ttlMs = 20_000, maxEntries = 12, now = Date.now) {
-  const values = new Map<string, { data: T; readAt: number }>();
+export function createPublicReadCache<T>(ttlMs = 20_000, maxEntries = 12, now = Date.now, first?: { key: string; data: T }) {
+  const values = new Map<string, { data: T; readAt: number }>(first ? [[first.key, { data: first.data, readAt: now() }]] : []);
   const pending = new Map<string, Promise<T>>();
   return {
     peek(key: string) {

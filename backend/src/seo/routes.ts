@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { PublicCatalogCard } from "@hsk-ai-shop/shared";
 import { getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
-import { CATALOG_FLAGS } from "../catalog/offers";
+import { CATALOG_FLAGS, publicChannels, type PublicChannels } from "../catalog/offers";
 import { fail, type AppContext, type AppEnv } from "../http";
 import {
   CATEGORY_SEO_DESCRIPTIONS,
@@ -26,7 +26,8 @@ import {
   type SeoLang,
   type SeoVerificationCodes,
 } from "./config";
-import { injectSeoIntoHtml, renderSeoDocument, type SeoHeadDescriptor } from "./html";
+import { firstPaint } from "./first-paint";
+import { injectSeoIntoHtml, renderSeoDocument, type FirstScreen, type SeoHeadDescriptor } from "./html";
 import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./sitemap";
 import {
   buildCollectionGraph,
@@ -41,6 +42,31 @@ export interface ResolvedSeoPage {
   readonly status: 200 | 404;
   readonly head: SeoHeadDescriptor;
   readonly noscriptHtml: string;
+}
+
+/** What a phone shows without scrolling: two rows of two. */
+const firstPhotos = (items: readonly PublicCatalogCard[]) => items.slice(0, 4).map((item) => item.image_url);
+
+/**
+ * The answer the page's own script would ask for first, exactly as the public
+ * catalog gives it to a guest. It is for the buyer's screen only: what search
+ * engines are told stays with resolveSeoPage (PLAN S04.05a).
+ */
+async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos">> {
+  const shelf = { ...channels, surface: "shop" } as const;
+  const category = /^\/catalog\/([a-z][a-z0-9-]{1,47})$/.exec(basePath)?.[1] ?? null;
+  if (basePath === "/" || basePath === "/catalog" || category !== null) {
+    const body = await listHomeCatalog(db, { ...shelf, category });
+    if (body.active_category !== category) return {};
+    return {
+      data: { url: `/api/v1/catalog/home?${category === null ? "" : `category=${category}&`}surface=shop`, body },
+      photos: firstPhotos([...body.laklak_items, ...body.recommendations]),
+    };
+  }
+  const slug = /^\/p\/([a-z0-9][a-z0-9-]{1,79})$/.exec(basePath)?.[1];
+  const body = slug === undefined ? null : await getPublicProductDetail(db, slug, shelf);
+  if (body === null) return {};
+  return { data: { url: `/api/v1/catalog/products/${slug}?surface=shop`, body }, photos: [body.skus[0]?.media[0]?.url ?? null] };
 }
 
 function buildAlternates(origin: string, basePath: string) {
@@ -270,7 +296,15 @@ export async function resolveSeoPage(
     const slug = prodMatch[1] ?? "";
     if (!PRODUCT_SLUG.test(slug)) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
-    const product = await getPublicProductDetail(db, slug, { flags, surface: "shop" });
+    const [product, catRow] = await Promise.all([
+      getPublicProductDetail(db, slug, { flags, surface: "shop" }),
+      db.prepare(`
+        SELECT c.slug, c.label_tj, c.label_ru FROM products p
+        JOIN product_categories pc ON pc.product_id = p.id
+        JOIN categories c ON c.id = pc.category_id AND c.status = 'ACTIVE'
+        WHERE p.slug = ? ORDER BY c.sort_order, c.slug LIMIT 1`)
+        .bind(slug).first<{ slug: string; label_tj: string; label_ru: string }>(),
+    ]);
     if (product === null) return buildNotFoundSeo(cleanOrigin, rawPath, lang);
 
     const productTitle = lang === "ru" ? product.title_ru : product.title_tj;
@@ -299,19 +333,7 @@ export async function resolveSeoPage(
     const ogImageAlt =
       (lang === "ru" ? primaryMedia?.alt_ru : primaryMedia?.alt_tj) ?? productTitle;
 
-    let categoryLabel: { slug: string; label: string } | null = null;
-    if (product.categories[0]) {
-      const catRow = await db
-        .prepare("SELECT slug, label_tj, label_ru FROM categories WHERE slug = ? AND status = 'ACTIVE'")
-        .bind(product.categories[0])
-        .first<{ slug: string; label_tj: string; label_ru: string }>();
-      if (catRow) {
-        categoryLabel = {
-          slug: catRow.slug,
-          label: lang === "ru" ? catRow.label_ru : catRow.label_tj,
-        };
-      }
-    }
+    const categoryLabel = catRow ? { slug: catRow.slug, label: lang === "ru" ? catRow.label_ru : catRow.label_tj } : null;
 
     const productPrice =
       primaryOffer && primaryOffer.action !== null && primaryOffer.price_tjs_minor !== null
@@ -453,20 +475,20 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
   const forcedLang: SeoLang | undefined =
     langParam === "ru" ? "ru" : langParam === "tg" || langParam === "tj" ? "tg" : undefined;
 
-  const resolved = await resolveSeoPage(
-    c.env.SHOP_DB,
-    origin,
-    c.get("config").releaseFlags,
-    rawPath,
-    forcedLang,
-    c.get("config").customerSignIn !== null,
-  );
+  const { basePath } = normalizeBasePath(rawPath);
+  // Side by side: the page waits for the slowest one only.
+  const [resolved, first, shellHtml] = await Promise.all([
+    resolveSeoPage(c.env.SHOP_DB, origin, c.get("config").releaseFlags, rawPath, forcedLang, c.get("config").customerSignIn !== null),
+    readFirstScreen(c.env.SHOP_DB, publicChannels(c.get("config")), basePath),
+    loadHtmlShell(c, origin),
+  ]);
   const verification = readVerificationCodes(c.env);
   const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
-  const shellHtml = await loadHtmlShell(c, origin);
   const html =
     shellHtml !== null
-      ? injectSeoIntoHtml(shellHtml, headWithVerify, resolved.noscriptHtml)
+      ? injectSeoIntoHtml(shellHtml, headWithVerify, resolved.noscriptHtml, {
+          paint: firstPaint(basePath, resolved.status === 200, first.photos), ...first,
+        })
       : renderSeoDocument(headWithVerify, resolved.noscriptHtml);
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",

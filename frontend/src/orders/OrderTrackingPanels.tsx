@@ -1,27 +1,17 @@
-import { customerOrderRecordsSchema, customerOrderTrackingSchema, type CustomerOrderRecord } from "@hsk-ai-shop/shared";
+import { customerOrderTrackingSchema, type CustomerOrderRecord } from "@hsk-ai-shop/shared";
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Lang } from "../locales";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { Button, IconButton, ListRowSkeleton } from "../ui";
-import { withCustomerReadDeadline } from "../account/customerRead";
 import { ReturnHeading, ReturnSkeleton } from "../account/return-history/ReturnHistoryFrame";
 import { RouteLoadBoundary } from "../ui/RouteLoadBoundary";
 import { emptyRemedyDraft, type RemedyDraft, type RemedySupportDraft } from "../account/return-history/remedyDraft";
 import { OrderHandoverPanel } from "./OrderHandoverPanel";
 import { PaymentResultPanel } from "./PaymentResultPanel";
-import type { ShopOrdersTab } from "./ShopOrdersRoute";
+import { loadJson, type OrderList, type ReadState } from "./order-records";
 
 const ReturnRemedyDraft = lazy(() => import("../account/return-history/ReturnRemedyDraft")
   .then(({ ReturnRemedyDraft }) => ({ default: ReturnRemedyDraft })));
-
-function loadJson(url: string, signal: AbortSignal): Promise<unknown> {
-  return withCustomerReadDeadline(signal, async (requestSignal) => {
-    if (!navigator.onLine) throw new Error("orders_offline");
-    const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: requestSignal });
-    if (!r.ok) throw new Error("orders_unavailable");
-    return r.json() as Promise<unknown>;
-  });
-}
 
 const labels = {
   tj: {
@@ -53,46 +43,6 @@ const labels = {
     payment: { not_started: "Не начата", awaiting_payment: "Ожидается оплата", pending_verification: "На проверке", partially_paid: "Подтверждена частично", verified_paid: "Подтверждена", refund_pending: "Возврат на рассмотрении", refunded: "Возвращена", exception: "На рассмотрении" },
   },
 } as const;
-
-type ReadState<T> =
-  | { kind: "idle" | "loading" | "error" }
-  | { kind: "ready"; value: T };
-
-type OrderList = ReturnType<typeof customerOrderRecordsSchema.parse>;
-
-/** Only two lists, held in the current mounted owner's view; never storage/global. */
-export function useCustomerOrderRecords(ownerKey: string | null, tab: ShopOrdersTab, enabled: boolean) {
-  const [cache, setCache] = useState<{ ownerKey: string; records: Partial<Record<"active" | "history", ReadState<OrderList>>> }>();
-  const [retry, setRetry] = useState(0);
-  useEffect(() => { setCache((prev) => prev?.ownerKey === ownerKey ? prev : undefined); }, [ownerKey]);
-  const matchingCache = cache?.ownerKey === ownerKey ? cache.records : undefined;
-  const current = tab === "requests" ? undefined : matchingCache?.[tab];
-
-  useEffect(() => {
-    if (!enabled || !ownerKey || tab === "requests" || current?.kind === "ready" || current?.kind === "error") return;
-    const controller = new AbortController();
-    const write = (state: ReadState<OrderList>) => {
-      if (!controller.signal.aborted) setCache((prev) => ({
-        ownerKey, records: { ...(prev?.ownerKey === ownerKey ? prev.records : {}), [tab]: state },
-      }));
-    };
-    const start = setTimeout(() => {
-      void loadJson(`/api/v1/customer/orders/records?tab=${tab}`, controller.signal)
-        .then((reply) => write({ kind: "ready", value: customerOrderRecordsSchema.parse(reply) }))
-        .catch(() => write({ kind: "error" }));
-    }, 0);
-    return () => { clearTimeout(start); controller.abort(); };
-  }, [enabled, ownerKey, tab, retry, current?.kind]);
-
-  return {
-    state: current ?? { kind: "loading" as const },
-    retry: () => {
-      if (!ownerKey || tab === "requests") return;
-      setCache((prev) => ({ ownerKey, records: { ...(prev?.ownerKey === ownerKey ? prev.records : {}), [tab]: { kind: "loading" } } }));
-      setRetry((n) => n + 1);
-    },
-  };
-}
 
 function localizedDate(iso: string | null, lang: Lang): string | null {
   return iso && Number.isFinite(Date.parse(iso)) ? formatDushanbeTime(iso, lang) : null;

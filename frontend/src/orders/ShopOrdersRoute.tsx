@@ -4,16 +4,9 @@ import { loadCustomerRequests } from "../inquiry/requests-api";
 import { getMessages, type Lang } from "../locales";
 import { Button, IconButton } from "../ui";
 import { quoteUnavailableTitle } from "../quotes/C054QuoteUnavailable";
+import { parseOrdersTab, tabs, type ShopOrdersSession, type ShopOrdersTab } from "./orders-tab";
 
-const tabs = ["active", "requests", "history"] as const;
-export type ShopOrdersTab = typeof tabs[number];
-export type ShopOrdersSession =
-  | { status: "loading" | "guest" | "error" }
-  | { status: "signed-in"; ownerKey: string };
-
-export function parseOrdersTab(raw: string | null): ShopOrdersTab {
-  return raw === "requests" || raw === "history" ? raw : "active";
-}
+export { parseOrdersTab, type ShopOrdersSession, type ShopOrdersTab };
 
 const quoteRef = /^[A-Z0-9-]{8,64}$/;
 const requestResponse = z.object({

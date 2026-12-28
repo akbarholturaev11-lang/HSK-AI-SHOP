@@ -1,9 +1,18 @@
 // Step 6.2: Public C01.1 Home catalog API client (worldwide public read).
 import { errorEnvelopeSchema, publicHomeResponseSchema, type PublicHomeResponse } from "@hsk-ai-shop/shared";
 import { ApiError } from "../../admin/access/api";
+import { takeFirstData } from "../first-data";
 
 export interface HomeClient {
   fetchHome(params?: { category?: string | null; surface?: "shop" | "parent" }): Promise<PublicHomeResponse>;
+}
+
+const homeUrl = (qs: URLSearchParams) => qs.size > 0 ? `/api/v1/catalog/home?${qs.toString()}` : "/api/v1/catalog/home";
+
+/** The shelf the page brought along, ready for the very first drawing. */
+export function takeFirstHome(category: string | null): PublicHomeResponse | undefined {
+  const first = publicHomeResponseSchema.safeParse(takeFirstData(homeUrl(new URLSearchParams({ ...(category ? { category } : {}), surface: "shop" }))));
+  return first.success ? first.data : undefined;
 }
 
 export function createHomeClient(deps: { fetch: typeof fetch }): HomeClient {
@@ -12,7 +21,7 @@ export function createHomeClient(deps: { fetch: typeof fetch }): HomeClient {
       const qs = new URLSearchParams();
       if (params.category) qs.set("category", params.category);
       if (params.surface) qs.set("surface", params.surface);
-      const url = qs.size > 0 ? `/api/v1/catalog/home?${qs.toString()}` : "/api/v1/catalog/home";
+      const url = homeUrl(qs);
 
       let response: Response;
       try {
