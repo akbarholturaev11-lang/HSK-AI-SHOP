@@ -63,6 +63,10 @@ export interface Env {
   // Bounds anonymous calls to the OAuth endpoints; without it they stay closed.
   SHOP_MCP_OAUTH_IP_LIMIT?: OAuthRateLimit;
   SHOP_MCP_OAUTH_GLOBAL_LIMIT?: OAuthRateLimit;
+  // Optional scoped Kantent read export: fingerprint and UTC expiry only.
+  // Missing or malformed settings close just that export. No raw bearer is stored here.
+  SHOP_KANTENT_OUTCOMES_TOKEN_SHA256?: string;
+  SHOP_KANTENT_OUTCOMES_EXPIRES_AT?: string;
 }
 
 // Parent HSK AI resources the Shop must never bind (PLAN S02.01a, A04–A06).
@@ -77,7 +81,8 @@ const SIGN_IN_KEYS = [
   "SHOP_CUSTOMER_CLIENT_CREDENTIAL", "SHOP_CUSTOMER_SIGNING_KID", "SHOP_CUSTOMER_SIGNING_PUBLIC_KEY",
 ] as const;
 const BRIDGE_KEYS = ["PARENT_ADMIN_ORIGIN", "PARENT_BRIDGE_PUBLIC_KEY"] as const;
-const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY", "SHOP_CUSTOMER_CLIENT_CREDENTIAL"];
+const KANTENT_OUTCOME_KEYS = ["SHOP_KANTENT_OUTCOMES_TOKEN_SHA256", "SHOP_KANTENT_OUTCOMES_EXPIRES_AT"] as const;
+const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY", "SHOP_CUSTOMER_CLIENT_CREDENTIAL", KANTENT_OUTCOME_KEYS[0]];
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|SIGNING_KEY|CREDENTIAL)/i;
 
 export class BindingError extends Error {
@@ -228,7 +233,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
+    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, ...KANTENT_OUTCOME_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
@@ -398,8 +403,8 @@ function validateShopAssets(assets: WranglerConfig["assets"]): NonNullable<Wrang
   if (
     assets?.binding !== "ASSETS" || assets.directory !== "../frontend/dist" ||
     assets.html_handling !== "none" || assets.not_found_handling !== "none" ||
-    !Array.isArray(first) || first.length !== 3 ||
-    !["/", "/index.html", "/api/*"].every((route) => first.includes(route))
+    !Array.isArray(first) || first.length !== 4 ||
+    !["/", "/index.html", "/api/*", "/internal/kantent/campaign-outcomes/*"].every((route) => first.includes(route))
   ) {
     throw new BindingError("use the built Shop assets and keep routing in Hono");
   }
