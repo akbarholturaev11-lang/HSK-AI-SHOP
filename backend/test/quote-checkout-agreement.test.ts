@@ -153,7 +153,8 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
     shipping_estimate_minor:mode==="exact"?0:100,service_fee_minor:mode==="exact"?400:300,tentative_total_minor:8100,expiry_hours:24 },"fixture-draft-create");
   expect(draft.status).toBe(200);
   const sourceBody = {expected_order_revision:1,expected_draft_revision:1,evidence_ref:supplier,source_unit_cost_minor:3500,source_currency:"CNY",
-    available_quantity:2,observed_at:at(-1),valid_until:at(30),exact_non_discounted_source_reviewed:true,goods_and_shipment_terms_reviewed:true};
+    available_quantity:2,source_url:"https://detail.1688.com/offer/1234567890.html",exact_variant_spec:"Black, 0.5 mm, set of 2",
+    observed_at:at(-1),valid_until:at(30),exact_non_discounted_source_reviewed:true,goods_and_shipment_terms_reviewed:true};
   expect((await call(`${adminPath}/issuance/source`,ownerToken.token,{ ...sourceBody,evidence_ref:carrier },"fixture-source-wrong-kind")).status).toBe(409);
   const doc = await call(`${adminPath}/issuance/source`,ownerToken.token,sourceBody,"fixture-source-approved");
   expect(doc.status).toBe(200);
@@ -178,8 +179,14 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
   }
   expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{pricing_unconfirmed:true,routes:[]}});
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-evidence-fx")).status).toBe(409);
-  await db.prepare(`INSERT INTO fx_rates (id,base_currency,rate_micros,source_name,evidence_ref,observed_at,expires_at,recorded_by,last_operation_key)
-    VALUES ('fx_fixture_cny','CNY',1100000,'Synthetic actual-rate evidence',?,?,?,?, 'fx-fixture-cny-01')`).bind(fxEvidence,at(-1),at(30),owner).run();
+  // Panel plan 3.4: the owner enters what one yuan costs, with a picture.
+  const rate={currency:"CNY",rate_micros:1_100_000,evidence_ref:fxEvidence,observed_at:at(-1)}, rates="/api/v1/owner/finance/rates";
+  expect((await call(rates,ownerToken.token,{...rate,evidence_ref:carrier},"fixture-rate-wrong-proof")).status).toBe(400);
+  expect((await call(rates,ownerToken.token,{...rate,observed_at:at(1)},"fixture-rate-from-future")).status).toBe(400);
+  const entered=await Promise.all([1,2].map(()=>call(rates,ownerToken.token,rate,"fixture-rate-entered")));
+  expect(entered.map((r)=>r.status)).toEqual([200,200]);
+  expect(await db.prepare("SELECT count(*) n FROM fx_rates").first("n")).toBe(1);
+  expect(await (await call(rates,ownerToken.token)).json()).toMatchObject({rates:[{currency:"CNY",rate_micros:1_100_000}]});
   expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage,supplier_tjs_minor:7700,freight_tjs_minor:100}]}});
   await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8200 WHERE order_id = ?").bind(inquiry.order.id).run();
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-inconsistent-total")).status).toBe(409);
@@ -220,7 +227,7 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       terms_ru:"Условия изолированного теста",supplier_tjs_minor:7700,freight_tjs_minor:550,
       freight_deposit_minor:mode==="exact"?0:550,service_fee_minor:mode==="exact"?400:300,
       exact_total_minor:mode==="exact"?8100:8550,recipients:[{id:"fixture-kh-address",name:"Fixture Khujand recipient"}]});
-    expect(JSON.stringify(calculated)).not.toMatch(/PRIVATE ALTERNATE STREET|Other Khujand recipient|\+992000000042|fx_fixture_cny/);
+    expect(JSON.stringify(calculated)).not.toMatch(/PRIVATE ALTERNATE STREET|Other Khujand recipient|\+992000000042|fx_[0-9a-f]{22}/);
     expect(await (await readPickup("loc_khorog")).json()).toEqual({state:"unavailable",locality_id:"loc_khorog"});
     expect(await (await readPickup("loc_khujand",customerToken.token,1)).json()).toEqual({state:"unavailable",locality_id:"loc_khujand"});
     expect(await (await readPickup("loc_khujand",strangerToken.token)).json()).toEqual({state:"unavailable",locality_id:"loc_khujand"});
@@ -377,22 +384,104 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       .toEqual({state:settles?"verified":"review",can_submit_receipt:!settles});
     if(mode==="exact"){
       expect((await readQueue()).queue.items.map((i)=>i.action_id)).toEqual(["job:job_queue_payment_exception"]);
-      const batch=`cb_${"P".repeat(22)}`,parcel=`cp_${"P".repeat(22)}`,arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
-      const handover=evidence("warehouse-handover");
-      for(const id of [arrived,ready,handover]){
+      const arrived=evidence("warehouse-arrived"),ready=evidence("warehouse-ready");
+      const handover=evidence("warehouse-handover"),invoice=evidence("supplier-invoice");
+      for(const id of [ready,handover,invoice]){
         await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
           VALUES (?,'delivery_proof','owner',?,'application/pdf',40,?,?,?)`).bind(id,owner,"2".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
       }
-      const item=await db.prepare("SELECT id FROM order_items WHERE order_id=? AND line_no=1").bind(inquiry.order.id).first<string>("id");
-      if(!item)throw new Error("fixture item missing");
-      // Test-only fixture: external supplier purchase and arrival already documented.
-      // A04.3 must neither set these facts nor infer them from paid status.
-      await db.prepare(`UPDATE orders SET order_status='active',payment_state='verified_paid',procurement_state='purchased',logistics_state='arrived_tj'
-        WHERE id=?`).bind(inquiry.order.id).run();
-      await db.prepare(`INSERT INTO cargo_batches(id,carrier_id,batch_code,destination_locality_id,transport_mode,status,booked_at,released_at,actor_ref,last_operation_key)
-        VALUES (?,?,'FIXTURE-PICKUP',?,'land','released',?,?,?,'fixture-pickup-batch')`).bind(batch,service,locality,at(-1),at(-1),owner).run();
-      await db.prepare(`INSERT INTO cargo_parcels(id,batch_id,order_ref,item_ref,required_qty,affected_qty,parcel_code,custody_state,booked_at,released_at,evidence_ref,actor_ref,last_operation_key)
-        VALUES (?,?,?,?,2,2,'FIXTURE-PICKUP','released_to_warehouse',?,?,?,?,'fixture-pickup-parcel')`).bind(parcel,batch,ref,item,at(-1),at(-1),arrived,owner).run();
+      // The confirmed payment itself opened the purchase: the exact link, and at most what the buyer agreed to.
+      const purchasePath=`/api/v1/owner/custom-commerce/purchases/${ref}`;
+      const toBuy=async()=>(await (await call(`/api/v1/owner/custom-commerce/purchases?record=${ref}`,login.token)).json() as {items:Record<string,unknown>[]}).items[0];
+      const waiting=await toBuy();
+      expect(waiting).toMatchObject({task_status:"ready_to_purchase",supplier_platform:"1688",source_url:sourceBody.source_url,exact_variant_spec:sourceBody.exact_variant_spec,
+        quantity:2,agreed_minor:7000,agreed_currency:"CNY",can_record:1,cancel_asked:0,attempt_status:null});
+      const overview=await (await call("/api/v1/owner/overview",login.token)).json() as {sections:{section:string;counts:Record<string,number>}[]};
+      expect(overview.sections.find((x)=>x.section==="orders")?.counts).toMatchObject({to_purchase:1,in_transit:0});
+      // The buyer can still cancel: nothing is bought yet.
+      const cancellation=`/api/v1/customer/returns/orders/${ref}/cancellation`;
+      expect(await (await call(cancellation,customerToken.token,undefined,undefined,false)).json()).toEqual({available:true});
+      let revision=waiting?.order_revision as number;
+      const agentScopes=["catalog.prepare","jobs.run","routine.work"], agentRef="fixture-order-agent";
+      const agentToken=(await issueCredential(db,{kind:"agent",ref:agentRef,ttlSeconds:3600,scopes:agentScopes})).token;
+      const plainAgent=(await issueCredential(db,{kind:"agent",ref:"fixture-catalog-agent",ttlSeconds:3600,scopes:agentScopes.slice(0,2)})).token;
+      async function tool(name:string,args:object,token=agentToken){
+        const answer=await app.request("/api/v1/agent/mcp",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
+          body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})},testEnvBindings({SHOP_DB:db}));
+        return (await answer.json() as {result:{isError:boolean;structuredContent:Record<string,unknown>}}).result;
+      }
+      for(const id of [arrived,"cargo-1","cargo-2","cargo-3"].map((name)=>name.startsWith("ev_")?name:evidence(name))){
+        await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+          VALUES (?,'delivery_proof','agent',?,'image/png',40,?,?,?)`).bind(id,agentRef,"6".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
+      }
+      const move=(stage:string,proofName:string,key:string,extra:object={})=>tool("order_save",{operation_key:key,order_ref:ref,
+        cargo:{stage,at:now(),evidence_id:proofName.startsWith("ev_")?proofName:evidence(proofName),...extra}});
+      // Nothing travels before it is bought, and nothing is bought by an agent.
+      expect((await move("accepted","cargo-1","fixture-cargo-too-early")).structuredContent).toMatchObject({error:{code:"not_found"}});
+      expect((await app.request(purchasePath,{method:"POST",headers:{Authorization:`Bearer ${agentToken}`,"Content-Type":"application/json","Idempotency-Key":"fixture-agent-buys"},
+        body:"{}"},testEnvBindings({SHOP_DB:db}))).status).toBeGreaterThanOrEqual(401);
+      // The supplier's page hung: buying again is closed until the owner knows.
+      expect((await call(purchasePath,login.token,{result:"not_purchased",expected_order_revision:revision},"fixture-nothing-open")).status).toBe(409);
+      const hung=await call(purchasePath,login.token,{result:"unknown",expected_order_revision:revision},"fixture-purchase-unknown");
+      expect(await hung.json()).toEqual({state:"unknown",order_revision:revision+1});
+      expect(await toBuy()).toMatchObject({source_url:null,attempt_status:"outcome_unknown",can_record:1});
+      expect(await (await call(cancellation,customerToken.token,undefined,undefined,false)).json()).toEqual({available:false});
+      const notBought=await call(purchasePath,login.token,{result:"not_purchased",expected_order_revision:revision+1},"fixture-purchase-not-done");
+      expect(await notBought.json()).toEqual({state:"ready_to_purchase",order_revision:revision+2});
+      expect(await toBuy()).toMatchObject({source_url:sourceBody.source_url,can_record:1});
+      expect(await (await call(cancellation,customerToken.token,undefined,undefined,false)).json()).toEqual({available:true});
+      revision+=2;
+      const bought={result:"purchased",expected_order_revision:revision,supplier_order:"1688-FIXTURE-1",paid_minor:6500,purchased_at:now(),evidence_ref:invoice};
+      expect((await call(purchasePath,login.token,bought,"fixture-purchase-no-passkey")).status).toBe(403);
+      expect((await call(purchasePath,login.token,bought,"fixture-purchase-other-sum",true,await proof("order.record_purchase",ref,{...bought,paid_minor:6400}))).status).toBe(403);
+      expect((await call(purchasePath,login.token,{...bought,evidence_ref:arrived},"fixture-purchase-foreign-proof",true,
+        await proof("order.record_purchase",ref,{...bought,evidence_ref:arrived}))).status).toBe(409);
+      const purchaseKey=await proof("order.record_purchase",ref,bought);
+      const recorded=await Promise.all([1,2].map(()=>call(purchasePath,login.token,bought,"fixture-purchase-recorded",true,purchaseKey)));
+      for(const r of recorded)expect(await r.json()).toEqual({state:"purchased",order_revision:revision+1,over_minor:0,unused_tjs_minor:550});
+      expect((await call(purchasePath,login.token,{...bought,expected_order_revision:revision+1},"fixture-purchase-twice",true,
+        await proof("order.record_purchase",ref,{...bought,expected_order_revision:revision+1}))).status).toBe(409);
+      expect(await db.prepare("SELECT order_status,payment_state,procurement_state,logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first())
+        .toEqual({order_status:"active",payment_state:"verified_paid",procurement_state:"purchased",logistics_state:"not_started"});
+      expect(await db.prepare("SELECT status,actual_cost_minor,actual_currency,fee_earned_minor,unused_principal_owed_minor FROM procurement_purchase_attempts WHERE status='confirmed_purchased'").first())
+        .toEqual({status:"confirmed_purchased",actual_cost_minor:6500,actual_currency:"CNY",fee_earned_minor:400,unused_principal_owed_minor:550});
+      expect(await db.prepare("SELECT state FROM payable_intentions").first("state")).toBe("committed");
+      // 81.00 came in; 71.50 bought the goods, 4.00 is the fee, 5.50 is still the buyer's.
+      expect((await db.prepare(`SELECT category, sum(signed_amount_minor) AS minor FROM ledger_entries GROUP BY category ORDER BY category`).all()).results)
+        .toEqual([{category:"agency_fee_revenue",minor:400},{category:"agency_principal_liability",minor:550},{category:"cash",minor:950}]);
+      expect(await toBuy()).toMatchObject({source_url:null,can_record:0,attempt_status:"confirmed_purchased",actual_cost_minor:6500});
+      expect(await (await call(cancellation,customerToken.token,undefined,undefined,false)).json()).toEqual({available:false});
+
+      // The shipment is the agent's: it sees the goods, never the buyer.
+      expect((await tool("order_list",{},plainAgent)).structuredContent).toMatchObject({error:{code:"forbidden"}});
+      expect((await tool("order_list",{})).structuredContent).toMatchObject({orders:[{order_ref:ref,todo:"cargo",wanted:"Isolated goods",quantity:2}]});
+      expect((await tool("order_get",{order_ref:ref})).structuredContent).toMatchObject({order:{order_ref:ref,todo:"cargo",cargo:null,
+        purchase:{source_url:sourceBody.source_url,exact_variant:sourceBody.exact_variant_spec,quantity:2,supplier_order:"1688-FIXTURE-1"}}});
+      expect((await move("accepted",invoice,"fixture-cargo-owner-proof")).structuredContent).toMatchObject({error:{code:"invalid_request"}});
+      expect((await tool("order_save",{operation_key:"fixture-cargo-no-scope",order_ref:ref,cargo:{stage:"accepted",at:now(),evidence_id:evidence("cargo-1")}},plainAgent)).structuredContent)
+        .toMatchObject({error:{code:"forbidden"}});
+      const step={operation_key:"fixture-cargo-accepted",order_ref:ref,cargo:{stage:"accepted",at:at(-0.5),evidence_id:evidence("cargo-1"),batch_code:"KARGO-7"}};
+      expect((await tool("order_save",step)).structuredContent).toEqual({order_ref:ref,stage:"accepted"});
+      expect((await tool("order_save",step)).structuredContent).toEqual({order_ref:ref,stage:"accepted"});
+      const parcelRow=()=>db.prepare("SELECT id,batch_id,custody_state,tracking_code,revision FROM cargo_parcels").first<{id:string;batch_id:string;custody_state:string;tracking_code:string|null;revision:number}>();
+      expect(await parcelRow()).toMatchObject({custody_state:"carrier_accepted",tracking_code:null,revision:1});
+      expect((await move("dispatched","cargo-2","fixture-cargo-dispatched",{tracking_code:"TRACK 77",eta_at:at(240)})).isError).toBe(false);
+      expect(await db.prepare("SELECT logistics_state FROM orders WHERE id=?").bind(inquiry.order.id).first("logistics_state")).toBe("in_transit");
+      expect((await move("accepted","cargo-1","fixture-cargo-backwards")).structuredContent).toMatchObject({error:{code:"state_conflict"}});
+      expect((await move("arrived","cargo-3","fixture-cargo-arrived")).isError).toBe(false);
+      expect((await tool("order_list",{})).structuredContent).toMatchObject({orders:[{order_ref:ref,todo:"cargo"}]});
+      expect((await move("warehouse",arrived,"fixture-cargo-warehouse")).structuredContent).toEqual({order_ref:ref,stage:"warehouse",waits_for_owner:["hand_over"]});
+      expect((await tool("order_list",{})).structuredContent).toEqual({orders:[]});
+      const work=JSON.stringify((await tool("order_get",{order_ref:ref})).structuredContent);
+      expect(work).toContain("TRACK 77");
+      expect(work).not.toMatch(/Fixture recipient|992123456789|PRIVATE|quote-contract-customer|SYNTHETIC-FIRST-01|9999999999993141/);
+      expect((await db.prepare(`SELECT json_extract(payload,'$.kind') AS kind FROM outbox_events WHERE event_type=? AND operation_key LIKE 'fixture-%' ORDER BY id`)
+        .bind(SHOP_CUSTOMER_NOTICE_SOURCE).all()).results.map((r)=>r.kind)).toEqual(["funds_confirmed","purchased","parcel_dispatched"]);
+      const moved=await parcelRow();
+      if(!moved)throw new Error("fixture parcel missing");
+      const batch=moved.batch_id,parcel=moved.id,parcelRevision=moved.revision;
+      expect(await db.prepare("SELECT batch_code,status,transport_mode,carrier_id FROM cargo_batches").first())
+        .toEqual({batch_code:"KARGO-7",status:"released",transport_mode:"land",carrier_id:service});
       const details=`/api/v1/owner/logistics/batches/${batch}/parcels/${parcel}`;
       const buyerPickup=`/api/v1/customer/orders/records/${ref}/handover`;
       const deliveryPause="/api/v1/owner/pauses/new_orders";
@@ -419,9 +508,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       const pickupDetails=await call(details,login.token);
       expect(pickupDetails.status,await pickupDetails.clone().text()).toBe(200);
       const projection=await pickupDetails.json<{pickup_edits:{order_revision:number;parcel_revision:number}}>();
-      expect(projection.pickup_edits).toMatchObject({parcel_revision:1});
+      expect(projection.pickup_edits).toMatchObject({parcel_revision:parcelRevision});
       expect(JSON.stringify(projection)).not.toMatch(/Fixture recipient|992123456789/);
-      const body={expected_order_revision:projection.pickup_edits.order_revision,expected_parcel_revision:1,evidence_ref:ready,
+      const body={expected_order_revision:projection.pickup_edits.order_revision,expected_parcel_revision:parcelRevision,evidence_ref:ready,
         id_mode:"phone_only",confirmed_carrier_warehouse_ready_and_identification_reviewed:true};
       expect((await call(details+"/pickup-ready",login.token,{...body,evidence_ref:arrived},"fixture-same-arrival-proof")).status).toBe(409);
       expect((await call(details+"/pickup-ready",login.token,{...body,id_mode:"carrier_qr"},"fixture-no-fake-qr")).status).toBe(400);
@@ -471,7 +560,7 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       expect(await (await call(destination,customerToken.token,undefined,undefined,false)).json()).toEqual({destination:`/orders/${ref}`});
       expect((await call(destination,strangerToken.token,undefined,undefined,false)).status).toBe(404);
       expect(await db.prepare("SELECT count(*) n FROM verified_warehouse_handovers").first("n")).toBe(0);
-      const handoverRequest={expected_release_revision:1,expected_parcel_revision:1,evidence_ref:handover,
+      const handoverRequest={expected_release_revision:1,expected_parcel_revision:parcelRevision,evidence_ref:handover,
         occurred_at:now(),confirmed_physical_handover_to_authorized_recipient:true};
       expect((await call(details+"/handover",login.token,{...handoverRequest,evidence_ref:ready},"fixture-not-handover-evidence")).status).toBe(409);
       if (carrierDelivery) {
@@ -830,7 +919,9 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
       }
     }
     expect(await db.prepare("SELECT procurement_authorized, salam_formed FROM payment_instructions").first()).toEqual({procurement_authorized:0,salam_formed:0});
-    expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(refundMode?1:2);
+    // An exact payment opened one purchase; money that is short, late or extra opens none.
+    expect(await db.prepare("SELECT count(*) AS n FROM payment_receipt_commits WHERE procurement_task_id IS NULL AND formation_or_authority_valid = 0").first("n")).toBe(refundMode?0:settles?1:2);
+    expect(await db.prepare("SELECT count(*) AS n FROM procurement_preparation_tasks").first("n")).toBe(settles?1:0);
   }
   await db.prepare("UPDATE quote_versions SET expires_at = ? WHERE order_id = ?").bind(at(-1), inquiry.order.id).run();
   const checkout = `/api/v1/customer/orders/custom-requests/${ref}/checkout`;
@@ -844,6 +935,6 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_during_new_ord
     .bind(inquiry.order.id).first()).toEqual({recipient_name:"Fixture recipient",street_details:null,delivery_note:null,locality_label_tj:"Душанбе",locality_label_ru:"Душанбе"});
   expect(await db.prepare("SELECT count(*) n FROM custom_quote_checkout_acceptances").first("n")).toBe(1);
   expect(await db.prepare("SELECT count(*) n FROM payment_instructions").first("n")).toBe(collect?1:0);
-  expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(settles?4:collect?5:0);
+  expect(await db.prepare("SELECT count(*) n FROM ledger_entries").first("n")).toBe(mode==="exact"?8:settles?4:collect?5:0);
   expect(await db.prepare("SELECT count(*) n FROM dispatch_deliveries").first("n")).toBe(0);
-}, 20_000);
+}, 60_000);

@@ -96,11 +96,41 @@ export interface SavedProduct {
   waits_for_owner: string[];
 }
 
+// One order from China (panel plan, task 4.1): the price before the owner sends
+// it, and the shipment after the owner bought the goods.
+const orderRef = z.string().regex(/^HSK-[A-Z0-9-]{4,28}$/).describe("HSK-…");
+export const saveOrderRequestSchema = z.object({
+  order_ref: orderRef,
+  quote: z.object({
+    source_url: z.url({ protocol: /^https$/ }).min(8).max(500).describe("the supplier's page"),
+    exact_variant: z.string().trim().min(1).max(240).describe("the exact choice on that page: colour, size, set"),
+    unit_cost: z.number().min(0.01).max(1_000_000).describe("normal price of one piece, as shown: 12.5"),
+    currency: z.enum(["CNY", "USD", "TJS"]),
+    available_qty: z.number().int().min(1).max(1_000_000),
+    parcel_grams: z.number().int().min(1).max(1_000_000).optional().describe("weight of the whole parcel, when the page says it"),
+    parcel_cm3: z.number().int().min(1).max(100_000_000).optional(),
+    service_fee_tjs: z.number().min(0).max(1_000_000).describe("the Shop's fee as the owner told you, in somoni"),
+    evidence_id: id("ev").describe("new screenshot of the page, kind supplier_document"),
+  }).strict().optional().describe("todo quote: the owner sees it and sends it to the buyer"),
+  cargo: z.object({
+    stage: z.enum(["accepted", "dispatched", "arrived", "warehouse"]).describe("accepted: at the carrier in China; dispatched: on the way; arrived: in Tajikistan; warehouse: at the pick-up warehouse"),
+    at: z.iso.datetime().describe("when it really happened, UTC"),
+    evidence_id: id("ev").describe("the carrier's page or receipt, kind delivery_proof"),
+    batch_code: z.string().trim().min(2).max(80).optional().describe("the carrier's batch, when goods travel together"),
+    tracking_code: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{1,79}$/).optional().describe("only a code the carrier gave"),
+    eta_at: z.iso.datetime().optional(),
+  }).strict().optional().describe("todo cargo: only what the carrier shows"),
+}).strict();
+export type SaveOrderRequest = z.infer<typeof saveOrderRequestSchema>;
+
 // write: the call carries an operation key (Idempotency-Key on REST).
 export const CATALOG_COMMANDS = {
   "product.list": { write: false, args: none },
   "product.get": { write: false, args: z.object({ product_id: id("prd") }).strict() },
   "product.save": { write: true, args: saveProductRequestSchema },
+  "order.list": { write: false, args: none },
+  "order.get": { write: false, args: z.object({ order_ref: orderRef }).strict() },
+  "order.save": { write: true, args: saveOrderRequestSchema },
   "product.draft": { write: true, args: mcpCatalogDraftArgsSchema.omit({ operation_key: true }).strict() },
   "offer.create": { write: true, args: createOfferRequestSchema },
   "offer.publish": { write: true, args: publishWebsiteOfferRequestSchema.extend({ offer_id: id("ofr") }).strict() },
@@ -123,6 +153,9 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   catalog_list_products: { command: "product.list", description: "List Shop products. Look here before creating one." },
   catalog_get_product: { command: "product.get", description: "Read one product with its variants (SKU), offers and supplier sources with price, stock and freshness." },
   product_save: { command: "product.save", description: "Put a LakLak product on the Shop website, correct its text, price or stock, or add a photo. Send only the parts you know or change; for a price or stock change the laklak part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). When the owner asks to take a product off sale, send only product_id and take_off_sale with the reason; only the owner puts it back. Never guess a value." },
+  order_list: { command: "order.list", description: "China orders that wait for you. todo quote: find the goods and prepare the price. todo cargo: the owner bought them, record where the parcel is." },
+  order_get: { command: "order.get", description: "Read one China order: what the buyer wants, photo ids for evidence_view, the prepared price, what was bought and where the parcel is. It never shows who the buyer is." },
+  order_save: { command: "order.save", description: "Save one part of a China order. quote: the supplier's price; the server adds the owner's exchange rate, and only the owner sends it to the buyer. cargo: one step of the parcel with the carrier's proof. Send one part per call." },
   catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
   catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
   catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },
@@ -142,6 +175,8 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
 // The right to finish routine work, and the tools product_save makes needless.
 export const ROUTINE_SCOPE = "routine.work";
 export const PRODUCT_SAVE_TOOL = "product_save";
+// Tools that need the routine-work right.
+export const ROUTINE_TOOLS: ReadonlySet<string> = new Set([PRODUCT_SAVE_TOOL, "order_list", "order_get", "order_save"]);
 export const REPLACED_BY_PRODUCT_SAVE: ReadonlySet<string> = new Set(["catalog_create_product_draft", "catalog_create_offer", "catalog_publish_offer", "media_bind"]);
 
 export function catalogToolArgs(command: CatalogCommandName) {
@@ -174,7 +209,7 @@ export function mcpEvidenceTool() {
 // "openai/fileParams" contract says; every other host leaves it out.
 export const MCP_UPLOAD_TOOL = "evidence_upload";
 export const mcpUploadArgsSchema = z.object({
-  kind: z.enum(["listing_capture", "supplier_document"]).default("listing_capture"),
+  kind: z.enum(["listing_capture", "supplier_document", "delivery_proof"]).default("listing_capture"),
   file: z.object({
     download_url: z.string().min(1).max(4096),
     file_id: z.string().min(1).max(256),

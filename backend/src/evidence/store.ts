@@ -11,7 +11,7 @@
 // - File content is data. Nothing in it is parsed for meaning, logged or
 //   copied into a row; only the server-built facts (kind, type, size,
 //   digest) are stored.
-import { evidenceRecordSchema, type ErrorCode, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
+import { evidenceRecordSchema, ROUTINE_SCOPE, type ErrorCode, type EvidenceKind, type EvidenceRecord } from "@hsk-ai-shop/shared";
 import { actorLabel, authorize, pauseScopesFor, POLICY, type Principal, type PrincipalKind } from "../auth/policy";
 import { digestToken } from "../auth/credentials";
 import { pauseActive, priorCreate } from "../db";
@@ -30,7 +30,7 @@ const TICKET_TOKEN = /^evt_[A-Za-z0-9_-]{43}$/;
 export const UPLOAD_KINDS: Record<PrincipalKind, readonly EvidenceKind[]> = {
   owner: ["payment_receipt", "listing_capture", "delivery_proof", "supplier_document"],
   customer: ["payment_receipt"],
-  agent: ["listing_capture", "supplier_document"],
+  agent: ["listing_capture", "supplier_document", "delivery_proof"],
   service: [],
 };
 
@@ -99,18 +99,21 @@ export function visibleTo(row: EvidenceRow, p: Principal): boolean {
 // any agent with that job's scope may open and cite them, whoever uploaded
 // them. Only the owner or the uploader can create the link (jobs/index.ts).
 async function linkedToAgentJob(db: D1Database, row: EvidenceRow, p: Principal): Promise<boolean> {
-  if (p.kind !== "agent" || p.scopes.length === 0 || !UPLOAD_KINDS.agent.includes(row.kind)) return false;
+  if (p.kind !== "agent" || p.scopes.length === 0 || !["listing_capture", "supplier_document"].includes(row.kind)) return false;
   return (await db.prepare(`SELECT 1 FROM job_outputs o JOIN agent_jobs j ON j.id = o.job_id
     WHERE o.evidence_id = ? AND j.runner = 'agent' AND j.agent_scope IN (${p.scopes.map(() => "?").join(", ")}) LIMIT 1`)
     .bind(row.id, ...p.scopes).first()) !== null;
 }
 
 // References become visible to the owner only after this precise intent
-// committed an order which actually contains the photo. A held/draft/uploaded
-// image is not agent input. The current manual sourcing job is service-run.
+// committed an order which actually contains the photo, and to an agent with
+// the routine-work right while it looks for those goods (panel plan 4.1). A
+// held, draft or uploaded image is nobody's input.
+const seesReferences = (p: Principal) => p.kind === "agent" && p.scopes.includes(ROUTINE_SCOPE);
+
 export async function canReadEvidence(db: D1Database, row: EvidenceRow, p: Principal): Promise<boolean> {
   if (row.kind !== "custom_reference_photo") return visibleTo(row, p) || linkedToAgentJob(db, row, p);
-  if (p.kind !== "customer" && p.kind !== "owner") return false;
+  if (p.kind !== "customer" && p.kind !== "owner" && !seesReferences(p)) return false;
   if (p.kind === "customer") {
     if (p.ref !== row.owner_ref) return false;
     return (await db.prepare("SELECT 1 FROM customers WHERE id = ? AND status = 'active'")
@@ -305,7 +308,7 @@ export async function redeemTicket(
 // check, ticket and audit rows as the REST download.
 export async function readEvidenceImage(db: D1Database, media: R2Bucket, p: Principal, id: string, maxBytes: number):
 Promise<{ ok: true; record: EvidenceRecord; bytes: Uint8Array } | { ok: false; code: ErrorCode; reason?: string }> {
-  const row = await loadEvidence(db, id);
+  const row = await loadEvidence(db, id, seesReferences(p));
   const decision = authorize(p, { action: "evidence.read", resource: { type: "evidence", ownerRef: row?.owner_kind === "customer" ? row.owner_ref : null } });
   if (!decision.allow && decision.code !== "not_found") return { ok: false, code: decision.code };
   if (!decision.allow || row === null || !(await canReadEvidence(db, row, p))) {
@@ -315,7 +318,7 @@ Promise<{ ok: true; record: EvidenceRecord; bytes: Uint8Array } | { ok: false; c
   if (!row.content_type.startsWith("image/")) return { ok: false, code: "unsupported_media_type", reason: "not_an_image" };
   if (row.byte_size > maxBytes) return { ok: false, code: "payload_too_large" };
   const ticket = await issueTicket(db, p, row);
-  const got = ticket === null ? null : await redeemTicket(db, media, p, ticket.token);
+  const got = ticket === null ? null : await redeemTicket(db, media, p, ticket.token, new Date(), seesReferences(p));
   if (got === null) return { ok: false, code: ticket === null ? "unauthorized" : "not_found" };
   return { ok: true, record: toRecord(got.row), bytes: new Uint8Array(await got.object.arrayBuffer()) };
 }

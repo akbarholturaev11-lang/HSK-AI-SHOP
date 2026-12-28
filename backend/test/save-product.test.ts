@@ -464,7 +464,11 @@ describe("what the agent is shown", () => {
       expect(without).toContain(old);
     }
     expect(without).not.toContain("product_save");
-    expect(withRight.length).toBeLessThan(without.length);
+    // Orders from China are three more tools, and only with the right.
+    const orders = ["order_list", "order_get", "order_save"];
+    expect(withRight).toEqual(expect.arrayContaining(orders));
+    expect(without.filter((name) => orders.includes(name))).toEqual([]);
+    expect(withRight.length - orders.length).toBeLessThan(without.length);
     expect((await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} })).instructions).toMatch(/^HSK AI Shop.*\nLakLak product on the website: .*one product_save[^]*\nThe owner asks to take a product off sale: .*take_off_sale.*Only the owner puts it back\./);
   });
 });

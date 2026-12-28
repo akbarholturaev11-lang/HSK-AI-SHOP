@@ -67,6 +67,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { createReceivingMethod } from "../payments/instructions";
 import { updateFinanceSettings } from "../finance/capacity";
+import { recordVerifiedFxRate } from "../pricing/quote";
 import { readOverview } from "../overview";
 import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
 
@@ -512,6 +513,39 @@ const financeSettingsSchema = z.object({
   budget_tjs_minor: amount, protected_reserve_tjs_minor: amount,
   min_margin_bps: marginBps, target_margin_bps: marginBps,
 }).strict().refine((v) => v.min_margin_bps <= v.target_margin_bps);
+
+// Panel plan 3.4. How many somoni one yuan or dollar costs the Shop now, with a
+// picture of where it was seen. A China price is calculated from it for three
+// days, as long as a LakLak price check lives; then a new one is needed.
+const RATE_LIFE_MS = 72 * 3_600_000;
+const fxRateSchema = z.object({
+  currency: z.enum(["CNY", "USD"]), rate_micros: z.number().int().min(10_000).max(1_000_000_000),
+  evidence_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/), observed_at: z.string().datetime({ offset: false }),
+}).strict();
+owner.get("/finance/rates", async (c) => {
+  const rows = await c.env.SHOP_DB.prepare(`SELECT base_currency AS currency, rate_micros, observed_at, expires_at FROM fx_rates f
+    WHERE NOT EXISTS (SELECT 1 FROM fx_rates n WHERE n.base_currency = f.base_currency AND (n.observed_at > f.observed_at OR (n.observed_at = f.observed_at AND n.id > f.id)))
+    ORDER BY base_currency`).all();
+  return c.json({ rates: rows.results }, 200, { "Cache-Control": "private, no-store" });
+});
+owner.post("/finance/rates", async (c) => {
+  const principal = c.get("principal");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = fxRateSchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const auth = authorize(principal, { action: "fx.record", resource: { type: "payment" }, operationKey: key.data });
+  if (!auth.allow) return fail(c, auth.code);
+  const v = body.data, seen = Date.parse(v.observed_at);
+  if (seen > Date.now() + 60_000 || seen < Date.now() - RATE_LIFE_MS) return fail(c, "invalid_request");
+  const proof = await loadEvidence(c.env.SHOP_DB, v.evidence_ref);
+  if (proof?.kind !== "supplier_document" || proof.owner_kind !== "owner" || proof.owner_ref !== principal.ref) return fail(c, "invalid_request");
+  const r = await recordVerifiedFxRate(c.env.SHOP_DB, principal, {
+    requestId: key.data, baseCurrency: v.currency, rateMicros: v.rate_micros, sourceName: "owner", evidenceRef: v.evidence_ref,
+    observedAt: v.observed_at, expiresAt: new Date(seen + RATE_LIFE_MS).toISOString(),
+  });
+  if (r.outcome === "ok") return c.json({ id: r.id }, 200, { "Cache-Control": "private, no-store" });
+  return fail(c, r.outcome === "denied" ? "forbidden" : r.outcome === "conflict" ? "state_conflict" : "invalid_request");
+});
 
 owner.post("/finance/settings", async (c) => {
   const principal = c.get("principal");

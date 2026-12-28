@@ -15,6 +15,8 @@ import { getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import { observeSource, readSource, type SourceTerms } from "../catalog/sources";
 import { saveProduct } from "../catalog/save-product";
+import { listOrderWork, prepareQuote, readOrderWork } from "../orders/agent-work";
+import { recordCargo } from "../procurement/paid-order";
 import { getIntakeDraft, listIntakeDrafts, resumeIntake, searchIntakeProducts, submitIntake } from "../intake";
 import { bindSkuMedia, listSkuMedia } from "../media";
 import { scheduleDueSourceChecks, selectVerifiedSourceCost } from "../pricing/source";
@@ -102,6 +104,25 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
   "product.save": async (db, p, d, key, ctx) => {
     const r = await saveProduct(db, p, key, d, ctx);
     return r.outcome === "ok" ? ok({ ...r.saved }) : denied(r.outcome);
+  },
+  "order.list": async (db, p) => {
+    const r = await listOrderWork(db, p);
+    return r.outcome === "ok" ? ok({ orders: r.orders }) : fail(r.outcome);
+  },
+  "order.get": async (db, p, d) => {
+    const r = await readOrderWork(db, p, d.order_ref);
+    return r.outcome === "ok" ? ok({ order: r.order }) : fail(r.outcome);
+  },
+  "order.save": async (db, p, d, key) => {
+    if ((d.quote === undefined) === (d.cargo === undefined)) return fail("invalid_request", { fields: ["quote", "cargo"] });
+    if (d.quote !== undefined) {
+      const r = await prepareQuote(db, p, d.order_ref, key, d.quote);
+      if (r.outcome === "saved") return ok({ order_ref: d.order_ref, quote: r.quote, waits_for_owner: ["send_quote"] });
+      return r.outcome === "state_conflict" ? fail("state_conflict", { reason: r.reason }) : fail(r.outcome);
+    }
+    const r = await recordCargo(db, p, d.order_ref, key, d.cargo as NonNullable<typeof d.cargo>);
+    if (r.outcome !== "saved") return fail(r.outcome);
+    return ok({ ...r.payload, ...(r.payload.stage === "warehouse" ? { waits_for_owner: ["hand_over"] } : {}) });
   },
   "product.draft": async (db, p, d, key) => {
     const r = await createProduct(db, p, { key, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru, scope: "educational", categories: d.categories });
