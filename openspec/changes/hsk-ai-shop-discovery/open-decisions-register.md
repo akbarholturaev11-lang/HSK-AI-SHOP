@@ -31,7 +31,9 @@ The owner opened the shop and asked to remove every limit that only meant "not l
 | Home delivery by the same carrier | Open | Opened on this date. The buyer sees it once the owner has recorded the carrier's own offer for that parcel. |
 | Agents finish LakLak products | Open | `docs/shop-mcp-owner-oauth.md` |
 | Buying a China product straight from the catalog | Not built | There is no place to enter the exchange rate yet, so no price can be calculated, and the checkout after the choice is not written. A buyer uses the request instead. |
-| Notices, reports and clean-up without a person | Waits for the owner | The schedule (Cron) is turned on in Cloudflare. |
+| Clean-up and the hourly catalogue for HSK AI | Open | The schedule (Cron) runs: HSK AI received the catalogue at 10:00 UTC on this date, with the first product's price and photo. Buyers' Telegram notices go with the same schedule once `SHOP_TELEGRAM_NOTICES_FROM` is set, which was not checked. |
+| A product's screen after a lesson in HSK AI | Trial account only | Tried on the owner's account in Telegram and the iPhone app. The owner opens it for learners in Tajikistan in the HSK AI admin panel, "Дўкон тавсиялари". |
+| Pro discount by a QR code in a Shop kit; LakLak coupon for an achievement | Not built here | HSK AI is ready and closed. The Shop needs its own printed kits, or LakLak's coupon codes, before its half has anything to work with. |
 | Posts to Instagram and Telegram | Waits for the owner | The accounts have to be named. |
 
 These are rules, not launch limits, and stay: payment is confirmed by the owner alone; a scholar and a lawyer review the contracts before the Shop takes payment for goods from China; a photo is shown only with the right to use it; a buyer connects one notification channel before a request, so the answer reaches them; customer data is seen only by those who carry out the order.

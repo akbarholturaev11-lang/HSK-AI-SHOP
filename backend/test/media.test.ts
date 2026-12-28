@@ -1,6 +1,6 @@
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP
 // integration tests (PLAN S06.05a).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import {
   publicHomeResponseSchema,
@@ -430,6 +430,33 @@ describe("step 5.2 — SKU media provenance, rights and square 1:1 WebP (S06.05a
     const original = await loadEvidence(db, evidenceId);
     if (!original) throw new Error("fixture original missing");
     expect(await media.head(original.object_key)).not.toBeNull();
+  }, 20_000);
+
+  it("keeps a photo's bytes next to the buyer but asks every time whether it may be shown", async () => {
+    const { catalogEnv, imagePath, offerId } = await publishGuestWebpFixture();
+    const kept = new Map<string, Response>();
+    vi.stubGlobal("caches", { default: {
+      match: (place: string) => Promise.resolve(kept.get(place)?.clone()),
+      put: (place: string, response: Response) => { kept.set(place, response); return Promise.resolve(); },
+    } });
+    try {
+      const later: Promise<unknown>[] = [];
+      const ctx = { waitUntil: (work: Promise<unknown>) => { later.push(work); }, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+      let reads = 0;
+      const store = { get: (name: string) => { reads += 1; return media.get(name); } } as unknown as R2Bucket;
+      const ask = async () => {
+        const response = await app.request(imagePath, {}, { ...catalogEnv(), SHOP_MEDIA: store }, ctx);
+        await Promise.all(later);
+        return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+      };
+      const first = await ask();
+      const second = await ask();
+      expect([first.status, second.status, reads, kept.size]).toEqual([200, 200, 1, 1]);
+      expect(second.bytes).toEqual(first.bytes);
+      expect(inspectWebpSquare(second.bytes)).toMatchObject({ width: 512, height: 512 });
+      await db.prepare("UPDATE offers SET status='UNPUBLISHED' WHERE id=?").bind(offerId).run();
+      expect((await ask()).status).toBe(404);
+    } finally { vi.unstubAllGlobals(); }
   }, 20_000);
 
   it("serves the exact advertised guest WebP only while its approved SKU is publicly visible", async () => {

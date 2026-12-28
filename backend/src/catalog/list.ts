@@ -392,12 +392,12 @@ export interface ProductDetailOptions {
 
 // Resolve the already-advertised derivative from one public-visibility snapshot.
 // An approved image on a draft or a SKU with no currently visible offer is private.
-export async function getPublicCatalogMedia(
+// The answer is where the picture is kept, or null when nobody may see it now.
+export async function publicMediaKey(
   db: D1Database,
-  bucket: R2Bucket,
   mediaId: string,
   options: ProductDetailOptions,
-): Promise<R2ObjectBody | null> {
+): Promise<string | null> {
   const channels = enabledChannels(options.flags, options.surface ?? "shop");
   if (channels.size === 0) return null;
   const { results } = await db.prepare(`
@@ -415,7 +415,7 @@ export async function getPublicCatalogMedia(
   const now = (options.now ?? new Date()).toISOString();
   const visible = projectSku(results, channels, row.new_orders_paused === 1, now, options.laklakLinks);
   if (visible.offers.length === 0) return null;
-  return bucket.get(row.webp_object_key);
+  return row.webp_object_key;
 }
 
 function toProductOffer(offer: PublicOffer): PublicProductOffer {
