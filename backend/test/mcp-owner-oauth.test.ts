@@ -73,7 +73,7 @@ const count=async(table:string)=>(await db.prepare("SELECT count(*) n FROM "+tab
 
 it("publishes discovery and exact stateless host registration, accepts no anonymous grant",async()=>{
  const unauthorized=await request(endpoint,rpc);expect(unauthorized.status).toBe(401);expect(unauthorized.headers.get("WWW-Authenticate")).toContain("resource_metadata");
- const prm=await request("/.well-known/oauth-protected-resource"+endpoint);expect(await prm.json()).toMatchObject({resource,authorization_servers:[origin],scopes_supported:["catalog.prepare","jobs.run"]});
+ const prm=await request("/.well-known/oauth-protected-resource"+endpoint);expect(await prm.json()).toMatchObject({resource,authorization_servers:[origin],scopes_supported:["catalog.prepare","jobs.run","routine.work"]});
  const metadata=await request("/.well-known/oauth-authorization-server");expect(await metadata.json()).toMatchObject({issuer:origin,code_challenge_methods_supported:["S256"],authorization_response_iss_parameter_supported:true});
  for(const callback of ["https://claude.ai/api/mcp/auth_callback","https://antigravity.google/oauth-callback","https://antigravity.google.com/oauth/callback","https://chatgpt.com/connector_platform_oauth_redirect"]){
  const r=await request(base+"/register",{redirect_uris:[callback],token_endpoint_auth_method:"none",grant_types:["authorization_code","refresh_token"]});expect(r.status).toBe(201);expect(await r.json()).toMatchObject({redirect_uris:[callback],token_endpoint_auth_method:"none"});
@@ -152,6 +152,32 @@ it("rotates refresh atomically, replay and revocation fence all tokens; legacy w
  live=true;
  expect((await request(endpoint,rpc,bearer(freshTokens.access_token))).status).toBe(401);
  expect((await refresh(freshTokens.refresh_token)).status).toBe(400);
+});
+
+it("an earlier approval keeps only preparing; routine work reaches an agent through a new approval that names it",async()=>{
+ const o=await operator(),s=await setup();
+ const save=(access:string)=>request(endpoint,{jsonrpc:"2.0",id:9,method:"tools/call",params:{name:"product_save",arguments:{operation_key:"oauth-fixture-save-0001"}}},bearer(access));
+ const page=async(x:Setup)=>(await request(base+"/authorize?"+new URLSearchParams(x.body))).text();
+ expect(await page(s)).toContain("Сайтда нашр қилиш, буюртма");expect(await page(s)).not.toContain("кунига 20 тагача");
+ const t=await (await codeExchange(s,(await grant(o,s)).code)).json() as Tokens;
+ // Listed, so the host can ask the owner for the right it lacks.
+ const listed=(await (await request(endpoint,rpc,bearer(t.access_token))).json() as {result:{tools:{name:string;_meta:{securitySchemes:unknown}}[]}}).result.tools;
+ expect(listed.find(x=>x.name==="product_save")?._meta.securitySchemes).toEqual([{type:"oauth2",scopes:["routine.work"]}]);
+ const denied=await save(t.access_token);
+ expect(denied.status).toBe(403);expect(denied.headers.get("WWW-Authenticate")).toContain('scope="routine.work"');
+ expect((await refresh(t.refresh_token,{scope:"catalog.prepare jobs.run routine.work"})).status).toBe(400);
+ const later=await (await refresh(t.refresh_token)).json() as Tokens;
+ expect((await save(later.access_token)).status).toBe(403);
+
+ const again=await setup();again.body.scope="catalog.prepare jobs.run routine.work offline_access";
+ const text=await page(again);
+ for(const right of ["сайтга чиқариш, кунига 20 тагача","LakLak нархи ва қолдиғини","Сиз берган расмни тасдиқлаш","буюртмани тайёрлаш ва пост","Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари"]) expect(text).toContain(right);
+ const n=await (await codeExchange(again,(await grant(o,again)).code)).json() as Tokens;
+ expect(n.scope).toBe("catalog.prepare jobs.run routine.work offline_access");
+ const answer=await save(n.access_token);expect(answer.status).toBe(200);
+ expect(await answer.json()).toMatchObject({result:{isError:false,structuredContent:{on_website:false,to_fix:[expect.stringContaining("text:"),expect.stringContaining("variant:"),expect.stringContaining("laklak:"),expect.stringContaining("photo:")]}}});
+ const publish=await request(endpoint,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"catalog_publish_offer",arguments:{}}},bearer(n.access_token));
+ expect(await publish.json()).toMatchObject({result:{structuredContent:{error:{code:"forbidden"}}}});
 });
 
 it("supports distinct platform clients and grants only exact requested scope without refresh absent offline_access",async()=>{

@@ -1,3 +1,4 @@
+import { settleCommerce } from "./recognition";
 // Step 16.4: Canonical analytics facts, verified demand, isolated learner cohorts,
 // and deterministic idempotent period rebuilds (PLAN L543-555, L762;
 // spec analytics-operations S16.01a, S16.01b, S16.01c).
@@ -131,8 +132,8 @@ export interface ShopCommerceMetrics {
   readonly fulfilledCount: number;
   readonly refundedCount: number;
   readonly refundedTjsMinor: number;
-  readonly netVerifiedSalesCount: number;
-  readonly netRecognizedRevenueTjsMinor: number;
+  readonly netVerifiedSalesCount: number | null;
+  readonly netRecognizedRevenueTjsMinor: number | null;
   readonly channelReadyBuyers: number;
   readonly uniqueCampaignAttributions: number;
   readonly uniqueSourceAttributions: number;
@@ -501,9 +502,10 @@ export async function rebuildPeriodAggregate(
       .first<{ cnt: number }>();
     const totalQrScans = Math.max(qrScans, qrRow?.cnt ?? 0);
 
-    const grossRecognizedRevenue = Object.values(byDirection).reduce((acc, d) => acc + d.revenueTjsMinor, 0);
-    const netVerifiedSalesCount = Math.max(0, verifiedSalesCount - refundedCount);
-    const netRecognizedRevenueTjsMinor = Math.max(0, grossRecognizedRevenue - refundedTjsMinor);
+    const settlement = settleCommerce(rows);
+    if (settlement.missing) missingSources.push("order_or_refund_allocation");
+    const netVerifiedSalesCount = settlement.netSales;
+    const netRecognizedRevenueTjsMinor = settlement.net;
 
     metrics = {
       visits,

@@ -24,7 +24,7 @@ async function run(c: AppContext, command: CatalogCommandName, named: Record<str
   const r = await runCatalogCommand(c.env.SHOP_DB, c.get("principal"), command, {
     operationKey: c.req.header(OPERATION_KEY_HEADER),
     body: { ...(body as Record<string, unknown>), ...named },
-  });
+  }, { media: c.env.SHOP_MEDIA, origin: c.get("config").origin });
   if (r.ok) return c.json(r.body, r.status);
   if (r.blocked !== undefined) return c.json({ blocked: true, evaluation: r.blocked }, 409);
   return fail(c, r.code);
@@ -36,6 +36,7 @@ const query = (c: AppContext, name: string) => {
 };
 
 agentCatalog.get("/products", (c) => run(c, "product.list"));
+agentCatalog.post("/products/save", (c) => run(c, "product.save"));
 agentCatalog.get("/products/:id", (c) => run(c, "product.get", { product_id: c.req.param("id") }));
 agentCatalog.post("/offers", (c) => run(c, "offer.create"));
 agentCatalog.post("/offers/:id/publish", (c) => run(c, "offer.publish", { offer_id: c.req.param("id") }));

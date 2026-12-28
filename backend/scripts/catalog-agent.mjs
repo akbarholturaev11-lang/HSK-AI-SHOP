@@ -73,7 +73,7 @@ if (command === "prepare") {
   if (init.protocolVersion !== protocol) throw Error("Unexpected MCP protocol version");
   await rpc("notifications/initialized");
   const { tools } = await rpc("tools/list", {}, 2);
-  for (const needed of ["catalog_create_product_draft", "job_claim"]) {
+  for (const needed of ["catalog_list_products", "job_claim"]) {
     if (!tools?.some((tool) => tool.name === needed)) throw Error("Tool unavailable for this client: " + needed + ". Ask the owner to approve a new pairing link.");
   }
   const jobs = await rpc("tools/call", { name: "job_list", arguments: { view: "ready" } }, 3);

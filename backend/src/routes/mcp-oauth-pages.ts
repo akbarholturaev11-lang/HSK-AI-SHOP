@@ -2,6 +2,8 @@
 // connections. First party only: no third-party script, style or image, nothing
 // kept in the browser. The passkey goes to the existing owner endpoints, and
 // what the owner approves is bound to the exact request shown here.
+import { ROUTINE_SCOPE } from "@hsk-ai-shop/shared";
+import { AGENT_DAILY_PUBLICATIONS } from "../catalog/publication";
 import type { AppContext } from "../http";
 import { randomSecret } from "../auth/mcp-oauth";
 import type { AuthorizationRequest } from "../auth/mcp-oauth-clients";
@@ -81,16 +83,22 @@ export function refusedPage(c:AppContext, redirect:string|undefined){
 
 export function consentPage(c:AppContext, name:string, loopback:boolean, req:AuthorizationRequest, deny:string){
   const callback=new URL(req.redirect_uri).host;
-  const rights=[
+  const routine=req.scope.split(" ").includes(ROUTINE_SCOPE);
+  const rights=(routine?[
+    `Товарни тайёрлаш ва сайтга чиқариш, кунига ${String(AGENT_DAILY_PUBLICATIONS)} тагача`,
+    "LakLak нархи ва қолдиғини ёзиш",
+    "Сиз берган расмни тасдиқлаш",
+    "Кейинроқ: буюртмани тайёрлаш ва пост қўйиш",
+  ]:[
     req.scope.includes("jobs.run")?"Каталог вазифаларини олиш ва бажариш":"",
     req.scope.includes("catalog.prepare")?"Товар қораламаси, манба ва расмларни тайёрлаш":"",
-  ].filter(Boolean).map(text=>`<li>${text}</li>`).join("");
+  ]).filter(Boolean).map(text=>`<li>${text}</li>`).join("");
   const target=loopback
     ? `<p class="warn">Жавоб шу компьютердаги дастурга қайтади: ${htmlEscape(callback)}. Уланишни ўзингиз бошламаган бўлсангиз, рад этинг.</p>`
     : `<p>Жавоб қайтадиган манзил: ${htmlEscape(callback)}</p>`;
   const body=`<h1>${htmlEscape(name)}</h1><p class="lead">HSK AI SHOP’га уланмоқчи. Уланишни ҳозир ўзингиз бошлаган бўлсангизгина рухсат беринг.</p>
 <section><h2>Рухсат берилади</h2><ul>${rights}</ul></section>
-<section><h2>Берилмайди</h2><p>Сайтда нашр қилиш, буюртма, тўлов, мижоз ва админ маълумотлари.</p></section>
+<section><h2>Берилмайди</h2><p>${routine?"Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари.":"Сайтда нашр қилиш, буюртма, тўлов, мижоз ва админ маълумотлари."}</p></section>
 <fieldset id="terms"><legend>Муддат</legend><label><input type="radio" name="term" value="long">90 кун, ўзи янгиланади</label><label><input type="radio" name="term" value="short" checked>15 дақиқа, бир марта</label></fieldset>
 <section>${target}</section>
 <button id="login" hidden>Кириш</button><button id="approve" hidden>Рухсат бериш</button><a class="deny" href="${htmlEscape(deny)}">Рад этиш</a>`;

@@ -138,8 +138,12 @@ ownerRead.get("/operations/history", async (c) => {
   if (view !== "important" && view !== "all" && view !== "telegram" && view !== "agent") return fail(c, "invalid_request");
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT id, revision, category, severity, channel, state, delivery_status, created_at,
+            -- Alert texts stay private here; a product notice holds only its public name and price.
+            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' THEN title END AS title,
+            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' THEN summary END AS summary,
             CASE WHEN canonical_action_path IN ('/admin/queue', '/admin/payments', '/admin/products', '/admin/catalog-jobs',
               '/admin/marketplace', '/admin/settings', '/admin/finance', '/admin/marketing', '/admin/demand')
+              OR canonical_action_path GLOB '/admin/products?record=prd_*'
               THEN canonical_action_path END AS action_path
      FROM owner_alerts
      WHERE CASE ?
@@ -148,8 +152,9 @@ ownerRead.get("/operations/history", async (c) => {
        WHEN 'telegram' THEN channel = 'telegram'
        ELSE 1 END
      ORDER BY created_at DESC, id DESC LIMIT 50`,
-  ).bind(view).all();
-  return c.json({ kind: "alerts", items: rows.results }, 200);
+  ).bind(view).all<{ title: string | null; summary: string | null }>();
+  const items = rows.results.map(({ title, summary, ...item }) => (title === null ? item : { ...item, title, summary }));
+  return c.json({ kind: "alerts", items }, 200);
 });
 
 

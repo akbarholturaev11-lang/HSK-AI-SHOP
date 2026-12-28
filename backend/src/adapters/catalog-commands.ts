@@ -14,6 +14,7 @@ import { createOffer, createProduct, type CatalogDenial } from "../catalog";
 import { getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import { observeSource, readSource, type SourceTerms } from "../catalog/sources";
+import { saveProduct } from "../catalog/save-product";
 import { getIntakeDraft, listIntakeDrafts, resumeIntake, searchIntakeProducts, submitIntake } from "../intake";
 import { bindSkuMedia, listSkuMedia } from "../media";
 import { scheduleDueSourceChecks, selectVerifiedSourceCost } from "../pricing/source";
@@ -82,7 +83,12 @@ const sourceTerms = (t: Terms): SourceTerms => ({
   ...(t.quality_notes === undefined ? {} : { qualityNotes: t.quality_notes }),
 });
 
-type Run<N extends CatalogCommandName> = (db: D1Database, p: Principal, d: CatalogCommandArgs<N>, key: string) => Promise<CatalogCommandOutcome>;
+// Where approved photos are kept, and the address the website answers on.
+export interface CatalogContext {
+  media: R2Bucket;
+  origin: string;
+}
+type Run<N extends CatalogCommandName> = (db: D1Database, p: Principal, d: CatalogCommandArgs<N>, key: string, ctx: CatalogContext) => Promise<CatalogCommandOutcome>;
 
 const RUN: { [N in CatalogCommandName]: Run<N> } = {
   "product.list": async (db, p) => {
@@ -92,6 +98,10 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
   "product.get": async (db, p, d) => {
     const r = await getAdminProduct(db, p, d.product_id);
     return r.outcome === "ok" ? ok({ product: r.product }) : denied(r.outcome);
+  },
+  "product.save": async (db, p, d, key, ctx) => {
+    const r = await saveProduct(db, p, key, d, ctx);
+    return r.outcome === "ok" ? ok({ ...r.saved }) : denied(r.outcome);
   },
   "product.draft": async (db, p, d, key) => {
     const r = await createProduct(db, p, { key, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru, scope: "educational", categories: d.categories });
@@ -195,7 +205,7 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
   },
 };
 
-export async function runCatalogCommand(db: D1Database, principal: Principal, command: CatalogCommandName, input: CatalogCommandInput): Promise<CatalogCommandOutcome> {
+export async function runCatalogCommand(db: D1Database, principal: Principal, command: CatalogCommandName, input: CatalogCommandInput, ctx: CatalogContext): Promise<CatalogCommandOutcome> {
   const spec = CATALOG_COMMANDS[command];
   let key = "";
   if (spec.write) {
@@ -205,5 +215,5 @@ export async function runCatalogCommand(db: D1Database, principal: Principal, co
   }
   const args = spec.args.safeParse(input.body);
   if (!args.success) return fail("invalid_request", { fields: issueFields(args.error.issues) });
-  return (RUN[command] as Run<CatalogCommandName>)(db, principal, args.data as never, key);
+  return (RUN[command] as Run<CatalogCommandName>)(db, principal, args.data as never, key, ctx);
 }

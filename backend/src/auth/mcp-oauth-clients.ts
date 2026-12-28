@@ -1,3 +1,5 @@
+import { ROUTINE_SCOPE } from "@hsk-ai-shop/shared";
+
 // The remote hosts that may ask the owner for access. Every identifier and
 // callback below is pinned from the host's own documentation: nothing a caller
 // sends ever decides where the server fetches from or redirects to. A client
@@ -6,7 +8,7 @@ export const MCP_PATH = "/api/v1/agent/mcp";
 export const MCP_UPLOAD_PATH = "/api/v1/agent/evidence";
 export const OAUTH_BASE = "/api/v1/mcp-oauth";
 export const OAUTH_RESOURCE_METADATA = "/.well-known/oauth-protected-resource" + MCP_PATH;
-export const MCP_SCOPES = ["catalog.prepare", "jobs.run"] as const;
+export const MCP_SCOPES = ["catalog.prepare", "jobs.run", ROUTINE_SCOPE] as const;
 export const OAUTH_SCOPES = [...MCP_SCOPES, "offline_access"] as const;
 export type Platform = "chatgpt" | "claude" | "antigravity" | "antigravity_remote";
 
