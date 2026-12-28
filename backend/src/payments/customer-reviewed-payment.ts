@@ -6,7 +6,7 @@ import type { Principal } from "../auth/policy";
 import { computeAvailableCapacity } from "../finance/capacity";
 import {
   customCheckoutCurrentDocs, customCheckoutCustomerEligible, customCheckoutMatchPinnedRoute, customCheckoutPolicyEligible,
-  customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation,
+  customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation, supplierProofOf,
 } from "../quotes/checkout-authority";
 import { quarantinedSql } from "../recovery/gates";
 import { issuePaymentInstruction, submitCustomerReceipt } from "./instructions";
@@ -18,8 +18,8 @@ const acceptedJoins = `JOIN customers c ON c.id = o.customer_id
   JOIN custom_quote_checkout_acceptances a ON a.quote_id = q.id AND a.order_id = o.id AND a.customer_id = c.id AND a.policy_version = binding.policy_version
   JOIN custom_checkout_policy_versions policy ON policy.version = a.policy_version
   JOIN custom_checkout_source_reviews src ON src.id = binding.source_review_id AND src.order_id = o.id AND src.supplier_evidence_ref = q.source_evidence_ref
-  JOIN evidence_objects supply ON supply.id = src.supplier_evidence_ref AND supply.kind = 'supplier_document' AND supply.owner_kind = 'owner'
-    AND supply.owner_ref = src.approved_by AND NOT ${quarantinedSql("evidence", "supply.id")}`;
+  JOIN evidence_objects supply ON supply.id = src.supplier_evidence_ref AND supply.kind = 'supplier_document'
+    AND ${supplierProofOf("supply", "src")} AND NOT ${quarantinedSql("evidence", "supply.id")}`;
 const fundingJoins = `${acceptedJoins} ${customCheckoutRouteJoins}
   JOIN receiving_methods r ON r.active = 1 AND r.verified = 1 AND trim(r.recipient_name) = trim(policy.seller_legal_name)
     AND ${eligibleReviewedReceivingMethod}

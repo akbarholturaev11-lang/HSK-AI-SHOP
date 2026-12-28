@@ -450,7 +450,8 @@ export async function recordVerifiedFxRate(
       evidence_ref: input.evidenceRef.trim(),
       observed_at: input.observedAt,
       expires_at: input.expiresAt,
-      recorded_by: actorRef(principal),
+      // The quote gate matches this with the owner of the picture (checkout-fx-gate.ts).
+      recorded_by: principal.ref,
     },
     audit: {
       base_currency: input.baseCurrency.toLowerCase(),

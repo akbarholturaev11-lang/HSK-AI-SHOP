@@ -38,6 +38,7 @@ const answer = async (res: Response) =>
 const PASSKEY = [
   "POST custom-commerce/payments/:ref/bank-review",
   "POST custom-commerce/payments/:ref/receipts/:id/reject",
+  "POST custom-commerce/purchases/:ref",
   "POST custom-commerce/quotes/:ref/issuance",
   "POST finance/settings",
   "POST marketing/publications",
@@ -77,6 +78,7 @@ const ROUTINE = [
   "POST feedback/episodes/:id/suppress",
   "POST feedback/insights",
   "POST finance/owner-work-time",
+  "POST finance/rates",
   "POST intake",
   "POST intake/:id/resume",
   "POST links",

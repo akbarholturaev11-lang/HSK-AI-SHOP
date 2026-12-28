@@ -51,8 +51,9 @@ async function orderCounts(db: D1Database): Promise<OrderCounts> {
     `SELECT
        (SELECT count(*) FROM orders WHERE order_status NOT IN ('completed', 'cancelled', 'expired')) AS open,
        (SELECT count(*) FROM orders WHERE order_status IN ('inquiry_submitted', 'quote_pending')) AS to_quote,
-       (SELECT count(*) FROM orders WHERE order_status = 'active' AND payment_state = 'verified_paid'
-          AND procurement_state NOT IN ('purchased', 'exception')) AS to_purchase,
+       -- Paid and not bought yet: the purchase opens with the payment (task 4.1).
+       (SELECT count(*) FROM procurement_preparation_tasks t JOIN orders o ON o.order_ref = t.order_ref
+          WHERE o.order_status IN ('awaiting_payment', 'active') AND o.procurement_state NOT IN ('purchased', 'exception')) AS to_purchase,
        (SELECT count(*) FROM orders WHERE order_status = 'active' AND logistics_state IN ('cargo_accepted', 'in_transit')) AS in_transit,
        (SELECT count(*) FROM orders WHERE order_status = 'active'
           AND logistics_state IN ('arrived_tj', 'ready_for_collection', 'delivery_requested')) AS at_warehouse,

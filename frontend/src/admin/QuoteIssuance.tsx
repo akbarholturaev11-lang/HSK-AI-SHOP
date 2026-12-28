@@ -13,9 +13,10 @@ const routes = z.object({ policy_version: positive, coverage_id: z.string(), cov
   pickup_point_name: z.string(), locality_tj: z.string(), locality_ru: z.string(),
   supplier_tjs_minor: positive, freight_tjs_minor: positive, freight_mode: z.enum(["carrier_direct","entrusted_agency_funds"]) }).strict();
 const issuance = z.object({ order_revision: positive, quote_revision: z.number().int().nonnegative(), draft_revision: positive,
-  source_review: z.string().nullable(), has_amounts: z.boolean(), pricing_unconfirmed: z.boolean(), routes: z.array(routes).max(20) }).strict();
+  source_review: z.string().nullable(), source_url: z.string().nullish(), exact_variant_spec: z.string().nullish(),
+  supplier_evidence_ref: z.string().nullish(), by_agent: z.boolean().optional(), has_amounts: z.boolean(), pricing_unconfirmed: z.boolean(), routes: z.array(routes).max(20) }).strict();
 const envelope = z.object({ issuance: issuance.nullable() }).strict();
-const forms = { currency: "CNY", unit: "", stock: "", grams: "", cm3: "", observed: "", until: "", goods: false, checked: false };
+const forms = { url: "", variant: "", currency: "CNY", unit: "", stock: "", grams: "", cm3: "", observed: "", until: "", goods: false, checked: false };
 const input = "mt-1 min-h-11 w-full rounded-lg border border-divider bg-paper px-2.5 text-base";
 
 async function request(path: string, body: BodyInit, key: string, type: string) {
@@ -72,7 +73,7 @@ function Issue({ path, item, refresh, onIssued }: { path: string; item: z.infer<
       }
       const json = JSON.stringify({ ...exact, evidence_ref: doc.current.evidence, source_unit_cost_minor: unit, source_currency: form.currency,
         available_quantity: stock, ...(grams === null ? {} : { parcel_grams: grams }), ...(cm3 === null ? {} : { parcel_cm3: cm3 }), observed_at: observed.toISOString(), valid_until: until.toISOString(),
-        exact_non_discounted_source_reviewed: true, goods_and_shipment_terms_reviewed: true });
+        source_url: form.url.trim(), exact_variant_spec: form.variant.trim(), exact_non_discounted_source_reviewed: true, goods_and_shipment_terms_reviewed: true });
       if (sent.current?.json !== json) sent.current = { key: newOperationKey(), json };
       const response = await request(`${path}/source`, json, sent.current.key, "application/json");
       if (!response) return setNotice("blocked");
@@ -108,6 +109,10 @@ function Issue({ path, item, refresh, onIssued }: { path: string; item: z.infer<
       <fieldset disabled={froze} className="grid gap-2 lg:grid-cols-2">
         <label className="lg:col-span-2">Таъминотчи далили<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" required className={input}
           onChange={(event) => { setFile(event.target.files?.[0] ?? null); setNotice(null); }} /></label>
+        <label className="lg:col-span-2">Сотувчи саҳифаси<input type="url" required pattern="https://.+" maxLength={500} placeholder="https://" className={input} value={form.url}
+          onChange={(e) => setForm({ ...form, url: e.target.value })} /></label>
+        <label className="lg:col-span-2">Аниқ тури (ранги, ўлчами, тўплами)<input required maxLength={240} className={input} value={form.variant}
+          onChange={(e) => setForm({ ...form, variant: e.target.value })} /></label>
         <label>Дона нархи (кичик бирликда)<input inputMode="numeric" type="number" required min="1" max="100000000" className={input} value={form.unit}
           onChange={(e) => setForm({ ...form, unit: e.target.value })} /></label>
         <label>Валюта<select className={input} value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>

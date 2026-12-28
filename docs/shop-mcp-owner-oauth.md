@@ -2,7 +2,7 @@
 
 MCP address for every host: `https://shop.hskai.app/api/v1/agent/mcp`
 
-A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, add photos, finish intakes and prepare products and sources. With the routine-work right (`routine.work`) it also finishes LakLak products by itself. It cannot see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
+A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, add photos, finish intakes and prepare products and sources. With the routine-work right (`routine.work`) it also finishes LakLak products by itself. It also prepares orders from China, without learning who the buyer is. It cannot see payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
 
 API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no OAuth.
 
@@ -35,7 +35,25 @@ The server, not the agent, holds these rules:
 - A price that moved more than 30 % takes the product off the website and you get one message. If the price is right, open the product and publish it. If the agent had misread it, the corrected price brings the product back by itself.
 - What you take off the website stays off until you put it back.
 
-Each product that goes live is listed under Хабарлар with its price and a link. The China channel is closed, so its price is not calculated here yet.
+Each product that goes live is listed under Хабарлар with its price and a link.
+
+## Routine work: an order from China
+
+`order_list` shows what waits for the agent, `order_get` one order, `order_save` saves one part of it.
+
+| Step | Who | What happens |
+|---|---|---|
+| Price | Agent | Finds the exact goods and saves the link, the variant, the price of one piece and a screenshot. The server multiplies by your exchange rate and adds the fee you named. |
+| Send | You | See the total and send it with the passkey. |
+| Purchase | You | When the money is confirmed the order shows the supplier's link and the most the buyer agreed to. Buy, then write down the supplier's order number, the sum and a picture, with the passkey. |
+| Shipment | Agent | At the carrier in China, on the way, in Tajikistan, at the pick-up warehouse: each step with the carrier's proof. |
+| Handover | You | Confirm that it is ready and that the buyer took it. |
+
+- The exchange rate is yours: panel, Молия, «Валюта курси», with a picture. It counts for three days; without it no price from China is prepared.
+- The agent reads the request, its photos and the link. The buyer's name, phone, address, account and payment proof never reach it, and a phone number or account name written into the request is hidden.
+- It cannot send a price, confirm money, buy or refund.
+- If you are not sure that a purchase went through, press «Харид ўтгани аниқ эмас»: buying again stays closed until you say which it was. Until the goods are bought the buyer can still cancel and be paid back.
+- No price can be sent before the reviewed contract terms are recorded (`openspec/changes/hsk-ai-shop-discovery/open-decisions-register.md`, "Launch").
 
 ## Disconnect
 

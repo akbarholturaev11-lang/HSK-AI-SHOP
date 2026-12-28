@@ -5,6 +5,7 @@ import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema, ownerOrdersSchema, ownerOrderViewSchema, ownerQueueRecordRefSchema } from "@hsk-ai-shop/shared";
+import { recordPurchaseResult } from "../procurement/paid-order";
 import { isOwner, panelApproval } from "../auth/owner-guard";
 import { authorize } from "../auth/policy";
 import { readOwnerQuoteDraft, saveOwnerQuoteDraft } from "../quotes/owner-draft";
@@ -13,6 +14,9 @@ import { issueOwnerReviewedQuote, readOwnerQuoteCheckoutReadiness, recordOwnerQu
 import { REJECTION_REASON_CODES, reconcileActualBankReceipt, rejectReceiptSubmission } from "../payments/reconcile";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, jsonBody, type AppEnv } from "../http";
+
+const REFUND_APPROVED = "EXISTS (SELECT 1 FROM owner_reviewed_refund_bindings r WHERE r.order_id = o.id)";
+const CANCEL_ASKED = `EXISTS (SELECT 1 FROM return_cases k WHERE k.order_ref = t.order_ref AND k.issue_key = 'buyer_pre_purchase_cancel' AND k.status <> 'closed')`;
 
 export const ownerCommerce = new Hono<AppEnv>();
 ownerCommerce.use("*", async (c, next) => {
@@ -33,13 +37,15 @@ ownerCommerce.get("/orders", async (c) => {
        o.order_status IN ('inquiry_submitted', 'quote_pending') AND EXISTS (SELECT 1 FROM quote_drafts d
          JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision AND r.order_id = o.id
          WHERE d.order_id = o.id AND d.status IN ('draft', 'pending_evidence')
-           AND julianday(r.valid_until) > julianday('now')) AS quote_prepared
+           AND julianday(r.valid_until) > julianday('now')) AS quote_prepared,
+       o.order_status = 'awaiting_payment' AND NOT ${REFUND_APPROVED}
+         AND EXISTS (SELECT 1 FROM procurement_preparation_tasks t WHERE t.order_ref = o.order_ref) AS to_purchase
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.line_no = 1
      LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
      WHERE o.order_status ${view.data === "active" ? "NOT IN" : "IN"} ${closed}
      ORDER BY ${view.data === "active" ? "o.created_at ASC, o.id ASC" : "o.updated_at DESC, o.id DESC"} LIMIT 101`,
   ).all<Record<string, unknown>>();
-  const items = rows.results.slice(0, 100).map((row) => ({ ...row, quote_prepared: row.quote_prepared === 1 }));
+  const items = rows.results.slice(0, 100).map((row) => ({ ...row, quote_prepared: row.quote_prepared === 1, to_purchase: row.to_purchase === 1 }));
   return c.json(ownerOrdersSchema.parse({ items, has_more: rows.results.length > 100 }), 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -145,8 +151,12 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
             s.supplier_platform, s.exact_variant_spec, s.quantity,
             -- S09.02. The exact link only while buying is the next step: after an
             -- unknown result a second order must not be one tap away.
+            -- Nor when the buyer asked to cancel or the money goes back.
             CASE WHEN t.status = 'ready_to_purchase' AND COALESCE(a.status, 'none') IN ('none', 'failed_not_purchased', 'cancelled_before_purchase')
-              THEN s.source_url END AS source_url,
+              AND NOT ${CANCEL_ASKED} THEN s.source_url END AS source_url,
+            o.revision AS order_revision, b.supplier_original_minor AS agreed_minor, b.supplier_currency AS agreed_currency,
+            CASE WHEN t.status = 'ready_to_purchase' AND o.order_status = 'awaiting_payment' AND NOT ${REFUND_APPROVED} THEN 1 ELSE 0 END AS can_record,
+            ${CANCEL_ASKED} AS cancel_asked, a.price_discrepancy_minor, a.unused_principal_owed_minor,
             a.status AS attempt_status, a.approved_ceiling_minor, a.approved_currency,
             CASE WHEN a.status = 'confirmed_purchased' AND a.evidence_ref IS NOT NULL AND a.purchased_at IS NOT NULL
               THEN a.actual_cost_minor END AS actual_cost_minor,
@@ -155,6 +165,8 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
             CASE WHEN a.status = 'confirmed_purchased' AND a.evidence_ref IS NOT NULL AND a.purchased_at IS NOT NULL
               THEN a.purchased_at END AS purchased_at
      FROM procurement_preparation_tasks t
+     LEFT JOIN orders o ON o.order_ref = t.order_ref
+     LEFT JOIN custom_quote_checkout_bindings b ON b.order_id = o.id AND b.quote_revision = o.active_quote_revision
      LEFT JOIN procurement_purchase_attempts a ON a.id = (
        SELECT id FROM procurement_purchase_attempts WHERE task_id = t.id
        ORDER BY CASE WHEN status IN ('in_progress', 'outcome_unknown', 'confirmed_purchased') THEN 0 ELSE 1 END,
@@ -169,6 +181,15 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
   );
   const rows = await (exact?.success ? statement.bind(exact.data) : statement).all();
   return c.json({ items: rows.results }, 200);
+});
+
+// Panel plan 4.1. What the owner bought, for how much and with which proof.
+ownerCommerce.post("/custom-commerce/purchases/:ref", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!ref.success || !key.success) return fail(c, "invalid_request");
+  const r = await recordPurchaseResult(c.env.SHOP_DB, c.get("principal"), ref.data, key.data, await jsonBody(c), c.req.header("X-Step-Up-Receipt"));
+  return r.outcome === "saved" ? c.json(r.payload, 200, { "Cache-Control": "private, no-store" }) : fail(c, r.outcome);
 });
 
 ownerCommerce.get("/custom-commerce/payments", async (c) => {

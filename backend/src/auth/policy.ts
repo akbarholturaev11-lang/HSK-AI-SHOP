@@ -224,6 +224,16 @@ export const POLICY = {
     ownership: true,
     pauseScope: "new_orders",
   },
+  // Panel plan 4.1. After the payment: the owner records what was bought, an
+  // agent moves the shipment. An owner pause never stops a paid order.
+  "order.record_purchase": { resource: "order", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true },
+  "order.hold_purchase": { resource: "order", actors: ["owner"], write: "update", obligation: true },
+  "order.move_shipment": { resource: "order", actors: ["agent"], write: "claim", obligation: true, agentScope: ROUTINE_SCOPE },
+  "order.read_work": { resource: "order", actors: ["agent"], write: false, agentScope: ROUTINE_SCOPE },
+  "order.prepare_quote": { resource: "order", actors: ["agent"], write: "claim", pauseScope: "automation", agentScope: ROUTINE_SCOPE },
+  // The rate a China price is calculated with (S01.04). The price itself goes
+  // out only with the owner's passkey.
+  "fx.record": { resource: "payment", actors: ["owner"], write: "create" },
   "receiving.prepare_draft": {
     resource: "payment",
     actors: ["owner"],
