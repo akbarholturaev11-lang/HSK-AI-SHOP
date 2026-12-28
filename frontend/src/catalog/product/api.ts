@@ -5,6 +5,7 @@ import {
   type PublicProductDetailResponse,
 } from "@hsk-ai-shop/shared";
 import { ApiError } from "../../admin/access/api";
+import { takeFirstData } from "../first-data";
 
 interface ProductReadOptions { fresh?: boolean; signal?: AbortSignal }
 export interface ProductDetailClient {
@@ -16,6 +17,9 @@ export function createProductDetailClient(deps: { fetch: typeof fetch }): Produc
     async fetchProduct(slug, surface, options) {
       const qs = surface ? `?surface=${encodeURIComponent(surface)}` : "";
       const url = `/api/v1/catalog/products/${encodeURIComponent(slug)}${qs}`;
+
+      const first = options?.fresh ? undefined : publicProductDetailResponseSchema.safeParse(takeFirstData(url));
+      if (first?.success) return first.data;
 
       let response: Response;
       try {

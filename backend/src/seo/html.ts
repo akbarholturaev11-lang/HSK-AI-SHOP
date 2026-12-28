@@ -100,23 +100,39 @@ export function renderSeoHeadTags(meta: SeoHeadDescriptor): string {
   return lines.join("\n    ");
 }
 
+/** What travels inside the page, so its first screen asks for nothing more. */
+export interface FirstScreen {
+  /** Shown until the script runs (first-paint.ts). */
+  readonly paint: string;
+  /** The answer the script would otherwise ask for, under the address it asks. */
+  readonly data?: { readonly url: string; readonly body: unknown };
+  /** Photos of the first goods in their order; the first two come before the script. */
+  readonly photos?: readonly (string | null)[];
+}
+
 export function injectSeoIntoHtml(
   shellHtml: string,
   meta: SeoHeadDescriptor,
   noscriptHtml?: string,
+  first?: FirstScreen,
 ): string {
-  const headBlock = renderSeoHeadTags(meta);
+  const headBlock = [
+    renderSeoHeadTags(meta),
+    ...(first?.photos ?? []).slice(0, 2).filter((url) => url !== null).map((url) => `<link rel="preload" as="image" href="${escapeHtml(url)}" fetchpriority="high" />`),
+  ].join("\n    ");
+  // Replacements are functions: a `$` in a product name is a plain character.
   let out = shellHtml.replace(/<html\s+lang="[^"]*"/i, `<html lang="${meta.lang}"`);
   if (/<title>[\s\S]*?<\/title>/i.test(out)) {
-    out = out.replace(/<title>[\s\S]*?<\/title>/i, headBlock);
+    out = out.replace(/<title>[\s\S]*?<\/title>/i, () => headBlock);
   } else {
-    out = out.replace(/<\/head>/i, `    ${headBlock}\n  </head>`);
+    out = out.replace(/<\/head>/i, () => `    ${headBlock}\n  </head>`);
   }
-  if (noscriptHtml) {
-    out = out.replace(
-      /<div id="root"><\/div>/i,
-      `<div id="root"></div>\n    <noscript>${noscriptHtml}</noscript>`,
-    );
+  if (noscriptHtml || first) {
+    out = out.replace(/<div id="root"><\/div>/i, () => [
+      `<div id="root">${first?.paint ?? ""}</div>`,
+      ...(noscriptHtml ? [`<noscript>${noscriptHtml}</noscript>`] : []),
+      ...(first?.data ? [`<script type="application/json" id="shop-first-data" data-url="${escapeHtml(first.data.url)}">${safeJsonLd(first.data.body)}</script>`] : []),
+    ].join("\n    "));
   }
   return out;
 }

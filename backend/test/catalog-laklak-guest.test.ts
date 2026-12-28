@@ -144,8 +144,12 @@ describe("guest LakLak-only release seam", () => {
         expect(deep.status).toBe(200);
         const html = await deep.text();
         expect(html).toContain('/assets/fixture.js');
-        expect(html).not.toContain(CANONICAL);
-        expect(html).not.toContain('product:price:amount');
+        // The answer the page's own script reads travels inside the page; what
+        // search engines are told is everything around it.
+        const told = html.replace(/<script type="application\/json" id="shop-first-data".*?<\/script>/s, "");
+        expect(told).not.toBe(html);
+        expect(told).not.toContain(CANONICAL);
+        expect(told).not.toContain('product:price:amount');
       }
       expect((await get("/p/does-not-exist")).status).toBe(404);
       const favorites = await get("/api/v1/customer/favorites", ON, { Cookie: `${CUSTOMER_SESSION_COOKIE}=${token}` });

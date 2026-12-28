@@ -130,7 +130,7 @@ publicCatalog.get("/media/:file", async (c) => {
       "Content-Type": "image/webp",
       "Content-Security-Policy": "sandbox",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": "public, max-age=86400",
       "Cross-Origin-Resource-Policy": "cross-origin",
     },
   });

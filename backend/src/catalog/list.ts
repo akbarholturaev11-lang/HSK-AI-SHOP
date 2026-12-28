@@ -7,7 +7,6 @@
 // supplier costs, private sources, evidence IDs, or custom-scope items.
 import type {
   PublicCatalogCard,
-  PublicCategory,
   PublicHomeResponse,
   PublicProductDetailResponse,
   PublicProductOffer,
@@ -16,9 +15,10 @@ import type {
   PublicSearchResponse,
   PublicSearchSort,
 } from "@hsk-ai-shop/shared";
-import { listPublicSkuMedia, PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
+import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import type { Channel } from "./index";
-import { enabledChannels, projectSku, publicProduct, type LaklakLinkPolicy, type PublicOffer, type Surface } from "./offers";
+import { enabledChannels, projectProduct, projectSku, type LaklakLinkPolicy, type OfferRow, type PublicOffer, type Surface } from "./offers";
+import { readCatalog, type CatalogProductRow, type CatalogRows } from "./read";
 
 export interface HomeCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
@@ -44,41 +44,8 @@ export interface SearchCatalogOptions {
   now?: Date;
 }
 
-interface ProductRow {
-  id: string;
-  slug: string;
-  title_tj: string;
-  title_ru: string;
-  description_tj?: string | null;
-  description_ru?: string | null;
-  tags?: string;
-  updated_at: string;
-}
-
-interface SkuRow {
-  id: string;
-  product_id: string;
-  pack_qty: number;
-  variant_key: string;
-}
-
-interface OfferRow {
-  id: string;
-  sku_id: string;
-  channel: Channel;
-  status: string;
-  price_tjs_minor: number | null;
-  availability_state: "unknown" | "in_stock" | "out_of_stock";
-  available_qty: number | null;
-  observed_at: string | null;
-  expires_at: string | null;
-  eta_min_days: number | null;
-  eta_max_days: number | null;
-  destination_ref: string | null;
-}
-
 interface CandidateCard {
-  product: ProductRow;
+  product: CatalogProductRow;
   skuId: string;
   categories: string[];
   offer: PublicOffer;
@@ -90,21 +57,17 @@ const MAX_LIMIT = 60;
 const MAX_SIMILAR = 6;
 
 function pickBestCandidate(
-  product: ProductRow,
-  categories: string[],
-  skus: readonly SkuRow[],
-  offersBySku: ReadonlyMap<string, readonly OfferRow[]>,
+  catalog: CatalogRows,
+  product: CatalogProductRow,
   channels: ReadonlySet<Channel>,
-  newOrdersPaused: boolean,
   nowIso: string,
   laklakLinks?: LaklakLinkPolicy,
   requiredChannel?: Channel,
 ): CandidateCard | null {
   let best: CandidateCard | null = null;
 
-  for (const sku of skus) {
-    const rows = offersBySku.get(sku.id) ?? [];
-    const projected = projectSku(rows, channels, newOrdersPaused, nowIso, laklakLinks);
+  for (const sku of catalog.skusOf(product.id)) {
+    const projected = projectSku(catalog.offersOf(sku.id), channels, catalog.newOrdersPaused, nowIso, laklakLinks);
     if (projected.offers.length === 0) continue;
 
     const laklak = projected.offers.find((o) => o.channel === "laklak");
@@ -134,7 +97,7 @@ function pickBestCandidate(
       best = {
         product,
         skuId: sku.id,
-        categories,
+        categories: catalog.categoriesOf(product.id),
         offer: chosen.offer,
         priorityTier: chosen.tier,
       };
@@ -144,9 +107,8 @@ function pickBestCandidate(
   return best;
 }
 
-async function toPublicCard(db: D1Database, candidate: CandidateCard): Promise<PublicCatalogCard> {
-  const media = await listPublicSkuMedia(db, candidate.skuId);
-  const primaryMedia = media[0] ?? null;
+function toPublicCard(catalog: CatalogRows, candidate: CandidateCard): PublicCatalogCard {
+  const primaryMedia = catalog.mediaOf(candidate.skuId)[0] ?? null;
   const offer = candidate.offer;
 
   return {
@@ -206,7 +168,7 @@ function editDistanceAtMostOne(a: string, b: string): boolean {
   return diffs + (a.length - i) + (b.length - j) <= 1;
 }
 
-function scoreProductMatch(product: ProductRow, categories: readonly string[], query: string): number {
+function scoreProductMatch(product: CatalogProductRow, categories: readonly string[], query: string): number {
   const normQuery = normalizeText(query);
   if (normQuery === "") return 1;
 
@@ -262,48 +224,17 @@ export async function listHomeCatalog(
   const channels = enabledChannels(options.flags, surface);
   const limit = Math.max(1, Math.min(options.limit ?? DEFAULT_LIMIT, MAX_LIMIT));
 
-  const categories = (
-    await db
-      .prepare("SELECT slug, label_tj, label_ru, sort_order FROM categories WHERE status = 'ACTIVE' ORDER BY sort_order, slug")
-      .all<PublicCategory>()
-  ).results;
-
-  const activeCategory =
-    options.category && categories.some((c) => c.slug === options.category) ? options.category : null;
-
-  const pausedRow = await db
-    .prepare("SELECT active FROM shop_pauses WHERE id = 'new_orders'")
-    .first<{ active: number }>();
-  const newOrdersPaused = pausedRow?.active === 1;
-
-  const products = activeCategory
-    ? (
-        await db
-          .prepare(
-            `SELECT DISTINCT p.id, p.slug, p.title_tj, p.title_ru, p.updated_at
-             FROM products p
-             JOIN product_categories pc ON pc.product_id = p.id
-             JOIN categories c ON c.id = pc.category_id
-             WHERE p.status = 'PUBLISHED' AND p.scope = 'educational'
-               AND c.status = 'ACTIVE' AND c.slug = ?
-             ORDER BY p.updated_at DESC, p.slug ASC
-             LIMIT ?`,
-          )
-          .bind(activeCategory, limit)
-          .all<ProductRow>()
-      ).results
-    : (
-        await db
-          .prepare(
-            `SELECT p.id, p.slug, p.title_tj, p.title_ru, p.updated_at
-             FROM products p
-             WHERE p.status = 'PUBLISHED' AND p.scope = 'educational'
-             ORDER BY p.updated_at DESC, p.slug ASC
-             LIMIT ?`,
-          )
-          .bind(limit)
-          .all<ProductRow>()
-      ).results;
+  // An unknown or closed category shows the whole shelf, as before.
+  const wanted = options.category ?? null;
+  const catalog = await readCatalog(db, wanted === null ? { limit } : {
+    where: `NOT EXISTS (SELECT 1 FROM categories WHERE status = 'ACTIVE' AND slug = ?)
+      OR p.id IN (SELECT pc.product_id FROM product_categories pc JOIN categories c ON c.id = pc.category_id
+                  WHERE c.status = 'ACTIVE' AND c.slug = ?)`,
+    binds: [wanted, wanted],
+    limit,
+  });
+  const { categories, products } = catalog;
+  const activeCategory = wanted !== null && categories.some((c) => c.slug === wanted) ? wanted : null;
 
   if (products.length === 0 || channels.size === 0) {
     return {
@@ -320,49 +251,10 @@ export async function listHomeCatalog(
   const laklakCandidates: CandidateCard[] = [];
   const staleLaklakCandidates: CandidateCard[] = [];
   const recommendationCandidates: CandidateCard[] = [];
-  const seenProducts = new Set<string>();
 
   for (const product of products) {
-    if (seenProducts.has(product.id)) continue;
-
-    const productCategories = (
-      await db
-        .prepare(
-          `SELECT c.slug FROM product_categories pc
-           JOIN categories c ON c.id = pc.category_id
-           WHERE pc.product_id = ? AND c.status = 'ACTIVE'
-           ORDER BY c.sort_order, c.slug`,
-        )
-        .bind(product.id)
-        .all<{ slug: string }>()
-    ).results.map((r) => r.slug);
-
-    const skus = (
-      await db
-        .prepare("SELECT id, product_id, pack_qty, variant_key FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key")
-        .bind(product.id)
-        .all<SkuRow>()
-    ).results;
-    if (skus.length === 0) continue;
-
-    const offersBySku = new Map<string, OfferRow[]>();
-    for (const sku of skus) {
-      const rows = (
-        await db
-          .prepare(
-            `SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty,
-                    observed_at, expires_at, eta_min_days, eta_max_days, destination_ref
-             FROM offers WHERE sku_id = ?`,
-          )
-          .bind(sku.id)
-          .all<OfferRow>()
-      ).results;
-      offersBySku.set(sku.id, rows);
-    }
-
-    const best = pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
+    const best = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks);
     if (best === null) continue;
-    seenProducts.add(product.id);
 
     if (best.priorityTier === 1) {
       laklakCandidates.push(best);
@@ -373,12 +265,8 @@ export async function listHomeCatalog(
     }
   }
 
-  const laklakItems = await Promise.all(
-    [...laklakCandidates, ...staleLaklakCandidates].map((c) => toPublicCard(db, c)),
-  );
-  const recommendations = await Promise.all(
-    recommendationCandidates.map((c) => toPublicCard(db, c)),
-  );
+  const laklakItems = [...laklakCandidates, ...staleLaklakCandidates].map((c) => toPublicCard(catalog, c));
+  const recommendations = recommendationCandidates.map((c) => toPublicCard(catalog, c));
 
   return {
     generated_at: nowIso,
@@ -411,83 +299,21 @@ export async function searchPublicCatalog(
   const hasActiveFilters =
     category !== null || minPriceTjs !== null || maxPriceTjs !== null || inStockOnly;
 
-  const pausedRow = await db
-    .prepare("SELECT active FROM shop_pauses WHERE id = 'new_orders'")
-    .first<{ active: number }>();
-  const newOrdersPaused = pausedRow?.active === 1;
-
-  const products = (
-    await db
-      .prepare(
-        `SELECT id, slug, title_tj, title_ru, description_tj, description_ru, tags, updated_at
-         FROM products
-         WHERE status = 'PUBLISHED' AND scope = 'educational'
-         ORDER BY updated_at DESC, slug ASC
-         LIMIT 200`,
-      )
-      .all<ProductRow>()
-  ).results;
+  const catalog = await readCatalog(db, { limit: 200 });
 
   const modeMatches: Array<{ candidate: CandidateCard; score: number }> = [];
   const fallbackPool: CandidateCard[] = [];
 
-  for (const product of products) {
-    const productCategories = (
-      await db
-        .prepare(
-          `SELECT c.slug FROM product_categories pc
-           JOIN categories c ON c.id = pc.category_id
-           WHERE pc.product_id = ? AND c.status = 'ACTIVE'
-           ORDER BY c.sort_order, c.slug`,
-        )
-        .bind(product.id)
-        .all<{ slug: string }>()
-    ).results.map((r) => r.slug);
+  for (const product of catalog.products) {
+    const modeCandidate = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, mode);
 
-    const skus = (
-      await db
-        .prepare("SELECT id, product_id, pack_qty, variant_key FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key")
-        .bind(product.id)
-        .all<SkuRow>()
-    ).results;
-    if (skus.length === 0) continue;
-
-    const offersBySku = new Map<string, OfferRow[]>();
-    for (const sku of skus) {
-      const rows = (
-        await db
-          .prepare(
-            `SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty,
-                    observed_at, expires_at, eta_min_days, eta_max_days, destination_ref
-             FROM offers WHERE sku_id = ?`,
-          )
-          .bind(sku.id)
-          .all<OfferRow>()
-      ).results;
-      offersBySku.set(sku.id, rows);
-    }
-
-    const modeCandidate = pickBestCandidate(
-      product,
-      productCategories,
-      skus,
-      offersBySku,
-      channels,
-      newOrdersPaused,
-      nowIso,
-      options.laklakLinks,
-      mode,
-    );
-
-    const score = scoreProductMatch(product, productCategories, query);
+    const score = scoreProductMatch(product, catalog.categoriesOf(product.id), query);
     if (modeCandidate !== null && score > 0) {
       modeMatches.push({ candidate: modeCandidate, score });
     }
 
     // Build a pool of eligible similar items (preferring actionable offers) for verified no-match
-    const anyCandidate =
-      modeCandidate ??
-      pickBestCandidate(product, productCategories, skus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
+    const anyCandidate = modeCandidate ?? pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks);
     if (anyCandidate !== null && anyCandidate.offer.action !== null) {
       fallbackPool.push(anyCandidate);
     }
@@ -519,7 +345,7 @@ export async function searchPublicCatalog(
   });
 
   const sliced = filtered.slice(0, limit);
-  const items = await Promise.all(sliced.map((entry) => toPublicCard(db, entry.candidate)));
+  const items = sliced.map((entry) => toPublicCard(catalog, entry.candidate));
 
   let outcome: PublicSearchOutcome;
   if (items.length > 0) {
@@ -535,7 +361,7 @@ export async function searchPublicCatalog(
 
   const similarItems =
     outcome === "no_match"
-      ? await Promise.all(fallbackPool.slice(0, MAX_SIMILAR).map((c) => toPublicCard(db, c)))
+      ? fallbackPool.slice(0, MAX_SIMILAR).map((c) => toPublicCard(catalog, c))
       : [];
 
   return {
@@ -620,104 +446,50 @@ export async function getPublicProductDetail(
   const surface: Surface = options.surface ?? "shop";
   const channels = enabledChannels(options.flags, surface);
 
-  const projected = await publicProduct(db, slug, { channels, now, laklakLinks: options.laklakLinks });
+  // The product and its neighbours, side by side: one wait for both.
+  const [own, others] = await Promise.all([
+    readCatalog(db, { where: "p.slug = ?", binds: [slug], limit: 1 }),
+    readCatalog(db, { where: "p.slug != ?", binds: [slug], limit: 30 }),
+  ]);
+  const projected = projectProduct(own, { channels, now, laklakLinks: options.laklakLinks });
   if (projected === null) return null;
 
-  const skus: PublicProductSku[] = await Promise.all(
-    projected.skus.map(async (sku) => {
-      const mediaRows = sku.offers.length === 0 ? [] : await listPublicSkuMedia(db, sku.sku_id);
-      return {
-        sku_id: sku.sku_id,
-        pack_qty: sku.pack_qty,
-        attributes: sku.attributes,
-        media: mediaRows.map((m) => ({
-          id: m.id,
-          url: `/api/v1/catalog/media/${m.id}.webp`,
-          alt_tj: m.alt_tj,
-          alt_ru: m.alt_ru,
-          width: m.width,
-          height: m.height,
-          sort_order: m.sort_order,
-        })),
-        offers: sku.offers.map(toProductOffer),
-        primary: sku.primary,
-        route_reason: sku.route_reason ?? null,
-      };
-    }),
-  );
+  const skus: PublicProductSku[] = projected.skus.map((sku) => ({
+    sku_id: sku.sku_id,
+    pack_qty: sku.pack_qty,
+    attributes: sku.attributes,
+    media: (sku.offers.length === 0 ? [] : own.mediaOf(sku.sku_id)).map((m) => ({
+      id: m.id,
+      url: `/api/v1/catalog/media/${m.id}.webp`,
+      alt_tj: m.alt_tj,
+      alt_ru: m.alt_ru,
+      width: m.webp_width,
+      height: m.webp_height,
+      sort_order: m.sort_order,
+    })),
+    offers: sku.offers.map(toProductOffer),
+    primary: sku.primary,
+    route_reason: sku.route_reason ?? null,
+  }));
 
   // Similar items: other published educational products with actionable offers, preferring shared categories.
-  const pausedRow = await db
-    .prepare("SELECT active FROM shop_pauses WHERE id = 'new_orders'")
-    .first<{ active: number }>();
-  const newOrdersPaused = pausedRow?.active === 1;
-
-  const otherProducts = (
-    await db
-      .prepare(
-        `SELECT id, slug, title_tj, title_ru, updated_at
-         FROM products
-         WHERE status = 'PUBLISHED' AND scope = 'educational' AND id != ?
-         ORDER BY updated_at DESC, slug ASC
-         LIMIT 30`,
-      )
-      .bind(projected.product_id)
-      .all<ProductRow>()
-  ).results;
-
   const currentCats = new Set(projected.categories);
   const sameCategoryPool: CandidateCard[] = [];
   const otherPool: CandidateCard[] = [];
 
-  for (const prod of otherProducts) {
+  for (const prod of others.products) {
     if (sameCategoryPool.length >= MAX_SIMILAR) break;
-    const prodCats = (
-      await db
-        .prepare(
-          `SELECT c.slug FROM product_categories pc
-           JOIN categories c ON c.id = pc.category_id
-           WHERE pc.product_id = ? AND c.status = 'ACTIVE'
-           ORDER BY c.sort_order, c.slug`,
-        )
-        .bind(prod.id)
-        .all<{ slug: string }>()
-    ).results.map((r) => r.slug);
-
-    const prodSkus = (
-      await db
-        .prepare("SELECT id, product_id, pack_qty, variant_key FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY pack_qty, variant_key")
-        .bind(prod.id)
-        .all<SkuRow>()
-    ).results;
-    if (prodSkus.length === 0) continue;
-
-    const offersBySku = new Map<string, OfferRow[]>();
-    for (const s of prodSkus) {
-      const rows = (
-        await db
-          .prepare(
-            `SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty,
-                    observed_at, expires_at, eta_min_days, eta_max_days, destination_ref
-             FROM offers WHERE sku_id = ?`,
-          )
-          .bind(s.id)
-          .all<OfferRow>()
-      ).results;
-      offersBySku.set(s.id, rows);
-    }
-
-    const best = pickBestCandidate(prod, prodCats, prodSkus, offersBySku, channels, newOrdersPaused, nowIso, options.laklakLinks);
+    const best = pickBestCandidate(others, prod, channels, nowIso, options.laklakLinks);
     if (best === null || best.offer.action === null) continue;
 
-    if (prodCats.some((c) => currentCats.has(c))) {
+    if (best.categories.some((c) => currentCats.has(c))) {
       sameCategoryPool.push(best);
     } else if (otherPool.length < MAX_SIMILAR) {
       otherPool.push(best);
     }
   }
 
-  const similarCandidates = [...sameCategoryPool, ...otherPool].slice(0, MAX_SIMILAR);
-  const similarItems = await Promise.all(similarCandidates.map((c) => toPublicCard(db, c)));
+  const similarItems = [...sameCategoryPool, ...otherPool].slice(0, MAX_SIMILAR).map((c) => toPublicCard(others, c));
 
   return {
     generated_at: nowIso,

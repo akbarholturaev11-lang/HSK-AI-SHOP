@@ -1,0 +1,6 @@
+# Built files carry their content's hash in the name: a changed file is a new
+# file, so a phone never needs to ask about a saved one again.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/icons/*
+  Cache-Control: public, max-age=86400

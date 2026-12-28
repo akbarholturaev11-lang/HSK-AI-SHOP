@@ -1,9 +1,12 @@
 // Step 2.1 + SEO post-merge wiring: storefront routes, H1, HSK 1-6 links, and API shell.
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { App, buildStorefrontPath, parseStorefrontRoute } from "../src/App";
+import { preloadLaterViews } from "../src/ui/laterView";
 
 describe("2.1 frontend shell and customer storefront routes", () => {
+  beforeAll(preloadLaterViews);
+
   it("renders the storefront shell with shared API version, semantic H1, and HSK 1-6 links", () => {
     const html = renderToString(<App />);
     expect(html).toContain('data-testid="app-shell"');

@@ -1,9 +1,9 @@
 import { ownerQrProductId, ownerQueueRecordRef, ownerSkuId } from "./admin/queue-record";
-import { readSettingsPreview } from "./account/shop-customer/settingsPreview";
 import { withCustomerReadDeadline } from "./account/customerRead";
 import { ReturnHistoryFrame } from "./account/return-history/ReturnHistoryFrame";
 import type { RemedySupportDraft } from "./account/return-history/remedyDraft";
 import { useFavoriteActions } from "./account/favorites/favoriteActions";
+import { laterView } from "./ui/laterView";
 import { RouteLoadBoundary } from "./ui/RouteLoadBoundary";
 // Unified Shop App router: mounts /admin operator area and public/private
 // customer storefront routes with live SEO head synchronization (TJ primary, RU /ru/*).
@@ -20,15 +20,15 @@ import { ApiError } from "./admin/access/api";
 import { AdminRouteSkeleton } from "./admin/access/entry";
 export { takeGrant } from "./admin/access/entry";
 import { createHomeClient, HomeView, toProductCardItem } from "./catalog/home";
+import { takeFirstHome } from "./catalog/home/api";
 import {
   applyNoMatchPrefill,
   closeCustomRequestDraft,
   createOrderEntryState,
   openCustomRequestDraft,
-  OrderEntryView,
   updateCustomDraft,
-  type OrderEntryRecommendationsStatus,
-} from "./catalog/order-entry";
+} from "./catalog/order-entry/state";
+import type { OrderEntryRecommendationsStatus } from "./catalog/order-entry";
 import {
   createInitialProductState,
   createProductDetailClient,
@@ -41,21 +41,19 @@ import {
 } from "./catalog/product";
 import { createPublicReadCache } from "./catalog/public-read";
 import { useVariantRevalidation, variantOfferBlocked } from "./catalog/product/variant-revalidation";
-import { CatalogSelectionReview } from "./catalog/product/CatalogSelectionReview";
 import { ProductRouteState, type ProductRouteAvailability } from "./catalog/product/ProductRouteState";
 import { readCatalogDraft, rememberCatalogDraft, selectCatalogDraft } from "./catalog/product/catalog-draft";
 import { createSearchClient, SearchView, type SearchFetchStatus } from "./catalog/search";
-import { C052InquirySubmitted } from "./inquiry";
-import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
-import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
+import { useCustomerOrderRecords } from "./orders/order-records";
+import { parseOrdersTab, type ShopOrdersSession } from "./orders/orders-tab";
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
 import { prepareReferencePhoto } from "./inquiry/referencePhoto";
 import { MAX_REFERENCE_PHOTOS, sendCustomerRequest, sendCustomReferencePhoto, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
-import {
-  parseShopAccountPath, readShopCustomerSession, ShopAccountView, signInNotice, isReturningCustomer, rememberReturningCustomer, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
-} from "./account/shop-customer";
+import { signInNotice } from "./account/shop-customer/notice";
+import { parseShopAccountPath, type AccountNavigation, type AccountReturnPath } from "./account/shop-customer/routes";
+import { isReturningCustomer, readShopCustomerSession, rememberReturningCustomer, useShopCustomerSession } from "./account/shop-customer/session";
 import {
   buildCategorySeo,
   buildHomeSeo,
@@ -85,13 +83,30 @@ import {
 } from "./ui";
 
 const DEFAULT_ORIGIN = "https://shop.hskai.app";
-const CustomerCheckout = lazy(() => import("./inquiry/CustomerCustomCheckout").then(({ CustomerCheckout }) => ({ default: CustomerCheckout })));
 const BrowserAdmin = lazy(() => import("./admin/BrowserAdmin"));
-const InboxRoutePanel = lazy(() => import("./inbox/InboxRoutePanel").then(({ InboxRoutePanel }) => ({ default: InboxRoutePanel })));
-const ShopAddressBookRoute = lazy(() => import("./account/address-book/ShopAddressBookRoute").then(({ ShopAddressBookRoute }) => ({ default: ShopAddressBookRoute })));
-const ShopFavoritesRoute = lazy(() => import("./account/favorites/ShopFavoritesRoute").then(({ ShopFavoritesRoute }) => ({ default: ShopFavoritesRoute })));
-const ReturnHistory = lazy(() => import("./account/return-history/ReturnHistory").then(({ ReturnHistory }) => ({ default: ReturnHistory })));
-const PaymentHistoryPanel = lazy(() => import("./account/payment-history/Panel").then(({ PaymentHistoryPanel }) => ({ default: PaymentHistoryPanel })));
+// Not in the first download; fetched in the background once the shelf is up, in
+// the order a buyer is likely to open them.
+const OrderEntryView = laterView(() => import("./catalog/order-entry/OrderEntryView").then((m) => m.OrderEntryView));
+const ShopAccountView = laterView(() => import("./account/shop-customer/AccountView").then((m) => m.ShopAccountView));
+const ShopFavoritesRoute = laterView(() => import("./account/favorites/ShopFavoritesRoute").then((m) => m.ShopFavoritesRoute));
+const ShopOrdersRoute = laterView(() => import("./orders/ShopOrdersRoute").then((m) => m.ShopOrdersRoute));
+const OrderRecordPanel = laterView(() => import("./orders/OrderTrackingPanels").then((m) => m.OrderRecordPanel));
+const OrderTrackingView = laterView(() => import("./orders/OrderTrackingPanels").then((m) => m.OrderTrackingView));
+const C052InquirySubmitted = laterView(() => import("./inquiry/C052InquirySubmitted").then((m) => m.C052InquirySubmitted));
+const CatalogSelectionReview = laterView(() => import("./catalog/product/CatalogSelectionReview").then((m) => m.CatalogSelectionReview));
+const InboxRoutePanel = laterView(() => import("./inbox/InboxRoutePanel").then((m) => m.InboxRoutePanel));
+const ShopAddressBookRoute = laterView(() => import("./account/address-book/ShopAddressBookRoute").then((m) => m.ShopAddressBookRoute));
+const ReturnHistory = laterView(() => import("./account/return-history/ReturnHistory").then((m) => m.ReturnHistory));
+const PaymentHistoryPanel = laterView(() => import("./account/payment-history/Panel").then((m) => m.PaymentHistoryPanel));
+const CustomerCheckout = laterView(() => import("./inquiry/CustomerCustomCheckout").then((m) => m.CustomerCheckout));
+
+/** A screen on its way: the same frame the page itself shows first. */
+function ScreenLoading({ lang, navigation }: { lang: Lang; navigation?: ReactNode }) {
+  return <>
+    <main className="mx-auto min-h-dvh max-w-[1200px] px-4 pt-[calc(84px+env(safe-area-inset-top))] sm:px-6 lg:px-8"><ListRowSkeleton rows={3} lang={lang} /></main>
+    {navigation}
+  </>;
+}
 
 type PrivateFrameProps = { lang: Lang; title: string; onBack: () => void; grid?: boolean; navigation?: ReactNode };
 
@@ -370,20 +385,24 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     [],
   );
 
+  const [firstHome] = useState(() => {
+    const data = route.kind === "home" ? takeFirstHome(route.category) : undefined;
+    return data && route.kind === "home" ? { key: route.category ?? "", data } : undefined;
+  });
   const reads = useMemo(() => ({
-    home: createPublicReadCache<PublicHomeResponse>(),
+    home: createPublicReadCache<PublicHomeResponse>(undefined, undefined, undefined, firstHome),
     search: createPublicReadCache<PublicSearchResponse>(),
     product: createPublicReadCache<PublicProductDetailResponse>(),
   }), []);
   const retryKey = useRef({ home: false, search: false, product: false });
 
   // Home / Catalog state
-  const [categories, setCategories] = useState<readonly PublicCategory[]>([]);
-  const [laklakItems, setLaklakItems] = useState<readonly PublicCatalogCard[]>([]);
-  const [recommendations, setRecommendations] = useState<readonly PublicCatalogCard[]>([]);
-  const [hasVerifiedLaklakStock, setHasVerifiedLaklakStock] = useState(false);
-  const [homeState, setHomeState] = useState<BlockState>("loading");
-  const [homeLoadedKey, setHomeLoadedKey] = useState<string | null>(null);
+  const [categories, setCategories] = useState<readonly PublicCategory[]>(firstHome?.data.categories ?? []);
+  const [laklakItems, setLaklakItems] = useState<readonly PublicCatalogCard[]>(firstHome?.data.laklak_items ?? []);
+  const [recommendations, setRecommendations] = useState<readonly PublicCatalogCard[]>(firstHome?.data.recommendations ?? []);
+  const [hasVerifiedLaklakStock, setHasVerifiedLaklakStock] = useState(firstHome?.data.has_verified_laklak_stock ?? false);
+  const [homeState, setHomeState] = useState<BlockState>(firstHome ? "ready" : "loading");
+  const [homeLoadedKey, setHomeLoadedKey] = useState<string | null>(firstHome?.key ?? null);
   const [homeReloadTick, setHomeReloadTick] = useState(0);
   const [homeSearchDraft, setHomeSearchDraft] = useState("");
   const [recentSearches, setRecentSearches] = useState<readonly string[]>([]);
@@ -494,7 +513,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       resumeDraftChannel.current = null;
       // Only the verified destination read clears the gate on return. Never resend
       // an order automatically and never switch the idempotency key for its draft.
-      void readSettingsPreview(controller.signal).then((result) => {
+      void import("./account/shop-customer/settingsPreview").then(({ readSettingsPreview }) => readSettingsPreview(controller.signal)).then((result) => {
         if (controller.signal.aborted || result.kind !== "ready" || result.data.destination.status !== "verified_destination") return;
         markDraftChannelVerified(ownerKey);
         setSubmitError((previous) => previous === "reachability_required" ? undefined : previous);
@@ -1088,14 +1107,17 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         ))}
 
       {route.kind === "catalog-review" && (
-        <CatalogSelectionReview draft={catalogDraft} product={currentProduct} loadingState={loadingProduct} lang={lang}
+        <RouteLoadBoundary key="catalog-review" loading={<ScreenLoading lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+          <CatalogSelectionReview draft={catalogDraft} product={currentProduct} loadingState={loadingProduct} lang={lang}
           offline={offline}
           onBack={() => goBackFrom(previousCatalogProduct.current ?? buildStorefrontPath(catalogDraft ? `/p/${catalogDraft.slug}` : "/", lang), ["product"])}
           onSupport={() => navigate(buildStorefrontPath("/support", lang))} onRetry={retryProduct} />
+        </RouteLoadBoundary>
       )}
 
       {route.kind === "order" && (requestReceipt ? (
         <main className="bg-paper-raised">
+          <RouteLoadBoundary key="order-sent" loading={<ListRowSkeleton rows={2} lang={lang} />} failed={<SplitRouteError lang={lang} />}>
           <C052InquirySubmitted
             locale={lang}
             orderRef={requestReceipt.public_ref}
@@ -1107,9 +1129,12 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
               navigate(buildStorefrontPath(to, lang));
             }}
           />
+        </RouteLoadBoundary>
         </main>
       ) : (
-        <OrderEntryView
+        <RouteLoadBoundary key="order" loading={<ScreenLoading lang={lang}
+          navigation={<CustomerNav desktop={false} activeTab="order" lang={lang} onSelectTab={handleSelectTab} onChangeLang={handleChangeLang} />} />} failed={<SplitRouteError lang={lang} />}>
+          <OrderEntryView
           lang={lang}
           authenticated={canSubmitDraft}
           offline={offline}
@@ -1212,12 +1237,14 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onToggleFavorite={changeFavorite}
           onRequireAuthForFavorite={requestFavoriteSession}
         />
+        </RouteLoadBoundary>
       ))}
 
       {route.kind === "orders" && <>
         {customerDesktopNavigation}
         {offline && <OfflineBanner lang={lang} />}
-        <ShopOrdersRoute lang={lang} tab={activeOrdersTab} session={orderSession}
+        <RouteLoadBoundary key="orders" loading={<ScreenLoading lang={lang} navigation={customerNavigation} />} failed={<SplitRouteError lang={lang} />}>
+          <ShopOrdersRoute lang={lang} tab={activeOrdersTab} session={orderSession}
           onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "order", "home"])}
           onSelectTab={(tab) => navigate(buildStorefrontPath(tab === "active" ? "/orders" : `/orders?tab=${tab}`, lang), true)}
           onOpenQuote={(ref) => navigate(buildStorefrontPath(`/orders/${encodeURIComponent(ref)}/checkout`, lang))}
@@ -1228,11 +1255,13 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           recommendations={customerCatalogRecommendations}
           navigation={customerNavigation}
         />
+        </RouteLoadBoundary>
       </>}
 
       {route.kind === "order-record" && customerDesktopNavigation}
       {route.kind === "order-record" && (
-        <OrderTrackingView key={`${ownerKey ?? "unverified"}:${sessionRevision}:${route.ref}`}
+        <RouteLoadBoundary key="order-record" loading={<ScreenLoading lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+          <OrderTrackingView key={`${ownerKey ?? "unverified"}:${sessionRevision}:${route.ref}`}
           lang={lang} reference={route.ref} ownerKey={ownerKey} sessionState={orderSession.status}
           onBack={() => goBackFrom(buildStorefrontPath("/orders", lang), ["orders"])}
           onRetrySession={refreshCustomerSession} onSignIn={() => navigateAccount("/auth", `/orders/${route.ref}`)}
@@ -1246,6 +1275,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           recommendations={customerCatalogRecommendations && <section className="mt-8">
             <h2 className="mb-3 text-xl font-semibold">{lang === "ru" ? "Для вас" : "Барои шумо"}</h2>{customerCatalogRecommendations}
           </section>} />
+        </RouteLoadBoundary>
       )}
 
       {route.kind === "checkout" && (offline ? <CheckoutFrame lang={lang} back={backFromCheckout}><OfflineBanner lang={lang} /></CheckoutFrame>
@@ -1284,7 +1314,8 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       </PrivateSplitScreen>}
       {accountPath && accountPath !== "/addresses" && accountPath !== "/favorites" && <>
         {offline && <OfflineBanner lang={lang} />}
-        <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
+        <RouteLoadBoundary key="account" loading={<ScreenLoading lang={lang} />} failed={<SplitRouteError lang={lang} />}>
+          <ShopAccountView key={accountPath} path={accountPath} lang={lang} offline={offline} session={offline ? { kind: "unavailable" } : customerSession}
           navigate={navigateAccount} changeLang={handleChangeLang} refreshSession={refreshCustomerSession}
           back={(fallback) => goBackFrom(buildStorefrontPath(fallback, lang), ["profile", "support", "order", "orders", "order-record", "checkout", "home", "product"])}
           {...(resumeAccountPath ? { resume: resumeAccountPath } : {})}
@@ -1316,6 +1347,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             </RouteLoadBoundary> : undefined}
           recommendations={customerRecommendations && (!ownerKey || (accountPath !== "/payments" && accountPath !== "/returns")) ? customerCatalogRecommendations : undefined}
         />
+        </RouteLoadBoundary>
         {customerNavigation}
       </>}
     </div>

@@ -41,6 +41,12 @@ Set `WRANGLER_SEND_METRICS=false` when running wrangler locally.
 - Do not hold a finished part closed "until launch": the shop has launched. Close a part only for a real
   reason (it is not built, a fact or a setting is missing, or money, customer data or Sharia rules need it),
   and say that reason in the text the buyer sees.
+- The storefront opens fast (owner, 2026-12-28), so keep these five:
+  - A public page reads the database in one trip however many goods there are (`backend/src/catalog/read.ts`). Never query inside a loop over goods.
+  - The page itself carries its waiting picture, first data and first photos (`backend/src/seo/first-paint.ts`, `routes.ts`). Change them together with the screen they stand for.
+  - Nothing blocks the first drawing: no stylesheet link, no script it depends on. iPhone Safari also draws nothing below about 200 characters.
+  - A screen that is not Home, search or a product is a `laterView`, fetched in the background after the first page.
+  - Check a change to any of this in Safari on an iOS simulator with the script held back; Chromium and Playwright's WebKit do not show the problem.
 - Every API route lives under `/api/v1`. New route groups deny by default.
 - Every state write goes through `guardedWrite` with an expected revision and an
   `Idempotency-Key`.
