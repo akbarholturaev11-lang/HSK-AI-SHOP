@@ -9,6 +9,9 @@ import { beginLogin, beginRegistration, createEnrollmentGrant, createOperator, d
 import { challengeFor, randomSecret, ROTATION_OVERLAP_SECONDS } from "../src/auth/mcp-oauth";
 import { FakePasskey } from "./fake-authenticator";
 import { applyMigrations, localStack, testEnvBindings } from "./helpers";
+import { CURRENT_LEGAL_DOCS } from "../src/auth/terms";
+import { submitCustomInquiry } from "../src/inquiry";
+import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
 
 const origin="https://shop.hskai.app", rp={origin,rpId:"shop.hskai.app"};
 const endpoint="/api/v1/agent/mcp", base="/api/v1/mcp-oauth", owner="/api/v1/owner/mcp-oauth";
@@ -471,8 +474,8 @@ it("reports a disabled operator as disabled even when its agents end with it",as
 const PNG=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),c=>c.charCodeAt(0));
 const other=()=>{const b=PNG.slice();b[b.length-20]=(b[b.length-20]??0)^1;return b;};
 type Permit={upload:{method:string;url:string;headers:{Authorization:string};expires_at:string;max_bytes:number}};
-async function connected(){
- const o=await operator(),s=await setup(),g=await grant(o,s);
+async function connected(scope?:string){
+ const o=await operator(),s=await setup();if(scope)s.body.scope=scope;const g=await grant(o,s);
  return {o,s,t:await (await codeExchange(s,g.code)).json() as Tokens};
 }
 async function permit(token:string,args:Record<string,unknown>={}){
@@ -528,6 +531,42 @@ it("lets a remote agent send one photo with a one-time permit and nothing else",
  const fresh=await callTool(next.access_token,"evidence_upload",{});const last=(fresh.structuredContent as Permit).upload;
  expect((await request(owner+"/grants/"+(grants[0]?.id??"")+"/revoke",{expected_revision:grants[0]?.revision},{...o.headers,"Idempotency-Key":crypto.randomUUID()})).status).toBe(200);
  expect((await request("/api/v1/agent/evidence?kind=listing_capture",PNG,last.headers)).status).toBe(401);
+});
+
+// Panel plan 4.1, the way the owner's own agent is connected: OAuth, one-time
+// photo addresses and a token that is renewed in the middle of the work.
+it("lets a remote agent prepare an order from China, and only with the right that names it",async()=>{
+ const {o,t}=await connected("catalog.prepare jobs.run routine.work offline_access"),at=new Date().toISOString();
+ await db.prepare("INSERT INTO customers (id,status,terms_version,privacy_version,acknowledged_at,created_at,updated_at) VALUES ('oauth-buyer','active',?,?,?,?,?)")
+  .bind(CURRENT_LEGAL_DOCS.termsVersion,CURRENT_LEGAL_DOCS.privacyVersion,at,at,at).run();
+ const staged=await stagePendingNotificationBinding(db,{customerId:"oauth-buyer",channel:"telegram",destinationKey:"tg-oauth-buyer",evidenceRef:"ev-chat",evidenceProof:"proof"});
+ if(!staged.staged)throw Error("no channel");
+ await verifyAndSwitchNotificationDestination(db,{customerId:"oauth-buyer",pendingBindingId:staged.bindingId,expectedRevision:0,verificationEvidenceRef:"ev-chat-2",verificationProof:"proof"});
+ const asked=await submitCustomInquiry(db,{customerId:"oauth-buyer",intentKey:"oauth-inquiry-fixture",originHost:"browser",quantity:2,description:"Brush set"});
+ if(!asked.ok)throw Error(asked.errorCode);
+ const ref=asked.order.orderRef;
+ const names=(await (await request(endpoint,rpc,bearer(t.access_token))).json() as {result:{tools:{name:string}[]}}).result.tools.map(x=>x.name);
+ expect(names).toEqual(expect.arrayContaining(["order_list","order_get","order_save","evidence_upload","evidence_view"]));
+ expect((await callTool(t.access_token,"order_list",{})).structuredContent).toMatchObject({orders:[{order_ref:ref,todo:"quote"}]});
+
+ await db.prepare("INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key) VALUES (?,'supplier_document','owner',?,'image/png',40,?,'evidence/oauth-rate','oauth-rate-fixture')")
+  .bind("ev_"+"r".repeat(22),o.ref,"1".repeat(64)).run();
+ expect((await request("/api/v1/owner/finance/rates",{currency:"CNY",rate_micros:1_500_000,evidence_ref:"ev_"+"r".repeat(22),observed_at:new Date().toISOString()},{...o.headers,"Idempotency-Key":"oauth-rate-entered"})).status).toBe(200);
+ const page=await (await (await permit(t.access_token,{kind:"supplier_document"})).send(PNG)).json() as {id:string;kind:string};
+ expect(page.kind).toBe("supplier_document");
+ // The host renews its token between the photo and the price.
+ const next=(await (await refresh(t.refresh_token)).json() as Tokens).access_token;
+ const quote={source_url:"https://detail.1688.com/offer/712345678901.html",exact_variant:"Set of 5",unit_cost:40,currency:"CNY",available_qty:9,service_fee_tjs:15,evidence_id:page.id};
+ const saved=await callTool(next,"order_save",{operation_key:"oauth-order-quote-1",order_ref:ref,quote});
+ expect(saved).toMatchObject({isError:false,structuredContent:{quote:{goods_tjs:120,fee_tjs:15,total_tjs:135},waits_for_owner:["send_quote"]}});
+ // The owner who connected this agent answers for it.
+ expect(await db.prepare("SELECT approved_by,prepared_by LIKE 'shop-mcp:%' AS remote FROM custom_checkout_source_reviews").first()).toEqual({approved_by:o.ref,remote:1});
+ expect(await (await request(`/api/v1/owner/custom-commerce/quotes/${ref}/issuance`,undefined,o.headers)).json()).toMatchObject({issuance:{by_agent:true,has_amounts:true,source_url:quote.source_url}});
+ // The carrier's proof goes the same way; nothing travels before it is bought.
+ const slip=await (await (await permit(next,{kind:"delivery_proof"})).send(other())).json() as {id:string;kind:string};
+ expect(slip.kind).toBe("delivery_proof");
+ expect((await callTool(next,"order_save",{operation_key:"oauth-order-cargo-1",order_ref:ref,cargo:{stage:"accepted",at:new Date().toISOString(),evidence_id:slip.id}})).structuredContent)
+  .toMatchObject({error:{code:"not_found"}});
 });
 
 it("stores a ChatGPT conversation file, fetched from OpenAI's file domain only",async()=>{
