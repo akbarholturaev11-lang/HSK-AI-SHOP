@@ -321,10 +321,11 @@ Promise<{ ok: true; record: EvidenceRecord; bytes: Uint8Array } | { ok: false; c
   return { ok: true, record: toRecord(got.row), bytes: new Uint8Array(await got.object.arrayBuffer()) };
 }
 
-// Bounded cleanup using the existing Worker schedule in isolated fixture
-// mode. An expired photo cannot be served even before cleanup runs. Never
-// delete another evidence purpose or modify order/payment history.
-export async function pruneExpiredFixtureReferencePhotos(db: D1Database, media: R2Bucket, now: Date): Promise<void> {
+// Bounded cleanup, run by the Worker schedule and after each new photo, so it
+// happens without a schedule too. An expired photo cannot be served even
+// before that. Never delete another evidence purpose or modify order/payment
+// history.
+export async function pruneExpiredReferencePhotos(db: D1Database, media: R2Bucket, now: Date): Promise<void> {
   const expired = await db.prepare(`SELECT id, object_key FROM evidence_objects
     WHERE custom_reference_intent_key IS NOT NULL AND custom_reference_expires_at <= ?
     ORDER BY custom_reference_expires_at, id LIMIT 16`).bind(now.toISOString()).all<{ id: string; object_key: string }>();

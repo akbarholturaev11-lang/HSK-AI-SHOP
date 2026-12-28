@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { z } from "zod";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { Button, IconButton } from "../../ui";
+import { FavoriteHeart } from "../../ui/FavoriteHeart";
 import { removeSavedFavorite } from "./favoriteActions";
 
 const sources = ["all", "laklak", "china"] as const;
@@ -80,9 +81,9 @@ function Skeleton({ label }: { label: string }) {
   </div>;
 }
 
-function FavoriteCard({ item, offer, lang, t, onOpenProduct, onRemove, busy, removing }: {
+function FavoriteCard({ item, offer, lang, t, onOpenProduct, onRemove }: {
   item: Item; offer: Offer | undefined; lang: Lang; t: Copy; onOpenProduct: (slug: string) => void;
-  onRemove?: (() => void) | undefined; busy: boolean; removing: boolean;
+  onRemove?: (() => void) | undefined;
 }) {
   const msg = getMessages(lang);
   const title = item.product ? (lang === "ru" ? item.product.title_ru : item.product.title_tj) : t.unavailable;
@@ -100,10 +101,9 @@ function FavoriteCard({ item, offer, lang, t, onOpenProduct, onRemove, busy, rem
   </>;
   return <article className="relative min-w-0">
     {onRemove ? <button type="button" data-testid={`favorite-remove-${item.id}`} aria-label={`${t.remove}: ${title}`}
-      aria-pressed="true" aria-busy={removing || undefined} disabled={busy} onClick={onRemove}
-      className="absolute right-1 top-1 z-10 grid size-11 place-items-center rounded-full bg-paper-raised/95 text-cinnabar-dark disabled:opacity-60">
-      <SavedHeart />
-    </button> : <span role="img" aria-label={t.saved} className="pointer-events-none absolute right-2 top-2 grid size-8 place-items-center rounded-full bg-paper-raised text-cinnabar-dark"><SavedHeart /></span>}
+      aria-pressed="true" onClick={onRemove} className="absolute right-1 top-1 z-10 grid size-11 place-items-center">
+      <FavoriteHeart saved onImage />
+    </button> : <span role="img" aria-label={t.saved} className="pointer-events-none absolute right-1 top-1 grid size-11 place-items-center"><FavoriteHeart saved onImage /></span>}
     {item.product ? (
       <a href={`${lang === "ru" ? "/ru" : ""}/p/${encodeURIComponent(item.product.slug)}`}
         onClick={(e) => {
@@ -116,10 +116,6 @@ function FavoriteCard({ item, offer, lang, t, onOpenProduct, onRemove, busy, rem
   </article>;
 }
 
-function SavedHeart() {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="currentColor"><path d="M12 20.5s-7-4.35-9-8.5C1.5 8.85 3.6 5.5 6.9 5.5c1.9 0 3.4 1.05 5.1 2.75 1.7-1.7 3.2-2.75 5.1-2.75 3.3 0 5.4 3.35 3.9 6.5-2 4.15-9 8.5-9 8.5Z" /></svg>;
-}
-
 type Data = { items: Item[]; total: number; next: string | null };
 type Status = "loading" | "ready" | "error" | "unauthorized" | "unavailable";
 function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn, canRemove, onRemoved }: {
@@ -130,29 +126,26 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn, canRemove,
   const [clock, setClock] = useState(Date.now);
   const [failedAfter, setFailedAfter] = useState<string | null>(null);
   const inFlight = useRef<AbortController | null>(null);
-  const removalController = useRef<AbortController | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  // Taken off the list at once; the server hears about it in the background,
+  // also when the buyer has already left this page. Only a refusal brings it back.
+  const removed = useRef(new Set<string>());
   const [removeError, setRemoveError] = useState(false);
   const remove = async (item: Item) => {
-    if (!canRemove || removalController.current || inFlight.current || removeError) return;
-    const ctrl = new AbortController();
-    removalController.current = ctrl;
-    setRemoving(item.id);
+    if (!canRemove || removed.current.has(item.id)) return;
+    removed.current.add(item.id);
+    setRemoveError(false);
     try {
-      await removeSavedFavorite(item.id, ctrl.signal);
-      if (ctrl.signal.aborted) return;
-      setData((previous) => previous ? {
-        ...previous, total: Math.max(0, previous.total - 1), items: previous.items.filter((row) => row.id !== item.id),
-      } : previous);
+      setData((previous) => previous && { ...previous, total: Math.max(0, previous.total - 1) });
+      await removeSavedFavorite(item.id, new AbortController().signal);
       onRemoved?.(item.product?.slug);
     } catch {
-      if (!ctrl.signal.aborted) setRemoveError(true);
-    } finally {
-      if (removalController.current === ctrl) { removalController.current = null; setRemoving(null); }
+      removed.current.delete(item.id);
+      setData((previous) => previous && { ...previous, total: previous.total + 1 });
+      setRemoveError(true);
     }
   };
   const load = useCallback((after: string | null) => {
-    if (inFlight.current || removalController.current) return;
+    if (inFlight.current) return;
     if (after === null) setRemoveError(false);
     const ctrl = new AbortController();
     inFlight.current = ctrl;
@@ -183,7 +176,7 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn, canRemove,
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => load(null), 0);
-    return () => { clearTimeout(timer); inFlight.current?.abort(); inFlight.current = null; removalController.current?.abort(); removalController.current = null; };
+    return () => { clearTimeout(timer); inFlight.current?.abort(); inFlight.current = null; };
   }, [load]);
   useEffect(() => {
     if (!data) return;
@@ -204,6 +197,7 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn, canRemove,
   if (!data && status === "loading") return <Skeleton label={t.loading} />;
   const now = Math.max(clock, Date.now());
   const visible = (data?.items ?? []).flatMap((item) => {
+    if (removed.current.has(item.id)) return [];
     const offer = item.offers.find((value) => value.expiresAt > now && (source === "all" || value.channel === source));
     return source === "all" || offer ? [{ item, offer }] : [];
   });
@@ -213,16 +207,15 @@ function FavoritesRecords({ lang, source, t, onOpenProduct, onSignIn, canRemove,
       <p className="sr-only">{formatTemplate(t.count, { count: String(data.total) })}</p>
       {visible.length > 0 ? <div data-testid="favorites-grid" className="grid grid-cols-2 gap-x-3 gap-y-5 lg:grid-cols-4">
         {visible.map(({ item, offer }) => <FavoriteCard key={item.id} item={item} offer={offer} lang={lang} t={t} onOpenProduct={onOpenProduct}
-          onRemove={canRemove ? () => { void remove(item); } : undefined} busy={removing !== null || status !== "ready" || removeError}
-          removing={removing === item.id} />)}
+          onRemove={canRemove ? () => { void remove(item); } : undefined} />)}
       </div> : <p className="rounded-[16px] bg-card-surface p-4" role="status">{data.total === 0 ? t.empty : data.next ? t.filteredPartial : t.filtered}</p>}
       {data.total > 0 && !canRemove && <p className="mt-5 text-sm text-ink-secondary">{t.readOnly}</p>}
     </>}
     {removeError && <div className="mt-4 rounded-xl bg-card-surface p-4"><p role="alert">{t.removeError}</p><Button className="mt-2" onClick={() => load(null)}>{t.refresh}</Button></div>}
     {status === "error" ? <div className="mt-4 space-y-3 rounded-[16px] bg-card-surface p-4"><p role="alert">{t.error}</p><Button onClick={() => load(failedAfter)}>{t.retry}</Button></div>
       : <div className="mt-4 flex flex-wrap gap-2">
-        {data?.next && <Button pending={status === "loading"} disabled={removing !== null || removeError} onClick={() => load(data.next)}>{t.more}</Button>}
-        {expired && <><span className="sr-only" role="status">{t.stockExpired}</span><Button disabled={status === "loading" || removing !== null || removeError} onClick={() => load(null)}>{t.refresh}</Button></>}
+        {data?.next && <Button pending={status === "loading"} onClick={() => load(data.next)}>{t.more}</Button>}
+        {expired && <><span className="sr-only" role="status">{t.stockExpired}</span><Button disabled={status === "loading"} onClick={() => load(null)}>{t.refresh}</Button></>}
       </div>}
   </>;
 }

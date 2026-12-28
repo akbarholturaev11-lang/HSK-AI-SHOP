@@ -16,7 +16,7 @@ import { OWNER_COOKIE, operatorAuth } from "./routes/operator-auth";
 import { owner } from "./routes/owner";
 import { agentCatalog } from "./routes/agent-catalog";
 import { evidence } from "./routes/evidence";
-import { pruneExpiredFixtureReferencePhotos } from "./evidence/store";
+import { pruneExpiredReferencePhotos } from "./evidence/store";
 import { jobs } from "./routes/jobs";
 import { expireLeases } from "./jobs";
 import { ownerLinks, publicLinks } from "./links";
@@ -209,7 +209,7 @@ app.onError((err, c) => {
   return fail(c, "internal_error", responseHeaders(c));
 });
 
-// Existing upkeep: jobs whose runner went silent, test reference photos,
+// Existing upkeep: jobs whose runner went silent, expired reference photos,
 // waiting account deletions and already-planned Telegram notices.
 async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
   try {
@@ -218,8 +218,13 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
     // The next claim releases lapsed leases too.
     console.error("job lease turn failed");
   }
-  if (config.customReferenceFixtureTtlSeconds !== null) {
-    await pruneExpiredFixtureReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
+  if (config.customReferenceTtlSeconds !== null) {
+    try {
+      await pruneExpiredReferencePhotos(env.SHOP_DB, env.SHOP_MEDIA, now);
+    } catch {
+      // An expired photo is not served anyway; the next turn deletes it.
+      console.error("reference photo turn failed");
+    }
   }
   try {
     await continueAccountDeletions(env.SHOP_DB, now);

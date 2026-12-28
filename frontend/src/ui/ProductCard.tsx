@@ -3,7 +3,9 @@
 // prominent non-truncated TJS price, product name, truthful offer status,
 // independent favorite heart (never triggers card navigation; requires real
 // ownership), no visible hashtag clutter or duplicate cards.
+import { useState } from "react";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../locales";
+import { FavoriteHeart } from "./FavoriteHeart";
 import { useOfferDeadlineClock } from "./useOfferDeadlineClock";
 
 export type OfferChannel = "laklak" | "china";
@@ -125,7 +127,9 @@ export function ProductCard({
         : formatTjs(item.priceTjsMinor)
       : null;
 
-  const isSaved = authenticated && item.favorite;
+  // Pending and saved: tapped while the account was still being checked.
+  const isSaved = item.favorite && (authenticated || favoritePending);
+  const [burst, setBurst] = useState(0);
   const heartLabel = !authenticated
     ? t.card.signInToSave
     : isSaved
@@ -134,6 +138,7 @@ export function ProductCard({
 
   function handleHeartClick(e: React.MouseEvent<HTMLButtonElement>) {
     e.stopPropagation();
+    if (!isSaved) setBurst((n) => n + 1);
     if (!authenticated) {
       onRequireAuth?.(item.id);
       return;
@@ -157,24 +162,9 @@ export function ProductCard({
         aria-busy={favoritePending || undefined}
         disabled={favoritePending}
         onClick={handleHeartClick}
-        className={`absolute right-1 top-1 z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-paper-raised/90 active:bg-card-surface disabled:opacity-60 ${
-          isSaved ? "text-cinnabar-dark" : "text-ink-secondary"
-        }`}
+        className={`absolute right-1 top-1 z-10 inline-flex size-11 items-center justify-center ${favoritePending && !isSaved ? "opacity-60" : ""}`}
       >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          className="size-5"
-          fill={isSaved ? "currentColor" : "none"}
-          stroke="currentColor"
-          strokeWidth={1.8}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M12 20.5s-7-4.35-9-8.5C1.5 8.85 3.6 5.5 6.9 5.5c1.9 0 3.4 1.05 5.1 2.75 1.7-1.7 3.2-2.75 5.1-2.75 3.3 0 5.4 3.35 3.9 6.5-2 4.15-9 8.5-9 8.5Z"
-          />
-        </svg>
+        <FavoriteHeart saved={isSaved} burst={burst} onImage />
       </button>}
 
       {/* Primary card open trigger: semantic link sibling of the heart button */}

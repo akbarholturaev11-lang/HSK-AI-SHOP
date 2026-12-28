@@ -17,7 +17,7 @@ const strings = {
     footer: "Равзанаи UTC. Фурӯш аз рӯи шартномаи боэътибор ҳисоб мешавад; гузариш ба бозори берунӣ фурӯш нест.",
     tabs: ["Шартҳо", "Манбаъ", "Далел", "Намоиш дода нашуд"], fit: "Ҷойгиршавӣ ва мувофиқат", reason: "Сабаби интихоб",
     local: "Танҳо маҳсулоти марбут, мувофиқ ва дар захира", source: "Маълумоти каталоги SHOP", evidence: "Далели кофӣ лозим аст",
-    held: "Бе далели кофӣ маҳсулот нишон дода намешавад.", parent: "Пайвастшавӣ ба HSK AI", phase: "P7 — ҳанӯз дастрас нест",
+    held: "Бе далели кофӣ маҳсулот нишон дода намешавад.",
     privacy: "Таърихи шахсии дарсҳо ба SHOP намегузарад.", live: "Натиҷаи санҷиши намоиш ва тозагии манбаъ тасдиқ нашудаанд.",
     stock: "Хавфи камбуди захира",
   },
@@ -32,7 +32,7 @@ const strings = {
     footer: "Период в UTC. Продажа учитывается по действующему договору; переход на внешний маркетплейс не является продажей.",
     tabs: ["Условия", "Источник", "Доказательства", "Не показано"], fit: "Размещение и соответствие", reason: "Причина выбора",
     local: "Только подходящие связанные товары в наличии", source: "Данные каталога SHOP", evidence: "Нужны достаточные подтверждения",
-    held: "Без достаточных подтверждений товар не показывается.", parent: "Связь с HSK AI", phase: "P7 — пока недоступно",
+    held: "Без достаточных подтверждений товар не показывается.",
     privacy: "Личная история уроков не передаётся в SHOP.", live: "Результат показа и свежесть источника не подтверждены.",
     stock: "Риск нехватки запасов",
   },
@@ -48,8 +48,7 @@ const UZ = {
   search: "Қидирув манбаси ёки товар қолдиғи бу маълумотдан аниқланмайди.",
   tabs: ["Шартлар", "Манба", "Далил", "Кўрсатилмайди"], fit: "Мослик", reason: "Ҳолат",
   local: "Мавжуд, мос ва қолдиғи бор товарлар кўрсатилади.", source: "Shop каталоги", evidence: "Тасдиқланган далил керак.",
-  held: "Далил бўлмаса, тавсия кўрсатилмайди.", parent: "HSK AI билан уланиш",
-  phase: "P7 ўчирилган", privacy: "Дарсларнинг шахсий тарихи Shop’га узатилмайди.",
+  held: "Далил бўлмаса, тавсия кўрсатилмайди.", privacy: "Дарсларнинг шахсий тарихи Shop’га узатилмайди.",
   live: "Кўрсатиш натижаси ва манбанинг янгилиги тасдиқланмаган.",
   signals: { weak_single_view: "Бир марта кўрилган", intermediate_repeated_interest: "Қайта қизиқиш", strong_intent: "Кучли қизиқиш", observed_demand: "Қайд этилган талаб" },
 } as const;
@@ -187,7 +186,6 @@ export function RecommendationRules({ lang, navigate, uzbek = false, hasContextB
         <h2 className={title}>{tab === 0 ? t.fit : t.tabs[tab]}</h2>
         <dl className="mt-5 divide-y divide-divider">
           {([[t.tabs[0], t.local], [t.tabs[1], t.source], [t.tabs[2], t.evidence], [t.tabs[3], t.held]] as const).filter((_, i) => tab === 0 || tab === i).map(([label, value]) => <div key={label} className="grid min-h-20 items-center gap-2 py-3 sm:grid-cols-[220fr_398fr]"><dt className="text-sm text-ink-secondary">{label}</dt><dd className="flex min-h-12 items-center rounded-[10px] bg-paper px-3 text-sm font-medium">{value}</dd></div>)}
-          <div className="grid min-h-20 items-center gap-2 py-3 sm:grid-cols-[220fr_398fr]"><dt className="text-sm text-ink-secondary">{t.parent}</dt><dd className="flex min-h-12 items-center rounded-[10px] bg-paper px-3 text-sm font-medium">{t.phase}</dd></div>
         </dl>
       </section>
       <section className={`${card} lg:flex lg:flex-col ${uzbek ? "" : "lg:min-h-[664px]"}`}>

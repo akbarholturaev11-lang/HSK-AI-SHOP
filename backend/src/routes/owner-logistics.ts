@@ -124,7 +124,7 @@ ownerLogistics.get("/logistics/batches/:batch/parcels/:parcel", async (c) => {
   const legacyConfirmed = row.intent_mode === "carrier_delivery" && row.carrier_covers_destination === 1 &&
     Boolean(row.fee_consented_at) && typeof row.quoted_fee_tjs_minor === "number" && row.quoted_fee_tjs_minor === row.consented_fee_tjs_minor &&
     ["delivery_consented", "delivery_dispatched", "completed"].includes(String(row.intent_state));
-  const reviewed = c.get("config").reviewedCarrierDeliveryFixture
+  const reviewed = c.get("config").reviewedCarrierDelivery
     ? await readOwnerReviewedDelivery(c.env.SHOP_DB,principal,id,parcel) : null;
   const acceptedFee = row.has_reviewed_intent===1 ?
     reviewed?.phase==="delivery_consented" ? reviewed.quote?.fee_minor??null : row.proven_dispatch_fee
@@ -230,7 +230,7 @@ ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/pickup-ready",asy
 
 
 ownerLogistics.post("/logistics/batches/:batch/parcels/:parcel/delivery",async(c)=>{
-  if(!c.get("config").reviewedCarrierDeliveryFixture)return fail(c,"not_found");
+  if(!c.get("config").reviewedCarrierDelivery)return fail(c,"not_found");
   const p=c.get("principal"),batch=c.req.param("batch"),parcel=c.req.param("parcel");
   const value=carrierDeliveryOwnerCommand.safeParse(await jsonBody(c,8192));
   const key=operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));

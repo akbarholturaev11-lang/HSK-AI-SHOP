@@ -52,9 +52,9 @@ ownerRead.get("/queue/custom-requests", async (c) => {
   if (principal?.kind !== "owner") return fail(c, "forbidden");
   const decision = authorize(principal, { action: "order.read", resource: { type: "order" } });
   if (!decision.allow) return fail(c, decision.code);
-  // Reference photo IDs are visible only on an open, local synthetic
-  // sourcing request, to the standalone owner. Actual bytes need a ticket.
-  const referencePhotos = c.get("config").customReferenceFixtureTtlSeconds !== null && principal.via !== "bridge"
+  // Photo IDs only for an open sourcing request and the owner signed in to the
+  // Shop itself. Actual bytes need a ticket.
+  const referencePhotos = c.get("config").customReferenceTtlSeconds !== null && principal.via !== "bridge"
     ? `, (SELECT json_group_array(a.id) FROM (
       SELECT DISTINCT e.id FROM json_each(i.attachment_evidence_ids) j JOIN evidence_objects e ON j.value=e.id
       WHERE e.owner_kind='customer' AND e.owner_ref=o.customer_id AND e.custom_reference_intent_key=o.intent_key

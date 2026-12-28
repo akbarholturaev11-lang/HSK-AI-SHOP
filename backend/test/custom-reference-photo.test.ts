@@ -67,7 +67,7 @@ function ownerRead(id: string, tail = "", method = "GET") {
   }, env());
 }
 
-describe("C05.1 reference photos with isolated test policy", () => {
+describe("C05.1 reference photos", () => {
   it("uploads private image once, binds it to the exact inquiry, and does not accept a receipt as a reference", async () => {
     const first = await upload();
     expect(first.status).toBe(201);
@@ -167,5 +167,30 @@ describe("C05.1 reference photos with isolated test policy", () => {
     expect((await upload(agent, "agent")).status).toBe(403);
     expect((await upload(cust, "customer", { type: "application/pdf" })).status).toBe(415);
     expect((await media.list()).objects).toHaveLength(0);
+  });
+
+  it("is open on the live site: kept 180 days, and a new photo clears away expired ones", async () => {
+    const site = "https://shop.hskai.app";
+    const live = testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media, SHOP_ENV: "production", SHOP_ORIGIN: site,
+      ASSETS: { fetch: () => Promise.resolve(new Response(null, { status: 404 })) } });
+    const session = await app.request("/api/v1/auth/session", { headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${cust}` } }, live);
+    expect(await session.json()).toMatchObject({ authenticated: true, custom_reference_photos: true });
+    const send = (key: string) => app.request(`/api/v1/customer/evidence?kind=custom_reference_photo&intent=${INTENT}`, {
+      method: "POST", body: PHOTO, headers: { Cookie: `${CUSTOMER_SESSION_COOKIE}=${cust}`, Origin: site, "Content-Type": "image/png",
+        "Idempotency-Key": key, "X-Shop-Expected-Customer": "ref-customer" },
+    }, live);
+    const old = await db.prepare(`INSERT INTO evidence_objects (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, created_at,
+      last_operation_key, custom_reference_intent_key, custom_reference_expires_at)
+      VALUES ('ev_expired0000000000000000', 'listing_capture', 'customer', 'ref-customer', 'image/png', 3, ?, 'evidence/expired', '2026-01-01T00:00:00.000Z', 'seed', 'older-intent', '2026-06-30T00:00:00.000Z')`)
+      .bind("a".repeat(64)).run();
+    expect(old.meta.changes).toBeGreaterThan(0);
+    await media.put("evidence/expired", PHOTO);
+    const first = await send("upload-live-photo-1");
+    expect(first.status).toBe(201);
+    const { id } = await first.json() as { id: string };
+    const row = await db.prepare("SELECT julianday(custom_reference_expires_at) - julianday(created_at) AS days FROM evidence_objects WHERE id = ?").bind(id).first<{ days: number }>();
+    expect(Math.round(row?.days ?? 0)).toBe(180);
+    expect(await db.prepare("SELECT 1 FROM evidence_objects WHERE id LIKE 'ev_expired%'").first()).toBeNull();
+    expect(await media.get("evidence/expired")).toBeNull();
   });
 });

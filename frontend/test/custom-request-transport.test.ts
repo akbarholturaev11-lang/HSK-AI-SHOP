@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { consumeRequestDraftResume, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "../src/inquiry/request-draft-storage";
-import { sendCustomerRequest } from "../src/inquiry/requests-api";
+import { operationKeySchema } from "@hsk-ai-shop/shared";
+import { sendCustomerRequest, sendCustomReferencePhoto } from "../src/inquiry/requests-api";
 
 afterEach(() => vi.unstubAllGlobals());
 const draft = { query: "Synthetic writing tablet", notes: "blue", quantity: 2, sourceUrl: "https://supplier.example/tablet", updatedAt: 1000 };
@@ -101,4 +102,16 @@ it("preserves real domain denials instead of reporting them as an unconfirmed re
   await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("operation_key_reused");
   await expect(sendCustomerRequest(draft, "explicit-fixture-intent", "fixture_customer")).rejects.toThrow("request_unavailable");
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("sends a reference photo under a key the server accepts", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+    id: `ev_${"a".repeat(22)}`, kind: "custom_reference_photo", content_type: "image/jpeg", byte_size: 3, sha256: "b".repeat(64), created_at: "2026-12-28T08:00:00.000Z",
+  }, { status: 201 }));
+  vi.stubGlobal("fetch", request);
+  const file = new File([new Uint8Array([1, 2, 3])], "photo.jpg", { type: "image/jpeg" });
+  await sendCustomReferencePhoto(file, crypto.randomUUID(), crypto.randomUUID(), "buyer-1");
+  const headers = new Headers(request.mock.calls[0]?.[1]?.headers);
+  expect(operationKeySchema.safeParse(headers.get("Idempotency-Key")).success).toBe(true);
+  vi.unstubAllGlobals();
 });

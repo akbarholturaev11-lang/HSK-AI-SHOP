@@ -13,14 +13,17 @@ export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
 export const MCP_OWNER_OAUTH_FLAG = "agent.mcp_oauth";
 
+// How long a buyer's photo of the wanted item is kept: long enough for the
+// search, the purchase, the delivery and a return.
+export const REFERENCE_PHOTO_DAYS = 180;
+
 export interface OAuthRateLimit { limit(input: {key:string}): Promise<{success:boolean}> }
 
 export interface Env {
   SHOP_DB: D1Database;
   SHOP_MEDIA: R2Bucket;
   SHOP_ENV: string;
-  // JSON object of release flags. Every flag stays false until an authorized
-  // release step; an empty object means "all off".
+  // JSON object of release flags. A part that is not in it is off.
   RELEASE_FLAGS: string;
   // Step 3.2. The one browser origin allowed to change state (admin and
   // passkey ceremonies). https, or http on localhost for local work only.
@@ -52,8 +55,7 @@ export interface Env {
   SHOP_CUSTOMER_CLIENT_CREDENTIAL?: string;
   SHOP_CUSTOMER_SIGNING_KID?: string;
   SHOP_CUSTOMER_SIGNING_PUBLIC_KEY?: string;
-  // Synthetic reference-photo retention fixture, only on a test loopback.
-  // No legal retention duration or real-data activation is configured here.
+  // A short photo lifetime and the delivery switch for tests on a loopback.
   SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS?: string;
   SHOP_TEST_REVIEWED_CARRIER_DELIVERY?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
@@ -90,8 +92,8 @@ export interface ValidatedEnv {
   // favourites and the HSK AI snapshot read it. Search pages stay without
   // offers (PLAN S04.05a).
   guestShopLaklak: boolean;
-  customReferenceFixtureTtlSeconds: number | null;
-  reviewedCarrierDeliveryFixture: boolean;
+  customReferenceTtlSeconds: number | null;
+  reviewedCarrierDelivery: boolean;
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -213,10 +215,11 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     envName === "production" ? "production_guest" : loopbackLaklakFixture ? "loopback_fixture" : false,
   );
   const rawReferenceFixtureTtl = record.SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS;
-  const customReferenceFixtureTtlSeconds = loopbackLaklakFixture &&
+  // Open on the site since the launch (owner, 2026-12-28); tests set their own.
+  const customReferenceTtlSeconds = envName === "production" ? REFERENCE_PHOTO_DAYS * 86_400 : loopbackLaklakFixture &&
     typeof rawReferenceFixtureTtl === "string" && /^[1-9][0-9]{0,3}$/.test(rawReferenceFixtureTtl) &&
     Number(rawReferenceFixtureTtl) <= 3600 ? Number(rawReferenceFixtureTtl) : null;
-  const reviewedCarrierDeliveryFixture = loopbackLaklakFixture && record.SHOP_TEST_REVIEWED_CARRIER_DELIVERY === "true";
+  const reviewedCarrierDelivery = envName === "production" || (loopbackLaklakFixture && record.SHOP_TEST_REVIEWED_CARRIER_DELIVERY === "true");
   const telegram = readTelegram(record, envName as ShopEnvName);
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
@@ -231,10 +234,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceFixtureTtlSeconds, reviewedCarrierDeliveryFixture, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {

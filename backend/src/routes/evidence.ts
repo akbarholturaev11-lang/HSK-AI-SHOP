@@ -16,6 +16,7 @@ import {
   canReadEvidence,
   issueTicket,
   loadEvidence,
+  pruneExpiredReferencePhotos,
   redeemTicket,
   toRecord,
   UPLOAD_KINDS,
@@ -47,15 +48,15 @@ evidence.post("/", async (c) => {
   });
   if (!decision.allow) return fail(c, decision.code);
   const isReference = kind.data === "custom_reference_photo";
-  const fixtureTtl = c.get("config").customReferenceFixtureTtlSeconds;
+  const photoTtl = c.get("config").customReferenceTtlSeconds;
   const intent = operationKeySchema.safeParse(c.req.query("intent"));
   let customReference: { intentKey: string; expiresAt: string } | undefined;
   if (isReference) {
-    if (principal.kind !== "customer" || fixtureTtl === null) return fail(c, "forbidden");
+    if (principal.kind !== "customer" || photoTtl === null) return fail(c, "forbidden");
     const expectedOwner = c.req.header(EXPECTED_INQUIRY_OWNER_HEADER);
     if (!intent.success || !expectedOwner) return fail(c, "invalid_request");
     if (expectedOwner !== principal.ref) return fail(c, "state_conflict");
-    customReference = { intentKey: intent.data, expiresAt: new Date(Date.now() + fixtureTtl * 1_000).toISOString() };
+    customReference = { intentKey: intent.data, expiresAt: new Date(Date.now() + photoTtl * 1_000).toISOString() };
   } else if (!UPLOAD_KINDS[principal.kind].includes(kind.data)) return fail(c, "forbidden");
 
   const bytes = await readCapped(c.req.raw, MAX_EVIDENCE_BYTES);
@@ -71,6 +72,10 @@ evidence.post("/", async (c) => {
     operationKey: key.data,
     ...(customReference ? { customReference } : {}),
   });
+  if (isReference && result.outcome === "applied") {
+    // The new photo is saved; tidying old ones may fail and is tried again.
+    await pruneExpiredReferencePhotos(c.env.SHOP_DB, c.env.SHOP_MEDIA, new Date()).catch(() => undefined);
+  }
   switch (result.outcome) {
     case "applied":
       return c.json(result.record, 201);
@@ -92,7 +97,7 @@ evidence.post("/", async (c) => {
 // (or the caller is the owner). Every refusal answers not_found and leaves a
 // denied audit row.
 async function visibleRow(c: AppContext, principal: Principal, id: string, action: "evidence.read" | "evidence.ticket") {
-  const row = await loadEvidence(c.env.SHOP_DB, id, c.get("config").customReferenceFixtureTtlSeconds !== null);
+  const row = await loadEvidence(c.env.SHOP_DB, id, c.get("config").customReferenceTtlSeconds !== null);
   const decision = authorize(principal, {
     action: "evidence.read",
     resource: { type: "evidence", ownerRef: row?.owner_kind === "customer" ? row.owner_ref : null },
@@ -105,7 +110,7 @@ async function visibleRow(c: AppContext, principal: Principal, id: string, actio
 
 evidence.get("/content/:token", async (c) => {
   const got = await redeemTicket(c.env.SHOP_DB, c.env.SHOP_MEDIA, c.get("principal"), c.req.param("token"), new Date(),
-    c.get("config").customReferenceFixtureTtlSeconds !== null);
+    c.get("config").customReferenceTtlSeconds !== null);
   if (got === null) return fail(c, "not_found");
   const { row, object } = got;
   const inline = row.content_type.startsWith("image/");

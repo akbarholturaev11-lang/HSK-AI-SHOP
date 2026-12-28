@@ -26,11 +26,15 @@ describe("2.2 runtime bindings", () => {
 
   it("opens reviewed same-carrier delivery only for an explicitly opted-in loopback test", () => {
     const flag = { SHOP_TEST_REVIEWED_CARRIER_DELIVERY: "true" };
-    expect(validateEnv(testEnvBindings()).reviewedCarrierDeliveryFixture).toBe(false);
-    expect(validateEnv(testEnvBindings(flag)).reviewedCarrierDeliveryFixture).toBe(true);
-    expect(validateEnv(testEnvBindings({...flag,SHOP_ENV:"local"})).reviewedCarrierDeliveryFixture).toBe(false);
-    expect(validateEnv(testEnvBindings({...flag,SHOP_ORIGIN:"https://shop.example"})).reviewedCarrierDeliveryFixture).toBe(false);
-    expect(validateEnv(testEnvBindings({SHOP_TEST_REVIEWED_CARRIER_DELIVERY:"TRUE"})).reviewedCarrierDeliveryFixture).toBe(false);
+    expect(validateEnv(testEnvBindings()).reviewedCarrierDelivery).toBe(false);
+    expect(validateEnv(testEnvBindings(flag)).reviewedCarrierDelivery).toBe(true);
+    expect(validateEnv(testEnvBindings({...flag,SHOP_ENV:"local"})).reviewedCarrierDelivery).toBe(false);
+    expect(validateEnv(testEnvBindings({...flag,SHOP_ORIGIN:"https://shop.example"})).reviewedCarrierDelivery).toBe(false);
+    expect(validateEnv(testEnvBindings({SHOP_TEST_REVIEWED_CARRIER_DELIVERY:"TRUE"})).reviewedCarrierDelivery).toBe(false);
+    // Both are open on the live site since the launch.
+    const db = { prepare: () => null }, bucket = { get: () => null }, assets = { fetch: () => null };
+    expect(validateEnv(testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: bucket, ASSETS: assets, SHOP_ENV: "production", SHOP_ORIGIN: "https://shop.hskai.app" })))
+      .toMatchObject({ reviewedCarrierDelivery: true, customReferenceTtlSeconds: 180 * 86_400 });
     expect(() => validateEnv(testEnvBindings({...flag,SHOP_ENV:"production",SHOP_ORIGIN:SHOP_PRODUCTION_ORIGIN})))
       .toThrow(/unexpected production binding/);
   });

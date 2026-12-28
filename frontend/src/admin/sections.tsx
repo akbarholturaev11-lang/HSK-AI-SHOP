@@ -184,7 +184,7 @@ export function ShopAdminHeader({ activeId, navigate }: { activeId?: AdminSectio
           <button type="button" className="shop-admin-picker-current" onClick={() => { if (picker.current) picker.current.open = false; }}>
             HSK AI SHOP <span className="text-xs">Жорий панел</span>
           </button>
-          <div className="shop-admin-picker-unavailable"><span>HSK AI</span><span className="text-xs">Бу ердан ўтиш ҳали уланмаган</span></div>
+          <a href="https://hskai.app/admin/" className="shop-admin-picker-other">HSK AI <span className="text-xs">Панелга ўтиш</span></a>
         </div>
       </details>
       ) : <div className="shop-admin-brand"><Logo size={32} />HSK AI SHOP</div>}

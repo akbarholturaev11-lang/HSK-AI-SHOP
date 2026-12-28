@@ -199,7 +199,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
   }
   if (pickupState === "handed_over" && !handedOver) pickupState = null;
 
-  const reviewed = c.get("config").reviewedCarrierDeliveryFixture
+  const reviewed = c.get("config").reviewedCarrierDelivery
     ? await readBuyerReviewedDelivery(c.env.SHOP_DB,customer,ref) : null;
   const rawFee = data.has_reviewed_intent === 1
     ? reviewed?.phase==="awaiting_consent" || reviewed?.phase==="delivery_consented" ? reviewed.quote.fee_minor :
@@ -240,7 +240,7 @@ customerOrderRecords.get("/records/:ref/handover", async (c) => {
 
 
 customerOrderRecords.post("/records/:ref/handover/delivery", async (c)=>{
-  if(!c.get("config").reviewedCarrierDeliveryFixture)return fail(c,"not_found");
+  if(!c.get("config").reviewedCarrierDelivery)return fail(c,"not_found");
   const p=c.get("principal"),ref=c.req.param("ref");
   if(!REF.test(ref)||!(await isAllowed(c)))return fail(c,"not_found");
   const owned=await c.env.SHOP_DB.prepare("SELECT 1 FROM orders WHERE order_ref=? AND customer_id=?").bind(ref,p.ref).first();

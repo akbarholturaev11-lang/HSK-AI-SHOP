@@ -1,9 +1,9 @@
 # AGENTS.md — HSK AI Shop
 
 Read `PLAN.md` and `openspec/changes/hsk-ai-shop-discovery/` before changing anything.
-PLAN.md still says implementation is not authorized beyond the P1 skeleton. The owner authorized code for
-scope `laklak,custom` on 2026-12-18 (task 1.8 in `open-decisions-register.md`); design fixes go into code,
-not Penpot. Release flags stay `false`, and there is no deploy, merge or live credential.
+The shop is live at https://shop.hskai.app: the owner opened it on 2026-12-28 and the work has started.
+What is open and what is not built yet is in `open-decisions-register.md`, section "Launch". A merge into
+`main` releases the shop, so merge only with the owner's word and green CI. Design fixes go into code, not Penpot.
 Do not tick boxes in `openspec/.../tasks.md`; evidence goes in the pull request.
 
 ## Layout
@@ -12,7 +12,7 @@ Do not tick boxes in `openspec/.../tasks.md`; evidence goes in the pull request.
 - `backend/` — Hono Worker (`src/index.ts`), binding checks (`src/env.ts`),
   guarded write helper (`src/db.ts`), access policy and credentials (`src/auth/`),
   `wrangler.jsonc` (local resources only).
-- `frontend/` — React + Vite + Tailwind shell. No product screens yet.
+- `frontend/` — React + Vite + Tailwind: the storefront and the owner panel.
 - `migrations/` — D1 migrations, applied in file-name order.
 - `scripts/check-secrets.mjs` — credential scan over tracked files.
 
@@ -37,9 +37,10 @@ Set `WRANGLER_SEND_METRICS=false` when running wrangler locally.
 
 - The Shop never uses the parent bot's Worker, D1, R2, secrets or Telegram tokens.
   `validateWranglerConfig` and `validateEnv` enforce this; keep their tests green.
-- No `account_id`, `routes` or named environments in `wrangler.jsonc` until a
-  deploy step is approved.
-- All release flags stay `false`.
+- `wrangler.jsonc` is for local work only; production settings are in `wrangler.production.jsonc`.
+- Do not hold a finished part closed "until launch": the shop has launched. Close a part only for a real
+  reason (it is not built, a fact or a setting is missing, or money, customer data or Sharia rules need it),
+  and say that reason in the text the buyer sees.
 - Every API route lives under `/api/v1`. New route groups deny by default.
 - Every state write goes through `guardedWrite` with an expected revision and an
   `Idempotency-Key`.

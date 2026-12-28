@@ -49,11 +49,12 @@ import { C052InquirySubmitted } from "./inquiry";
 import { parseOrdersTab, ShopOrdersRoute, type ShopOrdersSession } from "./orders/ShopOrdersRoute";
 import { OrderRecordPanel, OrderTrackingView, useCustomerOrderRecords } from "./orders/OrderTrackingPanels";
 import { CheckoutFrame, CheckoutLoading } from "./inquiry/CheckoutFrame";
-import { sendCustomerRequest, sendCustomReferencePhoto, validReferencePhoto, type CustomerRequestReceipt } from "./inquiry/requests-api";
+import { prepareReferencePhoto } from "./inquiry/referencePhoto";
+import { MAX_REFERENCE_PHOTOS, sendCustomerRequest, sendCustomReferencePhoto, type CustomerRequestReceipt } from "./inquiry/requests-api";
 import { clearRequestDraftResume, consumeRequestDraftResume, customDraftFingerprint, hasRequestDraftContent, markRequestDraftResume, readRequestDraft, saveRequestDraft } from "./inquiry/request-draft-storage";
 import { initialLang, languageStorage, saveLang, type Lang } from "./locales";
 import {
-  parseShopAccountPath, readShopCustomerSession, ShopAccountView, signInNotice, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
+  parseShopAccountPath, readShopCustomerSession, ShopAccountView, signInNotice, isReturningCustomer, rememberReturningCustomer, useShopCustomerSession, type AccountNavigation, type AccountReturnPath,
 } from "./account/shop-customer";
 import {
   buildCategorySeo,
@@ -225,7 +226,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const accountPath = route.kind === "profile" || route.kind === "support"
     ? addressDetail ? "/addresses" : parseShopAccountPath(route.basePath) : null;
   const [resumeAccountPath, setResumeAccountPath] = useState<AccountReturnPath>();
-  const [sessionStarted, setSessionStarted] = useState(false);
+  const [sessionStarted, setSessionStarted] = useState(() => typeof window !== "undefined" && isReturningCustomer());
   const sessionWasOpened = useRef(false);
   const [sessionRevision, setSessionRevision] = useState(0);
   const [draftSuspended, setDraftSuspended] = useState(false);
@@ -241,6 +242,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     refreshCustomerSession();
   }, [refreshCustomerSession]);
   const customerSession = useShopCustomerSession(sessionStarted && !offline, sessionRevision);
+  useEffect(() => rememberReturningCustomer(customerSession.kind), [customerSession.kind]);
   const orderSession: ShopOrdersSession = offline || customerSession.kind === "unavailable" ? { status: "error" }
     : customerSession.kind === "customer" ? { status: "signed-in", ownerKey: customerSession.ownerKey ?? String(sessionRevision) }
       : customerSession.kind === "guest" ? { status: "guest" } : { status: "loading" };
@@ -464,14 +466,23 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       : visibleHomeState === "ready" && ((route.kind === "order" && !orderEntryState.draftOpen && !requestReceipt) || visibleFavoritesRecommendations || route.kind === "orders" || route.kind === "order-record") ? recommendations
       : []);
   const displayedFavoritePending = favoriteIntent?.path === path ? new Set([...favorites.pendingIds, favoriteIntent.id]) : favorites.pendingIds;
-  const changeFavorite = (productId: string, saved: boolean) => { void favorites.toggle(productId, saved); };
+  // A heart tapped while the account is still being checked shows red at once.
+  const displayedFavoriteIds = favoriteIntent?.path === path ? new Set([...favorites.ids, favoriteIntent.id]) : favorites.ids;
+  const changeFavorite = favorites.toggle;
   const activeDraftOwner = useRef(ownerKey);
   activeDraftOwner.current = ownerKey;
   const nextIntent = useRef(savedOwnedIntent);
   // File bytes stay in this tab's memory. Persist only opaque slot IDs and
   // acknowledged private upload refs; a full reload may require only the
   // missing file. The normal auth callback does not post anything.
-  const referenceFiles = useRef(new Map<string, File>());
+  const referenceFiles = useRef(new Map<string, { file: File; preview: string }>());
+  const dropReferenceFiles = (slots: Iterable<string> = [...referenceFiles.current.keys()]) => {
+    for (const slot of slots) {
+      const held = referenceFiles.current.get(slot);
+      if (held) URL.revokeObjectURL(held.preview);
+      referenceFiles.current.delete(slot);
+    }
+  };
   const isSending = useRef(false);
   const resumeDraftChannel = useRef<string | null>(null);
   const [draftChannelVerifiedFor, markDraftChannelVerified] = useState<string | null>(null);
@@ -530,7 +541,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     saveRequestDraft(cleared.draft, null);
     clearRequestDraftResume();
     nextIntent.current = null;
-    referenceFiles.current.clear();
+    dropReferenceFiles();
     setConfirmationPending(false);
     bindDraftOwner(null);
     setDraftSuspended(false);
@@ -577,7 +588,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       if (slots.length && !read.customReferencePhotos) throw new Error("photo_unavailable");
       for (const slot of slots) {
         if (uploadedReferences[slot]) continue;
-        const file = referenceFiles.current.get(slot);
+        const file = referenceFiles.current.get(slot)?.file;
         if (!file) throw new Error("photo_missing");
         uploadedReferences[slot] = await sendCustomReferencePhoto(file, slot, key, ownerKey);
         if (epoch !== inquirySessionEpoch.current || activeDraftOwner.current !== ownerKey ||
@@ -601,7 +612,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       }
       setRequestReceipt({ ownerKey, receipt });
       nextIntent.current = null;
-      referenceFiles.current.clear();
+      dropReferenceFiles();
       setConfirmationPending(false);
       bindDraftOwner(null);
       setDraftProvenance("current");
@@ -860,7 +871,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     setFavoriteIntent(undefined);
     // The icon was not yet known when tapped. An explicit save action may
     // save, but must not turn into removing a previously saved product.
-    if (!favorites.ids.has(favoriteIntent.id)) void favorites.toggle(favoriteIntent.id, true);
+    if (!favorites.ids.has(favoriteIntent.id)) favorites.toggle(favoriteIntent.id, true);
   }, [favoriteIntent, path, offline, customerSession.kind, favoriteOwner, favorites, navigateAccount]);
 
 
@@ -904,7 +915,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
   const customerCatalogRecommendations = visibleHomeState === "loading" ? <ProductGridSkeleton count={2} lang={lang} />
     : recommendations.length > 0 ? <ProductGrid
-      items={recommendations.map((item) => toProductCardItem(item, lang, favorites.ids))}
+      items={recommendations.map((item) => toProductCardItem(item, lang, displayedFavoriteIds))}
       lang={lang} authenticated={Boolean(favoriteOwner)} onOpen={openProductByIdOrSlug} pendingFavoriteIds={displayedFavoritePending}
       showFavorite={accountPath !== "/payments" && accountPath !== "/returns"}
       onToggleFavorite={changeFavorite} onRequireAuth={requestFavoriteSession} /> : undefined;
@@ -939,7 +950,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           hasVerifiedLaklakStock={hasVerifiedLaklakStock}
           recommendationsState={visibleHomeState}
           recommendations={recommendations}
-          favoriteIds={favorites.ids}
+          favoriteIds={displayedFavoriteIds}
           pendingFavoriteIds={displayedFavoritePending}
           onChangeLang={handleChangeLang}
           onOpenInbox={() => navigateAccount("/notifications")}
@@ -979,7 +990,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           response={searchResponse}
           filterSheetOpen={filterSheetOpen}
           editingFilters={editingFilters}
-          favoriteIds={favorites.ids}
+          favoriteIds={displayedFavoriteIds}
           pendingFavoriteIds={displayedFavoritePending}
           onBack={() => goBackFrom(previousSearchPath.current ?? buildStorefrontPath("/", lang), ["home", "order"])}
           onSelectTab={handleSelectTab}
@@ -1032,7 +1043,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             state={productSelection}
             variantVerification={variantRead.status}
             onRetryVariant={() => { if (!offline) variantRead.verify(detailProduct); }}
-            favoriteIds={favorites.ids}
+            favoriteIds={displayedFavoriteIds}
             favoritePending={displayedFavoritePending.has(detailProduct.product_id)}
             pendingFavoriteIds={displayedFavoritePending}
             onBack={backFromProduct}
@@ -1107,7 +1118,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           }}
           recommendationsStatus={orderRecommendationsStatus}
           recommendations={recommendations}
-          favoriteIds={favorites.ids}
+          favoriteIds={displayedFavoriteIds}
           favoritePendingIds={displayedFavoritePending}
           favoritesAuthenticated={Boolean(favoriteOwner)}
           onSelectTab={handleSelectTab}
@@ -1131,26 +1142,33 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             availableSlots: new Set((orderEntryState.draft.referenceSlots ?? []).filter((slot) =>
               referenceFiles.current.has(slot) || (nextIntent.current?.fingerprint === customDraftFingerprint(orderEntryState.draft)
                 && Boolean(nextIntent.current.uploadedReferences?.[slot])))),
+            previews: new Map([...referenceFiles.current].map(([slot, { preview }]) => [slot, preview])),
             add(files: readonly File[], replace?: string) {
-              if (isSending.current || nextIntent.current?.confirmationPending) return;
-              if (files.length === 0) return;
-              if (files.some((file) => !validReferencePhoto(file))) { setSubmitError("photo_invalid"); return; }
-              const current = orderEntryState.draft.referenceSlots ?? [];
-              if (current.length + files.length - (replace ? 1 : 0) > 8) { setSubmitError("photo_limit"); return; }
-              const added = files.map((file) => {
-                const slot = crypto.randomUUID();
-                referenceFiles.current.set(slot, file);
-                return slot;
-              });
-              if (replace) referenceFiles.current.delete(replace);
+              const locked = () => isSending.current || nextIntent.current?.confirmationPending;
+              if (locked() || files.length === 0) return;
+              const held = orderEntryState.draft.referenceSlots?.length ?? 0;
+              if (held + files.length - (replace ? 1 : 0) > MAX_REFERENCE_PHOTOS) { setSubmitError("photo_limit"); return; }
               setSubmitError(undefined);
-              setOrderEntryState((prev) => updateCustomDraft(prev, {
-                referenceSlots: replace ? current.flatMap((slot) => slot === replace ? added : [slot]) : [...current, ...added],
-              }));
+              const epoch = inquirySessionEpoch.current;
+              void Promise.all(files.map(prepareReferencePhoto)).then((ready) => {
+                if (locked() || epoch !== inquirySessionEpoch.current) return;
+                const added = ready.map((file) => {
+                  const slot = crypto.randomUUID();
+                  referenceFiles.current.set(slot, { file, preview: URL.createObjectURL(file) });
+                  return slot;
+                });
+                if (replace) dropReferenceFiles([replace]);
+                setOrderEntryState((prev) => {
+                  const current = prev.draft.referenceSlots ?? [];
+                  return updateCustomDraft(prev, {
+                    referenceSlots: replace ? current.flatMap((slot) => slot === replace ? added : [slot]) : [...current, ...added],
+                  });
+                });
+              }, () => setSubmitError("photo_invalid"));
             },
             remove(slot: string) {
               if (isSending.current || nextIntent.current?.confirmationPending) return;
-              referenceFiles.current.delete(slot);
+              dropReferenceFiles([slot]);
               setSubmitError(undefined);
               setOrderEntryState((prev) => updateCustomDraft(prev, {
                 referenceSlots: (prev.draft.referenceSlots ?? []).filter(id => id !== slot),
@@ -1181,7 +1199,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           {...(submitError || (draftMatchesOwner && confirmationPending) ? { submissionNotice: submitError === "reachability_required"
             ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
             : submitError === "photo_invalid"
-              ? (lang === "ru" ? "Выберите JPG, PNG или WebP до 10 МБ." : "JPG, PNG ё WebP то 10 МБ интихоб кунед.")
+              ? (lang === "ru" ? "Этот файл не подошёл. Выберите фото." : "Ин файл мувофиқ нест. Акс интихоб кунед.")
             : submitError === "photo_limit"
               ? (lang === "ru" ? "Можно добавить до 8 фото." : "То 8 акс илова кардан мумкин аст.")
             : submitError?.startsWith("photo_") || submitError === "invalid_attachment"
