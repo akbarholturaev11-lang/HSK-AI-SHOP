@@ -29,13 +29,18 @@ ownerCommerce.get("/orders", async (c) => {
   const closed = "('completed', 'cancelled', 'expired')";
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT o.order_ref, COALESCE(i.inquiry_description, i.title_ru_snapshot) AS label, i.quantity, o.order_status, o.payment_state,
-       o.procurement_state, o.logistics_state, q.quoted_total_tjs_minor AS total_tjs_minor, o.created_at
+       o.procurement_state, o.logistics_state, q.quoted_total_tjs_minor AS total_tjs_minor, o.created_at,
+       o.order_status IN ('inquiry_submitted', 'quote_pending') AND EXISTS (SELECT 1 FROM quote_drafts d
+         JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision AND r.order_id = o.id
+         WHERE d.order_id = o.id AND d.status IN ('draft', 'pending_evidence')
+           AND julianday(r.valid_until) > julianday('now')) AS quote_prepared
      FROM orders o JOIN order_items i ON i.order_id = o.id AND i.line_no = 1
      LEFT JOIN quote_versions q ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
      WHERE o.order_status ${view.data === "active" ? "NOT IN" : "IN"} ${closed}
      ORDER BY ${view.data === "active" ? "o.created_at ASC, o.id ASC" : "o.updated_at DESC, o.id DESC"} LIMIT 101`,
-  ).all();
-  return c.json(ownerOrdersSchema.parse({ items: rows.results.slice(0, 100), has_more: rows.results.length > 100 }), 200, { "Cache-Control": "private, no-store" });
+  ).all<Record<string, unknown>>();
+  const items = rows.results.slice(0, 100).map((row) => ({ ...row, quote_prepared: row.quote_prepared === 1 }));
+  return c.json(ownerOrdersSchema.parse({ items, has_more: rows.results.length > 100 }), 200, { "Cache-Control": "private, no-store" });
 });
 
 ownerCommerce.get("/custom-commerce/quotes", async (c) => {
@@ -138,6 +143,10 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
   const statement = c.env.SHOP_DB.prepare(
     `SELECT t.order_ref, t.status AS task_status, t.contract_kind,
             s.supplier_platform, s.exact_variant_spec, s.quantity,
+            -- S09.02. The exact link only while buying is the next step: after an
+            -- unknown result a second order must not be one tap away.
+            CASE WHEN t.status = 'ready_to_purchase' AND COALESCE(a.status, 'none') IN ('none', 'failed_not_purchased', 'cancelled_before_purchase')
+              THEN s.source_url END AS source_url,
             a.status AS attempt_status, a.approved_ceiling_minor, a.approved_currency,
             CASE WHEN a.status = 'confirmed_purchased' AND a.evidence_ref IS NOT NULL AND a.purchased_at IS NOT NULL
               THEN a.actual_cost_minor END AS actual_cost_minor,
