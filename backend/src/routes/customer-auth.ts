@@ -306,7 +306,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
   router.get("/session", async (c) => {
     const token = customerTokenFromRequest(c);
     const session = await lookupCustomerSession(c.env.SHOP_DB, token, new Date(), legalDocs);
-    const fixture = c.get("config").customReferenceFixtureTtlSeconds !== null;
+    const photos = c.get("config").customReferenceTtlSeconds !== null;
     // Present only while sign-in is open, with the documents it asks to accept.
     const signIn = issuerOf(c) === null ? {} : {
       sign_in: { terms_version: legalDocs.termsVersion, privacy_version: legalDocs.privacyVersion },
@@ -315,7 +315,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
     const bot = c.get("config").telegram;
     const contact = bot === null ? {} : { telegram_contact: `https://t.me/${bot.username}` };
     if (session === null) {
-      return c.json({ authenticated: false, ...signIn, ...contact, ...(fixture ? { custom_reference_photos: true } : {}) }, 200);
+      return c.json({ authenticated: false, ...signIn, ...contact }, 200);
     }
     return c.json(
       {
@@ -326,7 +326,7 @@ export function createCustomerAuthRoutes(options: CustomerAuthRouteOptions = {})
         expires_at: session.expiresAt,
         ...signIn,
         ...contact,
-        ...(fixture && session.status === "active" ? { custom_reference_photos: true } : {}),
+        ...(photos && session.status === "active" ? { custom_reference_photos: true } : {}),
         // The verified row has independent random metadata. Scope that
         // metadata for a browser draft only; never expose its ID or derive
         // this from the bearer or token_digest. It confers no authorization.

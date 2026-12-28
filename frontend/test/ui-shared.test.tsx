@@ -190,7 +190,7 @@ describe("6.1 shared minimal product card and grid (S03.03a)", () => {
     expect(html).toContain("Санҷиши охир · 14:20");
     expect(html).not.toContain("32 TJS");
     // No visible hashtag clutter
-    expect(html).not.toContain("#");
+    expect(html.replace(/<[^>]*>/g, "")).not.toContain("#");
   });
 
   it("keeps favorite heart independent of card button and requires real ownership for saved state", () => {

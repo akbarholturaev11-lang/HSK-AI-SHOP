@@ -44,6 +44,6 @@ for id,e in data["decisions"].items():
 assert len(atomic)==188 and len(set(atomic))==188
 assert len(boundary)==25 and len(set(boundary))==25
 assert len(blocks)==239
-assert "implementation NOT authorized" in lines[2]
+assert "Status: LAUNCHED" in lines[2]
 assert not re.search(r"^- \[[xX]\]",(change/"tasks.md").read_text(),re.M)
 print(f"Verified {len(specs)} capabilities, {len(blocks)} requirements, {len(ids)} source decisions, {len(atomic)} explicit core contracts and {len(boundary)} retained critical boundary scenarios. Full semantic review remains OPEN.")

@@ -13,7 +13,7 @@ it("shows real admin marketing and event reads in Uzbek, not campaign or publish
 it("keeps unknown attribution and the parent P7 recommendation bridge off", () => {
   const html = renderToString(<>{(["demand", "recommendation-rules"] as const).map(id =>
     <AdminSectionWorkspace key={id} sectionId={id} orderView={orderView} lang="ru" />)}</>);
-  expect(html).toContain("P7 ўчирилган");
+  expect(html).not.toContain("P7");
   expect(html).toContain("Ташқи ҳаволага ўтиш савдо ҳисобланмайди.");
   expect(html).not.toMatch(/Уникальные посетители|Конверсия|type="submit"/);
 });

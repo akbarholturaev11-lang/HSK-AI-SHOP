@@ -7,11 +7,12 @@
 // - Persistent action bar: independent favorite heart + ONE dominant CTA
 //   (LakLak -> verified external link only; China -> opens C04.1 sheet; NO cart)
 // - Similar recommendations using shared ProductGrid beneath
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import type { CatalogChannel, PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { formatDushanbeTime } from "../../locales/dushanbe-time";
 import { Button, FilterChip, IconButton, OfflineBanner, ProductGrid } from "../../ui";
+import { FavoriteHeart } from "../../ui/FavoriteHeart";
 import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
@@ -142,7 +143,8 @@ export function ProductDetailView({
 
   const title = lang === "ru" ? product.title_ru : product.title_tj;
   const description = lang === "ru" ? product.description_ru : product.description_tj;
-  const isSaved = authenticated && favoriteIds.has(product.product_id);
+  const isSaved = favoriteIds.has(product.product_id) && (authenticated || favoritePending);
+  const [heartTaps, setHeartTaps] = useState(0);
   const heartLabel = !authenticated
     ? t.card.signInToSave
     : isSaved
@@ -353,6 +355,7 @@ export function ProductDetailView({
                 disabled={favoritePending}
                 data-testid="product-detail-favorite-desktop"
                 onClick={() => {
+                  if (!isSaved) setHeartTaps((n) => n + 1);
                   if (!authenticated) {
                     onRequireAuth("favorite", product.product_id);
                     return;
@@ -361,7 +364,7 @@ export function ProductDetailView({
                 }}
                 className={`min-h-12 min-w-12 rounded-md bg-card-surface ${isSaved ? "text-cinnabar-dark" : "text-ink"}`}
               >
-                <svg viewBox="0 0 24 24" className="size-6" fill={isSaved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M20.8 8.7c0 3.7-4 6.9-8.8 10.4C7.2 15.6 3.2 12.4 3.2 8.7A4.6 4.6 0 0 1 12 6.6a4.6 4.6 0 0 1 8.8 2.1Z" /></svg>
+                <FavoriteHeart saved={isSaved} burst={heartTaps} />
               </IconButton>
               {primaryAction}
             </div>
@@ -397,6 +400,7 @@ export function ProductDetailView({
             disabled={favoritePending}
             data-testid="product-detail-favorite"
             onClick={() => {
+              if (!isSaved) setHeartTaps((n) => n + 1);
               if (!authenticated) {
                 onRequireAuth("favorite", product.product_id);
                 return;
@@ -405,7 +409,7 @@ export function ProductDetailView({
             }}
             className={`min-h-12 min-w-12 rounded-md bg-card-surface ${isSaved ? "text-cinnabar-dark" : "text-ink"}`}
           >
-            <svg viewBox="0 0 24 24" className="size-6" fill={isSaved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M20.8 8.7c0 3.7-4 6.9-8.8 10.4C7.2 15.6 3.2 12.4 3.2 8.7A4.6 4.6 0 0 1 12 6.6a4.6 4.6 0 0 1 8.8 2.1Z" /></svg>
+            <FavoriteHeart saved={isSaved} burst={heartTaps} />
           </IconButton>
           {primaryAction}
         </div>

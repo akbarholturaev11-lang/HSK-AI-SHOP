@@ -88,6 +88,7 @@ export async function loadCustomerRequests(signal: AbortSignal): Promise<Custome
 }
 
 
+export const MAX_REFERENCE_PHOTOS = 8;
 export const REFERENCE_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export function validReferencePhoto(file: File): boolean {
   return file.size > 0 && file.size <= 10 * 1024 * 1024 &&
@@ -98,11 +99,11 @@ export async function sendCustomReferencePhoto(file: File, slot: string, intent:
   if (!validReferencePhoto(file) || expectedOwner.length === 0) throw new Error("photo_invalid");
   const query = new URLSearchParams({ kind: "custom_reference_photo", intent });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  const timer = setTimeout(() => controller.abort(), 60_000);
   try {
     const response = await fetch(`/api/v1/customer/evidence?${query}`, {
       method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-      headers: { "Content-Type": file.type, [OPERATION_KEY_HEADER]: `ref:${intent}:${slot}`,
+      headers: { "Content-Type": file.type, [OPERATION_KEY_HEADER]: `ref_${intent}_${slot}`,
         [EXPECTED_INQUIRY_OWNER_HEADER]: expectedOwner },
       body: file,
     });

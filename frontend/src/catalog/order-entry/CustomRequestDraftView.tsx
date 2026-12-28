@@ -2,7 +2,7 @@
 // verified no-match search (S04.01d, S03.02a).
 // Inquiry draft only: no payment, no confirmed order, no mandatory address,
 // and no automatic public catalog entry. Protected submission wires in group 9.
-import { REFERENCE_PHOTO_TYPES } from "../../inquiry/requests-api";
+import { MAX_REFERENCE_PHOTOS } from "../../inquiry/requests-api";
 import { getMessages, type Lang } from "../../locales";
 import { Button, IconButton, OfflineBanner, QuantityControl, type OrderDraft } from "../../ui";
 import { validateCustomDraft, type OrderEntryOrigin } from "./state";
@@ -32,10 +32,10 @@ const DRAFT_COPY = {
     configureChannel: "Пайваст кардани огоҳиномаҳо", channelVerified: "Канали огоҳинома тасдиқ шуд. Акнун метавонед дархостро фиристед.",
     attachmentLabel: "Илова кардани акс",
     attachmentUnavailable: "Замимаи акс ҳоло дастрас нест. Метавонед пайвандро илова кунед.",
-    attachmentHint: "Танҳо акси молро интихоб кунед. JPG, PNG ё WebP, то 10 МБ.",
+    attachmentHint: "То 8 акси мол.",
+    attachmentSignIn: "Барои илова кардани акс ворид шавед.",
     attachmentReady: "Акс омода аст",
-    attachmentMissing: "Ин акс дигар дар браузер дастрас нест.",
-    attachmentReplace: "Интихоби дубораи ҳамин акс",
+    attachmentReplace: "Аз нав интихоб кунед",
     attachmentRemove: "Хориҷ кардани акс",
     attachmentBlock: "Акси гумшударо аз нав интихоб ё хориҷ кунед.",
     fromNoMatchBadge: "Аз ҷустуҷӯ интиқол ёфт",
@@ -64,10 +64,10 @@ const DRAFT_COPY = {
     configureChannel: "Подключить уведомления", channelVerified: "Канал уведомлений подтверждён. Теперь можно отправить запрос.",
     attachmentLabel: "Добавить фото",
     attachmentUnavailable: "Фото пока нельзя прикрепить. Можно добавить ссылку.",
-    attachmentHint: "Выберите только фото товара. JPG, PNG или WebP, до 10 МБ.",
+    attachmentHint: "До 8 фото товара.",
+    attachmentSignIn: "Войдите, чтобы добавить фото.",
     attachmentReady: "Фото готово",
-    attachmentMissing: "Это фото больше недоступно в браузере.",
-    attachmentReplace: "Выбрать это фото заново",
+    attachmentReplace: "Выберите заново",
     attachmentRemove: "Убрать фото",
     attachmentBlock: "Выберите недостающее фото заново или уберите его.",
     fromNoMatchBadge: "Перенесено из поиска",
@@ -81,9 +81,14 @@ export function getCustomDraftCopy(lang: Lang) {
 export interface ReferencePhotoControls {
   available: boolean;
   availableSlots: ReadonlySet<string>;
+  previews: ReadonlyMap<string, string>;
   add(files: readonly File[], replace?: string): void;
   remove(slot: string): void;
 }
+
+const PaperClip = () => <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 text-ink-secondary" fill="none" stroke="currentColor" strokeWidth="1.8">
+  <path d="m8 13 6-6a2 2 0 1 1 3 3l-7 7a4 4 0 1 1-6-6l7-7" strokeLinecap="round" strokeLinejoin="round" />
+</svg>;
 
 export interface CustomRequestDraftViewProps {
   lang: Lang;
@@ -159,7 +164,7 @@ export function CustomRequestDraftView({
         </div>
       </header>
 
-      <main className="shop-task-frame mx-auto flex max-w-[560px] flex-col gap-4 px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6">
+      <main className={`shop-task-frame mx-auto flex max-w-[560px] flex-col gap-4 px-4 pt-6 ${submissionNotice ? "pb-[calc(15rem+env(safe-area-inset-bottom))]" : "pb-[calc(7rem+env(safe-area-inset-bottom))]"}`}>
         {origin === "no_match" && draft.query.trim() !== "" && (
           <p data-testid="custom-draft-origin-badge" className="rounded-md bg-gold-soft px-3.5 py-2 text-xs font-medium text-ink">
             {copy.fromNoMatchBadge}
@@ -218,40 +223,60 @@ export function CustomRequestDraftView({
             <legend className="mb-2 text-xl font-bold text-ink">{copy.optionalHeading}</legend>
             <p className="text-sm text-ink-secondary">{copy.optionalHint}</p>
             {references?.available ? (
-              <div className="flex flex-col gap-2 rounded-md bg-card-surface p-3.5">
-                {slots.length < 8 && <label className="flex min-h-11 cursor-pointer flex-col justify-center gap-1 text-sm font-semibold"
-                  htmlFor="custom-draft-photo">
-                  {copy.attachmentLabel}
-                  <span className="text-xs font-normal text-ink-secondary">{copy.attachmentHint}</span>
-                  <input id="custom-draft-photo" data-testid="custom-draft-photo" type="file" multiple
-                    className="text-xs font-normal" accept={REFERENCE_PHOTO_TYPES.join(",")}
+              <div className="flex flex-col gap-3">
+                {slots.length < MAX_REFERENCE_PHOTOS && <label htmlFor="custom-draft-photo"
+                  className="flex min-h-16 cursor-pointer items-center gap-3 rounded-md bg-card-surface p-3.5 active:opacity-80 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue">
+                  <PaperClip />
+                  <span>
+                    <span className="block text-sm font-semibold">{copy.attachmentLabel}</span>
+                    <span className="block text-xs text-ink-secondary">{copy.attachmentHint}</span>
+                  </span>
+                  <input id="custom-draft-photo" data-testid="custom-draft-photo" type="file" multiple className="sr-only" accept="image/*"
                     onChange={(event) => {
                       references.add(Array.from(event.currentTarget.files ?? []));
                       event.currentTarget.value = "";
                     }} />
                 </label>}
-                {slots.map((slot, index) => (
-                  <div key={slot} className="flex items-center justify-between gap-2 text-sm" data-testid="custom-draft-photo-slot">
-                    <div>
-                      <span>{index + 1}. {references.availableSlots.has(slot) ? copy.attachmentReady : copy.attachmentMissing}</span>
-                      {!references.availableSlots.has(slot) && <label className="block text-xs">
-                        {copy.attachmentReplace}
-                        <input type="file" accept={REFERENCE_PHOTO_TYPES.join(",")} onChange={(event) => {
-                          references.add(Array.from(event.currentTarget.files ?? []), slot);
-                          event.currentTarget.value = "";
-                        }} />
-                      </label>}
-                    </div>
-                    <button type="button" className="min-h-11 text-xs text-cinnabar-dark"
-                      onClick={() => references.remove(slot)}>{copy.attachmentRemove}</button>
-                  </div>
-                ))}
+                {slots.length > 0 && <ul className="flex flex-wrap gap-3">
+                  {slots.map((slot, index) => {
+                    const preview = references.previews.get(slot);
+                    const ready = references.availableSlots.has(slot);
+                    return <li key={slot} className="relative" data-testid="custom-draft-photo-slot">
+                      {preview
+                        ? <img src={preview} alt={`${copy.attachmentReady} ${String(index + 1)}`} className="size-20 rounded-md object-cover" />
+                        : ready
+                          ? <span className="grid size-20 place-items-center rounded-md bg-card-surface p-1 text-center text-xs text-ink-secondary">{copy.attachmentReady}</span>
+                          : <label className="grid size-20 cursor-pointer place-items-center rounded-md border border-dashed border-cinnabar-dark p-1 text-center text-xs text-cinnabar-dark has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-blue">
+                            {copy.attachmentReplace}
+                            <input type="file" className="sr-only" accept="image/*" onChange={(event) => {
+                              references.add(Array.from(event.currentTarget.files ?? []).slice(0, 1), slot);
+                              event.currentTarget.value = "";
+                            }} />
+                          </label>}
+                      <button type="button" aria-label={`${copy.attachmentRemove} ${String(index + 1)}`} onClick={() => references.remove(slot)}
+                        className="absolute -right-3 -top-3 grid size-11 place-items-center">
+                        <span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink text-paper-raised">
+                          <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                        </span>
+                      </button>
+                    </li>;
+                  })}
+                </ul>}
               </div>
+            ) : canOpenSignIn ? (
+              // Files chosen before signing in would be lost on the way, so the
+              // account comes first; what is already written is kept.
+              <button type="button" data-testid="custom-attachment-sign-in" onClick={() => onRequireAuth(draft)}
+                className="flex min-h-16 items-center gap-3 rounded-md bg-card-surface p-3.5 text-left active:opacity-80">
+                <PaperClip />
+                <span>
+                  <span className="block text-sm font-semibold">{copy.attachmentLabel}</span>
+                  <span className="block text-xs text-ink-secondary">{copy.attachmentSignIn}</span>
+                </span>
+              </button>
             ) : (
             <div className="flex min-h-16 items-center gap-3 rounded-md bg-card-surface p-3.5" data-testid="custom-attachment-unavailable">
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0 text-ink-secondary" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="m8 13 6-6a2 2 0 1 1 3 3l-7 7a4 4 0 1 1-6-6l7-7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <PaperClip />
               <div>
                 <p className="text-sm font-semibold">{copy.attachmentLabel}</p>
                 <p className="text-xs text-ink-secondary">{copy.attachmentUnavailable}</p>
@@ -299,12 +324,13 @@ export function CustomRequestDraftView({
             <p>{copy.resultHint}</p>
           </div>
 
-          {submissionNotice && <p role="alert" className="rounded-md bg-card-surface px-3 py-2 text-sm">{submissionNotice}</p>}
-          {onConfigureChannel && !offline && <Button onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
           {channelVerified && !offline && <p role="status" data-testid="custom-draft-channel-ready" className="rounded-md bg-jade-soft px-3 py-2 text-sm text-jade-ink">{copy.channelVerified}</p>}
           {onRetrySession && <Button onClick={onRetrySession}>{t.states.retry}</Button>}
           <div className="fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-            <div className="mx-auto max-w-[528px] [&>div]:w-full">
+            <div className="mx-auto flex max-w-[528px] flex-col gap-2 [&>div]:w-full">
+              {/* Next to the button that was pressed, never below the fold. */}
+              {submissionNotice && <p role="alert" className="rounded-md bg-cinnabar-soft px-3 py-2 text-sm">{submissionNotice}</p>}
+              {onConfigureChannel && !offline && <Button onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
               <Button id="custom-draft-submit" type="submit" variant="primary" data-testid="custom-draft-submit"
                 disabled={Boolean(disabledReason) || offline || draftHidden}
                 pending={submitting || checkingSession}

@@ -51,7 +51,7 @@ describe("admin operator routes and section registry", () => {
     const header = renderToStaticMarkup(<ShopAdminHeader navigate={() => {}} />);
     expect(header).toContain('aria-label="Созламалар"');
     expect(header).toContain('aria-label="Хабарлар"');
-    expect(header).toContain("Бу ердан ўтиш ҳали уланмаган");
+    expect(header).toContain('href="https://hskai.app/admin/"');
     expect(header).not.toContain("TJ / RU");
     expect(html).not.toContain('href="/admin/intake"');
     const sub = renderToStaticMarkup(<AdminSectionSubNav activeId="intake" navigate={() => {}} />);

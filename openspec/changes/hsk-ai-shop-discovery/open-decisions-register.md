@@ -18,6 +18,24 @@ Canonical source: [PLAN.md v1.167 readiness matrix and execution packages](https
 | G5 P7 commercial bridge DEFERRED | Scoped recommendations, claims, coupons, store compatibility and actual parent regressions. | Separate P7 approval/PR/CI. OFF independently of customer sign-in. |
 | P8 OPEN | Accepted scope, monitoring/backup/incident recovery and handoff, exact release evidence and owner authorization. | No release based on planning CI. |
 
+
+## Launch — 2026-12-28
+
+The owner opened the shop and asked to remove every limit that only meant "not launched yet". This section wins over older lines here that say the flags stay off, nothing is deployed or a flow is only a fixture.
+
+| Part | State | Why |
+|---|---|---|
+| Catalog with LakLak goods, search, HSK pages, favourites | Open | |
+| Sign-in with the HSK AI account, addresses, support, inbox | Open | |
+| Request for goods from China, with up to 8 photos | Open | Photos opened on this date. The buyer's browser makes them small and removes the place they were taken; the Shop keeps them 180 days, only for that request. |
+| Home delivery by the same carrier | Open | Opened on this date. The buyer sees it once the owner has recorded the carrier's own offer for that parcel. |
+| Agents finish LakLak products | Open | `docs/shop-mcp-owner-oauth.md` |
+| Buying a China product straight from the catalog | Not built | There is no place to enter the exchange rate yet, so no price can be calculated, and the checkout after the choice is not written. A buyer uses the request instead. |
+| Notices, reports and clean-up without a person | Waits for the owner | The schedule (Cron) is turned on in Cloudflare. |
+| Posts to Instagram and Telegram | Waits for the owner | The accounts have to be named. |
+
+These are rules, not launch limits, and stay: payment is confirmed by the owner alone; a scholar and a lawyer review the contracts before the Shop takes payment for goods from China; a photo is shown only with the right to use it; a buyer connects one notification channel before a request, so the answer reaches them; customer data is seen only by those who carry out the order.
+
 ## G0 read-only evidence pass — 2026-12-13
 
 Evidence levels: DOC = provider documentation/public statement, REPO = exact repository evidence, ACTUAL = account/device/contract-specific proof. DOC and REPO do not imply ACTUAL acceptance. The preceding gate table is authoritative for unresolved dependencies; this section records evidence and the minimum remaining checks against those same IDs.
@@ -140,7 +158,7 @@ How each open 1.5 item is handled now:
 | 9 | «Фармоиш додан» / «Заказать» and the other ‡ strings from `copy-tj-ru.md`. |
 | 10 | Owner design acceptance (G2) is still OPEN. Code started before it on the owner's explicit permission; any screen can still change after acceptance. |
 
-Still unchanged by this decision: all release flags stay `false`; no live credentials, provisioning, paid service, real order, deploy or merge; no change to the HSK-AI-Bot repository without asking; G0 evidence gates keep blocking activation of the flows they affect.
+Unchanged by that decision until the launch of 2026-12-28: all release flags stay `false`; no live credentials, provisioning, paid service, real order, deploy or merge; no change to the HSK-AI-Bot repository without asking; G0 evidence gates keep blocking activation of the flows they affect.
 
 ### Reversible local defaults — Custom handoff (S04.01e, S07.02a–e, tasks 9.1–9.5)
 

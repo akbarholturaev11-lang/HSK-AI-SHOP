@@ -62,6 +62,20 @@ export async function readShopCustomerSession(
 /** Mount once in CustomerStorefront. Enable lazily on first account visit; keep
  * enabled while traversing boards. Refresh by changing revision after confirmed
  * sign-in/out. Drop stale render data immediately when revision changes. */
+// One word on this device: a buyer was signed in here last time. Then the
+// account is checked as the shop opens, so saved hearts are red from the start.
+// A guest's visit makes no such request.
+const RETURNING = "hsk-shop-returning";
+export function isReturningCustomer(): boolean {
+  try { return window.localStorage.getItem(RETURNING) === "1"; } catch { return false; }
+}
+export function rememberReturningCustomer(kind: ShopCustomerSession["kind"]): void {
+  try {
+    if (kind === "customer") window.localStorage.setItem(RETURNING, "1");
+    if (kind === "guest") window.localStorage.removeItem(RETURNING);
+  } catch { /* A private window keeps nothing; the first tap checks the account. */ }
+}
+
 export function useShopCustomerSession(enabled: boolean, revision: number, fetcher: Fetcher = builtinFetch): ShopCustomerSession {
   const [entry, setEntry] = useState<{ revision: number; value: ShopCustomerSession }>();
   useEffect(() => {
