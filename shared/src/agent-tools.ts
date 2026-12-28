@@ -43,10 +43,61 @@ export const observeSourceRequestSchema = z.object({
   expires_at: z.iso.datetime().optional(),
 }).strict();
 
+// The one call that takes a LakLak product to the website and keeps it right.
+// Every part is optional: an agent sends what it knows, the server saves what
+// is right and answers what is missing. The listing link names the product, so
+// a price or stock change needs no ids.
+export const saveProductRequestSchema = z.object({
+  product_id: id("prd").optional(),
+  sku_id: id("sku").optional().describe("only when one listing has several variants"),
+  text: z.object({
+    slug: z.string().min(2).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional().describe("web address of a new product; it never changes later"),
+    title_tj: z.string().trim().min(1).max(160),
+    title_ru: z.string().trim().min(1).max(160),
+    description_tj: z.string().trim().min(1).max(4000),
+    description_ru: z.string().trim().min(1).max(4000),
+    categories: z.array(z.string().max(48)).min(1).max(8),
+    tags: z.array(z.string().min(1).max(32)).max(20).optional(),
+  }).strict().optional(),
+  variant: z.object({
+    pack_qty: z.number().int().min(1).max(10_000).describe("pieces in one pack, as the listing says"),
+    attributes: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.string().min(1).max(64)).default({}).describe("what makes this variant exact, for example {\"color\":\"red\"}"),
+  }).strict().optional().describe("for a new product or variant"),
+  laklak: z.object({
+    url: z.string().min(1).max(2048).describe("product page on laklak.tj"),
+    price_tjs: z.number().min(0.01).max(1_000_000).describe("somoni, as shown: 45.5"),
+    in_stock: z.boolean(),
+    qty: z.number().int().min(0).max(1_000_000).optional().describe("only when the page shows it"),
+    evidence_id: id("ev").describe("new screenshot of the page"),
+  }).strict().optional(),
+  photo: z.object({
+    evidence_id: id("ev").describe("square WebP, 480-2048 px, up to 1.5 MB"),
+    from: z.enum(["owner", "supplier"]).describe("owner: the owner gave it or it is in the owner's own listing"),
+    alt_tj: z.string().trim().min(1).max(240),
+    alt_ru: z.string().trim().min(1).max(240),
+  }).strict().optional().describe("it must show this exact item"),
+  publish: z.boolean().optional().describe("false keeps it private"),
+}).strict();
+export type SaveProductRequest = z.infer<typeof saveProductRequestSchema>;
+
+// to_fix: what the agent sends next. waits_for_owner: what only the owner does.
+export interface SavedProduct {
+  product_id: string | null;
+  sku_id: string | null;
+  offer_id: string | null;
+  url: string | null;
+  on_website: boolean;
+  price_tjs: number | null;
+  check_again_by: string | null;
+  to_fix: string[];
+  waits_for_owner: string[];
+}
+
 // write: the call carries an operation key (Idempotency-Key on REST).
 export const CATALOG_COMMANDS = {
   "product.list": { write: false, args: none },
   "product.get": { write: false, args: z.object({ product_id: id("prd") }).strict() },
+  "product.save": { write: true, args: saveProductRequestSchema },
   "product.draft": { write: true, args: mcpCatalogDraftArgsSchema.omit({ operation_key: true }).strict() },
   "offer.create": { write: true, args: createOfferRequestSchema },
   "offer.publish": { write: true, args: publishWebsiteOfferRequestSchema.extend({ offer_id: id("ofr") }).strict() },
@@ -68,6 +119,7 @@ export type CatalogCommandArgs<N extends CatalogCommandName> = z.infer<(typeof C
 export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; description: string }> = {
   catalog_list_products: { command: "product.list", description: "List Shop products. Look here before creating one." },
   catalog_get_product: { command: "product.get", description: "Read one product with its variants (SKU), offers and supplier sources with price, stock and freshness." },
+  product_save: { command: "product.save", description: "Put a LakLak product on the Shop website, correct its text, price or stock, or add a photo. Send only the parts you know or change; for a price or stock change the laklak part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). Never guess a value." },
   catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
   catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
   catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },
@@ -83,6 +135,11 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   source_schedule_checks: { command: "source.schedule_checks", description: "Queue one catalog.source_check job per source whose 12 or 24 hour check is due. Repeating it in the same window adds nothing." },
   source_cost: { command: "source.cost", description: "Read the lowest verified, still fresh supplier cost for a quantity of one SKU." },
 };
+
+// The right to finish routine work, and the tools product_save makes needless.
+export const ROUTINE_SCOPE = "routine.work";
+export const PRODUCT_SAVE_TOOL = "product_save";
+export const REPLACED_BY_PRODUCT_SAVE: ReadonlySet<string> = new Set(["catalog_create_product_draft", "catalog_create_offer", "catalog_publish_offer", "media_bind"]);
 
 export function catalogToolArgs(command: CatalogCommandName) {
   const spec = CATALOG_COMMANDS[command];

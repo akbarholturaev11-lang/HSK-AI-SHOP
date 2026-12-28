@@ -36,7 +36,7 @@ const ID = {
   offer: /^ofr_[A-Za-z0-9_-]{22}$/,
 };
 
-const OFFER_MATERIAL_COLUMNS = [
+export const OFFER_MATERIAL_COLUMNS = [
   "status",
   "price_tjs_minor",
   "availability_state",
@@ -48,7 +48,7 @@ const OFFER_MATERIAL_COLUMNS = [
   "destination_ref",
 ] as const;
 type OfferMaterialColumn = (typeof OFFER_MATERIAL_COLUMNS)[number];
-type OfferMaterial = Record<OfferMaterialColumn, SqlValue>;
+export type OfferMaterial = Record<OfferMaterialColumn, SqlValue>;
 
 const iso = (d: Date) => d.toISOString();
 
@@ -113,6 +113,36 @@ function pickOfferMaterial(row: OfferRow): OfferMaterial {
   const out = {} as OfferMaterial;
   for (const col of OFFER_MATERIAL_COLUMNS) out[col] = (row[col] ?? null) as SqlValue;
   return out;
+}
+
+// The append-only history row of one offer change.
+export async function offerRevision(db: D1Database, r: {
+  offerId: string; rowRevision: number; changed: readonly string[]; before: OfferMaterial; after: OfferMaterial;
+  reason: string | null; evidenceRef: string | null; actor: string; key: string; at: string;
+}): Promise<DependentInsert> {
+  const last = await db
+    .prepare("SELECT COALESCE(MAX(material_revision), 0) AS n FROM catalog_revisions WHERE entity_type = 'offer' AND entity_id = ?")
+    .bind(r.offerId)
+    .first<{ n: number }>();
+  return {
+    table: "catalog_revisions",
+    values: {
+      entity_type: "offer",
+      entity_id: r.offerId,
+      material_revision: (last?.n ?? 0) + 1,
+      row_revision: r.rowRevision,
+      kind: "change",
+      changed_fields: JSON.stringify(r.changed),
+      before_values: JSON.stringify(r.before),
+      after_values: JSON.stringify(r.after),
+      restored_from: null,
+      reason: r.reason,
+      evidence_ref: r.evidenceRef,
+      actor: r.actor,
+      operation_key: r.key,
+      created_at: r.at,
+    },
+  };
 }
 
 // ------------------------------------------------------------------ A02.1 product list
@@ -518,30 +548,9 @@ export async function editOffer(
   const actor = actorLabel(principal);
   const rows: DependentInsert[] = [];
   if (changed.length > 0) {
-    const lastRev = await db
-      .prepare("SELECT COALESCE(MAX(material_revision), 0) AS n FROM catalog_revisions WHERE entity_type = 'offer' AND entity_id = ?")
-      .bind(offer.id)
-      .first<{ n: number }>();
-    const materialRevision = (lastRev?.n ?? 0) + 1;
-    rows.push({
-      table: "catalog_revisions",
-      values: {
-        entity_type: "offer",
-        entity_id: offer.id,
-        material_revision: materialRevision,
-        row_revision: nextRevision,
-        kind: "change",
-        changed_fields: JSON.stringify(changed),
-        before_values: JSON.stringify(before),
-        after_values: JSON.stringify(after),
-        restored_from: null,
-        reason,
-        evidence_ref: null,
-        actor,
-        operation_key: input.key,
-        created_at: nowIso,
-      },
-    });
+    rows.push(await offerRevision(db, {
+      offerId: offer.id, rowRevision: nextRevision, changed, before, after, reason, evidenceRef: null, actor, key: input.key, at: nowIso,
+    }));
   }
 
   const updatedView: AdminOffer = {

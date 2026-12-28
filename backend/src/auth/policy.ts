@@ -16,7 +16,7 @@
 //   and service writes (automation). Actions marked obligation continue,
 //   so paid orders, support, refunds and notices are never stranded.
 
-import type { PauseScope } from "@hsk-ai-shop/shared";
+import { ROUTINE_SCOPE, type PauseScope } from "@hsk-ai-shop/shared";
 
 export const PRINCIPAL_KINDS = ["owner", "customer", "agent", "service"] as const;
 export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
@@ -388,8 +388,8 @@ export const POLICY = {
     write: "update",
   },
   // Step 4.1. Canonical catalog. Agents with catalog.prepare draft products,
-  // resolve exact SKUs and open draft offers; only the owner changes
-  // categories or publishes.
+  // resolve exact SKUs and open draft offers. The routine-work right adds
+  // correcting texts, LakLak facts and the owner's photos.
   "product.create": {
     resource: "product",
     actors: ["owner", "agent"],
@@ -405,9 +405,10 @@ export const POLICY = {
   },
   "product.edit_text": {
     resource: "product",
-    actors: ["owner"],
-    fields: ["title_tj", "title_ru", "description_tj", "description_ru", "categories"],
+    actors: ["owner", "agent"],
+    fields: ["title_tj", "title_ru", "description_tj", "description_ru", "categories", "tags"],
     write: "update",
+    agentScope: ROUTINE_SCOPE,
   },
   "product.publish": {
     resource: "product",
@@ -453,6 +454,15 @@ export const POLICY = {
       "reason",
     ],
     write: "update",
+  },
+  // What the LakLak page shows now, with a screenshot. The owner uses the
+  // offer editor for the same facts.
+  "offer.observe_listing": {
+    resource: "offer",
+    actors: ["agent"],
+    fields: ["listing_url", "price_tjs_minor", "availability_state", "available_qty", "evidence_id"],
+    write: "update",
+    agentScope: ROUTINE_SCOPE,
   },
   "offer.create": {
     resource: "offer",
@@ -537,9 +547,11 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
+  // An agent may only approve the owner's own photo (media/index.ts).
   "media.review": {
     resource: "media",
-    actors: ["owner"],
+    actors: ["owner", "agent"],
+    agentScope: ROUTINE_SCOPE,
     fields: ["rights_state", "rights_note", "accuracy_state", "accuracy_blocker", "exact_color", "alt_tj", "alt_ru", "sort_order",
       "square_evidence_id"],
     write: "update",

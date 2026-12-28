@@ -102,8 +102,9 @@ export type GuardedResult =
   | { outcome: "key_reused" };
 
 // The one set of rights an owner's Passkey approval may give an agent client:
-// prepare catalog work and take the jobs that carry it (S06.07a, S15.02b).
-export const CATALOG_AGENT_SCOPES = '["catalog.prepare","jobs.run"]';
+// prepare catalog work, take the jobs that carry it and finish routine work
+// (S06.07a, S15.02b). An older approval keeps the rights it named.
+export const CATALOG_AGENT_SCOPES = '["catalog.prepare","jobs.run","routine.work"]';
 
 export interface JournalRow {
   payload_hash: string;

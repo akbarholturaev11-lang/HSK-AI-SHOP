@@ -1004,6 +1004,9 @@ export const publicationBlockerSchema = z.enum([
   "missing_source_cost",
   "missing_landed_cost_basis",
   "invalid_price",
+  // For agents only: the owner took it down, or today's number is used up.
+  "removed_by_owner",
+  "daily_limit",
 ]);
 export type PublicationBlocker = z.infer<typeof publicationBlockerSchema>;
 

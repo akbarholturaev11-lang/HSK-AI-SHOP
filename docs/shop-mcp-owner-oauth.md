@@ -2,7 +2,7 @@
 
 MCP address for every host: `https://shop.hskai.app/api/v1/agent/mcp`
 
-A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, add photos, finish intakes and prepare products and sources. It cannot publish on the site or see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
+A cloud agent signs in through the browser and the owner approves it with the passkey. It then works without the owner's computer. It can take catalog jobs, add photos, finish intakes and prepare products and sources. With the routine-work right (`routine.work`) it also finishes LakLak products by itself. It cannot see orders, payments, customers or admin data. Design and security: `openspec/changes/shop-mcp-owner-oauth/design.md`.
 
 API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no OAuth.
 
@@ -19,6 +19,23 @@ API-key agents (`docs/shop-catalog-agent-access.md`) are unchanged and need no O
 Then on the Shop page: sign in, check the host's name and the callback address, and choose the term. 90 days is for an agent that has to work without you; 15 minutes, the default, is for one try. Approve only what you started yourself a moment ago.
 
 Menu names follow the hosts' documentation on 2026-12-27 and may move. Which plans allow custom servers is decided by each host.
+
+## Routine work: from a link to the website
+
+A connection approved before 2026-12-28 only prepares. Connect again once and approve: the page names everything the right covers.
+
+What you do: send the agent the photo and the LakLak link. What it does: looks at the page, writes the Tajik and Russian text, and calls `product_save` once. The server checks and publishes, or answers in plain words what is missing.
+
+The server, not the agent, holds these rules:
+
+- Price and stock come from the LakLak page with a new screenshot and count for 72 hours. LakLak blocks programs, so the agent needs a real browser; without one it asks you for a screenshot.
+- Your own photo is approved at once. A supplier's photo waits for you.
+- Banned goods, promises of results and false urgency are refused before anything is saved.
+- At most 20 products go live in a day by agents. You have no limit.
+- A price that moved more than 30 % takes the product off the website and you get one message. If the price is right, open the product and publish it. If the agent had misread it, the corrected price brings the product back by itself.
+- What you take off the website stays off until you put it back.
+
+Each product that goes live is listed under Хабарлар with its price and a link. The China channel is closed, so its price is not calculated here yet.
 
 ## Disconnect
 
