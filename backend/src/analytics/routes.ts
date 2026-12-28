@@ -1,5 +1,6 @@
 // Step 16.4: Owner HTTP routes for canonical analytics facts, verified demand,
 // isolated learner cohorts, and idempotent period rebuilds.
+import { readFunnelSources } from "./funnel-sources";
 import { Hono } from "hono";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
@@ -80,6 +81,14 @@ const rebuildSchema = z
   .strict();
 
 export const ownerAnalytics = new Hono<AppEnv>();
+const sourceWindow=z.object({from:z.string().datetime(),until:z.string().datetime()}).strict();
+ownerAnalytics.get("/funnel-sources",async c=>{
+  if(!canReadAnalytics(c.get("principal")))return fail(c,"forbidden");
+  const parsed=sourceWindow.safeParse(c.req.query());
+  if(!parsed.success||Date.parse(parsed.data.from)>=Date.parse(parsed.data.until)||Date.parse(parsed.data.until)>Date.now())return fail(c,"invalid_request");
+  return c.json(await readFunnelSources(c.env.SHOP_DB,parsed.data.from,parsed.data.until),200,{"Cache-Control":"private, no-store"});
+});
+
 
 ownerAnalytics.post("/events", async (c) => {
   if (!canWriteAnalytics(c.get("principal"))) return fail(c, "forbidden");

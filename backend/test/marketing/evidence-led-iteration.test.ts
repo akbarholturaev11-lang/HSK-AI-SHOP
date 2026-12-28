@@ -1,3 +1,9 @@
+import {readFunnelSources} from "../../src/analytics/funnel-sources";
+import { app } from "../../src/index";
+import { OWNER_COOKIE } from "../../src/routes/operator-auth";
+import { issueCredential } from "../../src/auth/credentials";
+import { resolvePublicLink } from "../../src/links/service";
+import { testEnvBindings } from "../helpers";
 import type { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordCanonicalEvent, rebuildPeriodAggregate, type ShopCommerceMetrics } from "../../src/analytics";
@@ -399,6 +405,14 @@ it("exports only reconciled campaign totals from the existing approved variant a
   await rebuildPeriodAggregate(db, { grain: "weekly", periodKey: "2026-W50", periodStart: VAR_START, periodEnd: VAR_END,
     cohortDomain: "shop_commerce", now: NOW, sourceCoverage: { shopCanonicalEventsAvailable: true, laklakVerifiedSalesAvailable: true } });
   const output = await read();
+  const token = await issueCredential(db,{kind:"owner",ref:"op_owner",ttlSeconds:3600});
+  const url="/api/v1/owner/reports/campaign-outcomes/"+evaluation.experiment.id;
+  const env=testEnvBindings({SHOP_DB:db});
+  expect((await app.request(url,{},env)).status).toBe(401);
+  const http=await app.request(url,{headers:{Cookie:OWNER_COOKIE+"="+token.token}},env);
+  expect(http.status).toBe(200);
+  expect(http.headers.get("Cache-Control")).toBe("no-store");
+  expect(await http.json()).toEqual(output);
   expect(output).toEqual({ version: 1, product: "shop", revision: 2, level: "campaign", campaign: "recall-a", source: null,
     from: VAR_START, until: VAR_END, asOf: NOW.toISOString(), complete: true,
     counts: { requests: 1, convertedRequests: null, sales: 1, refunds: 1, revenueMinor: 4000, returnedMinor: 500, costMinor: 4000 } });
@@ -407,4 +421,32 @@ it("exports only reconciled campaign totals from the existing approved variant a
   expect(await read()).toMatchObject({ complete: false, counts: { revenueMinor: null } });
   await db.prepare("UPDATE public_links SET revision=2 WHERE id='lnk_fixture'").run();
   expect(await read()).toBeNull();
+});
+
+
+it("projects real short-link and QR visits once through the existing resolver without granting a sale", async () => {
+  const id="mat_source_resolver";
+  await seedApprovedMaterial(id);
+  await db.prepare(`INSERT INTO public_links(id,slug,target_kind,destination,campaign_ref,created_by,created_at)
+    VALUES('lnk_realsource','source-fixture','catalog','/catalog','recall-a','test',?)`).bind(BASE_START).run();
+  await db.prepare("UPDATE marketing_materials SET state='PUBLISHED',public_link_id='lnk_realsource' WHERE id=?").bind(id).run();
+  const now=new Date("2026-12-10T12:00:00.000Z");
+  await Promise.all([1,2].map(()=>resolvePublicLink(db,"source-fixture",{eventKind:"short_visit",dedupeInput:"synthetic-visitor",now})));
+  await resolvePublicLink(db,"source-fixture",{eventKind:"qr_scan",dedupeInput:"synthetic-visitor",now});
+  await recordCanonicalEvent(db,{eventKind:"valid_contract_sale",cohortDomain:"shop_commerce",surface:"web",dedupeScope:"actual_sale",
+    dedupeKey:"manual_fact_is_not_source",observedAt:now.toISOString()});
+  const actual=await readFunnelSources(db,VAR_START,VAR_END);
+  expect(await readFunnelSources(db,VAR_START.replace(".000Z","Z"),VAR_END.replace(".000Z","Z"))).toEqual(actual);
+  expect(actual).toMatchObject({level:"product",counts:{visits:1,qrScans:1,productViews:null,requests:0,quotes:0,checkouts:0,fundsReceipts:0,sales:0,fulfilled:0,refundTransfers:0},campaignConversion:null});
+  const credential=await issueCredential(db,{kind:"owner",ref:"op_owner",ttlSeconds:3600});
+  const endpoint="/api/v1/owner/analytics/funnel-sources?from="+VAR_START+"&until="+VAR_END;
+  expect((await app.request(endpoint,{},testEnvBindings({SHOP_DB:db}))).status).toBe(401);
+  const http=await app.request(endpoint,{headers:{Cookie:OWNER_COOKIE+"="+credential.token}},testEnvBindings({SHOP_DB:db}));
+  expect(http.status).toBe(200);expect(await http.json()).toEqual(actual);
+  const metrics=await queryWindowMetrics(db,id,VAR_START,VAR_END,null,VAR_END);
+  expect(metrics).toMatchObject({visits:1,qrScans:1,requests:0,verifiedSales:0,netContributionTjsMinor:null});
+  expect((await db.prepare("SELECT COUNT(*) n FROM public_link_events").first<{n:number}>())?.n).toBe(2);
+  await db.prepare("UPDATE public_links SET state='PAUSED' WHERE id='lnk_realsource'").run();
+  await resolvePublicLink(db,"source-fixture",{eventKind:"short_visit",dedupeInput:"another-visitor",now});
+  expect((await queryWindowMetrics(db,id,VAR_START,VAR_END,null,VAR_END)).visits).toBe(1);
 });
