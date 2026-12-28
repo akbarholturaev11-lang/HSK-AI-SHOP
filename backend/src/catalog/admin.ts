@@ -29,7 +29,7 @@ import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/p
 import { journalEntry, type DependentInsert, type SqlValue } from "../db";
 import { runUpdate, storedResult } from "../operations";
 import type { CatalogDenial } from "./index";
-import { listSources } from "./sources";
+import { sourceView } from "./sources";
 
 const ID = {
   product: /^prd_[A-Za-z0-9_-]{22}$/,
@@ -160,94 +160,53 @@ export async function listAdminProducts(
   if (!decision.allow) return { outcome: decision.code === "not_found" ? "forbidden" : decision.code };
   const nowIso = iso(now);
 
-  const products = (
-    await db
-      .prepare(
-        "SELECT id, slug, title_tj, title_ru, scope, status, revision, updated_at FROM products ORDER BY updated_at DESC, id",
-      )
-      .all<{
-        id: string;
-        slug: string;
-        title_tj: string;
-        title_ru: string;
-        scope: "educational" | "custom";
-        status: CatalogStatus;
-        revision: number;
-        updated_at: string;
-      }>()
-  ).results;
-
-  const out: AdminProductSummary[] = [];
-  for (const p of products) {
-    const categories = (
-      await db
-        .prepare(
-          "SELECT c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id WHERE pc.product_id = ? AND c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug",
-        )
-        .bind(p.id)
-        .all<{ slug: string }>()
-    ).results.map((r) => r.slug);
-
-    const skus = (
-      await db.prepare("SELECT id, variant_key FROM skus WHERE product_id = ? ORDER BY id").bind(p.id).all<{ id: string; variant_key: string }>()
-    ).results;
-    const skuIds = skus.map((s) => s.id);
-
-    let offerCount = 0;
-    let publishedOfferCount = 0;
-    let staleOfferCount = 0;
-    let pendingSources = 0;
-    const targetRefs = new Set<string>([p.id]);
-
-    for (const skuId of skuIds) {
-      targetRefs.add(skuId);
-      const offers = (
-        await db
-          .prepare("SELECT id, status, observed_at, expires_at FROM offers WHERE sku_id = ?")
-          .bind(skuId)
-          .all<{ id: string; status: CatalogStatus; observed_at: string | null; expires_at: string | null }>()
-      ).results;
-      for (const o of offers) {
-        targetRefs.add(o.id);
-        offerCount += 1;
-        if (o.status === "PUBLISHED") publishedOfferCount += 1;
-        if (!isFresh(o.observed_at, o.expires_at, nowIso)) staleOfferCount += 1;
-      }
-      const unverified = await db
-        .prepare(
-          "SELECT COUNT(*) AS n FROM supplier_sources WHERE sku_id = ? AND status = 'ACTIVE' AND (verification_state <> 'VERIFIED' OR expires_at IS NULL OR expires_at <= ?)",
-        )
-        .bind(skuId, nowIso)
-        .first<{ n: number }>();
-      pendingSources += unverified?.n ?? 0;
-    }
-
-    const refs = [...targetRefs];
-    const openJobs = await db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM agent_jobs WHERE state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED') AND target_ref IN (${refs.map(() => "?").join(", ")})`,
-      )
-      .bind(...refs)
-      .first<{ n: number }>();
-
-    out.push({
-      id: p.id,
-      slug: p.slug,
-      title_tj: p.title_tj,
-      title_ru: p.title_ru,
-      scope: p.scope,
-      status: p.status,
-      categories,
-      revision: p.revision,
-      updated_at: p.updated_at,
-      sku_count: skuIds.length,
-      variant_keys: skus.map((sku) => sku.variant_key),
-      offer_count: offerCount,
-      published_offer_count: publishedOfferCount,
-      stale_offer_count: staleOfferCount,
-      pending_evidence_count: pendingSources + (openJobs?.n ?? 0),
-    });
-  }
+  // One trip however many products there are (AGENTS.md, speed rules).
+  const [products, categories, skus, offers, sources, jobs, photos] = await db.batch([
+    db.prepare("SELECT id, slug, title_tj, title_ru, scope, status, revision, updated_at FROM products ORDER BY updated_at DESC, id"),
+    db.prepare(`SELECT pc.product_id AS owner, c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id
+      WHERE c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug`),
+    db.prepare("SELECT product_id AS owner, id, variant_key FROM skus ORDER BY id"),
+    db.prepare(`SELECT s.product_id AS owner, o.status, o.price_tjs_minor, o.observed_at, o.expires_at
+      FROM offers o JOIN skus s ON s.id = o.sku_id ORDER BY o.channel DESC, s.pack_qty, o.id`),
+    db.prepare(`SELECT s.product_id AS owner, count(*) AS n FROM supplier_sources x JOIN skus s ON s.id = x.sku_id
+      WHERE x.status = 'ACTIVE' AND (x.verification_state <> 'VERIFIED' OR x.expires_at IS NULL OR x.expires_at <= ?) GROUP BY 1`).bind(nowIso),
+    db.prepare(`SELECT COALESCE(p.id, s.product_id, so.product_id) AS owner, count(*) AS n FROM agent_jobs j
+      LEFT JOIN products p ON p.id = j.target_ref LEFT JOIN skus s ON s.id = j.target_ref
+      LEFT JOIN offers o ON o.id = j.target_ref LEFT JOIN skus so ON so.id = o.sku_id
+      WHERE j.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED') GROUP BY 1`),
+    db.prepare(`SELECT s.product_id AS owner, sku_media.id FROM sku_media JOIN skus s ON s.id = sku_media.sku_id
+      WHERE sku_media.status = 'APPROVED' AND sku_media.webp_object_key IS NOT NULL ORDER BY s.pack_qty, sku_media.sort_order, sku_media.id`),
+  ]) as [
+    D1Result<Pick<AdminProductSummary, "id" | "slug" | "title_tj" | "title_ru" | "scope" | "status" | "revision" | "updated_at">>,
+    D1Result<{ owner: string; slug: string }>,
+    D1Result<{ owner: string; id: string; variant_key: string }>,
+    D1Result<{ owner: string } & Pick<OfferRow, "status" | "price_tjs_minor" | "observed_at" | "expires_at">>,
+    D1Result<{ owner: string; n: number }>,
+    D1Result<{ owner: string | null; n: number }>,
+    D1Result<{ owner: string; id: string }>,
+  ];
+  const of = <T extends { owner: string | null }>(rows: D1Result<T>) => {
+    const byOwner = new Map<string | null, T[]>();
+    for (const row of rows.results) byOwner.set(row.owner, [...(byOwner.get(row.owner) ?? []), row]);
+    return byOwner;
+  };
+  const [categoryOf, skuOf, offerOf, sourceOf, jobOf, photoOf] = [of(categories), of(skus), of(offers), of(sources), of(jobs), of(photos)];
+  const out = products.results.map((p): AdminProductSummary => {
+    const own = skuOf.get(p.id) ?? [], offered = offerOf.get(p.id) ?? [];
+    return {
+      ...p,
+      categories: (categoryOf.get(p.id) ?? []).map((row) => row.slug),
+      sku_count: own.length,
+      variant_keys: own.map((row) => row.variant_key),
+      offer_count: offered.length,
+      published_offer_count: offered.filter((o) => o.status === "PUBLISHED").length,
+      stale_offer_count: offered.filter((o) => !isFresh(o.observed_at, o.expires_at, nowIso)).length,
+      pending_evidence_count: (sourceOf.get(p.id)?.[0]?.n ?? 0) + (jobOf.get(p.id)?.[0]?.n ?? 0),
+      photo_id: photoOf.get(p.id)?.[0]?.id ?? null,
+      // What the buyer pays now, or else the first price written down.
+      price_tjs_minor: (offered.find((o) => o.status === "PUBLISHED") ?? offered.find((o) => o.price_tjs_minor !== null))?.price_tjs_minor ?? null,
+    };
+  });
 
   return { outcome: "ok", products: out };
 }
@@ -269,68 +228,38 @@ export async function getAdminProduct(
   if (!ID.product.test(productId)) return { outcome: "not_found" };
   const nowIso = iso(now);
 
-  const product = await db
-    .prepare(
-      "SELECT id, slug, title_tj, title_ru, description_tj, description_ru, scope, tags, status, revision, updated_at FROM products WHERE id = ?",
-    )
-    .bind(productId)
-    .first<{
-      id: string;
-      slug: string;
-      title_tj: string;
-      title_ru: string;
-      description_tj: string | null;
-      description_ru: string | null;
-      scope: "educational" | "custom";
-      tags: string;
-      status: CatalogStatus;
-      revision: number;
-      updated_at: string;
-    }>();
-  if (product === null) return { outcome: "not_found" };
-
-  const categories = (
-    await db
-      .prepare(
-        "SELECT c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id WHERE pc.product_id = ? AND c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug",
-      )
-      .bind(product.id)
-      .all<{ slug: string }>()
-  ).results.map((r) => r.slug);
-
-  const skuRows = (
-    await db
-      .prepare(
-        "SELECT id, variant_key, variant_attributes, pack_qty, barcode, weight_g, status, revision FROM skus WHERE product_id = ? ORDER BY pack_qty, variant_key",
-      )
-      .bind(product.id)
-      .all<{
-        id: string;
-        variant_key: string;
-        variant_attributes: string;
-        pack_qty: number;
-        barcode: string | null;
-        weight_g: number | null;
-        status: "ACTIVE" | "RETIRED";
-        revision: number;
-      }>()
-  ).results;
-
-  const targetRefs = new Set<string>([product.id]);
-  const skus: AdminSku[] = [];
-  for (const s of skuRows) {
-    targetRefs.add(s.id);
-    const offerRows = (
-      await db
-        .prepare(
-          "SELECT id, sku_id, channel, status, price_tjs_minor, availability_state, available_qty, observed_at, expires_at, eta_min_days, eta_max_days, destination_ref, revision, updated_at FROM offers WHERE sku_id = ? ORDER BY channel",
-        )
-        .bind(s.id)
-        .all<OfferRow>()
-    ).results;
-    for (const o of offerRows) targetRefs.add(o.id);
-
-    const sources: AdminSourceSummary[] = (await listSources(db, s.id, now)).map((src) => ({
+  const [found, categoryRows, skuRows, offerRows, sourceRows, jobRows] = await db.batch([
+    db.prepare("SELECT id, slug, title_tj, title_ru, description_tj, description_ru, scope, tags, status, revision, updated_at FROM products WHERE id = ?1").bind(productId),
+    db.prepare(`SELECT c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id
+      WHERE pc.product_id = ?1 AND c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug`).bind(productId),
+    db.prepare(`SELECT id, variant_key, variant_attributes, pack_qty, barcode, weight_g, status, revision FROM skus
+      WHERE product_id = ?1 ORDER BY pack_qty, variant_key`).bind(productId),
+    db.prepare(`SELECT o.id, o.sku_id, o.channel, o.status, o.price_tjs_minor, o.availability_state, o.available_qty, o.observed_at, o.expires_at,
+      o.eta_min_days, o.eta_max_days, o.destination_ref, o.revision, o.updated_at
+      FROM offers o JOIN skus s ON s.id = o.sku_id WHERE s.product_id = ?1 ORDER BY o.channel`).bind(productId),
+    db.prepare(`SELECT x.* FROM supplier_sources x JOIN skus s ON s.id = x.sku_id WHERE s.product_id = ?1 ORDER BY x.created_at, x.id`).bind(productId),
+    db.prepare(`SELECT id, kind, state, target_kind, target_ref, blocker_code FROM agent_jobs
+      WHERE state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED') AND (target_ref = ?1
+        OR target_ref IN (SELECT id FROM skus WHERE product_id = ?1)
+        OR target_ref IN (SELECT o.id FROM offers o JOIN skus s ON s.id = o.sku_id WHERE s.product_id = ?1))
+      ORDER BY priority, created_at`).bind(productId),
+  ]) as [
+    D1Result<Omit<AdminProductDetail, "categories" | "tags" | "skus" | "pending_jobs"> & { tags: string }>,
+    D1Result<{ slug: string }>,
+    D1Result<Omit<AdminSku, "attributes" | "offers" | "sources"> & { variant_attributes: string }>,
+    D1Result<OfferRow>,
+    D1Result<Record<string, unknown>>,
+    D1Result<AdminPendingJob>,
+  ];
+  const product = found.results[0];
+  if (product === undefined) return { outcome: "not_found" };
+  const categories = categoryRows.results.map((r) => r.slug);
+  const allSources = sourceRows.results.map((row) => sourceView(row, now));
+  const skus = skuRows.results.map(({ variant_attributes, ...s }): AdminSku => ({
+    ...s,
+    attributes: JSON.parse(variant_attributes) as Record<string, string>,
+    offers: offerRows.results.filter((o) => o.sku_id === s.id).map((o) => toAdminOffer(o, nowIso)),
+    sources: allSources.filter((src) => src.skuId === s.id).map((src): AdminSourceSummary => ({
       id: src.id,
       provider: src.provider,
       listing_ref: src.listingRef,
@@ -345,31 +274,9 @@ export async function getAdminProduct(
       expires_at: src.expiresAt,
       usable: src.usable,
       revision: src.revision,
-    }));
-
-    skus.push({
-      id: s.id,
-      variant_key: s.variant_key,
-      attributes: JSON.parse(s.variant_attributes) as Record<string, string>,
-      pack_qty: s.pack_qty,
-      barcode: s.barcode,
-      weight_g: s.weight_g,
-      status: s.status,
-      revision: s.revision,
-      offers: offerRows.map((o) => toAdminOffer(o, nowIso)),
-      sources,
-    });
-  }
-
-  const refs = [...targetRefs];
-  const pendingJobs = (
-    await db
-      .prepare(
-        `SELECT id, kind, state, target_kind, target_ref, blocker_code FROM agent_jobs WHERE state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED') AND target_ref IN (${refs.map(() => "?").join(", ")}) ORDER BY priority, created_at`,
-      )
-      .bind(...refs)
-      .all<AdminPendingJob>()
-  ).results;
+    })),
+  }));
+  const pendingJobs = jobRows.results;
 
   return {
     outcome: "ok",

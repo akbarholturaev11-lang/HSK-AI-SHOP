@@ -409,6 +409,9 @@ export const adminProductSummarySchema = z
     published_offer_count: z.number().int().min(0),
     stale_offer_count: z.number().int().min(0),
     pending_evidence_count: z.number().int().min(0),
+    // The first approved photo and the price a buyer sees, for the owner's list.
+    photo_id: z.string().regex(/^med_[A-Za-z0-9_-]{22}$/).nullable().optional(),
+    price_tjs_minor: z.number().int().min(0).nullable().optional(),
   })
   .strict();
 export type AdminProductSummary = z.infer<typeof adminProductSummarySchema>;
