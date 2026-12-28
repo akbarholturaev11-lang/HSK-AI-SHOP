@@ -148,7 +148,7 @@ export async function offerRevision(db: D1Database, r: {
 // ------------------------------------------------------------------ A02.1 product list
 
 export type ListProductsResult =
-  | { outcome: "ok"; products: AdminProductSummary[] }
+  | { outcome: "ok"; products: AdminProductSummary[]; categories: { slug: string; label_tj: string; label_ru: string }[] }
   | { outcome: "unauthorized" | "forbidden" | "invalid_request" | "paused" };
 
 export async function listAdminProducts(
@@ -161,7 +161,7 @@ export async function listAdminProducts(
   const nowIso = iso(now);
 
   // One trip however many products there are (AGENTS.md, speed rules).
-  const [products, categories, skus, offers, sources, jobs, photos] = await db.batch([
+  const [products, categories, skus, offers, sources, jobs, photos, choices] = await db.batch([
     db.prepare("SELECT id, slug, title_tj, title_ru, scope, status, revision, updated_at FROM products ORDER BY updated_at DESC, id"),
     db.prepare(`SELECT pc.product_id AS owner, c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id
       WHERE c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug`),
@@ -176,6 +176,7 @@ export async function listAdminProducts(
       WHERE j.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'BLOCKED') GROUP BY 1`),
     db.prepare(`SELECT s.product_id AS owner, sku_media.id FROM sku_media JOIN skus s ON s.id = sku_media.sku_id
       WHERE sku_media.status = 'APPROVED' AND sku_media.webp_object_key IS NOT NULL ORDER BY s.pack_qty, sku_media.sort_order, sku_media.id`),
+    db.prepare("SELECT slug, label_tj, label_ru FROM categories WHERE status = 'ACTIVE' ORDER BY sort_order, slug"),
   ]) as [
     D1Result<Pick<AdminProductSummary, "id" | "slug" | "title_tj" | "title_ru" | "scope" | "status" | "revision" | "updated_at">>,
     D1Result<{ owner: string; slug: string }>,
@@ -184,6 +185,7 @@ export async function listAdminProducts(
     D1Result<{ owner: string; n: number }>,
     D1Result<{ owner: string | null; n: number }>,
     D1Result<{ owner: string; id: string }>,
+    D1Result<{ slug: string; label_tj: string; label_ru: string }>,
   ];
   const of = <T extends { owner: string | null }>(rows: D1Result<T>) => {
     const byOwner = new Map<string | null, T[]>();
@@ -208,7 +210,7 @@ export async function listAdminProducts(
     };
   });
 
-  return { outcome: "ok", products: out };
+  return { outcome: "ok", products: out, categories: choices.results };
 }
 
 // ------------------------------------------------------------------ A02.2 product detail

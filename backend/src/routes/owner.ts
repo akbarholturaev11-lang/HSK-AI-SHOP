@@ -269,7 +269,7 @@ owner.post("/step-up/bridge", async (c) => {
 owner.get("/products", async (c) => {
   const r = await listAdminProducts(c.env.SHOP_DB, c.get("principal"));
   if (r.outcome !== "ok") return catalogError(c, r.outcome);
-  return c.json({ products: r.products }, 200);
+  return c.json({ products: r.products, categories: r.categories }, 200);
 });
 
 // The owner opens an empty product editor using the existing private draft
