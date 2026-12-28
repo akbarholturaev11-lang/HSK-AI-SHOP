@@ -77,6 +77,9 @@ export const saveProductRequestSchema = z.object({
     alt_ru: z.string().trim().min(1).max(240),
   }).strict().optional().describe("it must show this exact item"),
   publish: z.boolean().optional().describe("false keeps it private"),
+  take_off_sale: z.object({
+    reason: z.string().trim().min(3).max(160).describe("why, in the owner's words; the owner reads it in the notice"),
+  }).strict().optional().describe("only when the owner asks: takes the product off the website. Send it with product_id or sku_id and nothing else. Only the owner puts it back"),
 }).strict();
 export type SaveProductRequest = z.infer<typeof saveProductRequestSchema>;
 
@@ -119,7 +122,7 @@ export type CatalogCommandArgs<N extends CatalogCommandName> = z.infer<(typeof C
 export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; description: string }> = {
   catalog_list_products: { command: "product.list", description: "List Shop products. Look here before creating one." },
   catalog_get_product: { command: "product.get", description: "Read one product with its variants (SKU), offers and supplier sources with price, stock and freshness." },
-  product_save: { command: "product.save", description: "Put a LakLak product on the Shop website, correct its text, price or stock, or add a photo. Send only the parts you know or change; for a price or stock change the laklak part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). Never guess a value." },
+  product_save: { command: "product.save", description: "Put a LakLak product on the Shop website, correct its text, price or stock, or add a photo. Send only the parts you know or change; for a price or stock change the laklak part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). When the owner asks to take a product off sale, send only product_id and take_off_sale with the reason; only the owner puts it back. Never guess a value." },
   catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
   catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
   catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },

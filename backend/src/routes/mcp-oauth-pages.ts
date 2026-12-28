@@ -3,7 +3,7 @@
 // kept in the browser. The passkey goes to the existing owner endpoints, and
 // what the owner approves is bound to the exact request shown here.
 import { ROUTINE_SCOPE } from "@hsk-ai-shop/shared";
-import { AGENT_DAILY_PUBLICATIONS } from "../catalog/publication";
+import { AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS } from "../catalog/publication";
 import type { AppContext } from "../http";
 import { randomSecret } from "../auth/mcp-oauth";
 import type { AuthorizationRequest } from "../auth/mcp-oauth-clients";
@@ -88,6 +88,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
     `Товарни тайёрлаш ва сайтга чиқариш, кунига ${String(AGENT_DAILY_PUBLICATIONS)} тагача`,
     "LakLak нархи ва қолдиғини ёзиш",
     "Сиз берган расмни тасдиқлаш",
+    `Сиз айтган товарни сотувдан олиш, кунига ${String(AGENT_DAILY_TAKE_OFFS)} тагача (қайтариш фақат сизда)`,
     "Кейинроқ: буюртмани тайёрлаш ва пост қўйиш",
   ]:[
     req.scope.includes("jobs.run")?"Каталог вазифаларини олиш ва бажариш":"",

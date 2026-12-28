@@ -1630,6 +1630,13 @@ paths:
                 laklak: { type: object, required: [url, price_tjs, in_stock, evidence_id] }
                 photo: { type: object, required: [evidence_id, from, alt_tj, alt_ru] }
                 publish: { type: boolean }
+                take_off_sale:
+                  type: object
+                  description: Only when the owner asks. Goes with product_id or sku_id and no other part. Only the owner puts the product back.
+                  additionalProperties: false
+                  required: [reason]
+                  properties:
+                    reason: { type: string, minLength: 3, maxLength: 160 }
       responses:
         "200":
           description: What is saved now, what the agent sends next and what waits for the owner.

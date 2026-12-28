@@ -34,8 +34,11 @@ The server, not the agent, holds these rules:
 - At most 20 products go live in a day by agents. You have no limit.
 - A price that moved more than 30 % takes the product off the website and you get one message. If the price is right, open the product and publish it. If the agent had misread it, the corrected price brings the product back by itself.
 - What you take off the website stays off until you put it back.
+- Ask an agent to take a product off sale and it sends `product_save` with the product and `take_off_sale`, which carries your reason. It is a mark of its own; `publish: false` only keeps a draft private. The server cannot see whether you asked, so every take-off leaves you a notice. The product and its facts stay, and no agent can put it back, not even with a new price. At most 20 a day, counted apart from what goes live. When several variants are on sale, the agent has to name one.
 
-Each product that goes live is listed under Хабарлар with its price and a link. The China channel is closed, so its price is not calculated here yet.
+A connection that already has the routine-work right can do this without a new approval (owner decision 2026-12-29).
+
+Each product that goes live is listed under Хабарлар with its price and a link. Each one an agent took off is listed there under Муҳим with the reason, until you close the notice or put the product back. The China channel is closed, so its price is not calculated here yet.
 
 ## Disconnect
 

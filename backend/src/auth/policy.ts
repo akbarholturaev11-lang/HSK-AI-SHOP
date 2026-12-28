@@ -389,7 +389,7 @@ export const POLICY = {
   },
   // Step 4.1. Canonical catalog. Agents with catalog.prepare draft products,
   // resolve exact SKUs and open draft offers. The routine-work right adds
-  // correcting texts, LakLak facts and the owner's photos.
+  // correcting texts, LakLak facts, the owner's photos and taking off sale.
   "product.create": {
     resource: "product",
     actors: ["owner", "agent"],
@@ -461,6 +461,15 @@ export const POLICY = {
     resource: "offer",
     actors: ["agent"],
     fields: ["listing_url", "price_tjs_minor", "availability_state", "available_qty", "evidence_id"],
+    write: "update",
+    agentScope: ROUTINE_SCOPE,
+  },
+  // Off the website at the owner's word (owner decision 2026-12-29). There is
+  // no agent action the other way: only the owner puts it back.
+  "offer.take_off_sale": {
+    resource: "offer",
+    actors: ["agent"],
+    fields: ["reason"],
     write: "update",
     agentScope: ROUTINE_SCOPE,
   },

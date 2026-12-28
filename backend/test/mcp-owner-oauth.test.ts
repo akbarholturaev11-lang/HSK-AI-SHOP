@@ -171,7 +171,7 @@ it("an earlier approval keeps only preparing; routine work reaches an agent thro
 
  const again=await setup();again.body.scope="catalog.prepare jobs.run routine.work offline_access";
  const text=await page(again);
- for(const right of ["сайтга чиқариш, кунига 20 тагача","LakLak нархи ва қолдиғини","Сиз берган расмни тасдиқлаш","буюртмани тайёрлаш ва пост","Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари"]) expect(text).toContain(right);
+ for(const right of ["сайтга чиқариш, кунига 20 тагача","LakLak нархи ва қолдиғини","Сиз берган расмни тасдиқлаш","Сиз айтган товарни сотувдан олиш, кунига 20 тагача (қайтариш фақат сизда)","буюртмани тайёрлаш ва пост","Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари"]) expect(text).toContain(right);
  const n=await (await codeExchange(again,(await grant(o,again)).code)).json() as Tokens;
  expect(n.scope).toBe("catalog.prepare jobs.run routine.work offline_access");
  const answer=await save(n.access_token);expect(answer.status).toBe(200);

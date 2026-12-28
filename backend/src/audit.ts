@@ -55,6 +55,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "offer.create": { channel: "enum" },
   "offer.edit": { channel: "enum", changed: "int" },
   "offer.observe_listing": { changed: "int", held: "int" },
+  "offer.take_off_sale": {},
   "source.attach": { verified: "int" },
   "source.observe": { changed: "int" },
   "source.retire": {},
