@@ -109,3 +109,13 @@ export function seedVideo(db: D1Database, product: string, name: string, status 
     VALUES (?,?,?,?,1000,20,'["tj","ru"]','VERIFIED_OWNED',?,'fixture',?,?,?)`)
     .bind(id22("vid", name), id22("prd", product), `video/${name}.mp4`, "a".repeat(64), status, at, at, `op_v_${name}`);
 }
+
+export function seedPhoto(db: D1Database, sku: string, name: string, status = "APPROVED", order = 0, at = "2026-12-24T08:00:00.000Z"): D1PreparedStatement[] {
+  return [
+    db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,created_at,last_operation_key)
+      VALUES (?,'listing_capture','owner','fixture','image/png',1000,?,?,?,?)`).bind(id22("ev", name), "b".repeat(64), `evidence/${name}`, at, `op_e_${name}`),
+    db.prepare(`INSERT INTO sku_media (id,sku_id,evidence_id,rights_state,accuracy_state,status,alt_tj,alt_ru,webp_object_key,webp_width,webp_height,webp_byte_size,webp_sha256,sort_order,created_by,created_at,updated_at,last_operation_key)
+      VALUES (?,?,?,'VERIFIED_OWNED','APPROVED',?,'Акс','Фото',?,512,512,1000,?,?,'fixture',?,?,?)`)
+      .bind(id22("med", name), id22("sku", sku), id22("ev", name), status, `media/${name}.webp`, "c".repeat(64), order, at, at, `op_m_${name}`),
+  ];
+}
