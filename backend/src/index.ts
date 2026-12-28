@@ -24,6 +24,7 @@ import { ownerAnalytics } from "./analytics";
 import { ownerFeedback } from "./feedback";
 import { ownerRecommendations } from "./recommendations";
 import { ownerReports } from "./reports";
+import { kantentCampaignOutcomes } from "./reports/kantent-campaign-outcomes";
 import { ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
@@ -83,6 +84,8 @@ app.use("*", async (c, next) => {
 app.get("/api/v1/health", (c) => c.json(health(), 200));
 app.all("/api/v1/health", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 app.route("/api/v1/catalog", publicCatalog);
+// Exact service-to-service reader only; never accepts an owner session.
+app.all("/internal/kantent/campaign-outcomes/:id", c => kantentCampaignOutcomes(c.req.raw, c.env));
 app.route("/", mcpOAuth);
 app.route("/", seoRoutes);
 app.route("/api/v1/auth", customerAuth);

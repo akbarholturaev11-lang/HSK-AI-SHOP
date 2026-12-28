@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {readFunnelSources} from "../../src/analytics/funnel-sources";
 import { app } from "../../src/index";
 import { OWNER_COOKIE } from "../../src/routes/operator-auth";
@@ -396,12 +397,23 @@ it("exports only reconciled campaign totals from the existing approved variant a
   });
   if (!evaluation.ok) throw Error(evaluation.reason);
   const read = () => shopCampaignOutcomes(db, evaluation.experiment.id);
+  const serviceToken = "S".repeat(43); // synthetic local fixture, not a credential
+  const serviceEnv = testEnvBindings({SHOP_DB:db,
+    SHOP_KANTENT_OUTCOMES_TOKEN_SHA256:createHash("sha256").update(serviceToken).digest("hex"),
+    SHOP_KANTENT_OUTCOMES_EXPIRES_AT:new Date(Date.now()+60_000).toISOString()});
+  const serviceUrl = "http://localhost:5173/internal/kantent/campaign-outcomes/"+evaluation.experiment.id;
+  const serviceRead = () => app.request(serviceUrl,{headers:{Authorization:"Bearer "+serviceToken}},serviceEnv);
   expect(await read()).toBeNull();
+  expect((await serviceRead()).status).toBe(404);
   await db.prepare(`INSERT INTO marketing_publications(id,material_id,destination_id,channel,state,zernio_receipt_ref,
     published_at,created_by,created_at,updated_at,last_operation_key)
     VALUES('mpub_fixture',?,'dst_fixture','instagram','PUBLISHED','protected_receipt',?,'test',?,?,'fixture_key')`)
     .bind(id, VAR_START, VAR_START, VAR_START).run();
-  expect(await read()).toMatchObject({ complete: false, counts: { sales: null, costMinor: null } });
+  const incomplete = await read();
+  expect(incomplete).toMatchObject({ complete: false, counts: { sales: null, costMinor: null } });
+  const serviceIncomplete = await serviceRead();
+  expect(serviceIncomplete.status).toBe(200);
+  expect(await serviceIncomplete.json()).toEqual(incomplete);
   await rebuildPeriodAggregate(db, { grain: "weekly", periodKey: "2026-W50", periodStart: VAR_START, periodEnd: VAR_END,
     cohortDomain: "shop_commerce", now: NOW, sourceCoverage: { shopCanonicalEventsAvailable: true, laklakVerifiedSalesAvailable: true } });
   const output = await read();
@@ -413,14 +425,24 @@ it("exports only reconciled campaign totals from the existing approved variant a
   expect(http.status).toBe(200);
   expect(http.headers.get("Cache-Control")).toBe("no-store");
   expect(await http.json()).toEqual(output);
+  expect((await app.request(serviceUrl,{headers:{Cookie:OWNER_COOKIE+"="+token.token}},serviceEnv)).status).toBe(401);
+  const before = await db.prepare("SELECT COUNT(*) n FROM analytics_canonical_events").first<{n:number}>();
+  const service = await serviceRead();
+  expect(service.status).toBe(200);
+  expect(service.headers.get("Cache-Control")).toBe("no-store");
+  expect(await service.json()).toEqual(output);
+  expect(await db.prepare("SELECT COUNT(*) n FROM analytics_canonical_events").first<{n:number}>()).toEqual(before);
   expect(output).toEqual({ version: 1, product: "shop", revision: 2, level: "campaign", campaign: "recall-a", source: null,
     from: VAR_START, until: VAR_END, asOf: NOW.toISOString(), complete: true,
     counts: { requests: 1, convertedRequests: null, sales: 1, refunds: 1, revenueMinor: 4000, returnedMinor: 500, costMinor: 4000 } });
   expect(JSON.stringify(output)).not.toMatch(/protected|mat_campaign|lnk_fixture|owner/);
   await recordCanonicalEvent(db, { ...event, eventKind: "refunded", dedupeKey: "other_refund", agencyFeeTjsMinor: 100 });
-  expect(await read()).toMatchObject({ complete: false, counts: { revenueMinor: null } });
+  const changed = await read();
+  expect(changed).toMatchObject({ complete: false, counts: { revenueMinor: null } });
+  expect(await (await serviceRead()).json()).toEqual(changed);
   await db.prepare("UPDATE public_links SET revision=2 WHERE id='lnk_fixture'").run();
   expect(await read()).toBeNull();
+  expect((await serviceRead()).status).toBe(404);
 });
 
 
