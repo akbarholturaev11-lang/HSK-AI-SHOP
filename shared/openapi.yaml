@@ -1630,6 +1630,13 @@ paths:
                 laklak: { type: object, required: [url, price_tjs, in_stock, evidence_id] }
                 photo: { type: object, required: [evidence_id, from, alt_tj, alt_ru] }
                 publish: { type: boolean }
+                take_off_sale:
+                  type: object
+                  description: Only when the owner asks. Goes with product_id or sku_id and no other part. Only the owner puts the product back.
+                  additionalProperties: false
+                  required: [reason]
+                  properties:
+                    reason: { type: string, minLength: 3, maxLength: 160 }
       responses:
         "200":
           description: What is saved now, what the agent sends next and what waits for the owner.
@@ -2262,6 +2269,33 @@ paths:
         "403": {description: Not an authorized same-origin owner.}
         "404": {description: No eligible recorded request and outbox pair.}
         "409": {description: Job continuation could not be resolved.}
+  /api/v1/owner/finance/rates:
+    get:
+      summary: Read the latest recorded exchange rate of each currency to the somoni
+      responses:
+        "200": {description: Currency, rate in millionths, when it was seen and until when it counts.}
+        "403": {description: Owner authority required.}
+    post:
+      summary: Record what one yuan or dollar costs the Shop now, with a picture; it counts for three days.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currency, rate_micros, evidence_ref, observed_at]
+              properties:
+                currency: {type: string, enum: [CNY, USD]}
+                rate_micros: {type: integer, minimum: 10000, maximum: 1000000000}
+                evidence_ref: {type: string, description: The owner's own supplier_document.}
+                observed_at: {type: string, format: date-time}
+      responses:
+        "200": {description: The id of the recorded rate.}
+        "400": {description: "Malformed, a foreign picture, or a rate seen more than three days ago."}
+        "403": {description: Owner authority required.}
   /api/v1/owner/finance/settings:
     get:
       summary: Read the saved owner finance policy values without exposing internal evidence or changing them
@@ -2358,6 +2392,35 @@ paths:
           description: Current tasks and evidence; unknown spend is not represented as a purchase
         "403":
           description: Owner authority required
+  /api/v1/owner/custom-commerce/purchases/{ref}:
+    post:
+      summary: Record once what the owner bought for a paid order, or that the result is unclear or came to nothing.
+      description: >-
+        The result `purchased` needs a one-use passkey receipt bound to this exact body. After `unknown`
+        buying again stays closed until the owner says which it was. It pays nothing by itself.
+      parameters:
+        - {name: ref, in: path, required: true, schema: {type: string}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: X-Step-Up-Receipt, in: header, required: false, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [result, expected_order_revision]
+              properties:
+                result: {type: string, enum: [purchased, unknown, not_purchased]}
+                expected_order_revision: {type: integer, minimum: 1}
+                supplier_order: {type: string, minLength: 2, maxLength: 120, description: With purchased only.}
+                paid_minor: {type: integer, minimum: 1, description: "With purchased only; all that was paid, in the currency of the quote."}
+                purchased_at: {type: string, format: date-time, description: With purchased only.}
+                evidence_ref: {type: string, description: With purchased only; the owner's own picture.}
+      responses:
+        "200": {description: "The state, the order revision, and what is still owed to the buyer or was paid above the agreed price."}
+        "403": {description: Owner authority or a passkey for exactly this content required.}
+        "409": {description: "The order changed, was bought already or is being paid back."}
   /api/v1/owner/logistics/batches:
     get:
       summary: Read a page of recorded owner cargo batches

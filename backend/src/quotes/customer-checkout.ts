@@ -11,7 +11,7 @@ import { quarantinedSql } from "../recovery/gates";
 import { previewCustomCheckoutCosts, type CustomCheckoutCostInput } from "./checkout-costs";
 import {
   customCheckoutCurrentDocs, customCheckoutCustomerEligible, customCheckoutMatchPinnedRoute, customCheckoutNoExistingObligation,
-  customCheckoutPolicyEligible, customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation,
+  customCheckoutPolicyEligible, customCheckoutRouteJoins, customCheckoutValidCustomer, newShopOrderAllowed, pinnedCustomQuoteCalculation, supplierProofOf,
 } from "./checkout-authority";
 
 const ACTION = "order.accept_reviewed_quote";
@@ -29,8 +29,8 @@ const consentBase = `FROM orders o
   JOIN custom_checkout_policy_versions policy ON policy.version = binding.policy_version AND (${customCheckoutPolicyEligible})
   JOIN custom_checkout_source_reviews review ON review.id = binding.source_review_id AND review.order_id = o.id
     AND review.draft_id = q.draft_id AND review.supplier_evidence_ref = q.source_evidence_ref
-  JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document' AND se.owner_kind = 'owner'
-    AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}`;
+  JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document'
+    AND ${supplierProofOf("se", "review")} AND NOT ${quarantinedSql("evidence", "se.id")}`;
 const consentContext = `${consentBase} ${customCheckoutRouteJoins}`;
 const preConsentEligible = `o.customer_id = ? AND o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
   AND o.order_status = 'quote_ready' AND (${customCheckoutNoExistingObligation})

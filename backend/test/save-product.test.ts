@@ -6,7 +6,7 @@ import type { SavedProduct } from "@hsk-ai-shop/shared";
 import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
 import { editOffer } from "../src/catalog/admin";
-import { AGENT_DAILY_PUBLICATIONS, createD1PricePolicy, publishWebsiteOffer } from "../src/catalog/publication";
+import { AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS, createD1PricePolicy, publishWebsiteOffer } from "../src/catalog/publication";
 import { laklakListing, saveProduct } from "../src/catalog/save-product";
 import { uploadEvidence } from "../src/evidence/store";
 import { updateFinanceSettings } from "../src/finance/capacity";
@@ -64,6 +64,14 @@ async function ownerPublishes(offerId: string) {
   const { revision } = await one<{ revision: number }>("SELECT revision FROM offers WHERE id = ?", offerId);
   return publishWebsiteOffer(db, owner, { key: key("own"), offerId, expectedRevision: revision, pricePolicy: createD1PricePolicy(db) });
 }
+// A notice that already used one of a day's numbers.
+const shopDay = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "");
+const seedNotice = (kind: "pub" | "off", n: number, day = shopDay()) => {
+  const at = new Date().toISOString();
+  return db.prepare(`INSERT INTO owner_alerts (id, dedupe_key, category, severity, channel, title, summary, canonical_action_path, state, cooldown_until, created_at, updated_at)
+    VALUES (?, ?, 'report_digest', 'routine', 'telegram', 'fixture', 'fixture', '/admin/products', 'RESOLVED', ?, ?, ?)`).bind(`alt_${kind}${day}_${String(n).padStart(2, "0")}`, `fixture:${String(n)}`, at, at, at).run();
+};
+const numbered = async (n: number) => ({ text: { ...text, slug: `cards-${String(n)}`, title_ru: `Карточки ${String(n)}` }, variant, laklak: await listing({ url: `https://laklak.tj/ru/products/${String(910 + n)}` }), photo: await photo() });
 
 beforeEach(async () => {
   ({ mf, db, media } = await localStack());
@@ -269,21 +277,17 @@ describe("what still belongs to the owner", () => {
   });
 
   it("at most 20 go live in a day, also when two agents publish at once; the owner has no limit", async () => {
-    const at = new Date().toISOString(), day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "");
-    const seed = (n: number, prefix = day) => db.prepare(`INSERT INTO owner_alerts (id, dedupe_key, category, severity, channel, title, summary, canonical_action_path, state, cooldown_until, created_at, updated_at)
-      VALUES (?, ?, 'report_digest', 'routine', 'telegram', 'fixture', 'fixture', '/admin/products', 'RESOLVED', ?, ?, ?)`).bind(`alt_pub${prefix}_${String(n).padStart(2, "0")}`, `fixture:${String(n)}`, at, at, at).run();
-    for (let n = 1; n <= 25; n++) await seed(n, "20260101");
-    for (let n = 1; n <= AGENT_DAILY_PUBLICATIONS - 2; n++) await seed(n);
-    const make = async (n: number) => ({ text: { ...text, slug: `cards-${String(n)}`, title_ru: `Карточки ${String(n)}` }, variant, laklak: await listing({ url: `https://laklak.tj/ru/products/${String(910 + n)}` }), photo: await photo() });
-    const [a, b, c] = [await make(1), await make(2), await make(3)];
+    for (let n = 1; n <= 25; n++) await seedNotice("pub", n, "20260101");
+    for (let n = 1; n <= AGENT_DAILY_PUBLICATIONS - 2; n++) await seedNotice("pub", n);
+    const [a, b, c] = [await numbered(1), await numbered(2), await numbered(3)];
     const both = await Promise.all([call(a), call(b)]);
     expect(both.map((r) => r.on_website)).toEqual([true, true]);
-    expect(await count("owner_alerts", `id GLOB 'alt_pub${day}_*'`)).toBe(20);
+    expect(await count("owner_alerts", `id GLOB 'alt_pub${shopDay()}_*'`)).toBe(20);
     const waits = await call(c);
     expect(waits).toMatchObject({ on_website: false, to_fix: [expect.stringContaining("repeat this call tomorrow")] });
     expect((await ownerPublishes(String(waits.offer_id))).outcome).toBe("published");
     // The next day the same product goes through.
-    const d = await call(await make(4));
+    const d = await call(await numbered(4));
     expect(d.on_website).toBe(false);
     const tomorrow = new Date(Date.now() + 24 * 3600_000);
     expect(await saveProduct(db, agent, key(), { product_id: String(d.product_id) }, { media, origin: ORIGIN, now: tomorrow })).toMatchObject({ outcome: "ok", saved: { on_website: true } });
@@ -305,6 +309,145 @@ describe("what still belongs to the owner", () => {
   });
 });
 
+describe("off sale at the owner's word", () => {
+  withLimits();
+  const off = { on_website: false, url: null, to_fix: [], waits_for_owner: ["This product was taken off the website. Only the owner puts it back."] };
+  const reason = "Мавсум тугади";
+  const status = async (offerId: unknown) => (await one<{ status: string }>("SELECT status FROM offers WHERE id = ?", String(offerId))).status;
+  // What a buyer meets: the product in Home and search, and its price, link and photo on its own page.
+  const read = async (path: string) => JSON.stringify(await (await app.request(`/api/v1/catalog/${path}`, {}, env())).json());
+  const sold = async () => {
+    const page = await read("products/hsk-1-cards");
+    return [(await read("home")).includes("hsk-1-cards"), (await read("search?q=")).includes("hsk-1-cards"), page.includes("4550"), page.includes(URL_RU), page.includes("/api/v1/catalog/media/")];
+  };
+  const everywhere = Array<boolean>(5).fill(true), nowhere = Array<boolean>(5).fill(false);
+
+  it("takes it off the website once, tells the owner why, and only the owner puts it back", async () => {
+    const live = await call(await complete()), operation = key();
+    expect(await sold()).toEqual(everywhere);
+    const args = { product_id: live.product_id, take_off_sale: { reason } };
+    const taken = await call(args, operation);
+    expect(taken).toMatchObject({ isError: false, product_id: live.product_id, sku_id: live.sku_id, offer_id: live.offer_id, ...off });
+    expect(await sold()).toEqual(nowhere);
+    // The same state as the owner's own button: the product and its facts stay.
+    expect(await one("SELECT o.status, o.price_tjs_minor AS price, p.status AS product FROM offers o JOIN skus s ON s.id = o.sku_id JOIN products p ON p.id = s.product_id"))
+      .toEqual({ status: "UNPUBLISHED", price: 4550, product: "PUBLISHED" });
+    expect(await one("SELECT reason, changed_fields, actor FROM catalog_revisions WHERE entity_type = 'offer' ORDER BY material_revision DESC LIMIT 1"))
+      .toEqual({ reason: `taken_off: ${reason}`, changed_fields: '["status"]', actor: "agent:claude" });
+    expect(await count("audit_events", "action = 'offer.take_off_sale' AND outcome = 'applied'")).toBe(1);
+    expect(await one("SELECT title, summary, state, severity, canonical_action_path AS path FROM owner_alerts WHERE dedupe_key = ?", `taken_off:${String(live.offer_id)}`)).toMatchObject({
+      title: "Сотувдан олинди: Карточки HSK 1", summary: expect.stringContaining(reason) as string,
+      state: "OPEN", severity: "material", path: `/admin/products?record=${String(live.product_id)}`,
+    });
+
+    // A lost answer, or the owner asking twice: nothing is written again.
+    const writes = await count("operation_journal");
+    expect(await call(args, operation)).toEqual(taken);
+    expect(await call(args)).toEqual(taken);
+    expect(await count("operation_journal")).toBe(writes);
+
+    // Whatever an agent sends next, a new price included, it stays off.
+    expect(await call({ ...await complete(), publish: true })).toMatchObject(off);
+    expect(await call({ laklak: await listing({ price_tjs: 46 }) })).toMatchObject({ ...off, price_tjs: 46 });
+    const { revision } = await one<{ revision: number }>("SELECT revision FROM offers");
+    expect((await editOffer(db, agent, { key: key(), offerId: String(live.offer_id), expectedRevision: revision, status: "DRAFT" })).outcome).toBe("forbidden");
+
+    expect((await ownerPublishes(String(live.offer_id))).outcome).toBe("published");
+    expect(await one("SELECT state, resolved_by FROM owner_alerts WHERE dedupe_key = ?", `taken_off:${String(live.offer_id)}`)).toEqual({ state: "RESOLVED", resolved_by: "owner:akbarshoh" });
+    // A late repeat of the old call does not undo the owner's hand.
+    expect(await call(args, operation)).toMatchObject({ isError: true, error: { code: "operation_key_reused" } });
+    expect((await sold()).slice(0, 2)).toEqual([true, true]);
+  });
+
+  it("a price put right does not bring it back, whatever the reason says", async () => {
+    const live = await call(await complete());
+    const seen = await listing({ price_tjs: 455 });
+    expect((await call({ laklak: seen })).on_website).toBe(false);
+    // Off because of the price; now the owner wants it off for good.
+    expect(await call({ product_id: live.product_id, take_off_sale: { reason: "price_jump" } })).toMatchObject(off);
+    expect(await one("SELECT state FROM owner_alerts WHERE dedupe_key = ?", `price_jump:${String(live.offer_id)}`)).toEqual({ state: "RESOLVED" });
+    expect(await call({ laklak: { ...seen, price_tjs: 46 } })).toMatchObject({ ...off, price_tjs: 46 });
+    expect(await status(live.offer_id)).toBe("UNPUBLISHED");
+  });
+
+  it("goes alone, with the id of a product that exists and a reason", async () => {
+    const live = await call(await complete());
+    const mark = { take_off_sale: { reason } }, laklak = await listing();
+    const writes = await count("operation_journal");
+    for (const args of [mark, { ...mark, product_id: live.product_id, publish: true }, { ...mark, laklak }, { ...mark, product_id: live.product_id, text }]) {
+      expect(await call(args)).toMatchObject({ isError: false, product_id: null, to_fix: [expect.stringMatching(/^take_off_sale: nothing was taken off/)] });
+    }
+    expect(await call({ ...mark, product_id: "prd_0000000000000000000000" })).toMatchObject({ isError: true, error: { code: "not_found" } });
+    expect(await call({ product_id: live.product_id, take_off_sale: { reason: " " } })).toMatchObject({ isError: true, error: { code: "invalid_request" } });
+    expect(await count("operation_journal")).toBe(writes);
+    expect(await status(live.offer_id)).toBe("PUBLISHED");
+  });
+
+  it("asks which variant when several are on sale, and leaves the others", async () => {
+    const small = await call(await complete());
+    const big = await call({ product_id: small.product_id, variant: { ...variant, pack_qty: 300 }, laklak: await listing({ url: "https://laklak.tj/ru/products/900000000102", price_tjs: 80 }), photo: await photo() });
+    expect(big).toMatchObject({ product_id: small.product_id, on_website: true });
+    const both = await call({ product_id: small.product_id, take_off_sale: { reason } });
+    expect(both).toMatchObject({ on_website: true, url: small.url, sku_id: null, offer_id: null });
+    expect(both.to_fix).toEqual([expect.stringContaining(String(small.sku_id))]);
+    expect(both.to_fix[0]).toContain(String(big.sku_id));
+    expect(await call({ sku_id: big.sku_id, take_off_sale: { reason } })).toMatchObject({ offer_id: big.offer_id, ...off });
+    expect([await status(small.offer_id), await status(big.offer_id)]).toEqual(["PUBLISHED", "UNPUBLISHED"]);
+    // One is left, so the product is enough.
+    expect(await call({ product_id: small.product_id, take_off_sale: { reason } })).toMatchObject({ offer_id: small.offer_id, ...off });
+  });
+
+  it("changes nothing for a draft or for what the owner already took down", async () => {
+    const draft = await call({ ...await complete(), publish: false });
+    const args = { product_id: draft.product_id, take_off_sale: { reason } };
+    const writes = await count("operation_journal");
+    expect(await call(args)).toMatchObject({ offer_id: draft.offer_id, on_website: false, to_fix: [], waits_for_owner: [] });
+    expect(await count("operation_journal")).toBe(writes);
+    expect(await status(draft.offer_id)).toBe("DRAFT");
+    const { revision } = await one<{ revision: number }>("SELECT revision FROM offers");
+    expect((await editOffer(db, owner, { key: key("down"), offerId: String(draft.offer_id), expectedRevision: revision, status: "UNPUBLISHED" })).outcome).toBe("applied");
+    expect(await call(args)).toMatchObject(off);
+    expect(await count("owner_alerts")).toBe(0);
+  });
+
+  it("at most 20 in a day, counted apart from what goes live, also when two agents do it at once", async () => {
+    const [a, b, c] = [await call(await numbered(1)), await call(await numbered(2)), await call(await numbered(3))];
+    for (let n = 1; n <= AGENT_DAILY_TAKE_OFFS - 2; n++) await seedNotice("off", n);
+    const take = (p: SavedProduct) => call({ product_id: p.product_id, take_off_sale: { reason } });
+    expect((await Promise.all([take(a), take(b)])).map((r) => r.on_website)).toEqual([false, false]);
+    expect(await count("owner_alerts", `id GLOB 'alt_off${shopDay()}_*'`)).toBe(20);
+    expect(await take(c)).toMatchObject({ isError: false, on_website: true, to_fix: [expect.stringMatching(/^take_off_sale: 20 products/)], waits_for_owner: [] });
+    expect(await status(c.offer_id)).toBe("PUBLISHED");
+    expect((await call(await numbered(4))).on_website).toBe(true);
+    const tomorrow = new Date(Date.now() + 24 * 3600_000);
+    expect(await saveProduct(db, agent, key(), { product_id: String(c.product_id), take_off_sale: { reason } }, { media, origin: ORIGIN, now: tomorrow })).toMatchObject({ outcome: "ok", saved: { on_website: false } });
+  });
+
+  it("two agents on one product: it leaves once, with one notice", async () => {
+    const live = await call(await complete()), second = await issue("agent", "chatgpt", ["catalog.prepare", "jobs.run", "routine.work"]);
+    const args = { product_id: live.product_id, take_off_sale: { reason } };
+    const answers = await Promise.all([call(args), call(args, key(), second.secret)]);
+    // The slower one either finds it done or is told to read again.
+    for (const r of answers) expect(r.isError ? r.error?.code : r.on_website).toBe(r.isError ? "revision_conflict" : false);
+    expect(answers.some((r) => !r.isError)).toBe(true);
+    expect(await count("owner_alerts", "dedupe_key GLOB 'taken_off:*'")).toBe(1);
+    expect(await call(args, key(), second.secret)).toMatchObject(off);
+  });
+
+  it("without the right, under a pause or after the connection ended it stays on sale", async () => {
+    const live = await call(await complete()), args = { product_id: String(live.product_id), take_off_sale: { reason } };
+    const before = await issue("agent", "before", ["catalog.prepare", "jobs.run"]);
+    expect(await call(args, key(), before.secret)).toMatchObject({ isError: true, error: { code: "forbidden" } });
+    await db.prepare("UPDATE shop_pauses SET active = 1 WHERE id = 'automation'").run();
+    expect(await call(args)).toMatchObject({ isError: true, error: { code: "paused" } });
+    await db.prepare("UPDATE shop_pauses SET active = 0 WHERE id = 'automation'").run();
+    await revokeCredential(db, agent.credentialId);
+    expect(await saveProduct(db, agent, key(), args, { media, origin: ORIGIN })).toEqual({ outcome: "revoked" });
+    expect(await status(live.offer_id)).toBe("PUBLISHED");
+    expect(await count("owner_alerts", "dedupe_key GLOB 'taken_off:*'")).toBe(0);
+  });
+});
+
 describe("before the owner has set the profit limits", () => {
   it("says so in plain words", async () => {
     expect(await call(await complete())).toMatchObject({ on_website: false, to_fix: [], waits_for_owner: [expect.stringContaining("profit limits")] });
@@ -321,7 +464,11 @@ describe("what the agent is shown", () => {
       expect(without).toContain(old);
     }
     expect(without).not.toContain("product_save");
-    expect(withRight.length).toBeLessThan(without.length);
-    expect((await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} })).instructions).toMatch(/^HSK AI Shop.*\nLakLak product on the website: .*one product_save/);
+    // Orders from China are three more tools, and only with the right.
+    const orders = ["order_list", "order_get", "order_save"];
+    expect(withRight).toEqual(expect.arrayContaining(orders));
+    expect(without.filter((name) => orders.includes(name))).toEqual([]);
+    expect(withRight.length - orders.length).toBeLessThan(without.length);
+    expect((await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} })).instructions).toMatch(/^HSK AI Shop.*\nLakLak product on the website: .*one product_save[^]*\nThe owner asks to take a product off sale: .*take_off_sale.*Only the owner puts it back\./);
   });
 });

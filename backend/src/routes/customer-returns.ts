@@ -97,7 +97,8 @@ const cancellationQuery=`SELECT o.id, i.id AS item, i.quantity
     AND o.procurement_state IN ('not_started','sourcing','quote_ready','quote_expired') AND o.logistics_state='not_started'
     AND NOT EXISTS(SELECT 1 FROM order_items other WHERE other.order_id=o.id AND other.id<>i.id)
     AND NOT EXISTS(SELECT 1 FROM order_capital_applications x WHERE x.order_ref=o.order_ref)
-    AND NOT EXISTS(SELECT 1 FROM procurement_preparation_tasks t WHERE t.order_ref=o.order_ref)
+    AND NOT EXISTS(SELECT 1 FROM procurement_preparation_tasks t JOIN procurement_purchase_attempts a ON a.task_id=t.id
+      AND a.status IN ('in_progress','outcome_unknown','confirmed_purchased') WHERE t.order_ref=o.order_ref)
     AND NOT EXISTS(SELECT 1 FROM cargo_parcels cp WHERE cp.order_ref=o.order_ref)`;
 customerReturns.get("/orders/:order/cancellation",async(c)=>{
   const p=c.get("principal"),id=order.safeParse(c.req.param("order"));

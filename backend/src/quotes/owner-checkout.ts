@@ -13,7 +13,7 @@ import { recoverableFxGate } from "./checkout-fx-gate";
 import { quarantinedSql } from "../recovery/gates";
 import {
   customCheckoutCurrentDocs, customCheckoutCustomerEligible, customCheckoutNoExistingObligation, customCheckoutPolicyEligible,
-  customCheckoutRouteJoins, customCheckoutValidOwner, newShopOrderAllowed,
+  customCheckoutRouteJoins, customCheckoutValidOwner, newShopOrderAllowed, supplierProofOf,
 } from "./checkout-authority";
 
 const REVIEW = "order.verify_quote_source";
@@ -21,12 +21,16 @@ const SEND = "order.issue_reviewed_quote";
 const revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const evidenceIdentifier = z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/);
+export const supplierUrl = z.url({ protocol: /^https$/ }).min(8).max(500);
+export const variantSpec = z.string().trim().min(1).max(240);
 const sourceBody = z.object({
   expected_order_revision: revision.min(1), expected_draft_revision: revision.min(1),
   evidence_ref: evidenceIdentifier, source_unit_cost_minor: z.number().int().min(1).max(100_000_000),
   source_currency: z.enum(["CNY", "TJS", "USD"]), available_quantity: z.number().int().min(1).max(1000),
   parcel_grams: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   parcel_cm3: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  // The link and the exact choice on it: what is bought once the money came.
+  source_url: supplierUrl, exact_variant_spec: variantSpec,
   observed_at: z.string().datetime({ offset: false }), valid_until: z.string().datetime({ offset: false }),
   exact_non_discounted_source_reviewed: z.literal(true), goods_and_shipment_terms_reviewed: z.literal(true),
 }).strict();
@@ -45,8 +49,8 @@ const orderWithoutAuthority = `o.order_kind = 'custom_inquiry' AND o.contract_mo
   AND (${customCheckoutNoExistingObligation})`;
 const quoteReview = `JOIN custom_checkout_source_reviews review ON review.draft_id = draft.id AND review.draft_revision = draft.revision
     AND review.order_id = o.id AND review.verified_quantity >= item.quantity
-  JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document' AND se.owner_kind = 'owner'
-    AND se.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "se.id")}`;
+  JOIN evidence_objects se ON se.id = review.supplier_evidence_ref AND se.kind = 'supplier_document'
+    AND ${supplierProofOf("se", "review")} AND NOT ${quarantinedSql("evidence", "se.id")}`;
 const reviewLive = `julianday(review.observed_at) <= julianday('now') AND julianday(review.valid_until) > julianday('now')`;
 
 export async function recordOwnerQuoteSourceReview(db: D1Database, p: Principal, ref: string, key: string, raw: unknown) {
@@ -72,8 +76,8 @@ export async function recordOwnerQuoteSourceReview(db: D1Database, p: Principal,
   const won = `EXISTS (SELECT 1 FROM custom_checkout_source_reviews WHERE id = ? AND operation_key = ?)`;
   const res = await db.batch([
     db.prepare(`INSERT INTO custom_checkout_source_reviews (id, draft_id, draft_revision, order_id, supplier_evidence_ref,
-      source_unit_cost_minor, source_currency, verified_quantity, verified_parcel_grams, verified_parcel_cm3, approved_by, observed_at, valid_until, operation_key)
-      SELECT ?, draft.id, draft.revision, o.id, ev.id, ?, ?, ?, ?, ?, ?, ?, ?, ? ${localDraft}
+      source_unit_cost_minor, source_currency, verified_quantity, verified_parcel_grams, verified_parcel_cm3, source_url, exact_variant_spec, approved_by, observed_at, valid_until, operation_key)
+      SELECT ?, draft.id, draft.revision, o.id, ev.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${localDraft}
       JOIN evidence_objects ev ON ev.id = ? AND ev.kind = 'supplier_document' AND ev.owner_kind = 'owner' AND ev.owner_ref = ?
         AND NOT ${quarantinedSql("evidence", "ev.id")}
       WHERE o.order_ref = ? AND o.revision = ? AND draft.revision = ? AND item.quantity <= ? AND ${orderWithoutAuthority}
@@ -81,7 +85,7 @@ export async function recordOwnerQuoteSourceReview(db: D1Database, p: Principal,
         AND julianday(?) <= julianday('now') AND julianday(?) > julianday('now')
         AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)
       ON CONFLICT DO NOTHING`)
-      .bind(id, v.source_unit_cost_minor, v.source_currency, v.available_quantity, v.parcel_grams ?? null, v.parcel_cm3 ?? null, p.ref, v.observed_at, v.valid_until, key,
+      .bind(id, v.source_unit_cost_minor, v.source_currency, v.available_quantity, v.parcel_grams ?? null, v.parcel_cm3 ?? null, v.source_url, v.exact_variant_spec, p.ref, v.observed_at, v.valid_until, key,
         v.evidence_ref, p.ref, ref, v.expected_order_revision, v.expected_draft_revision, v.available_quantity,
         p.credentialId, p.ref, v.observed_at, v.valid_until, key),
     db.prepare(`INSERT INTO operation_journal (operation_key, actor, action, payload_hash, resource_type, resource_id, expected_revision, result_revision)
@@ -110,12 +114,13 @@ type ReadyRoute = CustomCheckoutCostInput & { policy_version: number; coverage_i
 export async function readOwnerQuoteCheckoutReadiness(db: D1Database, p: Principal, ref: string) {
   if (!isOwner(p)) return null;
   const current = await db.prepare(`SELECT o.revision AS order_revision, o.active_quote_revision AS quote_revision, draft.revision AS draft_revision,
-    review.id AS source_review, (${validDraftAmounts}) AS has_amounts ${localDraft}
+    review.id AS source_review, review.source_url, review.exact_variant_spec, review.supplier_evidence_ref, review.prepared_by IS NOT NULL AS by_agent, (${validDraftAmounts}) AS has_amounts ${localDraft}
     LEFT JOIN custom_checkout_source_reviews review ON review.draft_id = draft.id AND review.draft_revision = draft.revision
       AND review.order_id = o.id AND (${reviewLive}) AND EXISTS (SELECT 1 FROM evidence_objects ev WHERE ev.id = review.supplier_evidence_ref
-        AND ev.kind = 'supplier_document' AND ev.owner_kind = 'owner' AND ev.owner_ref = review.approved_by AND NOT ${quarantinedSql("evidence", "ev.id")})
+        AND ev.kind = 'supplier_document' AND ${supplierProofOf("ev", "review")} AND NOT ${quarantinedSql("evidence", "ev.id")})
     WHERE o.order_ref = ? AND ${orderWithoutAuthority} AND ${customCheckoutValidOwner}`)
-    .bind(ref, p.credentialId, p.ref).first<{ order_revision: number; quote_revision: number; draft_revision: number; source_review: string | null; has_amounts: number | null }>();
+    .bind(ref, p.credentialId, p.ref).first<{ order_revision: number; quote_revision: number; draft_revision: number; source_review: string | null;
+      source_url: string | null; exact_variant_spec: string | null; supplier_evidence_ref: string | null; by_agent: number; has_amounts: number | null }>();
   if (!current) return null;
   const routes = await db.prepare(`SELECT policy.version AS policy_version, cov.id AS coverage_id, cov.revision AS coverage_revision,
       cs.version AS carrier_version, locality.id AS delivery_locality_id, map.revision AS locality_link_revision, cov.pickup_point_name,
@@ -134,7 +139,7 @@ export async function readOwnerQuoteCheckoutReadiness(db: D1Database, p: Princip
     checked.push({policy_version,coverage_id,coverage_revision,carrier_version,delivery_locality_id,locality_link_revision,pickup_point_name,
       locality_tj,locality_ru,supplier_tjs_minor:price.supplier_tjs_minor,freight_tjs_minor:price.freight_tjs_minor,freight_mode:price.freight_mode});
   }
-  return { ...current, has_amounts: current.has_amounts === 1, pricing_unconfirmed: routes.results.length > 0 && checked.length === 0, routes: checked };
+  return { ...current, by_agent: current.by_agent === 1, has_amounts: current.has_amounts === 1, pricing_unconfirmed: routes.results.length > 0 && checked.length === 0, routes: checked };
 }
 
 export async function issueOwnerReviewedQuote(db: D1Database, p: Principal, ref: string, key: string, raw: unknown) {

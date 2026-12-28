@@ -17,11 +17,17 @@ import { runUpdate } from "../operations";
 import { OFFER_MATERIAL_COLUMNS, offerRevision, type OfferMaterial } from "./admin";
 import { createOffer, createProduct, editProductText, normalizeValue, resolveSku, type CatalogDenial } from "./index";
 import { listingTextProblems } from "./listing-text";
-import { AGENT_DAILY_PUBLICATIONS, createD1PricePolicy, ownerNotice, priceJumpKey, publishWebsiteOffer, somoni } from "./publication";
+import {
+  AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS, countToday, createD1PricePolicy, dayNoticeId, dayNumberTaken, ownerNotice, priceJumpKey, publishWebsiteOffer,
+  somoni, takenOffKey,
+} from "./publication";
 import { SOURCE_LIMITS } from "./sources";
 
 // O4: a published price that moved further than this waits for the owner.
 export const PRICE_JUMP_PERCENT = 30;
+// What the history keeps in front of an agent's reason for a take-off, so its
+// words can never read as one of the server's own reasons.
+const TAKEN_OFF = "taken_off: ";
 
 export interface SaveProductContext {
   media: R2Bucket;
@@ -59,6 +65,7 @@ export function laklakListing(raw: string): { number: string; url: string } | nu
 }
 const listingUrls = (number: string) => ["tg", "ru", "en"].map((lang) => `https://laklak.tj/${lang}/products/${number}`);
 
+const OWNER_PUTS_BACK = "This product was taken off the website. Only the owner puts it back.";
 const NEEDS = {
   variant: "variant: pack_qty, and attributes when the item has a colour, size or level",
   laklak: "laklak: the product page, price and stock, with a new screenshot",
@@ -76,7 +83,7 @@ const BLOCKED: Partial<Record<PublicationBlocker, { fix?: string; owner?: string
   not_available: { fix: "laklak: the page shows no stock; send it again when it is back" },
   missing_or_revoked_media_rights: { fix: NEEDS.photo },
   daily_limit: { fix: `publish: ${String(AGENT_DAILY_PUBLICATIONS)} products already went live today; repeat this call tomorrow` },
-  removed_by_owner: { owner: "This product was taken off the website. Only the owner puts it back." },
+  removed_by_owner: { owner: OWNER_PUTS_BACK },
   missing_margin_policy: { owner: "The owner has to save the profit limits once in the Shop's finance settings." },
 };
 
@@ -126,6 +133,13 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
   // 2. Texts, category and tags.
   let product = await loadProduct(db, productId === null ? { slug: input.text?.slug ?? "" } : { id: productId });
   if (productId !== null && product === null) throw new Refused("not_found");
+  if (input.take_off_sale !== undefined) {
+    const alone = [input.text, input.variant, input.laklak, input.photo].every((part) => part === undefined) && input.publish !== true;
+    if (!alone || product === null) {
+      return answer(ctx.origin, null, null, null, ["take_off_sale: nothing was taken off; send it with product_id or sku_id and no other part, catalog_list_products shows the ids"]);
+    }
+    return takeOffSale(db, principal, { product, skuId, reason: input.take_off_sale.reason, stepKey, origin: ctx.origin, now });
+  }
   const text = input.text === undefined ? undefined : { ...input.text, ...(input.text.tags === undefined ? {} : { tags: plainTags(input.text.tags) }) };
   let slugTaken = false;
   if (productId === null && product !== null && product.title_ru !== text?.title_ru) {
@@ -159,7 +173,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     if (input.variant === undefined) fix.add(NEEDS.variant);
     if (input.laklak === undefined) fix.add(NEEDS.laklak);
     if (input.photo === undefined) fix.add(NEEDS.photo);
-    return { product_id: null, sku_id: null, offer_id: null, url: null, on_website: false, price_tjs: null, check_again_by: null, to_fix: [...fix], waits_for_owner: [] };
+    return answer(ctx.origin, null, null, null, fix);
   }
 
   // 3. The exact variant.
@@ -223,10 +237,14 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     } else if (r.outcome !== "published" && r.outcome !== "replayed") throw new Refused(r.outcome);
     offer = skuId === null ? null : await loadOffer(db, skuId);
   }
-  const live = offer?.status === "PUBLISHED" && product.status !== "UNPUBLISHED";
+  return answer(ctx.origin, product, skuId, offer, fix, owner);
+}
+
+function answer(origin: string, product: ProductRow | null, skuId: string | null, offer: OfferRow | null, fix: Iterable<string>, owner: Iterable<string> = []): SavedProduct {
+  const live = offer?.status === "PUBLISHED" && product !== null && product.status !== "UNPUBLISHED";
   return {
-    product_id: product.id, sku_id: skuId, offer_id: offer?.id ?? null,
-    url: live ? `${ctx.origin}/p/${product.slug}` : null, on_website: live,
+    product_id: product?.id ?? null, sku_id: skuId, offer_id: offer?.id ?? null,
+    url: live ? `${origin}/p/${product.slug}` : null, on_website: live,
     price_tjs: offer?.price_tjs_minor == null ? null : offer.price_tjs_minor / 100, check_again_by: offer?.expires_at ?? null,
     to_fix: [...fix], waits_for_owner: [...owner],
   };
@@ -250,6 +268,8 @@ const loadOffer = (db: D1Database, skuId: string) => db
   .prepare(`SELECT id, revision, ${OFFER_MATERIAL_COLUMNS.join(", ")} FROM offers WHERE sku_id = ? AND channel = 'laklak'`)
   .bind(skuId).first<OfferRow>();
 
+const material = (offer: OfferRow) => Object.fromEntries(OFFER_MATERIAL_COLUMNS.map((c) => [c, offer[c]])) as OfferMaterial;
+
 async function ownImage(db: D1Database, principal: Principal, id: string) {
   const ev = await loadEvidence(db, id);
   return ev !== null && ev.content_type.startsWith("image/") && await canReadEvidence(db, ev, principal) ? ev : null;
@@ -268,7 +288,7 @@ async function observeListing(db: D1Database, principal: Principal, i: {
   const price = Math.round(seen.price_tjs * 100);
   const inStock = seen.in_stock && seen.qty !== 0;
   const observedAt = new Date(ev.created_at).toISOString();
-  const before = Object.fromEntries(OFFER_MATERIAL_COLUMNS.map((c) => [c, offer[c]])) as OfferMaterial;
+  const before = material(offer);
   const old = offer.price_tjs_minor;
   const known = offer.status === "PUBLISHED" ? old : await priceBeforeJump(db, offer);
   const far = known !== null && known > 0 && Math.abs(price - known) * 100 > known * PRICE_JUMP_PERCENT;
@@ -315,12 +335,85 @@ async function observeListing(db: D1Database, principal: Principal, i: {
 }
 
 // The price it had on the website, when a price jump and nothing else took it
-// off. null when the owner did: that stays the owner's decision.
+// off. null when the owner did, by hand or through an agent: that stays the
+// owner's decision.
 async function priceBeforeJump(db: D1Database, offer: OfferRow): Promise<number | null> {
   if (offer.status !== "UNPUBLISHED") return null;
   const last = await db.prepare(`SELECT reason, before_values FROM catalog_revisions WHERE entity_type = 'offer' AND entity_id = ?
-    AND EXISTS (SELECT 1 FROM json_each(changed_fields) WHERE value = 'status') ORDER BY material_revision DESC LIMIT 1`).bind(offer.id).first<{ reason: string | null; before_values: string }>();
+    AND (reason GLOB ? OR EXISTS (SELECT 1 FROM json_each(changed_fields) WHERE value = 'status')) ORDER BY material_revision DESC LIMIT 1`)
+    .bind(offer.id, `${TAKEN_OFF}*`).first<{ reason: string | null; before_values: string }>();
   return last?.reason === "price_jump" ? (JSON.parse(last.before_values) as OfferRow).price_tjs_minor : null;
+}
+
+// The owner asked an agent to take a product off sale (owner decision
+// 2026-12-29). The same state as the owner's own button: the offer leaves the
+// website, the product and its facts stay. Nothing an agent sends later brings
+// it back, a corrected price included.
+async function takeOffSale(db: D1Database, principal: Principal, i: {
+  product: ProductRow; skuId: string | null; reason: string; origin: string; now: Date;
+  stepKey: (step: string, target: string, revision: number) => Promise<string>;
+}): Promise<SavedProduct> {
+  const { product, reason, now } = i;
+  const offers = (await db
+    .prepare(`SELECT o.sku_id, o.id, o.revision, ${OFFER_MATERIAL_COLUMNS.map((c) => `o.${c}`).join(", ")} FROM offers o JOIN skus s ON s.id = o.sku_id
+      WHERE s.product_id = ? AND s.status = 'ACTIVE' AND o.channel = 'laklak' ORDER BY o.id`)
+    .bind(product.id).all<OfferRow & { sku_id: string }>()).results.filter((o) => i.skuId === null || o.sku_id === i.skuId);
+  // On sale now, or off only until its price proves to have been misread.
+  const mayReturn = await Promise.all(offers.map((o) => priceBeforeJump(db, o)));
+  const open = offers.filter((o, n) => o.status === "PUBLISHED" || typeof mayReturn[n] === "number");
+  if (open.length > 1) {
+    const { url, on_website } = answer(i.origin, product, null, open.find((o) => o.status === "PUBLISHED") ?? null, []);
+    const which = `sku_id: nothing was taken off; several variants are on sale, send one call for each the owner named: ${open.map((o) => o.sku_id).join(", ")}`;
+    return { ...answer(i.origin, product, null, null, [which]), url, on_website };
+  }
+  const offer = open[0];
+  if (offer === undefined) {
+    const only = offers.length === 1 ? offers[0] : undefined;
+    return answer(i.origin, product, only?.sku_id ?? i.skuId, only ?? null, [], offers.some((o) => o.status === "UNPUBLISHED") ? [OWNER_PUTS_BACK] : []);
+  }
+
+  // One key per call and offer whatever its revision: a late repeat of this
+  // call never takes off what the owner has put back since.
+  const key = await i.stepKey("off", offer.id, 0);
+  const decision = authorize(principal, {
+    action: "offer.take_off_sale", resource: { type: "offer" }, fields: ["reason"], operationKey: key, expectedRevision: offer.revision,
+  }, now);
+  if (!decision.allow) throw new Refused(decision.code);
+  const actor = actorLabel(principal), at = now.toISOString();
+  const hash = await payloadHash("offer.take_off_sale", offer.id, { reason });
+  const before = material(offer);
+  const history = await offerRevision(db, {
+    offerId: offer.id, rowRevision: offer.revision + 1, changed: offer.status === "PUBLISHED" ? ["status"] : [], before, after: { ...before, status: "UNPUBLISHED" },
+    reason: `${TAKEN_OFF}${reason}`, evidenceRef: null, actor, key, at,
+  });
+  for (let number = await countToday(db, "off", now) + 1; number <= AGENT_DAILY_TAKE_OFFS; number++) {
+    // It stays open until the owner has seen it: an agent can mistake the product.
+    const notice = ownerNotice({
+      id: dayNoticeId("off", now, number), dedupeKey: takenOffKey(offer.id), category: "report_digest", severity: "material",
+      title: `Сотувдан олинди: ${product.title_ru}`,
+      summary: `Буни агент қилди. Сабаби: «${reason}». Қайтариш фақат сизда: товарни очиб, қайта нашр қилинг.`,
+      productId: product.id, actor, needsOwner: true, at,
+    });
+    try {
+      settled(await runUpdate(db, {
+        table: "offers", id: offer.id, expectedRevision: offer.revision,
+        operation: { key, actor, action: "offer.take_off_sale", payloadHash: hash },
+        credentialId: principal.credentialId, pauseScopes: pauseScopesFor(decision.rule, principal),
+        set: { status: "UNPUBLISHED", updated_at: at }, resourceType: "offer", rows: [history, notice],
+        // This notice takes the place of one about its price.
+        updates: [{
+          table: "owner_alerts", where: [{ column: "dedupe_key", op: "=", value: priceJumpKey(offer.id) }, { column: "state", op: "<>", value: "RESOLVED" }],
+          set: { state: "RESOLVED", resolved_by: actor, resolved_at: at, updated_at: at },
+        }],
+      }));
+      return answer(i.origin, product, offer.sku_id, await loadOffer(db, offer.sku_id), [], [OWNER_PUTS_BACK]);
+    } catch (err) {
+      if (!dayNumberTaken(err)) throw err;
+    }
+  }
+  return answer(i.origin, product, offer.sku_id, offer, [
+    `take_off_sale: ${String(AGENT_DAILY_TAKE_OFFS)} products were already taken off today; the owner can take it off in the admin panel, or repeat this call tomorrow`,
+  ]);
 }
 
 async function savePhoto(db: D1Database, principal: Principal, media: R2Bucket, i: {

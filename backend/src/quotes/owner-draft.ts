@@ -41,7 +41,7 @@ interface Current extends OwnerQuoteDraft {
   halal_eligible: number | null;
 }
 
-const allowedOrder = `o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
+export const quotableOrder = `o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.contract_model = 'wakalah_agency'
   AND o.order_status IN ('inquiry_submitted', 'quote_pending') AND o.payment_state = 'not_started'
   AND o.consent_revision = 0
   AND (o.active_quote_revision = 0 OR (o.order_status = 'quote_pending' AND EXISTS (SELECT 1 FROM quote_versions q
@@ -50,7 +50,7 @@ const allowedOrder = `o.order_ref = ? AND o.order_kind = 'custom_inquiry' AND o.
       AND json_extract(e.after_json, '$.withdrawn_quote_revision') = o.active_quote_revision)))
   AND NOT EXISTS (SELECT 1 FROM quote_versions q WHERE q.order_id = o.id AND q.accepted_at IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM payment_instructions p WHERE p.order_ref = o.order_ref)`;
-const openDraft = "status IN ('draft', 'pending_evidence')";
+export const openDraft = "status IN ('draft', 'pending_evidence')";
 const currentSql = `SELECT o.id AS order_id, i.quantity, o.revision AS order_revision,
   d.id AS draft_id, COALESCE(d.revision, 0) AS draft_revision,
   d.shipping_estimate_tjs_minor AS shipping_estimate_minor,
@@ -60,8 +60,8 @@ const currentSql = `SELECT o.id AS order_id, i.quantity, o.revision AS order_rev
   FROM orders o JOIN order_items i ON i.order_id = o.id AND i.customer_id = o.customer_id AND i.line_no = 1
   LEFT JOIN quote_drafts d ON d.id = (SELECT id FROM quote_drafts WHERE order_id = o.id AND ${openDraft}
     ORDER BY updated_at DESC, id DESC LIMIT 1)
-  WHERE ${allowedOrder} AND ${LIVE_OWNER_SQL}`;
-const commitGate = `EXISTS (SELECT 1 FROM orders o WHERE ${allowedOrder} AND o.id = ? AND o.revision = ?)
+  WHERE ${quotableOrder} AND ${LIVE_OWNER_SQL}`;
+const commitGate = `EXISTS (SELECT 1 FROM orders o WHERE ${quotableOrder} AND o.id = ? AND o.revision = ?)
   AND ${LIVE_OWNER_SQL} AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
   AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?)`;
 

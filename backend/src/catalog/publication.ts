@@ -311,8 +311,11 @@ export async function evaluateWebsitePublication(
 
 // O4, 2026-12-28. More than this waits for the next day; the owner has no limit.
 export const AGENT_DAILY_PUBLICATIONS = 20;
+// Owner decision 2026-12-29: the same number the other way, counted apart.
+export const AGENT_DAILY_TAKE_OFFS = 20;
 export const somoni = (minor: number) => `${(minor / 100).toFixed(2).replace(".", ",")} сомони`;
 export const priceJumpKey = (offerId: string) => `price_jump:${offerId}`;
+export const takenOffKey = (offerId: string) => `taken_off:${offerId}`;
 export const productRecordPath = (productId: string) => `/admin/products?record=${productId}`;
 
 // A notice for the owner, written together with the fact it tells about.
@@ -334,9 +337,14 @@ export function ownerNotice(n: {
 }
 
 // The Shop's day starts at midnight in Dushanbe (UTC+5, no daylight saving).
-const dayPrefix = (now: Date) => `alt_pub${new Date(now.getTime() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "")}_`;
-async function publishedToday(db: D1Database, now: Date): Promise<number> {
-  const row = await db.prepare("SELECT count(*) AS n FROM owner_alerts WHERE id GLOB ?").bind(`${dayPrefix(now)}*`).first<{ n: number }>();
+type DayCount = "pub" | "off";
+const dayPrefix = (kind: DayCount, now: Date) => `alt_${kind}${new Date(now.getTime() + 5 * 3600_000).toISOString().slice(0, 10).replaceAll("-", "")}_`;
+// The notice id is the day's number, so two agents can never share one: the
+// whole write of the slower one is undone and tried with the next number.
+export const dayNoticeId = (kind: DayCount, now: Date, number: number) => `${dayPrefix(kind, now)}${String(number).padStart(2, "0")}`;
+export const dayNumberTaken = (err: unknown) => /UNIQUE constraint failed: owner_alerts\.id/.test(String(err));
+export async function countToday(db: D1Database, kind: DayCount, now: Date): Promise<number> {
+  const row = await db.prepare("SELECT count(*) AS n FROM owner_alerts WHERE id GLOB ?").bind(`${dayPrefix(kind, now)}*`).first<{ n: number }>();
   return row?.n ?? 0;
 }
 
@@ -434,7 +442,7 @@ export async function publishWebsiteOffer(
   const goesLive = evalRes.row.offer_status !== "PUBLISHED";
   let today = 0;
   if (principal.kind === "agent" && goesLive) {
-    today = await publishedToday(db, now);
+    today = await countToday(db, "pub", now);
     const held: PublicationBlocker[] = [
       ...(evalRes.row.offer_status === "UNPUBLISHED" || evalRes.row.product_status === "UNPUBLISHED" ? ["removed_by_owner" as const] : []),
       ...(today >= AGENT_DAILY_PUBLICATIONS ? ["daily_limit" as const] : []),
@@ -523,10 +531,8 @@ export async function publishWebsiteOffer(
       ],
     }]),
   ];
-  // The notice id is the day's number, so two agents can never share one: the
-  // whole write of the slower one is undone and tried with the next number.
   const notice = (number: number) => ownerNotice({
-    id: `${dayPrefix(now)}${String(number).padStart(2, "0")}`, dedupeKey: `published:${evalRes.row.offer_id}`,
+    id: dayNoticeId("pub", now, number), dedupeKey: `published:${evalRes.row.offer_id}`,
     category: "report_digest", severity: "routine", title: `Сайтга чиқди: ${evalRes.row.product_title_ru}`,
     summary: `Нарх: ${somoni(evalRes.row.offer_price_tjs_minor ?? 0)}.${marginBps === null ? "" : ` Фойда: ${(marginBps / 100).toFixed(0)}%.`} Олиб ташлаш: товарни очиб, «Сотувдан олиб, ўзгартириш»ни босинг.`,
     productId: evalRes.row.product_id, actor, needsOwner: false, at: nowIso,
@@ -536,11 +542,11 @@ export async function publishWebsiteOffer(
       table: "products", where: productCondition,
       set: { status: "PUBLISHED", revision: productRevision, last_operation_key: input.key, updated_at: nowIso },
     }] : []),
-    // The owner put it back, so nothing about its price waits any more.
-    ...(principal.kind === "owner" ? [{
-      table: "owner_alerts", where: [{ column: "dedupe_key", op: "=" as const, value: priceJumpKey(evalRes.row.offer_id) }, { column: "state", op: "<>" as const, value: "RESOLVED" }],
+    // The owner put it back, so no notice about its leaving waits any more.
+    ...(principal.kind === "owner" ? [priceJumpKey, takenOffKey].map((noticeKey) => ({
+      table: "owner_alerts", where: [{ column: "dedupe_key", op: "=" as const, value: noticeKey(evalRes.row.offer_id) }, { column: "state", op: "<>" as const, value: "RESOLVED" }],
       set: { state: "RESOLVED", resolved_by: actor, resolved_at: nowIso, updated_at: nowIso },
-    }] : []),
+    })) : []),
   ];
   const write = (rows: readonly DependentInsert[]) => runUpdate(db, {
     table: "offers",
@@ -568,7 +574,7 @@ export async function publishWebsiteOffer(
       offerUpdate = await write(principal.kind === "agent" && goesLive ? [notice(number)] : []);
       break;
     } catch (err) {
-      if (!/UNIQUE constraint failed: owner_alerts\.id/.test(String(err))) throw err;
+      if (!dayNumberTaken(err)) throw err;
       if (number >= AGENT_DAILY_PUBLICATIONS) {
         return { outcome: "blocked", evaluation: { ...evalRes.evaluation, eligible: false, blockers: ["daily_limit"] } };
       }

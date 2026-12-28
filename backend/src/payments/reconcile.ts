@@ -31,6 +31,7 @@ import { journalEntry, type DependentInsert } from "../db";
 import { runCreate, runUpdate, storedResult, type OutboxEvent } from "../operations";
 import { customerNoticeSource } from "../notifications/sources";
 import { matchedReceiptPostings } from "./receipt-postings";
+import { preparePurchase } from "../procurement/paid-order";
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -291,6 +292,7 @@ interface InstructionRow {
   payment_state: string;
   salam_formed: number;
   procurement_authorized: number;
+  custom_quote_id: string | null;
 }
 
 function isValidIso(s: string): boolean {
@@ -581,13 +583,19 @@ export async function reconcileActualBankReceipt(
           id:txId, amount_minor:input.amountMinor, applied_to_intent_minor:appliedToIntentMinor,
           excess_minor:excessMinor, is_late:isLate ? 1 : 0, currency:inst.currency,
         }, inst.order_ref,"custom_agency",proof.evidenceRef,principal.ref,input.receivedAt,input.operationKey);
+        // An exact payment in time opens the purchase in the same write (task 4.1).
+        const commitId = newId("prc");
+        const purchase = canSettleIntent && reconciliationStatus === "exact"
+          ? await preparePurchase(db, principal, inst.custom_quote_id,
+              { id:commitId, instructionId:inst.id, orderRef:inst.order_ref, bankTxId:txId, key:input.operationKey })
+          : null;
         bookings.push(...rows, {table:"payment_receipt_commits",values:{
-          id:newId("prc"), bank_tx_id:txId, instruction_id:inst.id, contract_kind:"custom_agency",
+          id:commitId, bank_tx_id:txId, instruction_id:inst.id, contract_kind:"custom_agency",
           ledger_cash_entry_id:cashEntryId, ledger_liability_entry_id:liabilityEntryId, ledger_excess_entry_id:excessEntryId,
-          funds_protected:1, formation_or_authority_valid:0, item_eligibility_valid:0, procurement_task_id:null,
-          block_reason:isLate ? "late_funds_not_reformed" : shortfallMinor > 0 ? "insufficient_funds_shortfall" : "missing_custom_agency_authority",
+          funds_protected:1, formation_or_authority_valid:purchase ? 1 : 0, item_eligibility_valid:purchase ? 1 : 0, procurement_task_id:purchase?.taskId ?? null,
+          block_reason:purchase ? null : isLate ? "late_funds_not_reformed" : shortfallMinor > 0 ? "insufficient_funds_shortfall" : "missing_custom_agency_authority",
           automated_spend_executed:0, actor_ref:principal.ref, last_operation_key:input.operationKey,
-        }});
+        }}, ...(purchase?.rows ?? []));
         bookedEvents.push({type:"payment.funds_confirmed",payload:{status:reconciliationStatus,amount_minor:input.amountMinor,
           excess_minor:excessMinor,is_late:isLate ? 1 : 0}});
         if (canSettleIntent && reconciliationStatus === "exact") bookedEvents.push(customerNoticeSource("funds_confirmed"));

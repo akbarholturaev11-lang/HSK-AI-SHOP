@@ -17,6 +17,8 @@ export const ownerOrderSchema = z.object({
   created_at: z.string(),
   // The source and the amounts are checked: only the owner's yes is missing.
   quote_prepared: z.boolean().optional(),
+  // The money came and the goods are not bought yet.
+  to_purchase: z.boolean().optional(),
 }).strict();
 export type OwnerOrder = z.infer<typeof ownerOrderSchema>;
 

@@ -2,7 +2,7 @@
 
 An agent client (Claude Code, Codex or another client that can send a Bearer header) works on Shop catalog jobs over Remote MCP at `https://shop.hskai.app/api/v1/agent/mcp`. The client keeps its random bearer. The owner approves only the named client and its fingerprint with a Shop Passkey, chooses 1, 30 or 90 days, and can switch it off in the same settings row at any moment.
 
-The approval gives three scopes: `catalog.prepare` (products, intake, offers, photos, supplier sources), `jobs.run` (take, continue and finish the jobs that carry this work) and `routine.work` (finish a LakLak product by itself, `docs/shop-mcp-owner-oauth.md`). It gives no finance, order, customer or agent-administration rights. A client approved before a scope was added keeps what it had and needs a new pairing link for the rest.
+The approval gives three scopes: `catalog.prepare` (products, intake, offers, photos, supplier sources), `jobs.run` (take, continue and finish the jobs that carry this work) and `routine.work` (finish a LakLak product by itself, take one off sale when the owner asks, and prepare an order from China without learning who the buyer is, `docs/shop-mcp-owner-oauth.md`). It gives no finance, customer or agent-administration rights, and in an order it cannot send a price, confirm money, buy or refund. A client approved before a scope was added keeps what it had and needs a new pairing link for the rest.
 
 ## Connect
 

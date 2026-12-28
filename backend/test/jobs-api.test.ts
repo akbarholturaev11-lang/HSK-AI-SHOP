@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
-import { CATALOG_COMMANDS, errorCodeSchema, jobViewSchema, MCP_CATALOG_TOOLS, MCP_EVIDENCE_TOOL, PRODUCT_SAVE_TOOL, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
+import { CATALOG_COMMANDS, errorCodeSchema, jobViewSchema, MCP_CATALOG_TOOLS, MCP_EVIDENCE_TOOL, ROUTINE_TOOLS, MCP_JOB_TOOLS } from "@hsk-ai-shop/shared";
 import { app } from "../src/index";
 import { issueCredential, resolveCredential, revokeCredential } from "../src/auth/credentials";
 import { POLICY, type Principal } from "../src/auth/policy";
@@ -365,8 +365,8 @@ describe("3.7 MCP protocol", () => {
     const list = (await (await rpc("agent", "tools/list")).json()) as {
       result: { tools: { name: string; inputSchema: { type: string; additionalProperties: boolean; required?: string[] } }[] };
     };
-    // This client has no routine-work right, so product_save is not offered to it.
-    expect(list.result.tools.map((t) => t.name).sort()).toEqual([...Object.keys(MCP_JOB_TOOLS), ...Object.keys(MCP_CATALOG_TOOLS).filter((name) => name !== PRODUCT_SAVE_TOOL), MCP_EVIDENCE_TOOL].sort());
+    // This client has no routine-work right, so product_save and the order tools are not offered to it.
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual([...Object.keys(MCP_JOB_TOOLS), ...Object.keys(MCP_CATALOG_TOOLS).filter((name) => !ROUTINE_TOOLS.has(name)), MCP_EVIDENCE_TOOL].sort());
     for (const t of list.result.tools) {
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
       // Every write names its operation key.

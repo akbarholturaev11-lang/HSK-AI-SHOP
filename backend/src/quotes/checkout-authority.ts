@@ -27,6 +27,12 @@ export const customCheckoutPolicyEligible = `policy.version = (SELECT max(p.vers
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.seller_evidence_ref AND e.kind = 'supplier_document'
     AND e.owner_kind = 'owner' AND e.owner_ref = policy.approved_by AND NOT ${quarantinedSql("evidence", "e.id")})`;
 
+// The supplier's page behind a price: the owner's own capture, or the one the
+// agent that prepared this exact review took (panel plan, task 4.1). Either way
+// the price goes out only with the owner's passkey.
+export const supplierProofOf = (proof: string, review: string) => `((${proof}.owner_kind = 'owner' AND ${proof}.owner_ref = ${review}.approved_by)
+    OR (${proof}.owner_kind = 'agent' AND ${proof}.owner_ref = ${review}.prepared_by))`;
+
 // Match a selected covered warehouse and both locality catalogs, never the
 // customer's city label or an arbitrary carrier selected by the browser.
 export const customCheckoutRouteJoins = `JOIN carrier_locality_coverage cov ON cov.active = 1

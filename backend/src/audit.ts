@@ -55,6 +55,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "offer.create": { channel: "enum" },
   "offer.edit": { channel: "enum", changed: "int" },
   "offer.observe_listing": { changed: "int", held: "int" },
+  "offer.take_off_sale": {},
   "source.attach": { verified: "int" },
   "source.observe": { changed: "int" },
   "source.retire": {},
@@ -125,6 +126,11 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "procurement.mark_unknown": { status: "enum" },
   "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
   "procurement.cancel_purchase": { refund_owed_minor: "int" },
+  // Panel plan 4.1. The owner's record of a purchase and the shipment after it.
+  "order.record_purchase": { result: "enum", paid_minor: "int", over_minor: "int" },
+  "order.hold_purchase": { result: "enum" },
+  "order.move_shipment": { stage: "enum" },
+  "order.prepare_quote": { source_currency: "enum", total_minor: "int" },
   // Step 11.2. Cargo batches, parcel custody & verified vs schematic tracking (A04.2).
   "logistics.batch_create": { mode: "enum" },
   "logistics.kit_define": { components: "int" },

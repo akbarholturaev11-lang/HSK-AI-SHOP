@@ -224,6 +224,16 @@ export const POLICY = {
     ownership: true,
     pauseScope: "new_orders",
   },
+  // Panel plan 4.1. After the payment: the owner records what was bought, an
+  // agent moves the shipment. An owner pause never stops a paid order.
+  "order.record_purchase": { resource: "order", actors: ["owner"], write: "update", money: true, obligation: true, stepUp: true },
+  "order.hold_purchase": { resource: "order", actors: ["owner"], write: "update", obligation: true },
+  "order.move_shipment": { resource: "order", actors: ["agent"], write: "claim", obligation: true, agentScope: ROUTINE_SCOPE },
+  "order.read_work": { resource: "order", actors: ["agent"], write: false, agentScope: ROUTINE_SCOPE },
+  "order.prepare_quote": { resource: "order", actors: ["agent"], write: "claim", pauseScope: "automation", agentScope: ROUTINE_SCOPE },
+  // The rate a China price is calculated with (S01.04). The price itself goes
+  // out only with the owner's passkey.
+  "fx.record": { resource: "payment", actors: ["owner"], write: "create" },
   "receiving.prepare_draft": {
     resource: "payment",
     actors: ["owner"],
@@ -389,7 +399,7 @@ export const POLICY = {
   },
   // Step 4.1. Canonical catalog. Agents with catalog.prepare draft products,
   // resolve exact SKUs and open draft offers. The routine-work right adds
-  // correcting texts, LakLak facts and the owner's photos.
+  // correcting texts, LakLak facts, the owner's photos and taking off sale.
   "product.create": {
     resource: "product",
     actors: ["owner", "agent"],
@@ -461,6 +471,15 @@ export const POLICY = {
     resource: "offer",
     actors: ["agent"],
     fields: ["listing_url", "price_tjs_minor", "availability_state", "available_qty", "evidence_id"],
+    write: "update",
+    agentScope: ROUTINE_SCOPE,
+  },
+  // Off the website at the owner's word (owner decision 2026-12-29). There is
+  // no agent action the other way: only the owner puts it back.
+  "offer.take_off_sale": {
+    resource: "offer",
+    actors: ["agent"],
+    fields: ["reason"],
     write: "update",
     agentScope: ROUTINE_SCOPE,
   },
