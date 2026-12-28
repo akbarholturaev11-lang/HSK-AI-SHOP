@@ -314,15 +314,21 @@ describe("off sale at the owner's word", () => {
   const off = { on_website: false, url: null, to_fix: [], waits_for_owner: ["This product was taken off the website. Only the owner puts it back."] };
   const reason = "Мавсум тугади";
   const status = async (offerId: unknown) => (await one<{ status: string }>("SELECT status FROM offers WHERE id = ?", String(offerId))).status;
-  const page = async () => (await app.request("/api/v1/catalog/products/hsk-1-cards", {}, env())).status;
+  // What a buyer meets: the product in Home and search, and its price, link and photo on its own page.
+  const read = async (path: string) => JSON.stringify(await (await app.request(`/api/v1/catalog/${path}`, {}, env())).json());
+  const sold = async () => {
+    const page = await read("products/hsk-1-cards");
+    return [(await read("home")).includes("hsk-1-cards"), (await read("search?q=")).includes("hsk-1-cards"), page.includes("4550"), page.includes(URL_RU), page.includes("/api/v1/catalog/media/")];
+  };
+  const everywhere = Array<boolean>(5).fill(true), nowhere = Array<boolean>(5).fill(false);
 
   it("takes it off the website once, tells the owner why, and only the owner puts it back", async () => {
     const live = await call(await complete()), operation = key();
-    expect(await page()).toBe(200);
+    expect(await sold()).toEqual(everywhere);
     const args = { product_id: live.product_id, take_off_sale: { reason } };
     const taken = await call(args, operation);
     expect(taken).toMatchObject({ isError: false, product_id: live.product_id, sku_id: live.sku_id, offer_id: live.offer_id, ...off });
-    expect(await page()).toBe(404);
+    expect(await sold()).toEqual(nowhere);
     // The same state as the owner's own button: the product and its facts stay.
     expect(await one("SELECT o.status, o.price_tjs_minor AS price, p.status AS product FROM offers o JOIN skus s ON s.id = o.sku_id JOIN products p ON p.id = s.product_id"))
       .toEqual({ status: "UNPUBLISHED", price: 4550, product: "PUBLISHED" });
@@ -350,7 +356,7 @@ describe("off sale at the owner's word", () => {
     expect(await one("SELECT state, resolved_by FROM owner_alerts WHERE dedupe_key = ?", `taken_off:${String(live.offer_id)}`)).toEqual({ state: "RESOLVED", resolved_by: "owner:akbarshoh" });
     // A late repeat of the old call does not undo the owner's hand.
     expect(await call(args, operation)).toMatchObject({ isError: true, error: { code: "operation_key_reused" } });
-    expect(await page()).toBe(200);
+    expect((await sold()).slice(0, 2)).toEqual([true, true]);
   });
 
   it("a price put right does not bring it back, whatever the reason says", async () => {
