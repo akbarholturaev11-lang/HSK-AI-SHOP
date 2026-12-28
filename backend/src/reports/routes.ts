@@ -7,6 +7,8 @@ import { fail, type AppEnv } from "../http";
 import { readOwnerWorkTime } from "../finance/owner-time";
 import { reviewedReportPeriod } from "./owner-report-period";
 import { evaluateApprovedRevisionExperiment } from "./experiments";
+import { shopCampaignOutcomes } from "./campaign-outcomes";
+import { canReadAnalytics } from "../analytics/events";
 import {
   listOwnerAlerts,
   registerOwnerTelegramChannel,
@@ -56,6 +58,15 @@ const QuotaSchema = z.object({
 });
 
 export const ownerReports = new Hono<AppEnv>();
+
+ownerReports.get("/campaign-outcomes/:id", async c => {
+  if (!canReadAnalytics(c.get("principal"))) return fail(c, "forbidden");
+  const id = c.req.param("id");
+  if (!/^exp_[a-zA-Z0-9_-]{6,60}$/.test(id)) return fail(c, "invalid_request");
+  const result = await shopCampaignOutcomes(c.env.SHOP_DB, id);
+  if (!result) return fail(c, "not_found");
+  return c.json(result, 200, {"Cache-Control":"private, no-store"});
+});
 
 ownerReports.post("/generate", async (c) => {
   const body = await c.req.json().catch(() => null);

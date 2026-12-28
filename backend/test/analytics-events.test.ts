@@ -299,6 +299,7 @@ describe("16.4 Canonical analytics facts, verified demand, and isolated learner 
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "sale_book_000001",
+      orderRef: "order_book_000001",
       amountTjsMinor: 12000,
       observedAt: "2026-12-19T15:00:00.000Z",
     });
@@ -352,6 +353,7 @@ describe("16.4 Canonical analytics facts, verified demand, and isolated learner 
       direction: "educational_books",
       dedupeScope: "actual_sale",
       dedupeKey: "refund_book_000001",
+      orderRef: "order_book_000001",
       amountTjsMinor: 12000,
       observedAt: "2026-12-19T22:00:00.000Z",
     });

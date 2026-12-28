@@ -1,3 +1,4 @@
+import { recordPublicLinkVisit } from "../analytics/public-link";
 // Step 16.1: Managed first-party public links, QR attribution, auditable
 // destination revisions, and authorized print export (S10.01a, S12.03a).
 import type { Principal } from "../auth/policy";
@@ -471,24 +472,11 @@ export async function resolvePublicLink(
   }
 
   const eventKind: PublicLinkEventKind = options?.eventKind ?? "qr_scan";
-  const ins = await db
-    .prepare(
-      `INSERT OR IGNORE INTO public_link_events (
-        id, link_id, event_kind, dedupe_bucket, source, medium, campaign_ref, resolved_destination, observed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      newId("lev"),
-      row.id,
-      eventKind,
-      dedupeBucket,
-      row.source,
-      row.medium,
-      row.campaign_ref,
-      resolvedDestination,
-      nowStr,
-    )
-    .run();
+  const ins = await recordPublicLinkVisit(db, {
+    id: newId("lev"), linkId: row.id, kind: eventKind, bucket: dedupeBucket,
+    source: row.source, medium: row.medium, campaign: row.campaign_ref,
+    destination: resolvedDestination, observedAt: nowStr,
+  });
 
   return {
     outcome: "active",

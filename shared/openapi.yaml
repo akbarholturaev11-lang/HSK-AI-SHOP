@@ -2431,6 +2431,27 @@ paths:
         "403": { description: Direct Shop owner authority required. }
         "404": { description: Fixture unavailable or no exact matching parcel. }
         "409": { description: Stale, competing, missing evidence or reused incompatible operation key. }
+  /api/v1/owner/analytics/funnel-sources:
+    get:
+      summary: Read product funnel milestones from the existing authoritative business tables.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: until, in: query, required: true, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: Aggregate source counts with unavailable product views and campaign conversion preserved as null. }
+        "401": { description: Authentication required. }
+        "403": { description: Existing Shop owner authority required. }
+  /api/v1/owner/reports/campaign-outcomes/{id}:
+    get:
+      summary: Read reconciled campaign totals from a published approved revision.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^exp_[a-zA-Z0-9_-]{6,60}$' } }
+      responses:
+        "200":
+          description: Privacy-safe product aggregate with explicit completeness, unknown counts and integer TJS minor amounts. No customer or order identifiers.
+        "401": { description: Authentication required. }
+        "403": { description: Existing Shop owner authority required. }
+        "404": { description: No verifiable experiment, publication or immutable link. }
   /api/v1/owner/custom-commerce/payments:
     get:
       operationId: ownerReadCustomPaymentEvidence
