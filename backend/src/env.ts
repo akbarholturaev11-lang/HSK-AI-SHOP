@@ -99,6 +99,8 @@ export interface ValidatedEnv {
   reviewedCarrierDelivery: boolean;
   // The Shop looks up the banks' yuan and dollar rates itself.
   bankRates: boolean;
+  // Names in the production settings that nothing reads, usually a misspelling.
+  unknownSettings: readonly string[];
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -175,6 +177,8 @@ export interface TelegramSettings {
   noticesFrom?: string;
 }
 
+const TELEGRAM_NOTICES_SINCE = "2026-12-29T00:00:00.000Z";
+
 function readTelegram(record: Record<string, unknown>, envName: ShopEnvName): TelegramSettings | null {
   const token = record.SHOP_TELEGRAM_BOT_TOKEN;
   const secret = record.SHOP_TELEGRAM_WEBHOOK_SECRET;
@@ -185,7 +189,9 @@ function readTelegram(record: Record<string, unknown>, envName: ShopEnvName): Te
   if (typeof token !== "string" || !tokenPattern.test(token) ||
       typeof secret !== "string" || !/^[A-Za-z0-9_-]{24,256}$/.test(secret) ||
       typeof username !== "string" || !/^[A-Za-z][A-Za-z0-9_]{1,28}bot$/i.test(username)) return null;
-  const cutoff = record.SHOP_TELEGRAM_NOTICES_FROM;
+  // On since the bot began to promise a buyer the price in this chat. Any other
+  // moment moves it; a word such as "off" stops the messages and nothing else.
+  const cutoff = record.SHOP_TELEGRAM_NOTICES_FROM ?? TELEGRAM_NOTICES_SINCE;
   const parsed = typeof cutoff === "string" ? new Date(cutoff) : null;
   const noticesFrom = parsed && Number.isFinite(parsed.getTime()) && parsed.toISOString() === cutoff ? parsed.toISOString() : undefined;
   return { token, webhookSecret: secret, username, ...(noticesFrom ? { noticesFrom } : {}) };
@@ -205,11 +211,11 @@ export function validateEnv(raw: unknown): ValidatedEnv {
       throw new BindingError(`missing binding ${name}`);
     }
   }
+  const envName = record["SHOP_ENV"];
   for (const name of Object.keys(record)) {
     // No live credential may be injected into a local or test Worker.
-    if (SECRET_NAME.test(name) && !KNOWN_SECRETS.includes(name)) throw new BindingError(`unexpected credential binding ${name}`);
+    if (envName !== "production" && SECRET_NAME.test(name) && !KNOWN_SECRETS.includes(name)) throw new BindingError(`unexpected credential binding ${name}`);
   }
-  const envName = record["SHOP_ENV"];
   if (typeof envName !== "string" || !ALLOWED_ENVS.includes(envName as ShopEnvName)) {
     throw new BindingError("unsupported SHOP_ENV");
   }
@@ -234,16 +240,19 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
-    allowKeys(record, [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"], "production binding");
+    // A misspelled name is read by nothing: its own feature stays closed and the
+    // store stays open (owner, 2026-12-28). The hourly turn names it in the log.
+    const known: readonly string[] = [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"];
+    const unknownSettings = Object.keys(record).filter((name) => !known.includes(name));
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, unknownSettings };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, unknownSettings: [] };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {

@@ -1,10 +1,10 @@
 // Step 2.2 binding isolation checks.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BindingError, SHOP_PRODUCTION_ORIGIN, validateEnv, validateProductionWranglerConfig,
-  validateWranglerConfig, type WranglerConfig,
+  validateWranglerConfig, type Env, type WranglerConfig,
 } from "../src/env";
-import { app } from "../src/index";
+import app from "../src/index";
 import { applyMigrations, localStack, readWranglerConfig, testEnvBindings } from "./helpers";
 
 describe("2.2 runtime bindings", () => {
@@ -35,8 +35,6 @@ describe("2.2 runtime bindings", () => {
     const db = { prepare: () => null }, bucket = { get: () => null }, assets = { fetch: () => null };
     expect(validateEnv(testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: bucket, ASSETS: assets, SHOP_ENV: "production", SHOP_ORIGIN: "https://shop.hskai.app" })))
       .toMatchObject({ reviewedCarrierDelivery: true, customReferenceTtlSeconds: 180 * 86_400 });
-    expect(() => validateEnv(testEnvBindings({...flag,SHOP_ENV:"production",SHOP_ORIGIN:SHOP_PRODUCTION_ORIGIN})))
-      .toThrow(/unexpected production binding/);
   });
   it("rejects an injected live token", () => {
     expect(() => validateEnv(testEnvBindings({ TELEGRAM_BOT_TOKEN: "123:abc" }))).toThrow(
@@ -260,8 +258,6 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
       for (const override of [
         { SHOP_ORIGIN: "https://hskai.app" },
         { SHOP_ORIGIN: "https://shop.hskai.app:8443" },
-        { ZERNIO_API_KEY: "synthetic-only" },
-        { SERVICE: {} },
         { RELEASE_FLAGS: '{"customer_sign_in":true}' },
         { ASSETS: undefined },
         { SHOP_DB: {} },
@@ -269,6 +265,14 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
       ]) {
         expect(() => validateEnv({ ...bindings, ...override })).toThrow(BindingError);
       }
+      // A misspelled setting closes its own feature, never the store.
+      const misspelled = { ...bindings, SHOP_TELEGRAM_BOT_TOKENN: "12345678:" + "x".repeat(40), SERVICE: {} };
+      expect(validateEnv(misspelled)).toMatchObject({ telegram: null, unknownSettings: ["SHOP_TELEGRAM_BOT_TOKENN", "SERVICE"] });
+      expect((await app.request(`${SHOP_PRODUCTION_ORIGIN}/api/v1/catalog/home`, {}, misspelled)).status).toBe(200);
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await app.scheduled({} as ScheduledController, misspelled as unknown as Env);
+      expect(log.mock.calls[0]).toEqual(["unknown settings", ["SHOP_TELEGRAM_BOT_TOKENN", "SERVICE"]]);
+      log.mockRestore();
     } finally {
       await mf.dispose();
     }

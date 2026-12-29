@@ -5,7 +5,7 @@ import type { TelegramSettings } from "../env";
 import { categoryForEventType, CUSTOMER_NOTIFICATION_EVENT_TYPES, type CustomerNotificationEventType } from "../notifications/events";
 import { isDeliveryRecipientEligible, parseBoundRecipient, revokeNotificationBinding } from "../notifications/channels";
 import { runDispatch, type Sender } from "../outbox/dispatch";
-import { createTelegramClient } from "./telegram";
+import { createTelegramClient, pageButton } from "./telegram";
 
 export function createShopBotNotificationSender(
   db: D1Database, settings: TelegramSettings, origin: string, transport?: typeof fetch,
@@ -29,7 +29,7 @@ export function createShopBotNotificationSender(
       // Resolve only the actual confirmed chat behind this exact selected binding,
       // same event and owner. Never derive a destination from payload or login ID.
       const route = await db.prepare(`
-        SELECT p.telegram_chat_id
+        SELECT p.telegram_chat_id, n.title_tj, n.title_ru, p.mode = 'same_telegram_owner' AS known_telegram
         FROM shop_bot_pair_challenges p
         JOIN customer_notification_bindings b ON b.id = p.pending_binding_id
         JOIN customer_notification_guard g ON g.customer_id = p.customer_id AND g.active_binding_id = b.id
@@ -41,15 +41,15 @@ export function createShopBotNotificationSender(
           AND p.status = 'confirmed' AND p.consent_confirmed = 1 AND p.telegram_chat_id = p.telegram_user_id
           AND n.event_type = ?
       `).bind(delivery.event_id, settings.noticesFrom ?? null, settings.noticesFrom ?? null, recipient.customerId, recipient.bindingId, recipient.destinationKey, recipient.bindingRevision, delivery.event_type)
-        .first<{ telegram_chat_id: string }>();
+        .first<{ telegram_chat_id: string; title_tj: string; title_ru: string; known_telegram: number }>();
       if (!route || !/^[1-9]\d{0,19}$/.test(route.telegram_chat_id)) return { status: "suppressed", code: "destination_missing" };
 
+      // What happened, in the words of the Inbox, and one button. No number of the
+      // order, price or name: those are behind the sign-in.
       const ru = account.locale === "ru";
-      const text = category === "offers" ? (ru ? "В магазине появилось новое предложение." : "Дар мағоза пешниҳоди нав ҳаст.") :
-        (ru ? "В вашем заказе есть обновление. Откройте уведомления в магазине." : "Дар фармоиши шумо навсозӣ ҳаст. Паёмҳои мағозаро кушоед.");
-      const out = await bot.sendMessage(route.telegram_chat_id, text, [[{ text: ru ? "Открыть магазин" : "Кушодани мағоза",
-        url: `${origin}${ru ? "/ru" : ""}/notifications`,
-      }]], signal);
+      const page = delivery.event_type === "quote.ready" ? "/orders?tab=requests" : "/notifications";
+      const out = await bot.sendMessage(route.telegram_chat_id, `${ru ? route.title_ru : route.title_tj}.`,
+        [[pageButton(ru ? "Посмотреть" : "Дидан", `${origin}${ru ? "/ru" : ""}${page}`, route.known_telegram === 1)]], signal);
       if (out.status === "sent" && out.messageId !== null) return { status: "sent", receipt: `telegram:${out.messageId}` };
       if (out.status === "failed") {
         if (out.code === "telegram_blocked") await revokeNotificationBinding(db, { customerId: recipient.customerId,

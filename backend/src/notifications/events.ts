@@ -155,9 +155,9 @@ export function defaultCopyForEvent(
   switch (eventType) {
     case "quote.ready":
       return {
-        titleTj: "Нархи дархост омода аст",
+        titleTj: "Нархи фармоиши шумо тайёр аст",
         bodyTj: `Пешниҳоди тасдиқшуда барои ${resourceId} омода шуд. Барои баррасӣ ва идома кушоед.`,
-        titleRu: "Предложение по запросу готово",
+        titleRu: "Цена вашего заказа готова",
         bodyRu: `Подтверждённая цена для ${resourceId} готова. Откройте для проверки и оформления.`,
       };
     case "funds.confirmed":

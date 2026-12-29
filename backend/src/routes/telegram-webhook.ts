@@ -5,7 +5,8 @@ import {
   buildB011StartMenu, handleBotCallbackUpdate, recordWebhookUpdateOnce, resolveVerifiedTelegramCallerCustomerId, type BotLocale,
 } from "../bot/menu";
 import { handleBotPairUpdate, readBotPairLink, stopBotNotices, type HandleBotPairUpdateResult } from "../bot/pair";
-import { createTelegramClient } from "../bot/telegram";
+import { telegramSubjectResolver } from "../auth/parent-telegram-subject";
+import { createTelegramClient, pageButton } from "../bot/telegram";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { createPairedChatCase } from "../support/cases";
 
@@ -76,7 +77,7 @@ function matchesSecret(supplied: string, expected: string): boolean {
 export const telegramWebhooks = new Hono<AppEnv>();
 
 telegramWebhooks.post("/telegram", async (c) => {
-  const { telegram, origin } = c.get("config");
+  const { telegram, origin, customerSignIn } = c.get("config");
   if (telegram === null) return fail(c, "forbidden");
   if (!matchesSecret(c.req.header(TELEGRAM_SECRET_HEADER) ?? "", telegram.webhookSecret)) return fail(c, "unauthorized");
   const size = c.req.header("Content-Length");
@@ -92,11 +93,11 @@ telegramWebhooks.post("/telegram", async (c) => {
   // callback tokens, provider payloads or internal routing decisions to the caller.
   const done = () => c.json({ ok: true }, 200);
   // The answer to a link from the Shop, in the chat it connected or did not.
-  const answerPair = (chatId: string, lang: BotLocale, ordered: boolean, result: HandleBotPairUpdateResult | { ok: true }) => {
+  const answerPair = (chatId: string, lang: BotLocale, link: { ordered: boolean; recognises: boolean } | null, result: HandleBotPairUpdateResult | { ok: true }) => {
     const t = COPY[lang];
     if (!result.ok) return sender.sendMessage(chatId, result.errorCode === "owner_mismatch" ? t.otherAccount : result.errorCode === "chat_occupied" ? t.occupied : t.recovery);
-    return sender.sendMessage(chatId, ordered ? t.accepted : t.paired,
-      [[{ text: t.requests, url: `${origin}${lang === "ru" ? "/ru" : ""}/orders?tab=requests` }]]);
+    return sender.sendMessage(chatId, link?.ordered ? t.accepted : t.paired,
+      [[pageButton(t.requests, `${origin}${lang === "ru" ? "/ru" : ""}/orders?tab=requests`, link?.recognises ?? false)]]);
   };
 
   if (callback) {
@@ -114,11 +115,11 @@ telegramWebhooks.post("/telegram", async (c) => {
       const result = await handleBotPairUpdate(db, { chatType: "private", telegramUserId: String(callback.from.id),
         telegramChatId: String(chat.id), startPayload: payload, explicitConsent: true });
       await sender.answerCallback(callback.id);
-      await answerPair(String(chat.id), lang, link?.ordered ?? false, result);
+      await answerPair(String(chat.id), lang, link, result);
       return done();
     }
     const result = await handleBotCallbackUpdate(db, {
-      updateId, telegramChatId: String(chat.id), telegramUserSub: `tg_verified_${callback.from.id}`, callbackToken: data,
+      updateId, telegramChatId: String(chat.id), callbackToken: data,
     });
     if (result.duplicate) return done();
     await sender.answerCallback(callback.id, result.ok ? undefined : t.recovery);
@@ -160,9 +161,11 @@ telegramWebhooks.post("/telegram", async (c) => {
   if (PAIR_PAYLOAD.test(payload)) {
     const chatId = String(message.chat.id), t = COPY[lang], link = await readBotPairLink(db, payload, chatId);
     // This chat already serves this buyer: opening it again only answers.
-    if (link?.connected) await answerPair(chatId, lang, link.ordered, { ok: true });
+    if (link?.connected) await answerPair(chatId, lang, link, { ok: true });
     else if (link === null || link.recognises) {
-      await answerPair(chatId, lang, link?.ordered ?? false, await handleBotPairUpdate(db, { chatType: "private", telegramUserId: chatId, telegramChatId: chatId, startPayload: payload, explicitConsent: true }));
+      const telegramSubject = link ? await telegramSubjectResolver(customerSignIn)?.(chatId) ?? null : null;
+      await answerPair(chatId, lang, link, await handleBotPairUpdate(db, { chatType: "private", telegramUserId: chatId, telegramChatId: chatId,
+        startPayload: payload, explicitConsent: true, telegramSubject }));
     } else {
       await sender.sendMessage(chatId, link.ordered ? t.askOrder : t.ask, [[{ text: t.confirm, callback_data: PAIR_CONFIRM + payload }]]);
     }

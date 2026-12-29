@@ -162,6 +162,8 @@ export interface HandleBotPairUpdateInput {
   startPayload: string | null | undefined;
   explicitConsent: boolean;
   purpose?: string;
+  /** The alias HSK AI gives this Telegram account, for a buyer who signed in with Telegram. */
+  telegramSubject?: string | null;
 }
 
 export type HandleBotPairUpdateResult =
@@ -285,8 +287,10 @@ export async function handleBotPairUpdate(
   }
 
   if (challenge.mode === "same_telegram_owner") {
-    // Verify the Telegram sender matches the customer's verified Telegram login.
-    const expectedSubject = `tg_verified_${tgUserId}`;
+    // The sender must be the customer's own verified Telegram login. While HSK AI
+    // cannot say who it is, nothing connects and the link stays good.
+    const expectedSubject = input.telegramSubject ?? null;
+    if (expectedSubject === null) return { ok: false, errorCode: "invalid_or_expired_challenge" };
     const ownerMatch = await db
       .prepare(
         `SELECT id FROM customer_identities

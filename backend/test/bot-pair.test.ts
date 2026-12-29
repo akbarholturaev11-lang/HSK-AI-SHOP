@@ -56,11 +56,14 @@ async function seedCustomerWithIdentity(
   return cred.token;
 }
 
+// HSK AI names a Telegram account by this, never by its number.
+const ALIAS = "a".repeat(64);
+
 describe("7.12 B01.3 private Shop chat pairing", () => {
   it("pairs a same-owner Telegram customer with explicit consent and rejects replay and wrong owner", async () => {
     const token = await seedCustomerWithIdentity("cust_tg_pair", {
       kind: "verified_telegram",
-      subject: "tg_verified_555001",
+      subject: ALIAS,
     });
 
     const started = await startBotChatPairing(db, { sessionToken: token }, NOW);
@@ -74,6 +77,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "999999",
+        telegramSubject: "b".repeat(64),
         telegramChatId: "999999",
         startPayload: started.startPayload,
         explicitConsent: true,
@@ -83,12 +87,17 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
     expect(wrongOwner.ok).toBe(false);
     if (!wrongOwner.ok) expect(wrongOwner.errorCode).toBe("owner_mismatch");
 
+    // HSK AI is silent: nothing connects, and the link stays good.
+    expect(await handleBotPairUpdate(db, { chatType: "private", telegramUserId: "555001", telegramChatId: "555001",
+      startPayload: started.startPayload, explicitConsent: true }, NOW)).toEqual({ ok: false, errorCode: "invalid_or_expired_challenge" });
+
     // Missing explicit consent is rejected.
     const noConsent = await handleBotPairUpdate(
       db,
       {
         chatType: "private",
         telegramUserId: "555001",
+        telegramSubject: ALIAS,
         telegramChatId: "555001",
         startPayload: started.startPayload,
         explicitConsent: false,
@@ -104,6 +113,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "555001",
+        telegramSubject: ALIAS,
         telegramChatId: "555001",
         startPayload: started.startPayload,
         explicitConsent: true,
@@ -124,6 +134,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "555001",
+        telegramSubject: ALIAS,
         telegramChatId: "555001",
         startPayload: started.startPayload,
         explicitConsent: true,
@@ -153,7 +164,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
   it("rejects plain /start, non-private chats, occupied chats, and sign-in codes used for delivery", async () => {
     const owner1Token = await seedCustomerWithIdentity("cust_occ_1", {
       kind: "verified_telegram",
-      subject: "tg_verified_888111",
+      subject: ALIAS,
     });
     const owner2Token = await seedCustomerWithIdentity("cust_occ_2", {
       kind: "hsk_ai_issuer",
@@ -166,6 +177,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "888111",
+        telegramSubject: ALIAS,
         telegramChatId: "888111",
         startPayload: "",
         explicitConsent: true,
@@ -181,6 +193,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "group",
         telegramUserId: "888111",
+        telegramSubject: ALIAS,
         telegramChatId: "888111",
         startPayload: "pair_0123456789abcdef0123456789abcdef",
         explicitConsent: true,
@@ -196,6 +209,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "888111",
+        telegramSubject: ALIAS,
         telegramChatId: "888111",
         startPayload: "signin_abcdef1234567890",
         explicitConsent: true,
@@ -213,6 +227,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "888111",
+        telegramSubject: ALIAS,
         telegramChatId: "888111",
         startPayload: s1.startPayload,
         explicitConsent: true,
@@ -229,6 +244,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
       {
         chatType: "private",
         telegramUserId: "888111",
+        telegramSubject: ALIAS,
         telegramChatId: "888111",
         startPayload: s2.startPayload,
         explicitConsent: true,

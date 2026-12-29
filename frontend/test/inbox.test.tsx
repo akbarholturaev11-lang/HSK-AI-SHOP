@@ -12,7 +12,7 @@ describe("8.3 C14.4 Notification Inbox UI", () => {
       {
         id: "inb_001",
         category: "orders" as const,
-        title: "Нархи дархост омода аст",
+        title: "Нархи фармоиши шумо тайёр аст",
         body: "Пешниҳоди тасдиқшуда омода шуд.",
         targetRoute: "/checkout/qt_1001",
         unread: true,

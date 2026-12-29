@@ -64,8 +64,13 @@ export async function launchMiniApp(proof: string | null, russian: boolean, fetc
     return destination === null ? { ok: false, reason: "unavailable" } : { ok: true, destination, authenticated: data.authenticated };
   } catch { return { ok: false, reason: "unavailable" }; }
 }
+// A button in the bot names its page in the address itself; without a start
+// parameter the server answers with the front page, and the buyer stays there.
+const NAMED_PAGE = /^(?:\/ru)?\/(?:orders|notifications|support|settings)$/;
 export function finishMiniAppLaunch(host: MiniAppWindow, destination: string): void {
   clearMiniAppPending(host);
   stripLaunchFragment(host);
-  host.history.replaceState(null, "", destination);
+  const { pathname, search } = host.location;
+  const named = (destination === "/" || destination === "/ru") && NAMED_PAGE.test(pathname);
+  host.history.replaceState(null, "", named ? pathname + search : destination);
 }
