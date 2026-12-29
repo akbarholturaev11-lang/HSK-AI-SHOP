@@ -27,6 +27,7 @@ import {
   setQuantity,
   verifiedLaklakUrl,
 } from "../src/catalog/product";
+import { photoAtScroll } from "../src/catalog/product/state";
 import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
 
 const PRODUCT_ID = "prd_1111111111111111111111";
@@ -365,6 +366,60 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     state = closeGallery(state);
     const closedHtml = renderProduct(state, "tj", true);
     expect(closedHtml).not.toContain('data-testid="product-gallery-modal"');
+  });
+
+  // One photo strip per page: its markup, and the parts that follow the buyer.
+  function photoStrip(html: string) {
+    const strip = /<div[^>]*data-testid="product-gallery-trigger"[^>]*>(?:<img[^>]*>)*<\/div>/.exec(html)?.[0] ?? "";
+    const counter = /<span[^>]*data-testid="product-gallery-counter"[^>]*>(.*?)<\/span>/.exec(html)?.[1]?.replace(/<!-- -->/g, "");
+    return { strip, photos: strip.match(/<img[^>]*>/g) ?? [], counter };
+  }
+
+  it("puts every photo of the selected SKU on the product page itself and follows the one in view", () => {
+    const initial = createInitialProductState(SAMPLE_PRODUCT);
+    const first = photoStrip(renderProduct(initial, "ru"));
+    expect(first.photos).toHaveLength(2);
+    expect(first.photos[0]).toContain(MED_BLUE_1);
+    expect(first.photos[0]).toContain('data-testid="product-main-image"');
+    expect(first.photos[1]).toContain(MED_BLUE_2);
+    expect(first.photos[1]).not.toContain("product-main-image");
+    expect(first.counter).toBe("1 / 2");
+    expect(first.strip).toContain('aria-label="Синий набор 1, 1 / 2"');
+
+    const second = photoStrip(renderProduct({ ...initial, galleryIndex: 1 }, "tj"));
+    expect(second.photos[1]).toContain('data-testid="product-main-image"');
+    expect(second.counter).toBe("2 / 2");
+    expect(second.strip).toContain('aria-label="Маҷмӯаи кабуд 2, 2 / 2"');
+  });
+
+  it("starts another variant at its own first photo and keeps a single photo as it was", () => {
+    let state = { ...createInitialProductState(SAMPLE_PRODUCT), galleryIndex: 1 };
+    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сиёҳ");
+    state = selectPackQty(state, SAMPLE_PRODUCT, 2);
+    const { photos, counter } = photoStrip(renderProduct(state));
+    expect(photos).toHaveLength(1);
+    expect(photos[0]).toContain(MED_BLACK_1);
+    expect(counter).toBe("1 / 1");
+  });
+
+  it("asks at once only for the photo in view and its neighbours", () => {
+    const sku = SAMPLE_PRODUCT.skus[0];
+    const photo = sku?.media[0];
+    if (!sku || !photo) throw new Error("fixture requires a photo");
+    const media = [1, 2, 3, 4, 5].map((n) => ({ ...photo, id: `med_${String(n).repeat(22)}`, sort_order: n }));
+    const product = { ...SAMPLE_PRODUCT, skus: [{ ...sku, media }] };
+    const initial = createInitialProductState(product);
+    const loading = (galleryIndex: number) => photoStrip(renderProduct({ ...initial, galleryIndex }, "tj", false, "idle", product))
+      .photos.map((img) => /loading="(\w+)"/.exec(img)?.[1]);
+    expect(loading(0)).toEqual(["eager", "eager", "lazy", "lazy", "lazy"]);
+    expect(loading(3)).toEqual(["lazy", "lazy", "eager", "eager", "eager"]);
+  });
+
+  it("counts the photo a swipe has reached, also past either end", () => {
+    expect([0, 170, 190, 358, 716, 1432].map((left) => photoAtScroll(left, 358, 5))).toEqual([0, 0, 1, 1, 2, 4]);
+    expect(photoAtScroll(-40, 358, 5)).toBe(0);
+    expect(photoAtScroll(1500, 358, 5)).toBe(4);
+    expect(photoAtScroll(0, 0, 5)).toBe(0);
   });
 
   it("fetches canonical product detail via createProductDetailClient and keeps TJ/RU copy Uzbek-free", async () => {

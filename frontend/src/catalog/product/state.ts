@@ -250,6 +250,12 @@ export function closeGallery(state: ProductSelectionState): ProductSelectionStat
   return { ...state, galleryOpen: false };
 }
 
+/** The photo a sideways scroll of the product page has reached, counted from 0. */
+export function photoAtScroll(scrollLeft: number, photoWidth: number, count: number): number {
+  if (photoWidth <= 0) return 0;
+  return Math.max(0, Math.min(Math.round(scrollLeft / photoWidth), count - 1));
+}
+
 type LaklakObservation = Pick<PublicProductOffer, "channel" | "fresh" | "observed_at" | "stale_after">;
 
 export function laklakObservationWindow(offer: LaklakObservation | null): { observedAt: number; expiresAt: number } | null {
