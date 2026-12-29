@@ -16,14 +16,16 @@ export async function readFunnelSources(db:D1Database,from:string,until:string){
         WHERE source_kind IN ('salam_sale','laklak_sale','agency_fee') AND category IN ('recognized_revenue','agency_fee_revenue')
         AND accounting_effect='increase' AND signed_amount_minor>0 AND entry_kind='original' AND currency='TJS'
         AND effective_at>=?1 AND effective_at<?2) sales,
-      (SELECT COUNT(DISTINCT r.release_id) FROM handover_receipts r
+      (SELECT COUNT(*) FROM (SELECT r.release_id FROM handover_receipts r
         JOIN (SELECT receipt_id,MAX(occurred_at) last_at FROM handover_receipt_events GROUP BY receipt_id) e ON e.receipt_id=r.id
-        WHERE r.status='received' AND r.received_units=r.total_units AND r.disputed_units=0 AND e.last_at>=?1 AND e.last_at<?2) fulfilled,
+        WHERE r.status='received' AND r.received_units=r.total_units AND r.disputed_units=0 AND e.last_at>=?1 AND e.last_at<?2
+        UNION SELECT w.id FROM warehouse_releases w WHERE w.status='handed_over' AND w.handover_evidence_ref IS NOT NULL AND w.handed_over_at>=?1 AND w.handed_over_at<?2
+          AND NOT EXISTS (SELECT 1 FROM handover_receipts t WHERE t.release_id=w.id))) fulfilled,
       (SELECT COUNT(*) FROM owner_actual_refund_transfers WHERE occurred_at>=?1 AND occurred_at<?2) refundTransfers
   `).bind(start,end).first<Record<string,number|null>>();
   if(!counts)throw Error("Funnel sources returned no result");
   return {from:start,until:end,counts:{...counts,productViews:null},
     level:"product",campaignConversion:null,
     missing:["verified-product-view","visit-to-order-binding"],
-    notes:["Receipts are protected funds and do not establish sales.","Fulfillment counts fully received, undisputed releases at the latest receipt event.","Refund principal and revenue reversal are separate financial facts.","Corrected sale postings require reconciliation before a sale count is stated."]};
+    notes:["Receipts are protected funds and do not establish sales.","Fulfillment counts fully received, undisputed releases at the latest receipt event, and handovers recorded with proof.","Refund principal and revenue reversal are separate financial facts.","Corrected sale postings require reconciliation before a sale count is stated."]};
 }

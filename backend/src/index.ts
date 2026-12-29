@@ -31,6 +31,7 @@ import { publicCatalog } from "./routes/public-catalog";
 import { publicChannels } from "./catalog/offers";
 import { sendParentSnapshot } from "./parent/snapshot";
 import { sendOwnerNotices } from "./parent/owner-notices";
+import { remindBuyersToCollect } from "./reports/schedule";
 import { updateBankRates } from "./pricing/bank-rates";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
@@ -253,12 +254,13 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
     console.error("account deletion turn failed");
   }
   await buyerNoticeTurn(env, config, now, "all");
-  await ownerNoticeTurn(env, config, now);
+  await ownerNoticeTurn(env, config, now, true);
 }
 
 async function buyerNoticeTurn(env: Env, { telegram, origin }: ValidatedEnv, now: Date, send: "new" | "all"): Promise<void> {
   if (!telegram?.noticesFrom || now.toISOString() < telegram.noticesFrom) return;
   try {
+    if (send === "all") await remindBuyersToCollect(env.SHOP_DB, now);
     const { projected } = await projectCommittedShopOrderNotices(env.SHOP_DB, now, telegram.noticesFrom);
     if (projected > 0 || send === "all") await dispatchShopBotNotifications(env.SHOP_DB, telegram, origin, { now });
   } catch {
@@ -266,9 +268,9 @@ async function buyerNoticeTurn(env: Env, { telegram, origin }: ValidatedEnv, now
   }
 }
 
-async function ownerNoticeTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+async function ownerNoticeTurn(env: Env, config: ValidatedEnv, now: Date, timed = false): Promise<void> {
   try {
-    await sendOwnerNotices(env.SHOP_DB, config.parentSnapshot, { shopOrigin: config.origin, now });
+    await sendOwnerNotices(env.SHOP_DB, config.parentSnapshot, { shopOrigin: config.origin, now, timed });
   } catch {
     console.error("owner notice turn failed");
   }

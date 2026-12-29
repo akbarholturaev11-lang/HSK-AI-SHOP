@@ -10,6 +10,7 @@
 //     failure the next write or the hourly turn sends it.
 import { digestToken } from "../auth/credentials";
 import { LIVE_REVIEW, REACHABLE } from "../orders/agent-work";
+import { timedOwnerNotices } from "../reports/schedule";
 import { signParentToken, type ParentSnapshotSettings } from "./snapshot";
 
 export const OWNER_NOTICES_PATH = "/api/shop/p7/owner-notices";
@@ -45,11 +46,20 @@ async function waiting(db: D1Database, now: Date): Promise<OwnerNotice[]> {
   return found.flatMap((r) => r.results).slice(0, AT_ONCE).map((r) => ({ ref: r.ref, text: Array.from(r.text).slice(0, 200).join("") }));
 }
 
+async function toldAlready(db: D1Database, refs: readonly string[]): Promise<ReadonlySet<string>> {
+  if (refs.length === 0) return new Set();
+  const { results } = await db.prepare("SELECT resource_id AS ref FROM operation_journal WHERE operation_key IN (SELECT 'owner_notice:' || value FROM json_each(?))")
+    .bind(JSON.stringify(refs)).all<{ ref: string }>();
+  return new Set(results.map((r) => r.ref));
+}
+
+// `timed` is for the hourly turn: reports and what has waited too long.
 export async function sendOwnerNotices(
-  db: D1Database, settings: ParentSnapshotSettings | null, options: { shopOrigin: string; now: Date; fetch?: typeof fetch },
+  db: D1Database, settings: ParentSnapshotSettings | null, options: { shopOrigin: string; now: Date; timed?: boolean; fetch?: typeof fetch },
 ): Promise<"off" | "nothing" | "sent" | "unavailable"> {
   if (settings === null) return "off";
-  const notices = await waiting(db, options.now);
+  const notices = [...await waiting(db, options.now),
+    ...(options.timed ? await timedOwnerNotices(db, options.now, (refs) => toldAlready(db, refs)) : [])].slice(0, AT_ONCE);
   if (notices.length === 0) return "nothing";
   const at = Math.floor(options.now.getTime() / 1000);
   const token = await signParentToken(settings.signingKey, {
