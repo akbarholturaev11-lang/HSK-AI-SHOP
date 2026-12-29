@@ -174,11 +174,11 @@ it("an earlier approval keeps only preparing; routine work reaches an agent thro
 
  const again=await setup();again.body.scope="catalog.prepare jobs.run routine.work offline_access";
  const text=await page(again);
- for(const right of ["сайтга чиқариш, кунига 20 тагача","LakLak нархи ва қолдиғини","Сиз берган расмни тасдиқлаш","Сиз айтган товарни сотувдан олиш, кунига 20 тагача (қайтариш фақат сизда)","Хитой буюртмасининг нархини тайёрлаш","Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари"]) expect(text).toContain(right);
+ for(const right of ["сайтга чиқариш, кунига 20 тагача","LakLak нархи ва қолдиғини, Хитой товарининг тахминий нархини","Сиз берган расмни тасдиқлаш","Сиз айтган товарни сотувдан олиш, кунига 20 тагача (қайтариш фақат сизда)","Хитой буюртмасининг нархини тайёрлаш","Пул, тўлов, буюртмани тасдиқлаш, мижоз маълумотлари"]) expect(text).toContain(right);
  const n=await (await codeExchange(again,(await grant(o,again)).code)).json() as Tokens;
  expect(n.scope).toBe("catalog.prepare jobs.run routine.work offline_access");
  const answer=await save(n.access_token);expect(answer.status).toBe(200);
- expect(await answer.json()).toMatchObject({result:{isError:false,structuredContent:{on_website:false,to_fix:[expect.stringContaining("text:"),expect.stringContaining("variant:"),expect.stringContaining("laklak:"),expect.stringContaining("photo:")]}}});
+ expect(await answer.json()).toMatchObject({result:{isError:false,structuredContent:{on_website:false,to_fix:[expect.stringContaining("text:"),expect.stringContaining("variant:"),expect.stringContaining("laklak or china:"),expect.stringContaining("photo:")]}}});
  const publish=await request(endpoint,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"catalog_publish_offer",arguments:{}}},bearer(n.access_token));
  expect(await publish.json()).toMatchObject({result:{structuredContent:{error:{code:"forbidden"}}}});
 });

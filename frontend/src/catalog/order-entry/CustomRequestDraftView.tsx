@@ -29,7 +29,6 @@ const DRAFT_COPY = {
     signInCta: "Ворид шудан",
     submissionPendingNote: "Барои фиристодан ба ҳисоби худ ворид шавед.",
     checkingSession: "Ҳисоб санҷида мешавад…",
-    configureChannel: "Пайваст кардани огоҳиномаҳо", channelVerified: "Канали огоҳинома тасдиқ шуд. Акнун метавонед дархостро фиристед.",
     attachmentLabel: "Илова кардани акс",
     attachmentUnavailable: "Замимаи акс ҳоло дастрас нест. Метавонед пайвандро илова кунед.",
     attachmentHint: "То 8 акси мол.",
@@ -61,7 +60,6 @@ const DRAFT_COPY = {
     signInCta: "Войти",
     submissionPendingNote: "Для отправки войдите в свой аккаунт.",
     checkingSession: "Проверяем аккаунт…",
-    configureChannel: "Подключить уведомления", channelVerified: "Канал уведомлений подтверждён. Теперь можно отправить запрос.",
     attachmentLabel: "Добавить фото",
     attachmentUnavailable: "Фото пока нельзя прикрепить. Можно добавить ссылку.",
     attachmentHint: "До 8 фото товара.",
@@ -106,8 +104,6 @@ export interface CustomRequestDraftViewProps {
   submissionBlocked?: string;
   checkingSession?: boolean;
   onRetrySession?: () => void;
-  onConfigureChannel?: () => void;
-  channelVerified?: boolean;
   references?: ReferencePhotoControls;
   onRequireAuth?: (draft: OrderDraft) => void;
   onChangeDraft: (patch: Partial<Pick<OrderDraft, "query" | "quantity" | "notes" | "sourceUrl">>) => void;
@@ -128,8 +124,6 @@ export function CustomRequestDraftView({
   submissionBlocked,
   checkingSession = false,
   onRetrySession,
-  onConfigureChannel,
-  channelVerified = false,
   references,
   onRequireAuth,
   onChangeDraft,
@@ -324,13 +318,11 @@ export function CustomRequestDraftView({
             <p>{copy.resultHint}</p>
           </div>
 
-          {channelVerified && !offline && <p role="status" data-testid="custom-draft-channel-ready" className="rounded-md bg-jade-soft px-3 py-2 text-sm text-jade-ink">{copy.channelVerified}</p>}
           {onRetrySession && <Button onClick={onRetrySession}>{t.states.retry}</Button>}
           <div className="form-action-bar fixed inset-x-0 bottom-0 z-10 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             <div className="mx-auto flex max-w-[528px] flex-col gap-2 [&>div]:w-full">
               {/* Next to the button that was pressed, never below the fold. */}
               {submissionNotice && <p role="alert" className="rounded-md bg-cinnabar-soft px-3 py-2 text-sm">{submissionNotice}</p>}
-              {onConfigureChannel && !offline && <Button onMouseDown={(e) => e.preventDefault()} onClick={onConfigureChannel} data-testid="custom-draft-channel">{copy.configureChannel}</Button>}
               {/* Keeps the field focused, so the bar does not move under the finger. */}
               <Button id="custom-draft-submit" type="submit" onMouseDown={(e) => e.preventDefault()} variant="primary" data-testid="custom-draft-submit"
                 disabled={Boolean(disabledReason) || offline || draftHidden}

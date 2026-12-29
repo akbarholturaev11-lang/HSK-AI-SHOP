@@ -33,7 +33,7 @@ export const ru: LocaleMessages = {
     outOfStock: "Нет в наличии",
     unavailable: "Пока недоступно",
     unverified: "Нужна проверка",
-    priceFrom: "от {price}",
+    priceFrom: "≈ {price}",
     lastCheck: "Последняя проверка · {time}",
   },
   card: {

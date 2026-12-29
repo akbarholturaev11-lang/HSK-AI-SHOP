@@ -6,7 +6,7 @@ export const SHOP_ACCOUNT_PATHS = [
 ] as const;
 
 export type ShopAccountPath = typeof SHOP_ACCOUNT_PATHS[number];
-export type AccountReturnPath = Exclude<ShopAccountPath, "/auth"> | "/orders" | "/order" | `/orders/HSK-${string}`;
+export type AccountReturnPath = Exclude<ShopAccountPath, "/auth"> | "/orders" | "/orders/catalog/checkout" | "/order" | `/orders/HSK-${string}`;
 export type AccountNavigation = (path: ShopAccountPath | AccountReturnPath | "/", resume?: AccountReturnPath) => void;
 
 export function parseShopAccountPath(raw: string): ShopAccountPath | null {

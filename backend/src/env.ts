@@ -92,6 +92,8 @@ export interface ValidatedEnv {
   // favourites and the HSK AI snapshot read it. Search pages stay without
   // offers (PLAN S04.05a).
   guestShopLaklak: boolean;
+  // Production shows goods the Shop buys in China for the customer.
+  guestShopChina: boolean;
   customReferenceTtlSeconds: number | null;
   reviewedCarrierDelivery: boolean;
   origin: string;
@@ -297,7 +299,7 @@ export function parseOrigin(value: unknown): { origin: string; rpId: string } {
 function parseReleaseFlags(
   value: unknown,
   laklakMode: false | "loopback_fixture" | "production_guest" = false,
-): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak"> & { switches: ReadonlySet<string> } {
+): Pick<ValidatedEnv, "releaseFlags" | "guestShopLaklak" | "guestShopChina"> & { switches: ReadonlySet<string> } {
   if (typeof value !== "string") throw new BindingError("RELEASE_FLAGS must be a JSON string");
   let parsed: unknown;
   try {
@@ -309,7 +311,7 @@ function parseReleaseFlags(
     throw new BindingError("RELEASE_FLAGS must be an object");
   }
   const ambient: [string, boolean][] = [];
-  let guestShopLaklak = false;
+  let guestShopLaklak = false, guestShopChina = false;
   const switches = new Set<string>();
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
@@ -322,11 +324,14 @@ function parseReleaseFlags(
       // ambient flag. Production cannot activate any ambient feature.
       if (laklakMode === "loopback_fixture") ambient.push([flag, true]);
       else guestShopLaklak = true;
+    } else if (flag === CATALOG_FLAGS.china && on === true && laklakMode) {
+      if (laklakMode === "loopback_fixture") ambient.push([flag, true]);
+      else guestShopChina = true;
     } else {
       throw new BindingError(`release flag ${flag} must stay off`);
     }
   }
-  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak, switches };
+  return { releaseFlags: Object.fromEntries(ambient), guestShopLaklak, guestShopChina, switches };
 }
 
 // Static check of the Worker configuration, run in tests and CI before any

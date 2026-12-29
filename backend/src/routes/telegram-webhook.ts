@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   buildB011StartMenu, handleBotCallbackUpdate, recordWebhookUpdateOnce, resolveVerifiedTelegramCallerCustomerId, type BotLocale,
 } from "../bot/menu";
-import { handleBotPairUpdate } from "../bot/pair";
+import { handleBotPairUpdate, readBotPairLink, stopBotNotices, type HandleBotPairUpdateResult } from "../bot/pair";
 import { createTelegramClient } from "../bot/telegram";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { createPairedChatCase } from "../support/cases";
@@ -26,11 +26,16 @@ const PAIR_CONFIRM = "pair:yes:";
 const START = /^\/start(?:@([A-Za-z0-9_]+))?(?:\s+([A-Za-z0-9_-]{1,64}))?$/i;
 const COPY = {
   tj: {
-    consent: "Оё хабарҳои фармоишро дар ҳамин чати шахсӣ гирифтан мехоҳед?",
-    confirm: "Бале, хабарҳоро пайваст кунед",
-    paired: "Telegram барои хабарҳои фармоиш пайваст шуд. Усули воридшавӣ тағйир наёфт.",
-    code: "Ин рамзи якдафъаинаро дар ҳамон саҳифаи танзимоти SHOP ворид кунед:",
-    recovery: "Пайваст нашуд. Лутфан аз танзимоти SHOP боз кӯшиш кунед.",
+    ask: "Хабарҳои фармоиши шуморо ҳамин ҷо фиристем?",
+    askOrder: "Шумо дар HSK AI SHOP фармоиш додед. Нархашро ҳамин ҷо фиристем?",
+    confirm: "Бале, ҳамин ҷо фиристед",
+    paired: "Тайёр. Хабарҳои фармоишро ҳамин ҷо менависем.",
+    accepted: "Фармоиши шумо қабул шуд. Нархро ҳамин ҷо менависем.",
+    requests: "Дархостҳои ман",
+    recovery: "Пайванд кӯҳна шуд. Дар мағоза тугмаи Telegram-ро боз пахш кунед.",
+    otherAccount: "Ба мағоза бо Telegram-и дигар ворид шудаед. Пайвандро дар ҳамон Telegram кушоед.",
+    occupied: "Ин чат ба ҳисоби дигари мағоза пайваст аст. Аввал /stop нависед, баъд дар мағоза тугмаи Telegram-ро боз пахш кунед.",
+    stopped: "Дигар хабар намефиристем. Барои пайваст кардан дар мағоза тугмаи Telegram-ро пахш кунед.",
     open: "Дар мағоза кушодан",
     openPrivate: "Тафсилотро дар ҳисоби худ кушоед.",
     saved: "Паёми шумо сабт шуд. Ҷавоб дар бахши «Кумак»-и мағоза пайдо мешавад.",
@@ -38,11 +43,16 @@ const COPY = {
     support: "Кумакро кушодан",
   },
   ru: {
-    consent: "Получать уведомления о заказах в этом личном чате?",
-    confirm: "Да, подключить уведомления",
-    paired: "Telegram подключён к уведомлениям о заказах. Способ входа не изменился.",
-    code: "Введите этот одноразовый код на исходной странице настроек SHOP:",
-    recovery: "Подключение не выполнено. Начните заново из настроек SHOP.",
+    ask: "Присылать уведомления о ваших заказах сюда?",
+    askOrder: "Вы оставили заказ в HSK AI SHOP. Прислать цену сюда?",
+    confirm: "Да, присылайте сюда",
+    paired: "Готово. Уведомления о заказах придут сюда.",
+    accepted: "Ваш заказ принят. Цену напишем сюда.",
+    requests: "Мои запросы",
+    recovery: "Ссылка устарела. Нажмите кнопку Telegram в магазине ещё раз.",
+    otherAccount: "Вы вошли в магазин с другим Telegram. Откройте ссылку в том же Telegram.",
+    occupied: "Этот чат подключён к другому аккаунту магазина. Сначала напишите /stop, потом нажмите кнопку Telegram в магазине ещё раз.",
+    stopped: "Больше не будем писать. Чтобы подключить снова, нажмите кнопку Telegram в магазине.",
     open: "Открыть в магазине",
     openPrivate: "Откройте подробности в своём аккаунте.",
     saved: "Ваше сообщение сохранено. Ответ появится в разделе «Поддержка» магазина.",
@@ -81,6 +91,13 @@ telegramWebhooks.post("/telegram", async (c) => {
   // Acknowledge accepted updates without echoing pairing codes, customer IDs,
   // callback tokens, provider payloads or internal routing decisions to the caller.
   const done = () => c.json({ ok: true }, 200);
+  // The answer to a link from the Shop, in the chat it connected or did not.
+  const answerPair = (chatId: string, lang: BotLocale, ordered: boolean, result: HandleBotPairUpdateResult | { ok: true }) => {
+    const t = COPY[lang];
+    if (!result.ok) return sender.sendMessage(chatId, result.errorCode === "owner_mismatch" ? t.otherAccount : result.errorCode === "chat_occupied" ? t.occupied : t.recovery);
+    return sender.sendMessage(chatId, ordered ? t.accepted : t.paired,
+      [[{ text: t.requests, url: `${origin}${lang === "ru" ? "/ru" : ""}/orders?tab=requests` }]]);
+  };
 
   if (callback) {
     const chat = callback.message?.chat;
@@ -93,11 +110,11 @@ telegramWebhooks.post("/telegram", async (c) => {
       const payload = data.slice(PAIR_CONFIRM.length);
       if (!PAIR_PAYLOAD.test(payload)) return done();
       if ((await recordWebhookUpdateOnce(db, { updateId, kind: "callback" })).duplicate) return done();
+      const link = await readBotPairLink(db, payload, String(chat.id));
       const result = await handleBotPairUpdate(db, { chatType: "private", telegramUserId: String(callback.from.id),
         telegramChatId: String(chat.id), startPayload: payload, explicitConsent: true });
       await sender.answerCallback(callback.id);
-      const text = !result.ok ? t.recovery : result.status === "confirmed" ? t.paired : `${t.code}\n${result.returnCode}`;
-      await sender.sendMessage(String(chat.id), text);
+      await answerPair(String(chat.id), lang, link?.ordered ?? false, result);
       return done();
     }
     const result = await handleBotCallbackUpdate(db, {
@@ -141,9 +158,18 @@ telegramWebhooks.post("/telegram", async (c) => {
   const lang = locale(message.from.language_code);
   const payload = start?.[2] ?? "";
   if (PAIR_PAYLOAD.test(payload)) {
-    await sender.sendMessage(String(message.chat.id), COPY[lang].consent, [[{ text: COPY[lang].confirm,
-      callback_data: PAIR_CONFIRM + payload,
-    }]]);
+    const chatId = String(message.chat.id), t = COPY[lang], link = await readBotPairLink(db, payload, chatId);
+    // This chat already serves this buyer: opening it again only answers.
+    if (link?.connected) await answerPair(chatId, lang, link.ordered, { ok: true });
+    else if (link === null || link.recognises) {
+      await answerPair(chatId, lang, link?.ordered ?? false, await handleBotPairUpdate(db, { chatType: "private", telegramUserId: chatId, telegramChatId: chatId, startPayload: payload, explicitConsent: true }));
+    } else {
+      await sender.sendMessage(chatId, link.ordered ? t.askOrder : t.ask, [[{ text: t.confirm, callback_data: PAIR_CONFIRM + payload }]]);
+    }
+    return done();
+  }
+  if (/^\/stop(?:@[A-Za-z0-9_]+)?$/i.test(text) && await stopBotNotices(db, String(message.chat.id))) {
+    await sender.sendMessage(String(message.chat.id), COPY[lang].stopped);
     return done();
   }
   const menu = buildB011StartMenu(lang, origin);

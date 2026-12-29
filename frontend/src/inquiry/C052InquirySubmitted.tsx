@@ -1,67 +1,48 @@
-// C05.2: a verified submission receipt, not a payment or delivery decision.
+// C05.2: the request is accepted, and its one step is the Shop's Telegram bot,
+// where the price comes (owner decision 2026-12-29). One button, no second
+// choice and nothing to read; the arrow is the way out for a buyer without
+// Telegram. Not a payment or delivery decision.
+import { TelegramButton, useTelegramLink, type TelegramLink } from "../account/pair/TelegramLink";
 import type { Lang } from "../locales";
-import { Button } from "../ui";
+import { Button, IconButton } from "../ui";
 
 export interface C052InquirySubmittedProps {
   locale: Lang;
   orderRef: string;
-  description: string;
-  quantity: number;
   requestsRoute?: string;
-  notificationsConfigured?: boolean;
-  onOpenRequests?: (route: string) => void;
-  onNewInquiry?: () => void;
+  onOpenRequests: (route: string) => void;
 }
 
 const COPY = {
-  tj: {
-    heading: "Дархост қабул шуд",
-    payment: "Ҳоло пардохт лозим нест.",
-    body: "Ҳолати дархостро дар «Дархостҳои ман» мебинед.",
-    notificationBody: "Вақте ки натиҷа омода шавад, дар канали пайвастшуда хабар медиҳем.",
-    ref: "Рақами дархост", quantity: "Миқдор",
-    open: "Дархостҳои ман", another: "Дархости нав",
-  },
-  ru: {
-    heading: "Запрос принят",
-    payment: "Оплата пока не нужна.",
-    body: "Статус запроса можно проверить в разделе «Мои запросы».",
-    notificationBody: "Когда результат будет готов, сообщим в подключённом канале.",
-    ref: "Номер запроса", quantity: "Количество",
-    open: "Мои запросы", another: "Новый запрос",
-  },
+  tj: { heading: "Дархост қабул шуд", telegram: "Нархро дар Telegram гирифтан", open: "Дархостҳои ман", back: "Бозгашт" },
+  ru: { heading: "Запрос принят", telegram: "Получить цену в Telegram", open: "Мои запросы", back: "Назад" },
 } as const;
 
-export function C052InquirySubmitted({
-  locale, orderRef, description, quantity,
-  requestsRoute = "/orders?tab=requests", notificationsConfigured = false,
-  onOpenRequests, onNewInquiry,
-}: C052InquirySubmittedProps) {
+export function C052InquirySubmitted(props: C052InquirySubmittedProps) {
+  return <InquiryAccepted {...props} link={useTelegramLink()} />;
+}
+
+export function InquiryAccepted({ locale, orderRef, requestsRoute = "/orders?tab=requests", onOpenRequests, link }: C052InquirySubmittedProps & { link: TelegramLink }) {
   const t = COPY[locale];
+  // Without a bot, or once the chat is connected, the one step is the list.
+  const bot = link.state !== "failed" && !(link.connected && link.opened);
+  const open = () => onOpenRequests(requestsRoute);
   return (
-    <section data-c052-inquiry-submitted="true" aria-labelledby="request-submitted-title"
-      className="mx-auto flex min-h-dvh w-full max-w-[560px] flex-col bg-paper-raised px-4 pt-[calc(7.125rem+env(safe-area-inset-top))] pb-[calc(7rem+env(safe-area-inset-bottom))] text-ink">
-      <div className="mx-auto grid size-20 place-items-center rounded-full bg-jade-soft text-jade-ink">
-        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-10" fill="none" stroke="currentColor" strokeWidth="2">
-          <path strokeLinecap="round" strokeLinejoin="round" d="m5 12 4.5 4.5L19 7" />
-        </svg>
+    <section data-c052-inquiry-submitted={orderRef} aria-labelledby="request-submitted-title"
+      className="mx-auto flex min-h-dvh w-full max-w-[560px] flex-col bg-paper-raised px-4 pt-[env(safe-area-inset-top)] pb-[max(1rem,env(safe-area-inset-bottom))] text-ink">
+      <div className="flex h-[70px] items-center">{bot && <IconButton label={t.back} data-c052-action="open-requests" className="-ml-2" onClick={open}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
+      </IconButton>}</div>
+      <div className="flex flex-1 flex-col items-center justify-center pb-16">
+        <div className="grid size-20 place-items-center rounded-full bg-jade-soft text-jade-ink">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-10" fill="none" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="m5 12 4.5 4.5L19 7" />
+          </svg>
+        </div>
+        <h1 id="request-submitted-title" className="mt-7 text-center text-2xl font-bold">{t.heading}</h1>
       </div>
-      <h1 id="request-submitted-title" className="mt-7 text-center text-2xl font-bold">{t.heading}</h1>
-      <p className="mt-3 text-center text-base text-ink-secondary">{t.payment}</p>
-      <dl data-c052-summary="true" className="mt-[3.4rem] grid min-h-[168px] content-start gap-3 rounded-[16px] bg-card-surface p-4">
-        <div><dt className="sr-only">{t.ref}</dt><dd className="break-all text-sm font-medium text-ink-secondary" data-c052-order-ref="true">{orderRef}</dd></div>
-        <div><dt className="sr-only">{t.heading}</dt><dd className="text-[17px] font-semibold [overflow-wrap:anywhere]" data-c052-description="true">{description}</dd></div>
-        <div className="flex flex-wrap gap-2 text-sm text-ink-secondary"><dt>{t.quantity}</dt><dd data-c052-quantity="true">{quantity}</dd></div>
-      </dl>
-      <p className="mt-9 px-2 text-center text-sm text-ink-secondary">
-        {t.body}{notificationsConfigured ? ` ${t.notificationBody}` : ""}
-      </p>
-      {onNewInquiry && <Button onClick={onNewInquiry} data-c052-action="new-inquiry" className="mt-4 self-center">{t.another}</Button>}
-      {onOpenRequests && <div className="fixed inset-x-0 bottom-0 bg-paper-raised px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-        <Button variant="primary" onClick={() => onOpenRequests(requestsRoute)} data-c052-action="open-requests"
-          className="mx-auto flex w-full max-w-[528px] text-base font-semibold"
-        >{t.open}</Button>
-      </div>}
+      {bot ? <TelegramButton link={link} label={t.telegram} lang={locale} />
+        : <Button variant="primary" onClick={open} data-c052-action="open-requests" className="w-full rounded-xl text-base font-semibold">{t.open}</Button>}
     </section>
   );
 }

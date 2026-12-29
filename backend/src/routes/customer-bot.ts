@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { CUSTOMER_SESSION_COOKIE } from "../auth/exchange";
-import { confirmGoogleOnlyPairCode, startBotChatPairing } from "../bot/pair";
+import { startBotChatPairing } from "../bot/pair";
 import { checkNotificationReadiness, revokeNotificationBinding } from "../notifications/channels";
 import { fail, jsonBody, sameOriginWrite, type AppContext, type AppEnv } from "../http";
 
@@ -29,7 +29,6 @@ customerBot.use("/pair/*", async (c, next) => {
 });
 
 const challengeSchema = z.string().regex(/^bpr_[a-f0-9]{32}$/);
-const confirmSchema = z.object({ return_code: z.string().trim().regex(/^BPC-[A-Z2-9]{4}-[A-Z2-9]{4}$/) }).strict();
 const revokeSchema = z.object({ binding_revision: z.number().int().positive() }).strict();
 
 customerBot.post("/pair/start", async (c) => {
@@ -39,7 +38,7 @@ customerBot.post("/pair/start", async (c) => {
   if (!z.object({}).strict().safeParse(await jsonBody(c, 1024)).success) return fail(c, "invalid_request");
   const result = await startBotChatPairing(c.env.SHOP_DB, { sessionToken });
   if (!result.ok) return fail(c, result.errorCode === "unauthorized" ? "unauthorized" : "forbidden");
-  return c.json({ challenge_id: result.challengeId, mode: result.mode, bot_username: telegram.username,
+  return c.json({ challenge_id: result.challengeId, bot_username: telegram.username,
     start_payload: result.startPayload, expires_at: result.expiresAt }, 201);
 });
 
@@ -61,21 +60,10 @@ customerBot.get("/pair/status", async (c) => {
     }
     return c.json({ status: "unavailable" });
   }
-  if (row.expires_at <= new Date().toISOString() || !["pending", "awaiting_return_code"].includes(row.status)) {
+  if (row.expires_at <= new Date().toISOString() || row.status !== "pending") {
     return c.json({ status: "unavailable" });
   }
   return c.json({ status: row.status });
-});
-
-customerBot.post("/pair/confirm", async (c) => {
-  const token = browserCredential(c);
-  if (!token) return fail(c, "unauthorized");
-  const body = confirmSchema.safeParse(await jsonBody(c, 1024));
-  if (!body.success) return fail(c, "invalid_request");
-  const result = await confirmGoogleOnlyPairCode(c.env.SHOP_DB, { sessionToken: token, returnCode: body.data.return_code });
-  if (!result.ok) return fail(c, result.errorCode === "owner_mismatch" ? "forbidden" :
-    result.errorCode === "invalid_return_code" ? "invalid_request" : "state_conflict");
-  return c.json({ status: "confirmed", binding_revision: result.bindingRevision }, 200);
 });
 
 customerBot.get("/binding", async (c) => {

@@ -19,7 +19,7 @@ import { expireIntention } from "../src/finance/reserve";
 import { openReturnCase } from "../src/cases";
 import { reconcileAgencySettlement } from "../src/cases/agency";
 import { approveRefundIntent, registerRefundDestination, reviewRefundDestination } from "../src/refunds";
-import {
+import { checkNotificationReadiness,
   stagePendingNotificationBinding,
   verifyAndSwitchNotificationDestination,
 } from "../src/notifications/channels";
@@ -141,23 +141,19 @@ describe("9.2 Custom inquiry submission", () => {
     expect(count?.n).toBe(0);
   });
 
-  it("requires one verified channel, needs no address/phone/payment, accepts owned photo, and routes to Requests once", async () => {
+  it("needs no channel, address, phone or payment, accepts owned photo, and routes to Requests once", async () => {
     await seedCustomer("cust_inq_02");
     await seedEvidence("ev_owned_photo1", "cust_inq_02", "image/webp");
 
-    // Without a verified notification channel -> rejected.
-    const noChannel = await submitCustomInquiry(
-      db,
-      {
-        customerId: "cust_inq_02",
-        intentKey: "inq_no_chan_0001",
-        originHost: "browser",
-        description: "Флешкартаҳои HSK 2",
-      },
-      NOW,
-    );
-    expect(noChannel.ok).toBe(false);
-    expect(noChannel.errorCode).toBe("reachability_required");
+    // Accepted before any channel (owner decision 2026-12-29); the row it names
+    // is no chat, and nothing can be sent to it.
+    const noChannel = await submitCustomInquiry(db, { customerId: "cust_inq_02", intentKey: "inq_no_chan_0001", originHost: "browser", description: "Флешкартаҳои HSK 2" }, NOW);
+    expect(noChannel).toMatchObject({ ok: true, outcome: "created", order: { orderStatus: "inquiry_submitted" } });
+    const again = await submitCustomInquiry(db, { customerId: "cust_inq_02", intentKey: "inq_no_chan_0002", originHost: "browser", description: "Флешкартаҳои HSK 3" }, NOW);
+    expect(again.ok).toBe(true);
+    expect((await db.prepare("SELECT status, destination_key, verified_at FROM customer_notification_bindings WHERE customer_id = 'cust_inq_02'").all()).results)
+      .toEqual([{ status: "pending", destination_key: "not_connected_yet", verified_at: null }]);
+    expect((await checkNotificationReadiness(db, "cust_inq_02")).ready).toBe(false);
 
     // Activate one verified channel -> succeeds with default qty=1, no address, no phone, no payment.
     const rev = await activateChannel("cust_inq_02", "tg_inq_02");
@@ -283,7 +279,6 @@ describe("Custom request — real Worker router and isolated D1", () => {
     const two = (await issueCredential(db, { kind: "customer", ref: "cust_http_2", ttlSeconds: 3600 })).token;
     const body = { intent_key: "http_custom_20261219_01", request_text: "  Тетрадь для иероглифов  ", request_quantity: 3 };
     expect((await req(undefined, body)).status).toBe(401);
-    expect((await req(two, body)).status).toBe(403);
     expect((await req(one, { ...body, request_source_url: "http://example.test" })).status).toBe(400);
     const [first, duplicate] = await Promise.all([req(one, body), req(one, body)]);
     expect([first.status, duplicate.status].sort()).toEqual([200, 201]);

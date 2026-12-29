@@ -36,7 +36,7 @@ One product detail MUST show gallery, share/back, actual selected offer price/av
 - **THEN** only eligible offer actions available; actual variant image/total update, no silent substitution, no unsupported LakLak deep link or duplicate checkout.
 
 ### Requirement: S04.01c Direct order sheet
-China order sheet MUST preserve selected variant/quantity, show saved fields only to the verified owner, ask only for missing required recipient/contact/locality and reuse the server total. Preliminary route-dependent price labeled; fixed delivered Salam total/warehouse/deadline before acceptance. No home address for pickup.
+China order sheet MUST preserve selected variant/quantity, show saved fields only to the verified owner, ask only for missing required recipient/contact/locality and reuse the server total. Approximate price labeled; the sheet leads to a request without payment, and the exact price, fee, freight, warehouse and terms come before acceptance (owner, 2026-12-29). No home address for pickup.
 
 #### Scenario: ID-02 Resume a guest selection
 - **WHEN** a guest selects a SKU and quantity in C04 and returns after verification
@@ -129,7 +129,7 @@ Settings MUST include account/link status, TJ/RU, separate order and promo notif
 
 #### Scenario: ID-05 Restore reachability
 - **WHEN** the last external destination becomes invalid
-- **THEN** keep order status and Inbox available. Preserve existing payments, refunds and support. Require C14.5 before the next new submission. Allow repair, switching and revocation without marketing consent.
+- **THEN** keep order status and Inbox available. Preserve existing payments, refunds and support. A new request from China is still accepted; its price and payment wait for a connected destination, one tap away (owner, 2026-12-29). Allow repair, switching and revocation without marketing consent.
 
 #### Scenario: S04.01m Settings and deletion UI acceptance
 - **WHEN** Customer signs out or requests deletion with unpaid refund

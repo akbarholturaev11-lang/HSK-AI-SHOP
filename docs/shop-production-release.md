@@ -45,7 +45,7 @@ set up and what to do when a release fails.
    before checking public HTTPS health and the rendered store shell. No
    Worker route, DNS, Cron, D1/R2 data or preview is changed by the release
    workflow; `shop.hskai.app` remains Cloudflare-managed and
-   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on `catalog.laklak`, `parent.snapshot`, `customer.signin` and `agent.mcp_oauth` (`docs/shop-mcp-owner-oauth.md`);
+   `workers.dev`/previews must remain off. `RELEASE_FLAGS` turns on `catalog.laklak`, `catalog.china` (goods the Shop buys in China for the customer: an approximate price and a request, never a payment), `parent.snapshot`, `customer.signin` and `agent.mcp_oauth` (`docs/shop-mcp-owner-oauth.md`);
    parent SSO or other integrations do not activate through this workflow.
 6. A smoke failure after deployment means the Worker might already be
    running the candidate. Disable the repository switch, inspect the exact

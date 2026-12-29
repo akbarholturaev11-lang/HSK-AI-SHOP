@@ -72,8 +72,6 @@ export interface OrderEntryViewProps {
   submissionBlocked?: string;
   checkingSession?: boolean;
   onRetrySession?: () => void;
-  onConfigureChannel?: () => void;
-  channelVerified?: boolean;
   references?: ReferencePhotoControls;
   onRequireAuthForDraft?: (draft: OrderDraft) => void;
   onRetryRecommendations: () => void;
@@ -106,8 +104,6 @@ export function OrderEntryView({
   submissionBlocked,
   checkingSession,
   onRetrySession,
-  onConfigureChannel,
-  channelVerified,
   references,
 
   onRequireAuthForDraft,
@@ -133,8 +129,6 @@ export function OrderEntryView({
         {...(submissionBlocked ? { submissionBlocked } : {})}
         {...(checkingSession === undefined ? {} : { checkingSession })}
         {...(onRetrySession ? { onRetrySession } : {})}
-        {...(onConfigureChannel ? { onConfigureChannel } : {})}
-        {...(channelVerified ? { channelVerified } : {})}
         {...(references ? { references } : {})}
         {...(onSubmitDraft ? { onSubmitDraft } : {})}
         {...(onRequireAuthForDraft ? { onRequireAuth: onRequireAuthForDraft } : {})}

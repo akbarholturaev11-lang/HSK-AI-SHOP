@@ -37,11 +37,11 @@ Bot MUST offer localized /start with Open store plus My Orders, Order a product,
 - **THEN** safe authorized destination/recovery; no second order/payment or stale auth bypass.
 
 ### Requirement: S05.03a Committed notification triggers
-New orders and custom requests MUST require one verified Web Push or Shop bot destination. Shared outbox MUST emit localized verified quote, funds, purchase, dispatch, delay, readiness and actual refund events; owner receives new request/payment review/ready purchase/low-stock/material exceptions. One recipient/event/channel dedupe; private previews redacted, promotional opt-in, no fabricated exactly-once delivery.
+A price and a payment MUST require one verified Web Push or Shop bot destination; a request does not. Shared outbox MUST emit localized verified quote, funds, purchase, dispatch, delay, readiness and actual refund events; owner receives new request/payment review/ready purchase/low-stock/material exceptions. One recipient/event/channel dedupe; private previews redacted, promotional opt-in, no fabricated exactly-once delivery.
 
-#### Scenario: ID-05 One verified route before submission
-- **WHEN** a new inquiry or checkout lacks a verified active channel
-- **THEN** require C14.5 before committing. Allow Back and draft recovery. No Later bypass. Reuse a verified route, never require both and never auto-submit.
+#### Scenario: ID-05 One verified route before a price
+- **WHEN** a request is sent, or a checkout is opened, without a verified active channel
+- **THEN** accept the request and offer the Shop bot as its one next step, with one button (owner, 2026-12-29); send no price, open no payment and give an agent no pricing work until a channel is connected. Reuse a verified route, never require both and never auto-submit.
 
 #### Scenario: ID-07 Web Push device readiness
 - **WHEN** a browser offers installation or the user grants permission
@@ -60,7 +60,7 @@ One logical notification MUST have automatic Inbox and separate selected Web Pus
 
 #### Scenario: ID-06 Authorize the delivery destination
 - **WHEN** a customer selects Connect or a revoked recipient still has messages queued
-- **THEN** require a verified private Shop bot sender, matching owner, correct purpose and explicit delivery choice. Pair a Google-only owner with a separate one-use code in the signed-in browser. Refuse stale, forwarded, duplicate or conflicting changes. Stop queued sends after revocation without affecting sign-in.
+- **THEN** require a verified private Shop bot sender, matching owner, correct purpose and explicit delivery choice. The Shop's button and Start in the owner's own verified Telegram are that choice; an owner without a Telegram sign-in answers one question in the chat, with a link that works once, for half an hour, while its browser session is live (owner, 2026-12-29). /stop ends notices. Refuse stale, forwarded, duplicate or conflicting changes. Stop queued sends after revocation without affecting sign-in.
 
 #### Scenario: Replace a device during dispatch
 - **WHEN** Telegram pairing fails while Push is active, succeeds on retry and a worker still holds the prior destination revision

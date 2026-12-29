@@ -472,7 +472,7 @@ export const POLICY = {
   },
   // What the LakLak page shows now, with a screenshot. The owner uses the
   // offer editor for the same facts.
-  "offer.observe_listing": {
+  "offer.observe_listing": { // a LakLak page, or a seller's page in China
     resource: "offer",
     actors: ["agent"],
     fields: ["listing_url", "price_tjs_minor", "availability_state", "available_qty", "evidence_id"],

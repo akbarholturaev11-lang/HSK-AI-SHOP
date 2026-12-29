@@ -139,7 +139,7 @@ describe("6.2 C01.1 Home view and API client", () => {
 
     // Guest sees public catalog & TJS prices, but NO private unread dot
     expect(html).toContain("39 TJS");
-    expect(html).toContain("аз 29 TJS");
+    expect(html).toContain("≈ 29 TJS");
     expect(html).not.toContain('data-testid="home-inbox-unread"');
 
     // Stale LakLak disables only its own CTA/actionable flag while fresh LakLak & China remain actionable

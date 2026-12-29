@@ -1,9 +1,13 @@
 // Step 9.1. Guarded single-item order and inquiry intent command
 // (PLAN S04.01e, S04.02a, S07.01h, S07.02a, S07.02b, S07.02c).
 //
-// - Enforces verified ownership, exact positive integer quantity, single-SKU
-//   v1 boundary (no mixed cart), and current verified notification reachability
-//   for every FRESH submission.
+// - Enforces verified ownership, exact positive integer quantity and the
+//   single-SKU v1 boundary (no mixed cart).
+// - A request for goods from China is accepted before a notification channel is
+//   connected (owner decision 2026-12-29): the buyer connects Telegram with one
+//   tap from the accepted screen. A price goes out, and money is taken, only
+//   from a connected buyer (checkout-authority.ts). A catalog forward sale still
+//   needs the channel first.
 // - Shares one canonical logical intent across browser and Telegram Mini App
 //   via UNIQUE(customer_id, intent_key) + canonical payload hash.
 // - Guards the atomic D1 batch against a racing channel revocation so a stale
@@ -579,7 +583,8 @@ export async function submitOrderIntent(
 
   // Fresh submission gate 2: active verified off-site notification channel.
   const readiness = await checkNotificationReadiness(db, input.customerId);
-  if (!readiness.ready || readiness.activeBinding === null) {
+  const connected = readiness.ready && readiness.activeBinding !== null;
+  if (!connected && line.kind !== "custom_inquiry") {
     return {
       ok: false,
       outcome: "rejected",
@@ -667,7 +672,11 @@ export async function submitOrderIntent(
   const operationKey = guardedCustomerWrite
     ? `intent:${await digestToken(JSON.stringify([input.customerId, input.intentKey]))}`
     : `intent:${input.intentKey}`.slice(0, 128);
+  // Without a channel the order names the chat it waits for: one pending row per
+  // customer that nothing can be sent to.
   const activeBinding = readiness.activeBinding;
+  const bindingId = activeBinding?.id ?? `nb_wait_${(await digestToken(input.customerId)).slice(0, 40)}`;
+  const bindingRevision = activeBinding === null ? 1 : readiness.bindingRevision;
 
   // No fresh order may bind an expired, quarantined, foreign or unrelated
   // attachment. This predicate is part of the winning order INSERT, not a
@@ -696,9 +705,16 @@ export async function submitOrderIntent(
   });
 
   try {
-    const results = await db.batch([
+    const waiting = activeBinding !== null ? [] : [db.prepare(
+      `INSERT OR IGNORE INTO customer_notification_bindings
+         (id, customer_id, channel, destination_key, evidence_kind, evidence_ref, evidence_hash, created_at, updated_at)
+       VALUES (?, ?, 'telegram', 'not_connected_yet', 'telegram_private_chat', 'not_connected_yet', ?, ?, ?)`,
+    ).bind(bindingId, input.customerId, "0".repeat(64), nowIso, nowIso)];
+    const results = (await db.batch([
+      ...waiting,
       // 1. Guarded insert: commits ONLY if customer is still active AND the
-      //    exact verified notification binding + revision still hold at commit.
+      //    exact verified notification binding + revision, when the order
+      //    has one, still hold at commit.
       db
         .prepare(
           `INSERT INTO orders (
@@ -714,15 +730,13 @@ export async function submitOrderIntent(
            WHERE EXISTS (
              SELECT 1
              FROM customers c
-             JOIN customer_notification_guard g ON g.customer_id = c.id
-             JOIN customer_notification_bindings b ON b.id = g.active_binding_id
              WHERE c.id = ?
                AND c.status = 'active'
-               AND g.active_binding_id = ?
-               AND g.binding_revision = ?
-               AND b.customer_id = c.id
-               AND b.status = 'active'
-               AND b.verified_at IS NOT NULL
+               ${activeBinding === null ? "" : `AND EXISTS (
+                 SELECT 1 FROM customer_notification_guard g
+                 JOIN customer_notification_bindings b ON b.id = g.active_binding_id
+                 WHERE g.customer_id = c.id AND g.active_binding_id = ? AND g.binding_revision = ?
+                   AND b.customer_id = c.id AND b.status = 'active' AND b.verified_at IS NOT NULL)`}
                AND NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1)
                AND (? IS NULL OR (c.acknowledged_at IS NOT NULL AND EXISTS (
                  SELECT 1 FROM auth_credentials ac
@@ -741,8 +755,8 @@ export async function submitOrderIntent(
           line.kind,
           contractModel,
           input.originHost,
-          activeBinding.id,
-          readiness.bindingRevision,
+          bindingId,
+          bindingRevision,
           initialOrderStatus,
           initialProcurementState,
           lineTotalTjsMinor,
@@ -750,8 +764,7 @@ export async function submitOrderIntent(
           nowIso,
           operationKey,
           input.customerId,
-          activeBinding.id,
-          readiness.bindingRevision,
+          ...(activeBinding === null ? [] : [bindingId, bindingRevision]),
           input.credentialId ?? null,
           input.credentialId ?? null,
           ...(normalizedAttachments.length > 0 ? referenceParams : []),
@@ -842,7 +855,7 @@ export async function submitOrderIntent(
            )`,
         ).bind(operationKey, CUSTOM_SOURCING_EVENT, orderId, operationKey, orderId),
       ] : []),
-    ]);
+    ])).slice(waiting.length);
 
     if (results[0]?.meta.changes !== 1) {
       // A guard changed before commit; the dependent inserts wrote nothing.

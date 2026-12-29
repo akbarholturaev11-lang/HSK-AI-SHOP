@@ -32,7 +32,7 @@ export const tj = {
     outOfStock: "Дар фурӯш нест",
     unavailable: "Ҳанӯз дастрас нест",
     unverified: "Санҷиш лозим",
-    priceFrom: "аз {price}",
+    priceFrom: "≈ {price}",
     lastCheck: "Санҷиши охир · {time}",
   },
   card: {

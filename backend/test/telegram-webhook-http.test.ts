@@ -105,33 +105,74 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(await db.prepare("SELECT count(*) n FROM shop_bot_pair_challenges").first("n")).toBe(0);
   });
 
-  it("binds only after explicit same-owner consent, never leaks its destination, and revokes with a revision", async () => {
+  it("Start in the buyer's own Telegram connects at once; another account cannot", async () => {
     const original = await customer("same", 4501);
     expect((await browser(`${api}/pair/start`, original.token, {}, "https://other.example")).status).toBe(403);
+    // The request goes first, without any channel.
+    const inquiry = await submitCustomInquiry(db, { customerId: original.id, intentKey: "request_before_telegram", originHost: "browser", description: "Кисти" });
+    if (!inquiry.ok) throw new Error(inquiry.errorCode);
+    const listed = async () => (await browser("/api/v1/customer/orders/custom-requests?outcomes=1", original.token)).json();
+    expect(await listed()).toMatchObject({ reachable: false, requests: [{ public_ref: inquiry.order.orderRef }] });
+
     const start = await browser(`${api}/pair/start`, original.token, {});
     expect(start.status).toBe(201);
-    const challenge = await start.json() as { start_payload: string; challenge_id: string; mode: string };
-    expect(challenge.mode).toBe("same_telegram_owner");
-    await webhook(startBody(1, 4501, `/start ${challenge.start_payload}`, "ru"));
+    const { start_payload, bot_username } = await start.json() as { start_payload: string; bot_username: string };
+    expect(bot_username).toMatch(/bot$/i);
+    await webhook(startBody(1, 9999, `/start ${start_payload}`, "ru"));
+    expect(calls.at(-1)?.body.text).toBe("Вы вошли в магазин с другим Telegram. Откройте ссылку в том же Telegram.");
     expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
-    const data = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
-    expect(data).toMatch(/^pair:yes:/);
-    await webhook(callback(2, 9999, data, 4501));
-    expect(calls).toHaveLength(1);
-    await webhook(callback(3, 9999, data));
-    expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
-    const result = await webhook(callback(4, 4501, data));
-    expect(await result.json()).toEqual({ ok: true });
-    expect(calls.at(-1)?.body.text).toContain("Telegram подключён");
+
+    await webhook(startBody(2, 4501, `/start ${start_payload}`, "ru"));
+    expect(calls.at(-1)?.body.text).toBe("Ваш заказ принят. Цену напишем сюда.");
+    expect(calls.at(-1)?.body.reply_markup?.inline_keyboard[0]?.[0]?.url).toBe(`${ORIGIN}/ru/orders?tab=requests`);
+    expect((await checkNotificationReadiness(db, original.id)).ready).toBe(true);
+    expect(await listed()).toMatchObject({ reachable: true });
+    // The same button again, or a delivery Telegram repeats, changes nothing.
     const sent = calls.length;
-    await webhook(callback(4, 4501, data));
+    await webhook(startBody(2, 4501, `/start ${start_payload}`, "ru"));
     expect(calls).toHaveLength(sent);
-    const status = await browser(`${api}/pair/status?challenge_id=${challenge.challenge_id}`, original.token);
-    expect(await status.json()).toEqual({ status: "confirmed", binding_revision: 1 });
+    await webhook(startBody(3, 4501, `/start ${start_payload}`));
+    expect(calls.at(-1)?.body.text).toBe("Фармоиши шумо қабул шуд. Нархро ҳамин ҷо менависем.");
+    expect((await checkNotificationReadiness(db, original.id)).bindingRevision).toBe(1);
+
     expect((await browser(`${api}/binding/revoke`, original.token, { binding_revision: 2 })).status).toBe(409);
     expect((await browser(`${api}/binding/revoke`, original.token, { binding_revision: 1 })).status).toBe(200);
     expect((await checkNotificationReadiness(db, original.id)).ready).toBe(false);
     expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(original.id).first("n")).toBe(1);
+  });
+
+  it("a buyer who signed in with Google answers one question; a taken chat and /stop are said plainly", async () => {
+    const owner = await customer("google"), second = await customer("second");
+    const link = async (token: string) => (await (await browser(`${api}/pair/start`, token, {})).json() as { start_payload: string }).start_payload;
+    const inquiry = await submitCustomInquiry(db, { customerId: owner.id, intentKey: "request_from_google", originHost: "browser", description: "Кисти" });
+    if (!inquiry.ok) throw new Error(inquiry.errorCode);
+    await webhook(startBody(1, 5577, `/start ${await link(owner.token)}`, "ru"));
+    expect(calls[0]?.body.text).toBe("Вы оставили заказ в HSK AI SHOP. Прислать цену сюда?");
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
+    const yes = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
+    await webhook(callback(2, 9999, yes, 5577));
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
+    await webhook(callback(3, 5577, yes));
+    expect(calls.at(-1)?.body.text).toContain("Ваш заказ принят");
+    expect((await checkNotificationReadiness(db, owner.id)).activeBinding?.channel).toBe("telegram");
+    expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(owner.id).first("n")).toBe(0);
+    // Pressing the answer once more finds a spent link.
+    await webhook(callback(4, 5577, yes));
+    expect(calls.at(-1)?.body.text).toContain("Ссылка устарела");
+
+    // Another account of the same person, in the same chat.
+    const other = async (n: number) => { await webhook(startBody(n, 5577, `/start ${await link(second.token)}`, "ru")); await webhook(callback(n + 1, 5577, calls.at(-1)?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "")); };
+    await other(5);
+    expect(calls.at(-1)?.body.text).toContain("/stop");
+    await webhook(startBody(7, 5577, "/stop", "ru"));
+    expect(calls.at(-1)?.body.text).toContain("Больше не будем писать");
+    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
+    await other(8);
+    expect((await checkNotificationReadiness(db, second.id)).ready).toBe(true);
+    // No request of its own to name.
+    expect(calls.at(-1)?.body.text).toBe("Готово. Уведомления о заказах придут сюда.");
+    await webhook(startBody(10, 777, "/stop", "ru"));
+    expect(calls.at(-1)?.body.text).toContain("Добро пожаловать");
   });
 
   it("locally revokes only the customer's stored Shop destination during bot configuration loss", async () => {
@@ -139,9 +180,8 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     const other = await customer("other-binding");
     const pair = await browser(`${api}/pair/start`, owner.token, {});
     expect(pair.status).toBe(201);
-    const { start_payload, challenge_id } = await pair.json() as { start_payload: string; challenge_id: string };
+    const { start_payload } = await pair.json() as { start_payload: string };
     await webhook(startBody(1, 4511, `/start ${start_payload}`));
-    await webhook(callback(2, 4511, calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? ""));
     const initial = await checkNotificationReadiness(db, owner.id);
     expect(initial.ready && initial.activeBinding?.channel).toBe("telegram");
     const inquiry = await submitCustomInquiry(db, {
@@ -155,10 +195,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     const noBot = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN });
     const offline = (path: string, token: string, body?: object, origin = ORIGIN) =>
       browser(path, token, body, origin, noBot);
-    const confirmBody = { return_code: "BPC-ABCD-EFGH" };
     expect((await offline(`${api}/pair/start`, owner.token, {})).status).toBe(403);
-    expect((await offline(`${api}/pair/status?challenge_id=${challenge_id}`, owner.token)).status).toBe(403);
-    expect((await offline(`${api}/pair/confirm`, owner.token, confirmBody)).status).toBe(403);
 
     const owned = await offline(`${api}/binding`, owner.token);
     expect(owned.status).toBe(200);
@@ -190,25 +227,6 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(await db.prepare("SELECT count(*) n FROM orders").first("n")).toBe(1);
     expect(await db.prepare("SELECT count(*) n FROM shop_bot_pair_challenges").first("n")).toBe(1);
     expect(calls).toHaveLength(0);
-  });
-
-  it("Google-only one-time code goes to Telegram only; same account in another browser cannot confirm", async () => {
-    const owner = await customer("google");
-    const other = await issueCredential(db, { kind: "customer", ref: owner.id, ttlSeconds: 3600 });
-    const started = await browser(`${api}/pair/start`, owner.token, {});
-    const { start_payload } = await started.json() as { start_payload: string };
-    await webhook(startBody(1, 5577, `/start ${start_payload}`, "ru"));
-    const data = calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? "";
-    const response = await webhook(callback(2, 5577, data));
-    expect(await response.json()).toEqual({ ok: true });
-    const code = calls.at(-1)?.body.text.match(/BPC-[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
-    expect(code).toBeTruthy();
-    expect((await checkNotificationReadiness(db, owner.id)).ready).toBe(false);
-    expect((await browser(`${api}/pair/confirm`, other.token, { return_code: code })).status).toBe(403);
-    expect((await browser(`${api}/pair/confirm`, owner.token, { return_code: code })).status).toBe(200);
-    expect((await browser(`${api}/pair/confirm`, owner.token, { return_code: code })).status).toBe(409);
-    expect((await checkNotificationReadiness(db, owner.id)).activeBinding?.channel).toBe("telegram");
-    expect(await db.prepare("SELECT count(*) n FROM customer_identities WHERE customer_id = ? AND kind = 'verified_telegram'").bind(owner.id).first("n")).toBe(0);
   });
 
   it("dispatches one redacted notice; opt-out/rebind cannot replay to a new destination, blocked and unknown preserve Inbox", async () => {

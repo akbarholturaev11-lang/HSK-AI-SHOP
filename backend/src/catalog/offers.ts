@@ -44,16 +44,16 @@ export function enabledChannels(flags: Readonly<Record<string, boolean>>, surfac
   return on;
 }
 
-// The channels open to a guest outside the ambient flags: production opens
-// LakLak alone, and only as a direct link to the official product page.
+// The channels open to a guest outside the ambient flags: LakLak only as a
+// direct link to the official product page, China only as an order request.
 export interface PublicChannels {
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
 }
 
-export function publicChannels(config: { releaseFlags: Readonly<Record<string, boolean>>; guestShopLaklak: boolean }): PublicChannels {
-  return config.guestShopLaklak
-    ? { flags: { [CATALOG_FLAGS.laklak]: true }, laklakLinks: "direct_product_only" }
+export function publicChannels(config: { releaseFlags: Readonly<Record<string, boolean>>; guestShopLaklak: boolean; guestShopChina: boolean }): PublicChannels {
+  return config.guestShopLaklak || config.guestShopChina
+    ? { flags: { [CATALOG_FLAGS.laklak]: config.guestShopLaklak, [CATALOG_FLAGS.china]: config.guestShopChina }, laklakLinks: "direct_product_only" }
     : { flags: config.releaseFlags };
 }
 
@@ -64,7 +64,8 @@ export type OfferAction = { kind: "link_out"; url: string } | { kind: "preorder"
 export interface PublicOffer {
   offer_id: string;
   channel: Channel;
-  // Who sells and fulfils: LakLak for its listing, the Shop for China preorder.
+  // Who the buyer deals with: LakLak for its listing, the Shop, which buys on
+  // the customer's behalf, for goods from China. Their price is approximate.
   sold_by: "laklak" | "hsk_ai_shop";
   price_tjs_minor: number | null;
   availability: PublicAvailability;

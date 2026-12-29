@@ -79,7 +79,7 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, expect
 type CustomerRequestListItem = CustomerRequestReceipt & {
   quote_unavailable_reason?: "not_found" | "unsupported" | null;
 };
-type CustomerRequestList = { requests: CustomerRequestListItem[]; has_more: boolean };
+type CustomerRequestList = { requests: CustomerRequestListItem[]; has_more: boolean; reachable?: boolean };
 
 export async function loadCustomerRequests(signal: AbortSignal): Promise<CustomerRequestList> {
   const response = await fetch(`${REQUESTS_API}?outcomes=1`, { cache: "no-store", signal });

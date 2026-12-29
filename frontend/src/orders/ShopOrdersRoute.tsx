@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
+import { TelegramButton, useTelegramLink } from "../account/pair/TelegramLink";
 import { loadCustomerRequests } from "../inquiry/requests-api";
 import { getMessages, type Lang } from "../locales";
 import { Button, IconButton } from "../ui";
@@ -19,6 +20,7 @@ const requestResponse = z.object({
     quote_unavailable_reason: z.enum(["not_found", "unsupported"]).nullish(),
   })).max(50),
   has_more: z.boolean(),
+  reachable: z.boolean().optional(),
 });
 type RequestResponse = z.infer<typeof requestResponse>;
 
@@ -78,6 +80,16 @@ function OrdersSkeleton({ label }: { label: string }) {
 }
 
 type Copy = typeof copy[Lang];
+
+// A price goes out only to a connected chat, so a request sent without one has
+// the same single tap here.
+function ConnectForPrice({ lang, onConnected }: { lang: Lang; onConnected: () => void }) {
+  const link = useTelegramLink(onConnected);
+  if (link.state === "failed") return null;
+  return <div data-testid="requests-connect-telegram" className="mb-4">
+    <TelegramButton link={link} lang={lang} label={lang === "ru" ? "Получить цену в Telegram" : "Нархро дар Telegram гирифтан"} />
+  </div>;
+}
 type RequestState =
   | { kind: "loading" | "error" | "unauthorized" }
   | { kind: "ready"; result: RequestResponse };
@@ -122,6 +134,8 @@ function RequestPanel({ lang, t, onOpenQuote, onOpenSupport, onSignIn }: {
   if (state.result.requests.length === 0) return <p className="rounded-[16px] bg-card-surface p-4.5" role="status">{t.empty}</p>;
   return (
     <>
+      {state.result.reachable === false && state.result.requests.some((item) => item.order_status === "inquiry_submitted" || item.order_status === "quote_pending") &&
+        <ConnectForPrice lang={lang} onConnected={() => setAttempt((value) => value + 1)} />}
       <ul className="grid gap-3" data-testid="shop-order-requests">
         {state.result.requests.map((item) => {
           const status = item.order_status;
