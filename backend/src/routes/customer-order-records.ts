@@ -72,17 +72,13 @@ customerOrderRecords.get("/records/:ref", async (c) => {
     WITH candidate AS (${candidateSql} AND o.order_ref = ?)
     , projected AS (${statusSql}), no_conflicting_matches AS (
       SELECT p.order_ref, p.snap_bank_name AS method,
-        MAX(b.amount_minor) AS amount_tjs_minor,
+        SUM(b.applied_to_intent_minor) AS amount_tjs_minor,
         MAX(strftime('%Y-%m-%dT%H:%M:%fZ', b.received_at)) AS received_at
       FROM projected q
       JOIN payment_instructions p ON p.order_ref = q.ref
       JOIN bank_reconciliation_transactions b ON p.id = b.instruction_id
-      WHERE p.payment_state = 'verified_paid' AND b.reconciliation_status = 'exact'
-        AND b.is_late = 0 AND b.currency = 'TJS'
-        AND b.amount_minor = p.exact_amount_tjs_minor
-        AND b.applied_to_intent_minor = p.exact_amount_tjs_minor
-        AND b.shortfall_minor = 0 AND b.excess_minor = 0
-      GROUP BY p.order_ref, p.snap_bank_name HAVING COUNT(*) = 1
+      WHERE p.payment_state = 'verified_paid' AND b.is_late = 0 AND b.currency = 'TJS' AND b.applied_to_intent_minor > 0
+      GROUP BY p.id, p.order_ref, p.snap_bank_name HAVING SUM(b.applied_to_intent_minor) = p.exact_amount_tjs_minor
     )
     SELECT q.*, c.amount_tjs_minor, c.received_at, c.method
     FROM projected q LEFT JOIN no_conflicting_matches c ON q.ref = c.order_ref

@@ -901,7 +901,7 @@ async function run(browser, size, ru) {
  };
  const reviewBoundQuote=async (outcome, options={})=>{
   const panel=await prepareBoundQuote(outcome,options);
-  await byText("Қабул кардан ва идома додан","Принять и продолжить").click();
+  await byText("Ба пардохт","Перейти к оплате").click();
   if(outcome!=="normal")await panel.getByRole("alert").waitFor();
   return panel;
  };
@@ -946,8 +946,8 @@ async function run(browser, size, ru) {
    await checkAgreement().click();
    await get("checkout-quote-costs").getByText("39 TJS",{exact:true}).waitFor();
    assert.equal(await panel.getByRole("checkbox").isChecked(),false);
-   assert.equal(await panel.getByRole("combobox").inputValue(),"");
-   assert.equal(await byText("Қабул кардан ва идома додан","Принять и продолжить").isDisabled(),true);
+   assert.equal(await panel.getByRole("combobox").inputValue(),address.id);
+   assert.equal(await byText("Ба пардохт","Перейти к оплате").isDisabled(),true);
    assert.equal(boundQuote.posts.length,1);
   }finally{boundQuote=null;}
  });
@@ -982,7 +982,7 @@ async function run(browser, size, ru) {
   const pending=Promise.withResolvers();
   try {
    await prepareBoundQuote("normal",{pendingPost:pending.promise});
-   const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+   const accept=byText("Ба пардохт","Перейти к оплате");
    const support=byText("Тамос бо мо","Связаться с нами");
    const before={accept:await actionGeometry(accept),support:await actionGeometry(support)};
    const post=agreementRequest("POST");
@@ -994,7 +994,7 @@ async function run(browser, size, ru) {
    await assertStableAction(accept,before.accept,"Consent");
    await assertStableAction(support,before.support,"Support");
    assert.equal(boundQuote.posts.length,1);
-   assert.equal(await byText("Хондани шартҳо","Читать условия").isEnabled(),true);
+   assert.equal(await byText("Муфассал","Подробнее").isEnabled(),true);
    pending.resolve();
    await get("bound-quote-accepted").waitFor();
    assert.equal(boundQuote.posts.length,1);
@@ -1012,7 +1012,7 @@ async function run(browser, size, ru) {
    const reading=agreementRequest("GET");
    await retry.click();
    await reading;
-   const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+   const accept=byText("Ба пардохт","Перейти к оплате");
    await retry.or(accept).and(page.locator("button:disabled")).waitFor({timeout:3000});
    assert.equal(await retry.count(),1,"running a read-only retry must keep the Retry label");
    assert.equal(await accept.count(),0);
@@ -1069,7 +1069,7 @@ async function run(browser, size, ru) {
  });
  await verify("C06 ID-02 / sign-in return revalidates changed quote and ownership without retaining draft",async()=>{
   const path="/orders/"+REF+"/checkout";
-  const panel=get("bound-quote-agreement"), accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+  const panel=get("bound-quote-agreement"), accept=byText("Ба пардохт","Перейти к оплате");
   const deadline=new Date(await page.evaluate(()=>Date.now())+10*60_000).toISOString();
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[],deadline};
   try {
@@ -1087,12 +1087,12 @@ async function run(browser, size, ru) {
    await goto(path+"?auth=complete");
    await get("checkout-quote-costs").getByText("39 TJS",{exact:true}).waitFor();
    await panel.getByRole("combobox").waitFor();
-   await byText("Хондани шартҳо","Читать условия").click();
+   await byText("Муфассал","Подробнее").click();
    await get("bound-quote-terms").getByText(ru?"Проверочные условия 3":"Шартҳои санҷишӣ 3",{exact:true}).waitFor();
    await byText("Бозгашт","Назад").click();
    assert.deepEqual(watchCheckoutAuth,["session","checkout:"+REF]);
    assert.equal(await panel.locator("time").last().getAttribute("datetime"),deadline);
-   assert.equal(await panel.getByRole("combobox").inputValue(),"");
+   assert.equal(await panel.getByRole("combobox").inputValue(),address.id);
    assert.equal(await panel.getByRole("checkbox").isChecked(),false);
    assert.equal(await accept.isDisabled(),true);
    assert.deepEqual(boundQuote.events,["read","read"]);
@@ -1122,6 +1122,8 @@ async function run(browser, size, ru) {
   await clearPickupFixture();
   await prepareBoundQuote("normal");
   const pickup=get("checkout-pickup-locality");
+  // The city and every detail of the order are behind one link.
+  await byText("Муфассал","Подробнее").click();
   await get("checkout-pickup-open").click();
   await pickup.selectOption(secondAddress.locality.id);
   await get("checkout-pickup-preview").and(page.locator('[data-state="review_required"]')).waitFor();
@@ -1134,12 +1136,14 @@ async function run(browser, size, ru) {
  const verifyOnlyFreshBoundDraft=async(panel, label, issuedRecipient)=>{
   await panel.waitFor();
   assert.equal(await get("checkout-pickup-preview").count(),0,"an old city must not replace the freshly verified offer");
-  await panel.getByText(new RegExp(` · ${label}$`)).waitFor({timeout:3500});
+  await byText("Муфассал","Подробнее").click();
+  await get("bound-quote-details").getByText(new RegExp(` · ${label}`)).waitFor({timeout:3500});
+  await byText("Бозгашт","Назад").click();
   assert.equal(await get("checkout-pickup-selection").count(),0);
   assert.equal(await panel.getByRole("checkbox").isChecked(),false);
-  assert.equal(await panel.getByRole("combobox").inputValue(),"");
+  assert.equal(await panel.getByRole("combobox").inputValue(),issuedRecipient);
   assert.equal(await panel.getByRole("combobox").locator(`option[value="${issuedRecipient}"]`).count(),1);
-  assert.equal(await byText("Қабул кардан ва идома додан","Принять и продолжить").isDisabled(),true);
+  assert.equal(await byText("Ба пардохт","Перейти к оплате").isDisabled(),true);
   assert.equal(await get("prepare-payment").count(),0);
   assert.deepEqual(boundQuote.posts,[]);
  };
@@ -1206,7 +1210,7 @@ async function run(browser, size, ru) {
  await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};
   const support=byText("Тамос бо мо","Связаться с нами");
-  const accept=byText("Қабул кардан ва идома додан","Принять и продолжить");
+  const accept=byText("Ба пардохт","Перейти к оплате");
   const awaiting="Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.";
   const held=page.getByText(ru?"Условия или маршрут больше недоступны. Проверьте снова.":awaiting,{exact:true});
   try{

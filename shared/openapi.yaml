@@ -2635,6 +2635,43 @@ paths:
           description: Up to 20 cases with no raw customer identifiers and no assumption of an unconfirmed transfer
         "403":
           description: Owner authority required
+  /api/v1/owner/custom-commerce/payments/{ref}:
+    get:
+      operationId: ownerReadPayment
+      summary: One payment for a China order with the buyer's receipts and the confirmed bank entries.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - { in: path, name: ref, required: true, schema: { type: string } }
+      responses:
+        "200": {description: What was asked, what the bank confirmed, what is missing or above the sum. The account is its last four characters.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+        "404": {description: The order has no payment.}
+  /api/v1/owner/custom-commerce/money-back:
+    get:
+      operationId: ownerReadMoneyBack
+      summary: Money the Shop owes to buyers, extra payments, what a purchase left, and orders cancelled before the purchase.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      responses:
+        "200": {description: Open debts and the next step of each cancelled order. accounts_ready is false while the key that binds a buyer's account is not set.}
+        "401": {description: No owner session.}
+        "403": {description: Not an authorized owner.}
+  /api/v1/owner/custom-commerce/money-back/{id}:
+    post:
+      operationId: ownerRecordPayback
+      summary: Record once, with the bank's proof and a passkey, that an extra payment or an unused difference was sent back. Moves no money.
+      security: [{ ownerSession: [] }, { bearerCredential: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string } }
+        - { in: header, name: X-Step-Up-Receipt, required: true, schema: { type: string } }
+      responses:
+        "200": {description: The recorded payback.}
+        "400": {description: Invalid content.}
+        "401": {description: No owner session.}
+        "403": {description: No passkey for this exact debt and content.}
+        "404": {description: No open debt with this id.}
+        "409": {description: Another sum, a reused bank proof or reference.}
   /api/v1/owner/custom-commerce/refunds:
     get:
       operationId: ownerReadCustomRefundEvidence

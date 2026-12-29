@@ -16,7 +16,7 @@ const TARGETS: Record<CustomerNoticeSource, ReadTarget> = {
   funds_confirmed: {
     type: "funds.confirmed", key: "operation_key",
     sql: `FROM payment_receipt_commits c
-      JOIN bank_reconciliation_transactions t ON t.id = c.bank_tx_id AND t.reconciliation_status = 'exact' AND t.is_late = 0
+      JOIN bank_reconciliation_transactions t ON t.id = c.bank_tx_id AND t.applied_to_intent_minor > 0 AND t.shortfall_minor = 0 AND t.is_late = 0
       JOIN payment_instructions p ON p.id = c.instruction_id
       JOIN payable_intentions i ON i.id = p.intention_id AND i.reference_id = p.order_ref
       JOIN orders o ON o.order_ref = p.order_ref
@@ -51,9 +51,12 @@ const TARGETS: Record<CustomerNoticeSource, ReadTarget> = {
   },
   refund_completed: {
     type: "refund.completed", key: "resource_id",
-    sql: `FROM refund_intents r JOIN return_cases k ON k.id = r.case_id AND k.authorized_customer_ref = r.customer_id
-      JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = r.customer_id
-      WHERE r.id = ? AND r.status = 'verified_refund' AND r.transfer_evidence_ref IS NOT NULL AND r.verified_at IS NOT NULL`,
+    sql: `FROM orders o JOIN (
+        SELECT r.id, k.order_ref, r.customer_id FROM refund_intents r JOIN return_cases k ON k.id = r.case_id AND k.authorized_customer_ref = r.customer_id
+          WHERE r.status = 'verified_refund' AND r.transfer_evidence_ref IS NOT NULL AND r.verified_at IS NOT NULL
+        UNION ALL SELECT b.id, b.order_ref, NULL FROM buyer_paybacks b
+      ) paid ON paid.order_ref = o.order_ref AND o.customer_id = COALESCE(paid.customer_id, o.customer_id)
+      WHERE paid.id = ?`,
   },
 };
 

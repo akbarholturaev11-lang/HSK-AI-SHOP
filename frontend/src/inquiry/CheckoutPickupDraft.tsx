@@ -1,6 +1,6 @@
 // Shares the existing checkout locality directory; the selection is a
 // pre-consent draft, not an issued offer, address, or bank operation.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { CustomerLocalityDirectory } from "@hsk-ai-shop/shared";
 import { matchesLocality, readLocalityDirectory } from "../account/address-book/localityDirectory";
@@ -70,9 +70,9 @@ const copy = {
   },
 } as const;
 
-export function CheckoutPickupChoice({ lang, selected, current, currentLabel, disabled, fetcher, choose }: {
+export function CheckoutPickupChoice({ lang, selected, current, currentLabel, disabled, fetcher, choose, aside }: {
   lang: Lang; selected: string; current: string; currentLabel: string; disabled: boolean;
-  fetcher: typeof fetch; choose: (id: string) => void;
+  fetcher: typeof fetch; choose: (id: string) => void; aside?: ReactNode;
 }) {
   const t = copy[lang];
   const [open, setOpen] = useState(false);
@@ -92,8 +92,8 @@ export function CheckoutPickupChoice({ lang, selected, current, currentLabel, di
   const known = directory?.localities.find((row) => row.id === selected);
   const shown = (directory?.localities ?? []).filter((row) => row.id !== current && (row.id === selected || matchesLocality(row, filter)));
   return <div className="space-y-2">
-    <button type="button" disabled={disabled} aria-expanded={open} data-testid="checkout-pickup-open"
-      className="min-h-11 text-sm font-medium text-cinnabar-dark disabled:opacity-65" onClick={() => setOpen((old) => !old)}>{t.change}</button>
+    <div className="flex flex-wrap items-center justify-between gap-x-5"><button type="button" disabled={disabled} aria-expanded={open} data-testid="checkout-pickup-open"
+      className="min-h-11 text-sm font-medium text-cinnabar-dark disabled:opacity-65" onClick={() => setOpen((old) => !old)}>{t.change}</button>{aside}</div>
     {selected !== current && <p role="status" data-testid="checkout-pickup-selection" data-locality={selected} className="text-sm text-ink-secondary">
       {t.selected}{known ? `: ${label(known)}` : ""}</p>}
     {open && <div className="space-y-2 rounded-lg border border-divider p-3">

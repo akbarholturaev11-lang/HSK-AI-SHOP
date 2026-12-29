@@ -35,6 +35,22 @@ const fundingJoins = `${acceptedJoins} ${customCheckoutRouteJoins}
 const funding = `FROM orders o ${fundingJoins}`;
 const params = (ref: string, p: Principal) => [ref,p.ref,p.credentialId,...customCheckoutCurrentDocs];
 
+// A receipt sent after the last money the bank confirmed.
+const newerReceiptWaits = `w.status = 'pending_owner_verification' AND julianday(w.submitted_at) >
+  (SELECT MAX(julianday(b.verified_at)) FROM bank_reconciliation_transactions b WHERE b.instruction_id = i.id)`;
+
+// The account for the rest of a sum that came in part: only while every check of
+// a first payment still holds, no cancellation is open and no newer receipt waits.
+async function restOfPayment(db: D1Database, p: Principal, ref: string) {
+  return db.prepare(`SELECT i.snap_bank_name AS bank_name, i.snap_recipient_name AS recipient_name, i.snap_account_or_card AS account_or_card,
+      i.receiving_method_version AS receiving_version, i.expires_at FROM payment_instructions i JOIN orders o ON o.order_ref = i.order_ref ${fundingJoins}
+    AND i.screen_code = 'C07' AND i.payment_state <> 'verified_paid' AND i.receiving_method_id = r.id AND i.receiving_method_version = r.version
+    AND i.custom_quote_id = q.id AND julianday(i.expires_at) > julianday('now')
+    AND NOT EXISTS (SELECT 1 FROM return_cases k WHERE k.order_ref = i.order_ref AND k.status = 'active')
+    AND NOT EXISTS (SELECT 1 FROM payment_instruction_receipts w WHERE w.instruction_id = i.id AND ${newerReceiptWaits})
+    LIMIT 1`).bind(...params(ref, p)).first<{ bank_name: string; recipient_name: string; account_or_card: string; receiving_version: number; expires_at: string }>();
+}
+
 export async function readReviewedCustomerPayment(db: D1Database, p: Principal, ref: string, receiptOperationKey?:string) {
   if (p.kind !== "customer") return { state: "unavailable" } as const;
   // Existing obligations remain visible even when new submission, seller or
@@ -46,20 +62,31 @@ export async function readReviewedCustomerPayment(db: D1Database, p: Principal, 
         AND op.action = 'payment.submit_receipt' AND op.resource_type = 'payment_instructions' AND op.resource_id = i.id) AS receipt_operation_recorded,
       EXISTS (SELECT 1 FROM bank_reconciliation_transactions b WHERE b.instruction_id = i.id) AS has_bank_record,
       EXISTS (SELECT 1 FROM bank_reconciliation_transactions b JOIN payment_receipt_commits r ON r.bank_tx_id = b.id
-        WHERE b.instruction_id = i.id AND b.reconciliation_status = 'exact' AND b.is_late = 0 AND r.funds_protected = 1)
-        AS has_booked_exact
+        WHERE b.instruction_id = i.id AND b.applied_to_intent_minor > 0 AND b.shortfall_minor = 0 AND b.is_late = 0 AND r.funds_protected = 1)
+        AS has_booked_exact,
+      (SELECT SUM(b.applied_to_intent_minor) FROM bank_reconciliation_transactions b WHERE b.instruction_id = i.id) AS applied_minor,
+      (SELECT CASE WHEN r.status = 'rejected' THEN (SELECT json_object('tj', j.resubmission_guidance_tj, 'ru', j.resubmission_guidance_ru)
+          FROM receipt_rejections j WHERE j.receipt_submission_id = r.id ORDER BY j.rejected_at DESC, j.id DESC LIMIT 1) END
+        FROM payment_instruction_receipts r WHERE r.instruction_id = i.id ORDER BY r.submitted_at DESC, r.id DESC LIMIT 1) AS refused,
+      EXISTS (SELECT 1 FROM payment_instruction_receipts w WHERE w.instruction_id = i.id AND ${newerReceiptWaits}) AS receipt_waits
     FROM orders o JOIN payment_instructions i ON i.order_ref = o.order_ref AND i.screen_code = 'C07'
     JOIN custom_quote_checkout_acceptances a ON a.quote_id = i.custom_quote_id AND a.order_id = o.id AND a.customer_id = o.customer_id
     JOIN payable_intentions x ON x.id = i.intention_id JOIN customers c ON c.id = o.customer_id
     WHERE o.order_ref = ? AND c.id = ? AND (${customCheckoutValidCustomer})`).bind(receiptOperationKey??null,ref,p.ref,p.credentialId).first<{
       id:string;payment_state:string;exact_amount_tjs_minor:number;currency:string;expires_at:string;receiving_method_version:number;funds_certainty:string;
-      order_payment_state:string;has_receipt:number;has_bank_record:number;has_booked_exact:number;receipt_operation_recorded:number;
+      order_payment_state:string;has_receipt:number;has_bank_record:number;has_booked_exact:number;receipt_operation_recorded:number;applied_minor:number|null;refused:string|null;receipt_waits:number;
     }>();
   if (known) {
     if (known.order_payment_state === "refunded") return {state:"refunded",can_submit_receipt:false} as const;
     if (known.has_receipt === 1 || known.has_bank_record === 1 || known.funds_certainty !== "none" || known.payment_state === "verified_paid") {
+      const applied = known.applied_minor ?? 0;
       return { state: known.payment_state === "verified_paid" && known.has_booked_exact === 1 ? "verified" as const : "review" as const,
         can_submit_receipt:known.payment_state !== "verified_paid",
+        // S08.02a: the owner refused the last receipt. Say why and what to send.
+        ...(known.refused !== null && known.payment_state !== "verified_paid" ? { refused: JSON.parse(known.refused) as { tj: string; ru: string } } : {}),
+        // S08.02b: a part has come. Say how much, and where the rest may go.
+        ...(applied > 0 && known.payment_state !== "verified_paid" ? { partial: { received_minor: applied,
+          remaining_minor: known.exact_amount_tjs_minor - applied, receipt_waits: known.receipt_waits === 1, pay_to: await restOfPayment(db, p, ref) } } : {}),
         ...(receiptOperationKey===undefined?{}:{receipt_operation_recorded:known.receipt_operation_recorded===1}) };
     }
     // Project the actual account only from this single statement; there is

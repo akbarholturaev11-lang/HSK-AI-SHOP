@@ -38,6 +38,7 @@ const answer = async (res: Response) =>
 const PASSKEY = [
   "POST checkout-terms",
   "POST checkout-terms/end",
+  "POST custom-commerce/money-back/:id",
   "POST custom-commerce/payments/:ref/bank-review",
   "POST custom-commerce/payments/:ref/receipts/:id/reject",
   "POST custom-commerce/purchases/:ref",

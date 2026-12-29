@@ -369,6 +369,9 @@ export const adminQueueItemSchema = z.union([
     reason: z.enum(["receipt_pending", "blocked"]) }).strict(),
   z.object({ ...ownerFinanceQueueFields, kind: z.literal("refund_review"), target_kind: z.literal("refund"),
     case_ref: ownerQueueRecordRefSchema, reason: z.enum(["refund_pending", "effect_unknown"]) }).strict(),
+  // Money owed to a buyer beside a cancelled order; target_ref is the debt.
+  z.object({ ...ownerFinanceQueueFields, kind: z.literal("buyer_payback"), target_kind: z.literal("refund"),
+    reason: z.literal("refund_pending") }).strict(),
 ]);
 export type AdminQueueItem = z.infer<typeof adminQueueItemSchema>;
 

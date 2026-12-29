@@ -127,6 +127,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "procurement.confirm_purchase": { actual_cost_minor: "int", fee_earned_minor: "int", unused_owed_minor: "int" },
   "procurement.cancel_purchase": { refund_owed_minor: "int" },
   // Panel plan 4.1. The owner's record of a purchase and the shipment after it.
+  "refund.record_payback": { amount_minor: "int", status: "enum" },
   "order.record_purchase": { result: "enum", paid_minor: "int", over_minor: "int" },
   "order.hold_purchase": { result: "enum" },
   "order.move_shipment": { stage: "enum" },

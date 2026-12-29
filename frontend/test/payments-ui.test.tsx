@@ -71,7 +71,6 @@ describe("9.7 C07 Manual payment & C15 Payment history UI", () => {
         p4GateAvailable={true}
         instruction={VERIFIED_INSTRUCTION}
         uploadedReceiptStatus="pending_review"
-        uploadedEvidenceId="ev_rcpt_01"
       />,
     );
 

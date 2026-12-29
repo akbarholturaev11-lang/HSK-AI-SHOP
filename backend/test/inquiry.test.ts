@@ -562,7 +562,8 @@ describe("Custom request — real Worker router and isolated D1", () => {
     expect(bank).toMatchObject({
       reconciliationStatus: scenario.late ? "late_preserved" :
         scenario.payment < 17100 ? "partial_shortfall" : scenario.payment > 17100 ? "excess_overpaid" : "exact",
-      intentSettled: !scenario.late && scenario.payment === 17100, procurementAuthorized: false,
+      // S08.02b: the whole sum in time settles; what is above it is a debt of its own.
+      intentSettled: !scenario.late && scenario.payment >= 17100, procurementAuthorized: false,
     });
     expect(await bankReview(bankInput)).toMatchObject({ outcome: "replayed", txId: bank.txId });
     expect(await bankReview({ ...bankInput, amountMinor: 17000 })).toEqual({ outcome: "key_reused" });

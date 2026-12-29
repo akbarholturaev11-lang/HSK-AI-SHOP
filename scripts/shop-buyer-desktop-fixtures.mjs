@@ -327,15 +327,11 @@ for (const spec of (process.env.SHOP_CHROMIUM_ONLY?[["chromium",chromium]]:[["ch
    if (width>=1024 && process.env.EXPECT_DESKTOP_FIX==="1") assert.equal(Math.round(orderHero.width),width===1440?1248:1152);
    await capture("C04.2");
    await page.goto(p("/orders/"+ref+"/checkout")); await get("bound-quote-agreement").waitFor();
-   const accept=get("bound-quote-agreement").getByRole("button",{name:lang==="ru"?"Принять и продолжить":"Қабул кардан ва идома додан"});
+   const accept=get("bound-quote-agreement").getByRole("button",{name:lang==="ru"?"Перейти к оплате":"Ба пардохт"});
    const consent=get("bound-quote-agreement").getByRole("checkbox");
    assert.equal(await accept.isEnabled(),false);
    await get("bound-quote-agreement").getByRole("combobox").selectOption("fixture-recipient"); await consent.check();
    assert.equal(await accept.isEnabled(),true);
-   if(width>=1024&&process.env.EXPECT_DESKTOP_FIX==="1"){
-     const [a,b]=await Promise.all([get("bound-quote-agreement").getByRole("combobox").boundingBox(),get("bound-quote-cost-basis").boundingBox()]);
-     assert.ok(a&&b&&a.x+a.width<b.x);
-   }
    await capture("C06.1-bound");
    state="payable"; await page.reload(); await page.getByText(/SYNTHETIC-42/).waitFor();
    await capture("C07.1-authorized");

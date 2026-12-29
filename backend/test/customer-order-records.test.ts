@@ -261,7 +261,7 @@ describe("My Orders active, history and tracking boundary", () => {
     } finally { await mf.dispose(); }
   }, 20_000);
 
-  it("C07.3 exposes only a single exact settled payment, never private fields or an invented result", async () => {
+  it("C07.3 exposes only a payment that reached the whole sum, never private fields or an invented result", async () => {
     const { mf, db } = await localD1();
     try {
       await applyMigrations(db);
@@ -302,7 +302,8 @@ describe("My Orders active, history and tracking boundary", () => {
       expect(await read()).toBeNull();
       await appendTxn("late", "late_preserved", 2900, 0, 0, 1);
       expect(await read()).toBeNull();
-      await appendTxn("exact", "exact", 2900, 2900, 0, 0);
+      // The rest of the sum came in time: the parts together are the payment.
+      await appendTxn("exact", "exact", 1900, 1900, 0, 0);
       // A bank record before the instruction is settled cannot report C07.3.
       expect(await read()).toBeNull();
       await db.prepare("UPDATE payment_instructions SET payment_state = 'verified_paid' WHERE id = 'pin_synthetic'").run();
