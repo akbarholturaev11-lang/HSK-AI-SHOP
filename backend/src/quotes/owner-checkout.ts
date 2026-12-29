@@ -106,7 +106,7 @@ const readiness = `${localDraft} ${quoteReview} JOIN custom_checkout_policy_vers
 const costingFields = `review.source_unit_cost_minor AS source_unit_minor, review.source_currency, item.quantity,
   o.revision, review.verified_parcel_grams, review.verified_parcel_cm3, cs.tariff_currency AS freight_currency, cs.billing_basis,
   cs.tariff_rate_minor, cs.min_charge_minor, draft.quoted_total_tjs_minor AS quoted_total_minor, draft.shipping_estimate_tjs_minor AS freight_deposit_minor,
-  draft.service_fee_tjs_minor AS service_fee_minor, policy.entrusted_freight_approved, draft.expiry_hours`;
+  draft.service_fee_tjs_minor AS service_fee_minor, policy.entrusted_freight_approved, draft.expiry_hours, draft.updated_at AS priced_at`;
 
 type ReadyRoute = CustomCheckoutCostInput & { policy_version: number; coverage_id: string; coverage_revision: number;
   carrier_version: number; delivery_locality_id: string; locality_link_revision: number; pickup_point_name: string; locality_tj: string; locality_ru: string };

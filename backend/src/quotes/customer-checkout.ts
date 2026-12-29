@@ -84,7 +84,7 @@ type AlternatePickupRow = Pick<CustomCheckoutCostInput, "source_unit_minor" | "s
     seller_legal_name: string; terms_tj: string; terms_ru: string;
     locality_id: string; locality_tj: string; locality_ru: string; pickup_point_name: string; pickup_point_address: string;
     earliest_delivery_days: number; latest_delivery_days: number; delivery_deadline_at: string;
-    freight_mode: "carrier_direct" | "entrusted_agency_funds"; fee: number | null;
+    freight_mode: "carrier_direct" | "entrusted_agency_funds"; fee: number | null; priced_at: string;
   };
 
 /** Read-only recalculation for a buyer-selected city, never a new issued or accepted quote. */
@@ -103,7 +103,9 @@ export async function readCustomerPickupPreview(db: D1Database, p: Principal, re
       strftime('%Y-%m-%dT%H:%M:%fZ', q.expires_at, '+' || cs.eta_max_days || ' days') AS delivery_deadline_at,
       review.source_unit_cost_minor AS source_unit_minor, review.source_currency, q.quantity,
       cs.tariff_currency AS freight_currency, cs.billing_basis, cs.tariff_rate_minor, sv.min_charge_minor,
-      review.verified_parcel_grams, review.verified_parcel_cm3, binding.freight_mode, q.service_fee_tjs_minor AS fee
+      review.verified_parcel_grams, review.verified_parcel_cm3, binding.freight_mode, q.service_fee_tjs_minor AS fee,
+      -- Another pickup point keeps the rate of the price the buyer already has.
+      COALESCE((SELECT f.observed_at FROM fx_rates f WHERE f.id = binding.supplier_fx_id), q.issued_at) AS priced_at
     ${consentContext} WHERE q.id = (SELECT quote_id FROM anchor)
       AND locality.id = ? AND locality.id <> binding.delivery_locality_id
       AND (binding.freight_mode = 'carrier_direct' OR policy.entrusted_freight_approved = 1)
@@ -115,7 +117,7 @@ export async function readCustomerPickupPreview(db: D1Database, p: Principal, re
   const now = new Date();
   const priced = [];
   for (const row of found.results) {
-    const price = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), now);
+    const price = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), now, new Date(row.priced_at));
     if (price) priced.push({ row, price });
   }
   if (!priced.length) return unavailable;
@@ -128,7 +130,7 @@ export async function readCustomerPickupPreview(db: D1Database, p: Principal, re
   // async FX/recipient reads instead of showing a stale selection as usable.
   const current = await db.prepare(where).bind(...args).all<AlternatePickupRow>();
   if (JSON.stringify(current.results) !== JSON.stringify(found.results)) return unavailable;
-  const fresh = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), new Date());
+  const fresh = await previewCustomCheckoutCosts(db, row, row.freight_mode, row.fee, new Date(row.expires_at), new Date(), new Date(row.priced_at));
   if (JSON.stringify(fresh) !== JSON.stringify(price)) return unavailable;
   const {
     order_revision, quote_revision, policy_version, seller_legal_name, terms_tj, terms_ru, locality_id, locality_tj, locality_ru,

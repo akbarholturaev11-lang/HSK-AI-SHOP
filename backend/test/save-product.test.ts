@@ -497,11 +497,11 @@ describe("goods the Shop buys in China for the customer", () => {
     expect(JSON.parse(await site("/api/v1/catalog/products/hsk-1-cards"))).toMatchObject({ skus: [{ offers: [] }] });
   });
 
-  it("without a yuan rate it says once what the owner does, and goes live after it", async () => {
+  it("without a yuan rate it waits for the banks, not for the owner, and goes live after it", async () => {
     const first = await call({ text, variant, china: await seller(), photo: await photo() });
-    expect(first).toMatchObject({ on_website: false, price_tjs: null, to_fix: [], waits_for_owner: [expect.stringContaining("yuan rate")] });
+    expect(first).toMatchObject({ on_website: false, price_tjs: null, to_fix: [expect.stringContaining("yuan rate")], waits_for_owner: [] });
     await rate(1_400_000, 31);
-    expect((await call({ china: await seller() })).waits_for_owner).toEqual([expect.stringContaining("yuan rate")]);
+    expect((await call({ china: await seller() })).to_fix).toEqual([expect.stringContaining("yuan rate")]);
     await rate();
     expect(await call({ china: await seller() })).toMatchObject({ on_website: true, price_tjs: 56 });
   });

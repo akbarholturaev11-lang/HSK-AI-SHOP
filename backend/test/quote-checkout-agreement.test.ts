@@ -16,6 +16,7 @@ import { submitCustomInquiry } from "../src/inquiry";
 import { stagePendingNotificationBinding, verifyAndSwitchNotificationDestination } from "../src/notifications/channels";
 import { projectCommittedShopOrderNotices } from "../src/notifications/order-projector";
 import { SHOP_CUSTOMER_NOTICE_SOURCE } from "../src/notifications/sources";
+import { updateBankRates } from "../src/pricing/bank-rates";
 
 let db: D1Database;
 let mf: Miniflare;
@@ -191,6 +192,12 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
   expect(entered.map((r)=>r.status)).toEqual([200,200]);
   expect(await db.prepare("SELECT count(*) n FROM fx_rates").first("n")).toBe(1);
   expect(await (await call(rates,ownerToken.token)).json()).toMatchObject({rates:[{currency:"CNY",rate_micros:1_100_000}]});
+  expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage,supplier_tjs_minor:7700,freight_tjs_minor:100}]}});
+  // The banks move on during the day; this price, and every step after it, keeps the rate it was worked out with.
+  const page = (value: string) => new Response(`<Valute><CharCode>CNY</CharCode><Nominal>1</Nominal><Value>${value}</Value></Valute><span class="info-code">CNY</span><span class="items-sell"> ${value} TJS </span>`);
+  await new Promise((done) => setTimeout(done, 5));
+  await updateBankRates(db, { fetch: (async () => page("1.1500")) as typeof fetch });
+  expect(await (await call(rates,ownerToken.token)).json()).toMatchObject({rates:[{currency:"CNY",rate_micros:1_150_000,bank:"dc"}]});
   expect((await (await call(`${adminPath}/issuance`,ownerToken.token)).json())).toMatchObject({issuance:{routes:[{coverage_id:coverage,supplier_tjs_minor:7700,freight_tjs_minor:100}]}});
   await db.prepare("UPDATE quote_drafts SET quoted_total_tjs_minor = 8200 WHERE order_id = ?").bind(inquiry.order.id).run();
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-inconsistent-total")).status).toBe(409);
@@ -894,7 +901,7 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
       const nextAdmin = `/api/v1/owner/custom-commerce/quotes/${next.order.orderRef}`;
       const nextBuyer = `/api/v1/customer/orders/custom-requests/${next.order.orderRef}`;
       expect((await call(nextAdmin+"/draft",login.token,{expected_order_revision:1,expected_draft_revision:0,
-        shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8100,expiry_hours:24},"fixture-provider-hold-draft")).status).toBe(200);
+        shipping_estimate_minor:100,service_fee_minor:300,tentative_total_minor:8450,expiry_hours:24},"fixture-provider-hold-draft")).status).toBe(200);
       const nextProof=evidence("nextsupplier");
       await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
         VALUES (?,'supplier_document','owner',?,'application/pdf',40,?,?,?)`).bind(nextProof,owner,"6".repeat(64),`evidence/${nextProof}`,"fixture-provider-hold-evidence").run();

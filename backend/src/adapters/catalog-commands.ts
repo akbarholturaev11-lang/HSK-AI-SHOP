@@ -89,6 +89,8 @@ const sourceTerms = (t: Terms): SourceTerms => ({
 export interface CatalogContext {
   media: R2Bucket;
   origin: string;
+  // Looks at the banks' rates right before a sum is worked out from them.
+  freshRates?: () => Promise<void>;
 }
 type Run<N extends CatalogCommandName> = (db: D1Database, p: Principal, d: CatalogCommandArgs<N>, key: string, ctx: CatalogContext) => Promise<CatalogCommandOutcome>;
 
@@ -102,6 +104,7 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
     return r.outcome === "ok" ? ok({ product: r.product }) : denied(r.outcome);
   },
   "product.save": async (db, p, d, key, ctx) => {
+    if (d.china !== undefined) await ctx.freshRates?.();
     const r = await saveProduct(db, p, key, d, ctx);
     return r.outcome === "ok" ? ok({ ...r.saved }) : denied(r.outcome);
   },
@@ -113,9 +116,10 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
     const r = await readOrderWork(db, p, d.order_ref);
     return r.outcome === "ok" ? ok({ order: r.order }) : fail(r.outcome);
   },
-  "order.save": async (db, p, d, key) => {
+  "order.save": async (db, p, d, key, ctx) => {
     if ((d.quote === undefined) === (d.cargo === undefined)) return fail("invalid_request", { fields: ["quote", "cargo"] });
     if (d.quote !== undefined) {
+      if (d.quote.currency !== "TJS") await ctx.freshRates?.();
       const r = await prepareQuote(db, p, d.order_ref, key, d.quote);
       if (r.outcome === "saved") return ok({ order_ref: d.order_ref, quote: r.quote, waits_for_owner: ["send_quote"] });
       return r.outcome === "state_conflict" ? fail("state_conflict", { reason: r.reason }) : fail(r.outcome);

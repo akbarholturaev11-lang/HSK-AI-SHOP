@@ -30,6 +30,7 @@ import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
 import { publicChannels } from "./catalog/offers";
 import { sendParentSnapshot } from "./parent/snapshot";
+import { updateBankRates } from "./pricing/bank-rates";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
 import { customerPaymentHistory } from "./routes/customer-payment-history";
@@ -253,7 +254,8 @@ async function snapshotTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
 
 // No Cron is configured by this patch. A separately approved trigger can
 // drain only already-planned customer Telegram deliveries and, when its own
-// switch is on, send the catalog snapshot to HSK AI, never commerce.
+// switch is on, send the catalog snapshot to HSK AI, and look up the banks'
+// rates, never commerce.
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
@@ -261,7 +263,8 @@ export default Object.assign(app, {
     try {
       await customerTurn(env, config, now);
     } finally {
-      await snapshotTurn(env, config, now);
+      // The banks' rates never throw; the snapshot goes out whatever they say.
+      await Promise.all([config.bankRates ? updateBankRates(env.SHOP_DB) : undefined, snapshotTurn(env, config, now)]);
     }
   },
 });

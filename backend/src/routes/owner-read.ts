@@ -137,8 +137,8 @@ ownerRead.get("/operations/history", async (c) => {
   const rows = await c.env.SHOP_DB.prepare(
     `SELECT id, revision, category, severity, channel, state, delivery_status, created_at,
             -- Alert texts stay private here; a product notice holds only its public name and price.
-            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' THEN title END AS title,
-            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' THEN summary END AS summary,
+            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' OR dedupe_key = 'bank_rates' THEN title END AS title,
+            CASE WHEN canonical_action_path GLOB '/admin/products?record=prd_*' OR dedupe_key = 'bank_rates' THEN summary END AS summary,
             CASE WHEN canonical_action_path IN ('/admin/queue', '/admin/payments', '/admin/products', '/admin/catalog-jobs',
               '/admin/marketplace', '/admin/settings', '/admin/finance', '/admin/marketing', '/admin/demand')
               OR canonical_action_path GLOB '/admin/products?record=prd_*'

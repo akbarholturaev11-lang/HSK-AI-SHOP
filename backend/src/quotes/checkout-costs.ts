@@ -19,6 +19,8 @@ export interface CustomCheckoutCostInput {
   service_fee_minor: number | null;
   entrusted_freight_approved: number;
   expiry_hours: number;
+  // When the draft's sum was worked out.
+  priced_at: string;
 }
 export interface CheckoutCosts {
   supplier_original_minor: number;
@@ -34,9 +36,14 @@ export interface CheckoutCosts {
   freight_fx_micros: number;
 }
 
-async function orderFx(db: D1Database, currency: QuoteCurrency, deadline: Date, at: Date) {
-  const fx = await getLatestVerifiedFxRate(db,currency,at);
-  if (!fx || !Number.isSafeInteger(fx.rate_micros) || fx.rate_micros <= 0 || Date.parse(fx.expires_at) < deadline.getTime()) return null;
+// The banks move their rates during the day. A price keeps the one it was worked
+// out with, while that is in force; otherwise a sum prepared in the morning
+// could not be sent in the afternoon.
+async function orderFx(db: D1Database, currency: QuoteCurrency, deadline: Date, at: Date, pricedAt: Date | null) {
+  const holds = (rate: VerifiedFxRate | null) => rate !== null && Date.parse(rate.expires_at) >= deadline.getTime();
+  const pinned = pricedAt === null ? null : await getLatestVerifiedFxRate(db,currency,pricedAt);
+  const fx = holds(pinned) ? pinned : await getLatestVerifiedFxRate(db,currency,at);
+  if (!fx || !Number.isSafeInteger(fx.rate_micros) || fx.rate_micros <= 0 || !holds(fx)) return null;
   if (currency === "TJS") return fx;
   const supported = await db.prepare(`SELECT 1 FROM fx_rates f WHERE f.id = ? AND ${recoverableFxGate("f")}`).bind(fx.id).first();
   return supported ? fx : null;
@@ -47,7 +54,7 @@ type RouteQuoteInputs = Pick<CustomCheckoutCostInput, "source_unit_minor" | "sou
 type QuotedFreightMode = CheckoutCosts["freight_mode"];
 
 async function calculateRouteCosts(db: D1Database, s: RouteQuoteInputs, mode: QuotedFreightMode,
-  until: Date, at: Date, cache: Map<string, Promise<VerifiedFxRate | null>>): Promise<CheckoutCosts | null> {
+  until: Date, at: Date, cache: Map<string, Promise<VerifiedFxRate | null>>, pricedAt: Date | null = null): Promise<CheckoutCosts | null> {
   const needsWeight = s.billing_basis === "weight_kg" || s.billing_basis === "max_weight_or_volume";
   const needsVolume = s.billing_basis === "volume_m3" || s.billing_basis === "max_weight_or_volume";
   if ((needsWeight && !s.verified_parcel_grams) || (needsVolume && !s.verified_parcel_cm3)) return null;
@@ -61,7 +68,7 @@ async function calculateRouteCosts(db: D1Database, s: RouteQuoteInputs, mode: Qu
   const rate = (currency:QuoteCurrency) => {
     const key = `${currency}:${until.toISOString()}`;
     let next = cache.get(key);
-    if (!next) { next=orderFx(db,currency,until,at); cache.set(key,next); }
+    if (!next) { next=orderFx(db,currency,until,at,pricedAt); cache.set(key,next); }
     return next;
   };
   const [source,freightFx] = await Promise.all([rate(s.source_currency),rate(s.freight_currency)]);
@@ -81,7 +88,7 @@ export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostI
   if (total === null || deposit === null || fee === null || ![total,deposit,fee].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     total <= 0 || (deposit > 0 && s.entrusted_freight_approved !== 1)) return null;
   const calculated = await calculateRouteCosts(db, s, deposit > 0 ? "entrusted_agency_funds" : "carrier_direct",
-    new Date(at.getTime() + s.expiry_hours * 3600000), at, cache);
+    new Date(at.getTime() + s.expiry_hours * 3600000), at, cache, new Date(s.priced_at));
   if (!calculated || (deposit > 0 && deposit !== calculated.freight_tjs_minor) ||
     total !== calculated.supplier_tjs_minor + deposit + fee) return null;
   return calculated;
@@ -90,9 +97,9 @@ export async function customCheckoutCosts(db: D1Database, s: CustomCheckoutCostI
 // Alternate pickup is a non-binding calculation: keep the approved fee and
 // freight authority; never add direct-to-carrier freight to the Shop total.
 export async function previewCustomCheckoutCosts(db: D1Database, s: RouteQuoteInputs, mode: QuotedFreightMode,
-  fee: number | null, until: Date, at: Date, cache = new Map<string, Promise<VerifiedFxRate | null>>()) {
+  fee: number | null, until: Date, at: Date, pricedAt: Date | null = null, cache = new Map<string, Promise<VerifiedFxRate | null>>()) {
   if (fee === null || !Number.isSafeInteger(fee) || fee < 0) return null;
-  const calculated = await calculateRouteCosts(db, s, mode, until, at, cache);
+  const calculated = await calculateRouteCosts(db, s, mode, until, at, cache, pricedAt);
   if (!calculated) return null;
   const deposit = mode === "entrusted_agency_funds" ? calculated.freight_tjs_minor : 0;
   const total = calculated.supplier_tjs_minor + deposit + fee;

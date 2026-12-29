@@ -58,6 +58,7 @@ export interface Env {
   // A short photo lifetime and the delivery switch for tests on a loopback.
   SHOP_TEST_CUSTOM_REFERENCE_TTL_SECONDS?: string;
   SHOP_TEST_REVIEWED_CARRIER_DELIVERY?: string;
+  SHOP_TEST_BANK_RATES?: string;
   // Optional Cloudflare Workers Static Assets binding serving Vite dist/index.html.
   ASSETS?: { fetch(input: Request | string): Promise<Response> };
   // Bounds anonymous calls to the OAuth endpoints; without it they stay closed.
@@ -96,6 +97,8 @@ export interface ValidatedEnv {
   guestShopChina: boolean;
   customReferenceTtlSeconds: number | null;
   reviewedCarrierDelivery: boolean;
+  // The Shop looks up the banks' yuan and dollar rates itself.
+  bankRates: boolean;
   origin: string;
   // WebAuthn relying party id: the host of SHOP_ORIGIN.
   rpId: string;
@@ -222,6 +225,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     typeof rawReferenceFixtureTtl === "string" && /^[1-9][0-9]{0,3}$/.test(rawReferenceFixtureTtl) &&
     Number(rawReferenceFixtureTtl) <= 3600 ? Number(rawReferenceFixtureTtl) : null;
   const reviewedCarrierDelivery = envName === "production" || (loopbackLaklakFixture && record.SHOP_TEST_REVIEWED_CARRIER_DELIVERY === "true");
+  const bankRates = envName === "production" || record.SHOP_TEST_BANK_RATES === "true";
   const telegram = readTelegram(record, envName as ShopEnvName);
   const { switches, ...flags } = release;
   const parentSnapshot = switches.has(PARENT_SNAPSHOT_FLAG) ? readParentSnapshot(record, envName as ShopEnvName, origin) : null;
@@ -236,10 +240,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
