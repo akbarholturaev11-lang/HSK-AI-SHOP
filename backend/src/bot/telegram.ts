@@ -7,7 +7,12 @@ export type TelegramOutcome =
   | { status: "unknown" };
 
 type Method = "sendMessage" | "answerCallbackQuery";
-type Button = { text: string; url: string } | { text: string; callback_data: string };
+type Button = { text: string; url: string } | { text: string; web_app: { url: string } } | { text: string; callback_data: string };
+
+// Telegram opens a page inside itself, already signed in, only for a buyer whom
+// HSK AI knows by this Telegram; anyone else goes to the browser they ordered in.
+export const pageButton = (text: string, url: string, insideTelegram: boolean): Button =>
+  insideTelegram ? { text, web_app: { url } } : { text, url };
 
 export function createTelegramClient(token: string, request: typeof fetch = (...args) => fetch(...args)) {
   async function call(method: Method, body: object, signal = AbortSignal.timeout(6_000)): Promise<TelegramOutcome> {

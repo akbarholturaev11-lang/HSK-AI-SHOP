@@ -4,7 +4,7 @@ import type { Miniflare } from "miniflare";
 import worker from "../src/index";
 import { PARENT_SNAPSHOT_FLAG, SHOP_PRODUCTION_ORIGIN, validateEnv, type Env } from "../src/env";
 import {
-  MAX_TOKEN_CHARS, sendParentSnapshot, signSnapshot, snapshotClaims, snapshotOffers, type SnapshotClaims, type SnapshotOffer,
+  MAX_TOKEN_CHARS, sendParentSnapshot, signParentToken, snapshotClaims, snapshotOffers, type SnapshotClaims, type SnapshotOffer,
 } from "../src/parent/snapshot";
 import { readSnapshotState } from "../src/parent/state";
 import { app } from "../src/index";
@@ -136,7 +136,7 @@ describe("what leaves the Shop", () => {
     const small = snapshotClaims(many(700, "Ном"), SHOP_PRODUCTION_ORIGIN, PARENT, NOW);
     expect(small.offers).toHaveLength(500);
     const big = snapshotClaims(many(700, "Ж".repeat(120)), SHOP_PRODUCTION_ORIGIN, PARENT, NOW);
-    const token = await signSnapshot(seed, big);
+    const token = await signParentToken(seed, big);
     expect(token.length).toBeLessThanOrEqual(MAX_TOKEN_CHARS);
     // Full, not merely small: one more offer would not fit.
     expect(token.length).toBeGreaterThan(MAX_TOKEN_CHARS - 1200);
@@ -149,7 +149,7 @@ describe("the token", () => {
   it("is an EdDSA token only the matching public key opens", async () => {
     const [one, two] = [await keyPair(), await keyPair()];
     const claims = snapshotClaims(await catalog(), SHOP_PRODUCTION_ORIGIN, PARENT, NOW);
-    const token = await signSnapshot(one.seed, claims);
+    const token = await signParentToken(one.seed, claims);
     const opened = await open(token, one.publicKey);
     expect(opened?.header).toEqual({ alg: "EdDSA", typ: "hskai-p7+jwt" });
     expect(opened?.claims).toMatchObject({
@@ -256,7 +256,7 @@ describe("the switch and the settings", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await run(production());
-      const sent = beyondBanks(spy.mock.calls);
+      const sent = beyondBanks(spy.mock.calls).filter(([url]) => String(url).endsWith("/catalog-snapshot"));
       expect(sent).toHaveLength(1);
       const token = (JSON.parse(String((sent[0]?.[1] as RequestInit | undefined)?.body)) as { snapshot: string }).snapshot;
       const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as SnapshotClaims;
@@ -265,7 +265,7 @@ describe("the switch and the settings", () => {
       expect((await readSnapshotState(db)).outcome).toBe("unavailable");
       // Even a broken database ends in fixed log lines without the cause.
       await run(production({ SHOP_DB: { prepare() { throw new Error("secret detail"); } } }));
-      expect(log.mock.calls).toEqual([["job lease turn failed"], ["reference photo turn failed"], ["account deletion turn failed"], ["parent snapshot turn failed"]]);
+      expect(log.mock.calls).toEqual([["job lease turn failed"], ["reference photo turn failed"], ["account deletion turn failed"], ["owner notice turn failed"], ["parent snapshot turn failed"]]);
     } finally { spy.mockRestore(); log.mockRestore(); }
   });
 });

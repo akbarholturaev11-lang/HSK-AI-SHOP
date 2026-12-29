@@ -51,8 +51,6 @@ export interface HandleBotCallbackInput {
   updateId: string;
   /** Verified Telegram private chat ID of the caller clicking the keyboard. */
   telegramChatId: string;
-  /** Optional verified Telegram user subject from webhook sender. */
-  telegramUserSub?: string | null;
   callbackToken: string;
 }
 
@@ -252,12 +250,11 @@ export async function issueOwnerScopedBotCallback(
 
 /**
  * Resolves which customer currently owns the caller's verified Telegram chat
- * (via active notification binding) or verified Telegram login identity.
+ * (via active notification binding).
  */
 export async function resolveVerifiedTelegramCallerCustomerId(
   db: D1Database,
   telegramChatId: string,
-  telegramUserSub?: string | null,
 ): Promise<string | null> {
   const [destKey, legacyKey] = await Promise.all([
     hashNotificationDestination("telegram", telegramChatId),
@@ -273,21 +270,7 @@ export async function resolveVerifiedTelegramCallerCustomerId(
     .bind(destKey, legacyKey, destKey)
     .first<{ customer_id: string }>();
 
-  if (binding !== null) return binding.customer_id;
-
-  if (telegramUserSub) {
-    const identity = await db
-      .prepare(
-        `SELECT customer_id
-         FROM customer_identities
-         WHERE kind = 'verified_telegram' AND subject = ? AND status = 'active'`,
-      )
-      .bind(telegramUserSub)
-      .first<{ customer_id: string }>();
-    if (identity !== null) return identity.customer_id;
-  }
-
-  return null;
+  return binding?.customer_id ?? null;
 }
 
 /**
@@ -380,7 +363,6 @@ export async function handleBotCallbackUpdate(
   const callerCustomerId = await resolveVerifiedTelegramCallerCustomerId(
     db,
     input.telegramChatId,
-    input.telegramUserSub,
   );
 
   if (

@@ -30,6 +30,8 @@ import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
 import { publicChannels } from "./catalog/offers";
 import { sendParentSnapshot } from "./parent/snapshot";
+import { sendOwnerNotices } from "./parent/owner-notices";
+import { remindBuyersToCollect } from "./reports/schedule";
 import { updateBankRates } from "./pricing/bank-rates";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
@@ -160,6 +162,24 @@ function requireKind(kind: PrincipalKind) {
   };
 }
 
+// A message leaves right after the write it is about: the price to the buyer, a
+// new request to the owner. The answer never waits for it, and the hourly turn
+// repeats what failed.
+const TELLS_BUYER = /^\/api\/v1\/(?:owner|agent)\//;
+const TELLS_OWNER = /^\/api\/v1\/(?:customer\/(?:orders|returns|support)|agent|webhooks)(?:\/|$)/;
+app.use("/api/v1/*", async (c, next) => {
+  await next();
+  if (c.req.method === "GET" || c.req.method === "OPTIONS" || c.res.status >= 400) return;
+  const buyer = TELLS_BUYER.test(c.req.path), owner = TELLS_OWNER.test(c.req.path);
+  if (!buyer && !owner) return;
+  const { env } = c, config = c.get("config"), now = new Date();
+  // Read outside the Worker, in a test that calls the app itself, there is no context.
+  let context: Pick<ExecutionContext, "waitUntil">;
+  try { context = c.executionCtx; } catch { return; }
+  if (buyer) context.waitUntil(buyerNoticeTurn(env, config, now, "new"));
+  if (owner) context.waitUntil(ownerNoticeTurn(env, config, now));
+});
+
 const GROUP_KIND: Record<string, PrincipalKind> = {
   owner: "owner",
   customer: "customer",
@@ -233,10 +253,26 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
     // Planned notices still go out; the next turn tries the deletions again.
     console.error("account deletion turn failed");
   }
-  if (config.telegram?.noticesFrom) {
-    if (now.toISOString() < config.telegram.noticesFrom) return;
-    await projectCommittedShopOrderNotices(env.SHOP_DB, now, config.telegram.noticesFrom);
-    await dispatchShopBotNotifications(env.SHOP_DB, config.telegram, config.origin, { now });
+  await buyerNoticeTurn(env, config, now, "all");
+  await ownerNoticeTurn(env, config, now, true);
+}
+
+async function buyerNoticeTurn(env: Env, { telegram, origin }: ValidatedEnv, now: Date, send: "new" | "all"): Promise<void> {
+  if (!telegram?.noticesFrom || now.toISOString() < telegram.noticesFrom) return;
+  try {
+    if (send === "all") await remindBuyersToCollect(env.SHOP_DB, now);
+    const { projected } = await projectCommittedShopOrderNotices(env.SHOP_DB, now, telegram.noticesFrom);
+    if (projected > 0 || send === "all") await dispatchShopBotNotifications(env.SHOP_DB, telegram, origin, { now });
+  } catch {
+    console.error("buyer notice turn failed");
+  }
+}
+
+async function ownerNoticeTurn(env: Env, config: ValidatedEnv, now: Date, timed = false): Promise<void> {
+  try {
+    await sendOwnerNotices(env.SHOP_DB, config.parentSnapshot, { shopOrigin: config.origin, now, timed });
+  } catch {
+    console.error("owner notice turn failed");
   }
 }
 
@@ -260,6 +296,7 @@ export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
     const now = new Date();
+    if (config.unknownSettings.length > 0) console.error("unknown settings", config.unknownSettings);
     try {
       await customerTurn(env, config, now);
     } finally {

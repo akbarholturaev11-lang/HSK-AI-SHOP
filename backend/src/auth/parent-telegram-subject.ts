@@ -1,6 +1,8 @@
 // Customer-only, server-to-server alias lookup. The caller must have already
 // verified and consumed signed Shop-bot initData. The parent returns only a
 // pseudonym; this never issues an account/session or discloses account state.
+import type { CustomerSignInSettings } from "../env";
+
 export type TelegramSubjectResolver = (verifiedTelegramId: string) => Promise<string | null>;
 
 export function createParentTelegramSubjectResolver(
@@ -51,4 +53,11 @@ export function createParentTelegramSubjectResolver(
       return null;
     }
   };
+}
+
+// HSK AI names a Telegram account to the Shop only by this alias, never by its
+// number, so the bot and the Mini App both ask for it before they compare.
+export function telegramSubjectResolver(signIn: CustomerSignInSettings | null): TelegramSubjectResolver | undefined {
+  return signIn === null ? undefined : createParentTelegramSubjectResolver(signIn.issuer.issuer, signIn.issuer.clientId,
+    signIn.clientCredential, (url, init) => fetch(url, init));
 }

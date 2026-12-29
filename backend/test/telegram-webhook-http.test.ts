@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
 import app from "../src/index";
@@ -13,13 +14,17 @@ import { checkNotificationReadiness, hashNotificationDestination } from "../src/
 import { TELEGRAM_SECRET_HEADER } from "../src/routes/telegram-webhook";
 import { applyMigrations, localD1, testEnvBindings } from "./helpers";
 
-const ORIGIN = "https://shop.hskai.example";
+const ORIGIN = "https://shop.hskai.app";
+const PARENT = "https://parent.hskai.example";
 const URL = "/api/v1/webhooks/telegram";
-const TOKEN = "test-shop-nonroutable";
+const TOKEN = "12345678" + ":" + "X".repeat(40);
+const TEST_TOKEN = "test-shop-nonroutable";
+// HSK AI names a Telegram account to the Shop by an alias, never by its number.
+const alias = (id: number | string) => createHash("sha256").update(`fixture:${id}`).digest("hex");
 const SECRET = "offline-shop-webhook-fixture";
 const USERNAME = "hsk_test_shop_bot";
 type BotCall = { url: string; body: { text: string; chat_id?: string; callback_query_id?: string;
-  reply_markup?: { inline_keyboard: Array<Array<{ text: string; url?: string; callback_data?: string }>> } } };
+  reply_markup?: { inline_keyboard: Array<Array<{ text: string; url?: string; web_app?: { url: string }; callback_data?: string }>> } } };
 
 describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => {
   let mf: Miniflare;
@@ -34,12 +39,16 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     const network = globalThis.fetch.bind(globalThis);
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (url === `${PARENT}/oauth/shop-telegram-subject`) return Response.json({ subject: alias((JSON.parse(String(init?.body)) as { telegram_id: string }).telegram_id) });
       if (!url.startsWith("https://api.telegram.org/")) return network(input, init);
       if (!url.startsWith(`https://api.telegram.org/bot${TOKEN}/`)) throw new Error("wrong test token");
       calls.push({ url, body: JSON.parse(String(init?.body)) });
       return Response.json({ ok: true, result: url.endsWith("/sendMessage") ? { message_id: 25 } : true });
     });
-    env = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN,
+    env = testEnvBindings({ SHOP_ENV: "production", SHOP_DB: db, SHOP_ORIGIN: ORIGIN, SHOP_MEDIA: { get: async () => null },
+      ASSETS: { fetch: async () => new Response("shell") }, RELEASE_FLAGS: JSON.stringify({ "customer.signin": true }),
+      SHOP_CUSTOMER_ISSUER: PARENT, SHOP_CUSTOMER_CLIENT_ID: "fixture-shop-client", SHOP_CUSTOMER_AUDIENCE: "fixture-shop-audience",
+      SHOP_CUSTOMER_CLIENT_CREDENTIAL: "fixture-".repeat(6), SHOP_CUSTOMER_SIGNING_KID: "fixture-kid", SHOP_CUSTOMER_SIGNING_PUBLIC_KEY: "A".repeat(43),
       SHOP_TELEGRAM_BOT_TOKEN: TOKEN, SHOP_TELEGRAM_WEBHOOK_SECRET: SECRET, SHOP_TELEGRAM_BOT_USERNAME: USERNAME });
   });
   afterEach(async () => {
@@ -66,7 +75,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
   }
   async function customer(handle: string, id?: number) {
     const owner = await resolveOrCreateLocalOwner(db, {
-      issuerSub: `shop_${handle}`, verifiedTelegramSub: id ? `tg_verified_${id}` : null,
+      issuerSub: `shop_${handle}`, verifiedTelegramSub: id ? alias(id) : null,
       revocationEpoch: 1, accountStatus: "active", activeShopCustomerId: null, explicitSwitchConfirmed: false,
       acknowledgementsAccepted: true, termsVersion: "2026-12-17", privacyVersion: "2026-12-17",
     });
@@ -77,7 +86,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
   const api = "/api/v1/customer/bot";
 
   it("keeps default Worker and storefront healthy without a bot, rejects invalid webhook proof before use", async () => {
-    const missing = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN, SHOP_TELEGRAM_BOT_TOKEN: TOKEN });
+    const missing = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN, SHOP_TELEGRAM_BOT_TOKEN: TEST_TOKEN });
     expect((await app.request(ORIGIN + "/api/v1/health", {}, missing)).status).toBe(200);
     expect((await webhook(startBody(1, 450, "/start"), SECRET, missing)).status).toBe(403);
     expect((await webhook(startBody(1, 450, "/start"), null)).status).toBe(401);
@@ -124,7 +133,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
 
     await webhook(startBody(2, 4501, `/start ${start_payload}`, "ru"));
     expect(calls.at(-1)?.body.text).toBe("Ваш заказ принят. Цену напишем сюда.");
-    expect(calls.at(-1)?.body.reply_markup?.inline_keyboard[0]?.[0]?.url).toBe(`${ORIGIN}/ru/orders?tab=requests`);
+    expect(calls.at(-1)?.body.reply_markup?.inline_keyboard[0]?.[0]?.web_app?.url).toBe(`${ORIGIN}/ru/orders?tab=requests`);
     expect((await checkNotificationReadiness(db, original.id)).ready).toBe(true);
     expect(await listed()).toMatchObject({ reachable: true });
     // The same button again, or a delivery Telegram repeats, changes nothing.
@@ -249,7 +258,9 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body.chat_id).toBe("9401");
     expect(JSON.stringify(calls[0]?.body)).not.toContain("private_fixture_reference");
-    expect(calls[0]?.body.reply_markup?.inline_keyboard[0]?.[0]?.url).toBe(ORIGIN + "/notifications");
+    // What happened and one button, inside Telegram for a buyer it already knows.
+    expect(calls[0]?.body.text).toBe("Нархи фармоиши шумо тайёр аст.");
+    expect(calls[0]?.body.reply_markup?.inline_keyboard).toEqual([[{ text: "Дидан", web_app: { url: `${ORIGIN}/orders?tab=requests` } }]]);
 
     const unknown = await emitCommittedCustomerNotification(db, { ...ready, operationKey: "dispatch_fixture_quote_02" });
     const interrupted = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline fixture"));
@@ -276,7 +287,7 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect((await dispatchShopBotNotifications(db, settings, ORIGIN)).sent).toBe(0);
   });
 
-  it("uses a winning verified quote as the scheduled Inbox/Telegram source, with no cutoff no send", async () => {
+  it("uses a winning verified quote as the scheduled Inbox/Telegram source, stopped by one word", async () => {
     const owner = await customer("quote", 9602);
     const response = await browser(`${api}/pair/start`, owner.token, {});
     const { start_payload } = await response.json() as { start_payload: string };
@@ -297,11 +308,11 @@ describe("Shop worker Telegram HTTP entrypoint (no external connection)", () => 
     expect(quote.ok).toBe(true);
     calls.length = 0;
     const controller = { scheduledTime: Date.now(), cron: "* * * * *", noRetry() {} } as ScheduledController;
-    await app.scheduled(controller, env as unknown as Env);
+    await app.scheduled(controller, { ...env, SHOP_TELEGRAM_NOTICES_FROM: "off" } as unknown as Env);
     expect(calls).toHaveLength(0);
     expect(await getUnreadBellCount(db, owner.id)).toBe(0);
 
-    const activeEnv = { ...env, SHOP_TELEGRAM_NOTICES_FROM: new Date(Date.now() - 60_000).toISOString() } as unknown as Env;
+    const activeEnv = env as unknown as Env;
     await app.scheduled(controller, activeEnv);
     await app.scheduled(controller, activeEnv);
     expect(calls).toHaveLength(1);

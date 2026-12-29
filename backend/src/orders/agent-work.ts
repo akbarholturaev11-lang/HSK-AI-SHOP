@@ -22,10 +22,10 @@ type Blocked = { outcome: "state_conflict"; reason: string };
 const REVIEW_LIFE_MS = 72 * 3_600_000;
 const QUOTE_HOURS = 24;
 
-const LIVE_REVIEW = `EXISTS (SELECT 1 FROM quote_drafts d JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision
+export const LIVE_REVIEW = `EXISTS (SELECT 1 FROM quote_drafts d JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision
   WHERE d.order_id = o.id AND d.${openDraft} AND julianday(r.valid_until) > julianday('now'))`;
 // A price can be sent only to a buyer with a connected channel.
-const REACHABLE = `EXISTS (SELECT 1 FROM customer_notification_guard g JOIN customer_notification_bindings n ON n.id = g.active_binding_id
+export const REACHABLE = `EXISTS (SELECT 1 FROM customer_notification_guard g JOIN customer_notification_bindings n ON n.id = g.active_binding_id
   WHERE g.customer_id = o.customer_id AND n.status = 'active')`;
 // What comes next, and whose turn it is. An agent acts on "quote" and "cargo".
 // Before the contract terms are recorded no price can be sent, so none is asked for.

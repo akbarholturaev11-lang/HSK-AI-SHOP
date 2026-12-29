@@ -49,16 +49,31 @@ or cargo authority as a setup shortcut. External placement requires verified
 Shop ownership and an eligible destination already verified by the time of
 the business event.
 
-The scheduled handler consumes the bounded outbox and drains customer
-Telegram events only when a separately authorized trigger is configured and
-`SHOP_TELEGRAM_NOTICES_FROM` is set as an encrypted Worker binding to the
-approved UTC activation cutoff (full ISO timestamp, e.g.
-`2026-12-31T00:00:00.000Z`). It never backfills older source events. Do not
-configure the cutoff or trigger just to test a first `/start`. A Telegram confirmed
-failure never marks Inbox read. An ambiguous network result is left unknown
-and not blindly retried. To stop activity, remove only the Shop webhook and
-its trigger and retire the Shop configuration; do not touch either parent
-credentials or Inbox records.
+A message leaves right after the write it is about (owner, 2026-12-29): the
+price, a confirmed payment and the news of a parcel go to the buyer, and the
+hourly turn repeats only what failed. It names what happened in the words of the
+Inbox and has one button. For a buyer who signed in with Telegram the button
+opens the Shop inside Telegram, already signed in; for anyone else it opens the
+browser. Neither the order number, the price nor a name is in the message.
+
+Notices are on by default for events since 2026-12-29, when the bot began to
+promise the price in the chat. `SHOP_TELEGRAM_NOTICES_FROM` moves that moment
+(full ISO timestamp, e.g. `2026-12-31T00:00:00.000Z`); the word `off` stops the
+messages and nothing else. Older events are never sent. A confirmed Telegram
+failure never marks Inbox read. An ambiguous network result is left unknown and
+not blindly retried. To stop the bot, remove only the Shop webhook and retire
+the Shop configuration; do not touch either parent credentials or Inbox records.
+
+HSK AI names a Telegram account to the Shop by an alias, never by its number.
+The bot asks HSK AI for it before it connects a buyer who signed in with
+Telegram, so customer sign-in must be configured. While HSK AI does not answer,
+nothing connects and the buyer's link stays good.
+
+The owner is told through HSK AI's own bot, which already writes to the admins:
+a new request, a price an agent prepared, a payment receipt, a cancellation, a
+question, and an alert that waits. The Shop signs a short list with the key of
+the catalog snapshot (`parent.snapshot`), HSK AI sends each line once. Nothing
+to connect, and no buyer data in it.
 
 References: [Telegram Bot API](https://core.telegram.org/bots/api),
 [Telegram Mini Apps](https://core.telegram.org/bots/webapps),

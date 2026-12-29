@@ -1,3 +1,4 @@
+import { readFunnelSources } from "../src/analytics/funnel-sources";
 import { DEFAULT_RESUBMISSION_GUIDANCE, rejectReceiptSubmission } from "../src/payments/reconcile";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Miniflare } from "miniflare";
@@ -743,6 +744,8 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
           .toEqual([{parcel_id:parcel,batch_id:batch,release_revision:2,evidence_ref:handover}]);
         expect(await (await call(buyerPickup,customerToken.token,undefined,undefined,false)).json())
           .toMatchObject({pickup:{status:"handed_over",warehouse_contact:null,recipient_phone:null}});
+        // The owner's totals know it too, from the handover itself.
+        expect((await readFunnelSources(db,"2020-01-01T00:00:00Z","2100-01-01T00:00:00Z")).counts).toMatchObject({requests:1,fulfilled:1});
         expect((await call(buyerPickup,strangerToken.token,undefined,undefined,false)).status).toBe(404);
         expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json())
           .toEqual({state:"verified",can_submit_receipt:false});

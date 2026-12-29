@@ -195,7 +195,7 @@ export function snapshotClaims(offers: readonly SnapshotOffer[], shopOrigin: str
 // WebCrypto takes an Ed25519 private key only inside its PKCS#8 envelope.
 const PKCS8_ED25519 = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
-export async function signSnapshot(signingKey: Uint8Array, claims: SnapshotClaims): Promise<string> {
+export async function signParentToken(signingKey: Uint8Array, claims: object): Promise<string> {
   const key = await crypto.subtle.importKey("pkcs8", new Uint8Array([...PKCS8_ED25519, ...signingKey]), { name: "Ed25519" }, false, ["sign"]);
   const head = `${HEADER}.${part(claims)}`;
   return `${head}.${b64u(new Uint8Array(await crypto.subtle.sign("Ed25519", key, encoder.encode(head))))}`;
@@ -244,7 +244,7 @@ export async function sendParentSnapshot(
   const state = await readSnapshotState(db);
   if (state.attempted_at !== null && now.getTime() - Date.parse(state.attempted_at) < MIN_INTERVAL_MS) return "too_soon";
   const claims = snapshotClaims(await snapshotOffers(db, options), options.shopOrigin, settings.parentOrigin, now);
-  const outcome = await send(settings, await signSnapshot(settings.signingKey, claims), options.fetch ?? fetch);
+  const outcome = await send(settings, await signParentToken(settings.signingKey, claims), options.fetch ?? fetch);
   const attempted = now.toISOString();
   await runUpdate(db, {
     table: "parent_snapshot_state", id: "catalog", expectedRevision: state.revision,

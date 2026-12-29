@@ -11,7 +11,7 @@ import { laklakListing, saveProduct, supplierListing } from "../src/catalog/save
 import { uploadEvidence } from "../src/evidence/store";
 import { updateFinanceSettings } from "../src/finance/capacity";
 import { app } from "../src/index";
-import { reviewSkuMedia } from "../src/media";
+import { bindSkuMedia, reviewSkuMedia } from "../src/media";
 import { recordVerifiedFxRate } from "../src/pricing/quote";
 import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
 import { encodeSquareVp8lWebp } from "./webp-fixture";
@@ -215,18 +215,28 @@ describe("price and stock", () => {
 
 describe("photos", () => {
   withLimits();
-  it("a supplier's photo waits for the owner, and the agent cannot call it the owner's later", async () => {
+  it("a seller's photo goes live without the owner, and its origin stays on record", async () => {
     const supplier = await photo("supplier");
-    const waits = await call({ ...await complete(), photo: supplier });
-    expect(waits).toMatchObject({ on_website: false, to_fix: [], waits_for_owner: [expect.stringContaining("comes from a supplier")] });
-    expect((await call({ laklak: await listing(), photo: { ...supplier, from: "owner" } })).on_website).toBe(false);
+    expect(await call({ ...await complete(), photo: supplier })).toMatchObject({ on_website: true, to_fix: [], waits_for_owner: [] });
+    const row = () => one("SELECT status, rights_state, rights_note FROM sku_media");
+    const shown = { status: "APPROVED", rights_state: "VERIFIED_SUPPLIER_LICENSE", rights_note: "from: supplier; owner's standing word of 2026-12-29" };
+    expect(await row()).toEqual(shown);
+    // Sending it again as the owner's own changes nothing on record.
+    await call({ laklak: await listing(), photo: { ...supplier, from: "owner" } });
+    expect(await row()).toEqual(shown);
+  });
+
+  it("an agent approves only under the origin it named, and a picture that is not square is sent back", async () => {
+    const { evidence_id, alt_tj, alt_ru } = await photo("supplier");
+    await call({ ...await complete(), photo: undefined, publish: false });
+    const sku = await one<{ id: string }>("SELECT id FROM skus");
+    expect((await bindSkuMedia(db, agent, { key: key("bind"), skuId: sku.id, evidenceId: evidence_id, rightsNote: "from: supplier", altTj: alt_tj, altRu: alt_ru })).outcome).toBe("applied");
     const row = await one<{ id: string; revision: number }>("SELECT id, revision FROM sku_media");
     const attempt = (more: object) => reviewSkuMedia(db, media, agent, { key: key("rev"), mediaId: row.id, expectedRevision: row.revision, rightsState: "VERIFIED_OWNED", accuracyState: "APPROVED", ...more });
     expect((await attempt({})).outcome).toBe("forbidden");
-    expect((await attempt({ rightsState: "VERIFIED_SUPPLIER_LICENSE" })).outcome).toBe("forbidden");
-    // The owner has a licence for it: one approval, and the next call publishes.
-    expect((await reviewSkuMedia(db, media, owner, { key: key("rev"), mediaId: row.id, expectedRevision: row.revision, rightsState: "VERIFIED_SUPPLIER_LICENSE", accuracyState: "APPROVED" })).outcome).toBe("applied");
-    expect(await call({ laklak: await listing() })).toMatchObject({ on_website: true });
+    expect((await attempt({ rightsState: "VERIFIED_SUPPLIER_LICENSE", rightsNote: "licence shown" })).outcome).toBe("forbidden");
+    expect(await call({ laklak: await listing({ price_tjs: 46 }), photo: { evidence_id, from: "supplier", alt_tj, alt_ru } })).toMatchObject({ on_website: true, waits_for_owner: [] });
+    expect((await call({ ...await complete(), photo: { ...await photo("supplier"), evidence_id: await shot() } })).to_fix).toEqual([expect.stringContaining("square WebP")]);
   });
 
   it("a second photo comes after the first", async () => {

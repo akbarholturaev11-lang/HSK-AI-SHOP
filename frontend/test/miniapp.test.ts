@@ -38,6 +38,19 @@ describe("Mini App bootstrap before private UI",()=>{
     expect(host.location.pathname).toBe("/ru/orders");
     expect(prepareMiniAppLaunch(host)).toEqual({kind:"browser"});
   });
+  it("stays on the page the bot's button names, and on no other",()=>{
+    const land=(address:string,destination:string)=>{
+      host.history.replaceState(null,"",address+"#tgWebAppData="+encodeURIComponent(proof));
+      expect(prepareMiniAppLaunch(host).kind).toBe("miniapp");
+      finishMiniAppLaunch(host,destination);
+      return host.location.pathname+host.location.search+host.location.hash;
+    };
+    expect(land("/ru/orders?tab=requests","/ru")).toBe("/ru/orders?tab=requests");
+    expect(land("/notifications","/")).toBe("/notifications");
+    // A start parameter the server read wins; anything unnamed opens the front page.
+    expect(land("/orders?tab=requests","/p/brush-set")).toBe("/p/brush-set");
+    expect(land("/auth/callback?code=1","/")).toBe("/");
+  });
   it("does not use initDataUnsafe or unverified query-string identity",()=>{
     host.history.replaceState(null,"","/?tgWebAppData="+encodeURIComponent(proof));
     expect(prepareMiniAppLaunch(host)).toEqual({kind:"browser"});
