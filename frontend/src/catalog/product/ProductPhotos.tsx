@@ -45,7 +45,12 @@ export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen }: Pro
         tabIndex={0}
         aria-label={`${altText(photo)}, ${current + 1} / ${media.length}`}
         data-testid="product-gallery-trigger"
-        onClick={() => onOpen(current)}
+        onClick={(e) => {
+          // A tap leaves no focus here: iPhone Safari would hand it back when full
+          // screen closes and draw the keyboard's blue frame around the photo.
+          e.currentTarget.blur();
+          onOpen(current);
+        }}
         onKeyDown={(e) => {
           // Alt or Cmd with an arrow is the browser's own Back.
           if (e.altKey || e.ctrlKey || e.metaKey) return;
