@@ -1,6 +1,8 @@
 // Owner-only projections and guarded actions for existing Custom commerce sections.
 import { Hono } from "hono";
 import { refundProofKey } from "../refunds/destination-proof";
+import { listCancelledToRefund, listOwedToBuyers, owedId, recordPayback } from "../refunds/payback";
+import { readOwnerPayment } from "../payments/owner-view";
 import { readOwnerReturnReview, returnCaseRef, saveOwnerReturnReview } from "../cases/owner-review";
 import { approveReviewedReturnRefund, certifyOwnerRefundDestination, readReviewedReturnRefund, recordReviewedRefundTransfer } from "../refunds/owner-reviewed";
 import { z } from "zod";
@@ -224,6 +226,27 @@ ownerCommerce.get("/custom-commerce/payments", async (c) => {
   return c.json({ items: rows.results }, 200);
 });
 
+// Panel plan 3.4: one payment with its receipts and bank entries in one read.
+ownerCommerce.get("/custom-commerce/payments/:ref", async (c) => {
+  const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
+  const found = ref.success ? await readOwnerPayment(c.env.SHOP_DB, ref.data) : null;
+  return found === null ? fail(c, "not_found") : c.json(found, 200, { "Cache-Control": "private, no-store" });
+});
+
+// All money that goes back to buyers. Without the key that binds a buyer's own
+// account no cancelled order can be paid back, so the panel says it plainly.
+ownerCommerce.get("/custom-commerce/money-back", async (c) => {
+  const [owed, cancelled] = await Promise.all([listOwedToBuyers(c.env.SHOP_DB), listCancelledToRefund(c.env.SHOP_DB)]);
+  return c.json({ owed, cancelled, accounts_ready: refundProofKey(c.env.SHOP_REFUND_DESTINATION_HMAC_KEY) !== null }, 200, { "Cache-Control": "private, no-store" });
+});
+ownerCommerce.post("/custom-commerce/money-back/:id", async (c) => {
+  const id = owedId.safeParse(c.req.param("id"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  if (!id.success || !key.success) return fail(c, "invalid_request");
+  const r = await recordPayback(c.env.SHOP_DB, c.get("principal"), id.data, key.data, await jsonBody(c), c.req.header("X-Step-Up-Receipt"));
+  return r.outcome === "saved" ? c.json(r.result, 200, { "Cache-Control": "private, no-store" }) : fail(c, r.outcome);
+});
+
 // A06.2: exact Custom instruction receipts; a customer attachment is not bank evidence.
 ownerCommerce.get("/custom-commerce/payments/:ref/receipts", async (c) => {
   const ref = ownerQueueRecordRefSchema.safeParse(c.req.param("ref"));
@@ -283,6 +306,8 @@ const bankReconcileBody = z.object({
   received_at: z.string().datetime(),
   receiving_version: z.number().int().positive(), account_suffix: z.string().trim().min(4).max(4),
   actual_bank_entry_verified: z.literal(true),
+  // The buyer's picture this entry answers, so that it stops waiting.
+  receipt_id: z.string().regex(/^prs_[a-zA-Z0-9_-]{10,60}$/).optional(),
 }).strict();
 
 ownerCommerce.get("/custom-commerce/payments/:ref/bank-review", async (c) => {
@@ -314,7 +339,7 @@ ownerCommerce.post("/custom-commerce/payments/:ref/bank-review", async (c) => {
   if (!match) return fail(c, "state_conflict");
   const result = await reconcileActualBankReceipt(c.env.SHOP_DB,p,{
     instructionId:match.id,bankReference:body.data.bank_reference,amountMinor:body.data.amount_minor,currency:"TJS",
-    receivedAt:body.data.received_at,operationKey:key.data,
+    receivedAt:body.data.received_at,operationKey:key.data,...(body.data.receipt_id ? {receiptSubmissionId:body.data.receipt_id} : {}),
     customBankProof:{evidenceRef:body.data.statement_evidence,orderRef:ref.data,receivingMethodId:match.receiving_method_id,receivingMethodVersion:match.receiving_method_version},
     ownerApproval:{receipt:proof,expectedRevision:body.data.expected_revision,body:body.data},
   });

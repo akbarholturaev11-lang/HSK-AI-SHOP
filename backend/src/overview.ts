@@ -11,6 +11,7 @@
 import type { AdminOverview, AdminQueueItem, AdminSection, AdminSectionOverview, PauseState } from "@hsk-ai-shop/shared";
 import { CATALOG_JOB_TARGETS, ownerQueueRecordRefSchema, pauseScopeSchema } from "@hsk-ai-shop/shared";
 import { quarantinedSql } from "./recovery/gates";
+import { OWED_TO_BUYERS } from "./refunds/payback";
 
 export const QUEUE_LIMIT = 50;
 
@@ -93,7 +94,7 @@ async function productCounts(db: D1Database, now: string): Promise<ProductCounts
 }
 
 interface QueueRow {
-  source: "job" | "receipt" | "refund";
+  source: "job" | "receipt" | "refund" | "payback";
   id: string;
   kind: string;
   target_kind: string;
@@ -124,6 +125,10 @@ function queueItem(r: QueueRow, nowMs: number): AdminQueueItem {
   if (r.source === "refund" && r.order_ref && r.case_ref) return {
     ...fields, action_id: `refund:${r.id}`, job_id: null, section: "finance", kind: "refund_review", target_kind: "refund",
     order_ref: r.order_ref, case_ref: r.case_ref, reason: r.external_effect_state === "UNKNOWN" ? "effect_unknown" : "refund_pending",
+  };
+  if (r.source === "payback" && r.order_ref) return {
+    ...fields, action_id: `payback:${r.id}`, job_id: null, section: "finance", kind: "buyer_payback", target_kind: "refund",
+    order_ref: r.order_ref, reason: "refund_pending",
   };
   if (r.source !== "job") throw new Error("missing canonical queue reference");
   const order = ownerQueueRecordRefSchema.safeParse(r.order_ref);
@@ -164,11 +169,20 @@ const OBLIGATIONS = `
        JOIN orders o ON o.order_ref = k.order_ref AND o.customer_id = r.customer_id
        WHERE r.contract_kind = 'custom_agency' AND r.entitlement_source = 'agency_12_3'
          AND k.contract_kind = 'custom_agency' AND o.order_kind = 'custom_inquiry'
-         AND r.status IN ('approved_pending', 'unknown_reconciling')`;
+         AND r.status IN ('approved_pending', 'unknown_reconciling')
+       UNION ALL
+       -- A buyer who cancelled named an account: the owner checks it and approves.
+       SELECT 'refund', x.case_id, 'refund_review', 'refund', x.case_id, 'OPEN', 1, NULL, 'NONE', k.created_at, x.order_ref, x.case_id
+       FROM return_cases k JOIN owner_pre_purchase_return_refund_basis x ON x.case_id = k.id
+       WHERE k.status = 'active' AND k.route = 'pre_purchase_cancellation'
+         AND NOT EXISTS (SELECT 1 FROM owner_reviewed_refund_bindings b WHERE b.case_id = k.id)
+       UNION ALL
+       SELECT 'payback', owed.id, 'buyer_payback', 'refund', owed.id, 'OPEN', 1, NULL, 'NONE', owed.since, owed.order_ref, NULL
+       FROM (${OWED_TO_BUYERS}) owed`;
 
 async function financeCounts(db: D1Database): Promise<{ payments_to_confirm: number; refunds_due: number }> {
   const row = await db.prepare(`WITH obligations AS (${OBLIGATIONS}) SELECT count(*) FILTER (WHERE source = 'receipt') AS payments_to_confirm,
-    count(*) FILTER (WHERE source = 'refund') AS refunds_due FROM obligations`).first<{ payments_to_confirm: number; refunds_due: number }>();
+    count(*) FILTER (WHERE source IN ('refund', 'payback')) AS refunds_due FROM obligations`).first<{ payments_to_confirm: number; refunds_due: number }>();
   if (row === null) throw new Error("count query returned no row");
   return row;
 }

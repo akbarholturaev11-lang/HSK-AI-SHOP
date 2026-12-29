@@ -463,15 +463,19 @@ export async function reconcileActualBankReceipt(
   const priorAppliedMinor = Number(agg?.applied_total ?? 0);
   const remainingDueBefore = Math.max(0, inst.exact_amount_tjs_minor - priorAppliedMinor);
 
-  const isLate =
+  // S08.02b. When the order has its whole sum, or its money is already on the
+  // way back to the buyer, everything that still comes is owed to the buyer.
+  const closed = custom && (remainingDueBefore === 0 || await db.prepare(`SELECT 1 FROM orders o
+    JOIN owner_reviewed_refund_bindings b ON b.order_id = o.id WHERE o.order_ref = ?`).bind(inst.order_ref).first() !== null);
+  const isLate = !closed && (
     inst.payment_state === "expired_unpaid" ||
     (custom ? Date.parse(input.receivedAt) >= Date.parse(inst.expires_at)
-      : Date.parse(input.receivedAt) > Date.parse(inst.expires_at));
+      : Date.parse(input.receivedAt) > Date.parse(inst.expires_at)));
 
-  const appliedToIntentMinor = isLate
+  const appliedToIntentMinor = isLate || closed
     ? 0
     : Math.min(input.amountMinor, remainingDueBefore);
-  const shortfallMinor = isLate
+  const shortfallMinor = closed ? 0 : isLate
     ? remainingDueBefore
     : Math.max(0, remainingDueBefore - appliedToIntentMinor);
   const excessMinor = isLate
@@ -487,11 +491,12 @@ export async function reconcileActualBankReceipt(
   else reconciliationStatus = "exact";
 
   const supplementalApproved = Boolean(input.supplementalApproved);
+  // The buyer of a China order accepted its exact terms, so parts that reach the
+  // sum in time complete it; the owner's passkey is on this very bank entry.
   const canSettleIntent =
-    !isLate &&
+    !isLate && !closed &&
     shortfallMinor === 0 &&
-    (!custom || excessMinor === 0) &&
-    (priorConfirmedMinor === 0 || supplementalApproved);
+    (custom || priorConfirmedMinor === 0 || supplementalApproved);
 
   const txId = newId("brt");
   const excessLiabilityId = excessMinor > 0 ? newId("erl") : null;
@@ -583,9 +588,9 @@ export async function reconcileActualBankReceipt(
           id:txId, amount_minor:input.amountMinor, applied_to_intent_minor:appliedToIntentMinor,
           excess_minor:excessMinor, is_late:isLate ? 1 : 0, currency:inst.currency,
         }, inst.order_ref,"custom_agency",proof.evidenceRef,principal.ref,input.receivedAt,input.operationKey);
-        // An exact payment in time opens the purchase in the same write (task 4.1).
+        // The whole sum in time opens the purchase in the same write (tasks 4.1, 3.4).
         const commitId = newId("prc");
-        const purchase = canSettleIntent && reconciliationStatus === "exact"
+        const purchase = canSettleIntent
           ? await preparePurchase(db, principal, inst.custom_quote_id,
               { id:commitId, instructionId:inst.id, orderRef:inst.order_ref, bankTxId:txId, key:input.operationKey })
           : null;
@@ -598,7 +603,7 @@ export async function reconcileActualBankReceipt(
         }}, ...(purchase?.rows ?? []));
         bookedEvents.push({type:"payment.funds_confirmed",payload:{status:reconciliationStatus,amount_minor:input.amountMinor,
           excess_minor:excessMinor,is_late:isLate ? 1 : 0}});
-        if (canSettleIntent && reconciliationStatus === "exact") bookedEvents.push(customerNoticeSource("funds_confirmed"));
+        if (canSettleIntent) bookedEvents.push(customerNoticeSource("funds_confirmed"));
       }
       res = await runUpdate(db, {
         ...effect, table: "payment_instructions", id: inst.id, expectedRevision: inst.revision,
@@ -631,7 +636,7 @@ export async function reconcileActualBankReceipt(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if(msg.includes("incoming_bank_reference_already_recorded_outgoing"))return {outcome:"conflict"};
+    if(/incoming_bank_reference_already_recorded_outgoing|money_after_refund_approval/.test(msg))return {outcome:"conflict"};
     if (msg.includes("UNIQUE") && msg.includes("bank_reference")) {
       const winner = await db
         .prepare("SELECT id, instruction_id FROM bank_reconciliation_transactions WHERE bank_reference = ?")

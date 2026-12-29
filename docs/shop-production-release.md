@@ -161,3 +161,17 @@ version 1, exact Shop bindings and absence of secrets/Cron. It checks the
 active deployment and closed domain again before moving traffic. A
 different deployment always uses strict mode, including a rollback;
 a mismatch in the pinned bootstrap state blocks the first release.
+
+## Paying buyers back
+
+Migration `0100_money_owed_to_buyer.sql` goes to production before the code that
+reads it: the owner's overview counts what is owed. It adds one table, six
+triggers and an index, replaces one view and changes no row.
+
+An order cancelled before the purchase is paid back only to the account its buyer
+named. The Shop keeps no account number, only a keyed mark of it, so it needs one
+Worker secret, set once by the owner: `SHOP_REFUND_DESTINATION_HMAC_KEY`, 64 hex
+characters (`openssl rand -hex 32`). Until it is set the buyer cannot name an
+account and the panel's «Пул қайтариш» says so. Do not change it while a refund is
+open: marks made with the old key no longer match and the buyer must name the
+account again.

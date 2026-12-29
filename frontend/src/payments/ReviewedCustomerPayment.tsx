@@ -2,31 +2,49 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { evidenceRecordSchema, OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
 import { withCustomerReadDeadline } from "../account/customerRead";
-import type { Lang } from "../locales";
+import { formatTjs, type Lang } from "../locales";
+import { CheckoutLoading } from "../inquiry/CheckoutFrame";
+import { Button } from "../ui";
 import { formatDushanbeTime } from "../locales/dushanbe-time";
 import { C07ManualPayment } from "./C07ManualPayment";
+import { PaymentState } from "./PaymentParts";
 import { classifyReceiptRead, readPrepareCheckpoint, readReceiptCheckpoint, savePrepareCheckpoint, saveReceiptCheckpoint, type ReceiptCheckpoint } from "./receiptRecovery";
 
-const shape = z.discriminatedUnion("state",[
+export const reviewedPaymentSchema = z.discriminatedUnion("state",[
   z.object({state:z.literal("ready")}).strict(),z.object({state:z.literal("unavailable"),can_submit_receipt:z.boolean().optional()}).strict(),
-  z.object({state:z.literal("review"),can_submit_receipt:z.boolean(),receipt_operation_recorded:z.boolean().optional()}).strict(),
+  z.object({state:z.literal("review"),can_submit_receipt:z.boolean(),receipt_operation_recorded:z.boolean().optional(),
+    partial:z.object({received_minor:z.number().int().positive(),remaining_minor:z.number().int().positive(),receipt_waits:z.boolean(),
+      pay_to:z.object({bank_name:z.string(),recipient_name:z.string(),account_or_card:z.string(),receiving_version:z.number().int().positive(),expires_at:z.string().datetime()}).strict().nullable()}).strict().optional(),
+    // The last receipt was refused and no newer one waits: why, in both languages.
+    refused:z.object({tj:z.string(),ru:z.string()}).strict().optional()}).strict(),
   z.object({state:z.literal("verified"),can_submit_receipt:z.literal(false),receipt_operation_recorded:z.boolean().optional()}).strict(),
   z.object({state:z.literal("refunded"),can_submit_receipt:z.literal(false)}).strict(),
   z.object({state:z.literal("payable"),orderRef:z.string(),bankName:z.string(),recipientName:z.string(),accountOrCard:z.string(),
     exactAmountTjsMinor:z.number().int().positive(),currency:z.literal("TJS"),expiresAt:z.string().datetime(),receiving_version:z.number().int().positive(),can_submit_receipt:z.boolean()}).strict(),
 ]);
 const resubmit = z.object({state:z.literal("review")}).strict();
+const shape = reviewedPaymentSchema;
 type PaymentView = z.infer<typeof shape>;
 const langCopy = {
-  tj:{ none:"Ҳоло дастури пардохти тасдиқшуда нест. Пул нафиристед.", prepare:"Дастури пардохт",wait:"Боргирӣ…",check:"Аз нав санҷидан",
-    failed:"Натиҷа тасдиқ нашуд. Аз нав санҷед.", receiptRetry:"Ҳамон расидро дубора фиристед", noRepeat:"Пардохтро такрор накунед.", copy:"Нусхаи ҳисоб", copied:"Ҳисоб нусха шуд", unconfirmed:"Сабти расид ҳанӯз тасдиқ нашудааст.",refunded:"Баргардонии маблағ тасдиқ шуд." },
-  ru:{ none:"Подтверждённых реквизитов пока нет. Не переводите деньги.", prepare:"Платёжные инструкции",wait:"Загрузка…",check:"Проверить снова",
-    failed:"Результат не подтверждён. Проверьте снова.", receiptRetry:"Отправить ту же квитанцию снова", noRepeat:"Не повторяйте платёж.",copy:"Скопировать счёт",copied:"Счёт скопирован",unconfirmed:"Сохранение квитанции пока не подтверждено.",refunded:"Возврат денег подтверждён." },
+  tj:{ accepted:"Шартҳо қабул шуданд",none:"Реквизитҳо ҳанӯз тайёр нестанд. Пул нафиристед.", prepare:"Ба пардохт",wait:"Боргирӣ…",check:"Аз нав санҷидан",
+    failed:"Натиҷа маълум нест. Аз нав санҷед.", receiptRetry:"Ҳамон расидро дубора фиристед", noRepeat:"Пардохтро такрор накунед.",unconfirmed:"Расид ҳанӯз сабт нашудааст",refunded:"Маблағ баргардонида шуд",
+    another:"Расиди дигар фиристед",heldTitle:"Маблағи шумо маҳфуз аст" },
+  ru:{ accepted:"Условия приняты",none:"Реквизиты ещё не готовы. Не переводите деньги.", prepare:"Перейти к оплате",wait:"Загрузка…",check:"Проверить снова",
+    failed:"Результат неизвестен. Проверьте снова.", receiptRetry:"Отправить тот же чек снова", noRepeat:"Не повторяйте платёж.",unconfirmed:"Чек ещё не сохранён",refunded:"Деньги возвращены",
+    another:"Отправить другой чек",heldTitle:"Ваши деньги в сохранности" },
 } as const;
-const anotherCopy={
-  tj:{upload:"Расиди дигар фиристед",unknown:"Сабти расиди нав ҳанӯз тасдиқ нашудааст."},
-  ru:{upload:"Отправить другую квитанцию",unknown:"Сохранение новой квитанции пока не подтверждено."},
+// A part of the sum has come (PLAN S08.02b): only the rest is asked for.
+const partCopy={
+  tj:(got:string,all:string)=>`Гирифта шуд ${got} аз ${all}`,
+  ru:(got:string,all:string)=>`Получено ${got} из ${all}`,
 } as const;
+export function PaymentPart({lang,received,remaining}:{lang:Lang;received:number;remaining:number}) {
+  const all=received+remaining;
+  return <div className="mx-auto mt-4 max-w-[300px]" data-testid="payment-part">
+    <div className="h-2 overflow-hidden rounded-full bg-divider" aria-hidden="true"><div className="h-full rounded-full bg-jade-ink" style={{width:`${Math.round(received/all*100)}%`}}/></div>
+    <p role="status" className="mt-2 text-sm font-medium text-jade-ink">{partCopy[lang](formatTjs(received),formatTjs(all))}</p>
+  </div>;
+}
 
 export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string;lang:Lang;fetcher:typeof fetch}) {
   const t=langCopy[lang],path=`/api/v1/customer/orders/custom-requests/${encodeURIComponent(orderRef)}/payment`;
@@ -118,7 +136,7 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     });
     return ()=>controller.abort();
   },[path,fetcher,orderRef,attempt]);
-  const expiresAt=view?.state==="payable"?view.expiresAt:null;
+  const expiresAt=view?.state==="payable"?view.expiresAt:view?.state==="review"?view.partial?.pay_to?.expires_at??null:null;
   useEffect(()=>{
     if(!expiresAt)return;
     let timer:number;
@@ -133,15 +151,19 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
     expire();
     return ()=>window.clearTimeout(timer);
   },[expiresAt]);
+  const part=view?.state==="review"&&checkpoint?.mode!=="pending"?view.partial:undefined;
+  const restTo=part?.pay_to&&Date.parse(part.pay_to.expires_at)>Date.now()?part.pay_to:null;
   async function copyAccount(expectedAccount:string){
-    if(inFlight.current||receiptCheckpoint.current||document.visibilityState==="hidden")return;
+    if(inFlight.current||(receiptCheckpoint.current&&!restTo)||document.visibilityState==="hidden")return;
     const expected=freshnessEpoch.current;
     async function checked(){
       const data=await withCustomerReadDeadline(new AbortController().signal,(signal)=>freshView(path,orderRef,fetcher,signal));
       if(expected!==freshnessEpoch.current||document.visibilityState==="hidden")throw new Error("view_changed");
       setView(data);
-      if(data.state!=="payable"||data.accountOrCard!==expectedAccount||Date.parse(data.expiresAt)<=Date.now())throw new Error("not_payable");
-      return data.accountOrCard;
+      const to=data.state==="payable"?{account:data.accountOrCard,until:data.expiresAt}:
+        data.state==="review"&&data.partial?.pay_to?{account:data.partial.pay_to.account_or_card,until:data.partial.pay_to.expires_at}:null;
+      if(!to||to.account!==expectedAccount||Date.parse(to.until)<=Date.now())throw new Error("not_payable");
+      return to.account;
     }
     try{
       // Initiate writing during the click (Safari can require activation) but
@@ -198,6 +220,10 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
       setPending(false);
     }
   }
+  // The terms were accepted one screen earlier, so the payment opens by itself
+  // (C06.1 leads to C07.1). A button is left only for a second try after a lost answer.
+  const opensItself=view?.state==="ready"&&!prepareOperation&&!checkpoint;
+  useEffect(()=>{if(opensItself)void prepare();});
   async function upload(file:File,another=false){
     const current=receiptCheckpoint.current;
     const previous=current?.mode==="pending"?current:null;
@@ -267,42 +293,55 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string
   const payable=!checkpoint&&view?.state==="payable"&&Date.parse(view.expiresAt)>Date.now()?view:null;
   const receiptUnconfirmed=checkpoint?.mode==="pending"||Boolean(checkpoint&&!view);
   const prepareUnconfirmed=Boolean(prepareOperation&&!checkpoint&&!pending&&(!view||view.state==="unavailable"&&view.can_submit_receipt!==true));
-  if(!view&&!checkpoint&&!prepareOperation)return <p role="status">{t.wait}</p>;
-  return <div className="space-y-3" data-testid="reviewed-customer-payment">
-    {view?.state==="refunded"?<p role="status">{t.refunded}</p>:view?.state==="ready" ? <button type="button" className="min-h-12 w-full rounded-md bg-cinnabar-dark text-paper-raised" onClick={()=>void prepare()} disabled={pending} data-testid="prepare-payment">{t.prepare}</button>
-      : view?.state==="unavailable"&&!hasReceiptControl ? <p>{t.none}</p> : <C07ManualPayment locale={lang} orderRef={orderRef} orderId={orderRef}
-        instruction={payable?{receivingMethodId:"verified",receivingRevision:payable.receiving_version,methodLabel:payable.bankName,recipientName:payable.recipientName,
-          accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",
-          expiresAt:formatDushanbeTime(payable.expiresAt,lang)}:null} p4GateAvailable={Boolean(payable)}
-        uploadedReceiptStatus={view?.state==="verified" ? "matched" : view?.state==="review" ? "pending_review":"none"}
-        allowExistingReceipt={hasReceiptControl} showUnavailableGate={!receiptUnconfirmed&&view?.state!=="review"&&view?.state!=="verified"}
-        {...(hasReceiptControl ? {onUploadReceipt:()=>{if(!inFlight.current)fileInput.current?.click();}} : {})}/>}
-    {receiptUnconfirmed&&<p role="status" data-testid="receipt-result-unknown" className="text-sm">{checkpoint?.mode==="pending"&&checkpoint.additional?anotherCopy[lang].unknown:t.unconfirmed}</p>}
-    {(view?.state==="review"||receiptUnconfirmed)&&<p className="text-sm">{t.noRepeat}</p>}
-    {payable&&<button type="button" className="min-h-11 text-cinnabar-dark" onClick={()=>void copyAccount(payable.accountOrCard)}>{copied?t.copied:t.copy}</button>}
+  if(opensItself||!checkpoint&&(prepareOperation?pending:!view))return <CheckoutLoading label={t.wait}/>;
+  const refused=view?.state==="review"&&!receiptUnconfirmed?view.refused:undefined;
+  const held=Boolean(part&&!restTo&&!part.receipt_waits&&!refused);
+  const settled=view?.state==="verified"||view?.state==="refunded";
+  const another=()=>{if(inFlight.current)return;pickerIntent.current="another";fileInput.current?.click();};
+  const progress=part&&<PaymentPart lang={lang} received={part.received_minor} remaining={part.remaining_minor}/>;
+  return <div className="space-y-6 pb-8" data-testid="reviewed-customer-payment">
+    {receiptUnconfirmed?<PaymentState mark="clock" title={t.unconfirmed} text={t.noRepeat} testId="receipt-result-unknown"/>
+      :view?.state==="refunded"?<PaymentState mark="back" tone="jade" title={t.refunded}/>
+      :view?.state==="ready"?<>
+        <PaymentState mark="check" tone="jade" title={t.accepted}/>
+        <Button variant="primary" pending={pending} onClick={()=>void prepare()} data-testid="prepare-payment" className="w-full rounded-xl text-base font-semibold">{t.prepare}</Button></>
+      :!view||view.state==="unavailable"&&!hasReceiptControl?<PaymentState mark={prepareUnconfirmed?"clock":"check"} tone={prepareUnconfirmed?"gold":"jade"} title={t.accepted} text={prepareUnconfirmed||alert?undefined:t.none}/>
+      :<>
+        {held&&<div className="text-center"><PaymentState mark="check" tone="jade" title={t.heldTitle}/>{progress}</div>}
+        <C07ManualPayment locale={lang} orderRef={orderRef} orderId={orderRef} pending={pending} progress={held?undefined:progress}
+          instruction={payable?{receivingMethodId:"verified",receivingRevision:payable.receiving_version,methodLabel:payable.bankName,recipientName:payable.recipientName,
+            accountMasked:payable.accountOrCard,referenceCode:orderRef,amountDueTjsMinor:payable.exactAmountTjsMinor,currency:"TJS",
+            expiresAt:formatDushanbeTime(payable.expiresAt,lang)}:part&&restTo?{receivingMethodId:"verified",receivingRevision:restTo.receiving_version,methodLabel:restTo.bank_name,
+            recipientName:restTo.recipient_name,accountMasked:restTo.account_or_card,referenceCode:orderRef,amountDueTjsMinor:part.remaining_minor,currency:"TJS",
+            expiresAt:formatDushanbeTime(restTo.expires_at,lang)}:null} p4GateAvailable={Boolean(payable||restTo)}
+          uploadedReceiptStatus={view.state==="verified"?"matched":refused?"rejected":view.state==="review"&&(!part||part.receipt_waits)?"pending_review":"none"} refusedText={refused?.[lang]}
+          allowExistingReceipt={hasReceiptControl||Boolean(refused)} showUnavailableGate={view.state!=="review"&&view.state!=="verified"}
+          accountCopied={copied} onCopyAccount={()=>void copyAccount(payable?payable.accountOrCard:restTo?.account_or_card??"")}
+          onUploadReceipt={hasReceiptControl?()=>{if(!inFlight.current)fileInput.current?.click();}:another}/>
+        {canUploadAnother&&!restTo&&!refused&&<Button data-testid="upload-another-receipt" disabled={pending} onClick={another} className="w-full rounded-xl text-base">{t.another}</Button>}
+      </>}
     {(hasReceiptControl||canUploadAnother||checkpoint?.mode==="pending")&&<input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf"
       onChange={(event)=>{
         const file=event.target.files?.[0],intent=pickerIntent.current;
         pickerIntent.current=null;event.target.value="";
         if(file&&(intent||hasReceiptControl))void upload(file,intent==="another");
       }}/>}
-    {canUploadAnother&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="upload-another-receipt" disabled={pending} onClick={()=>{
-      pickerIntent.current="another";fileInput.current?.click();
-    }}>{anotherCopy[lang].upload}</button>}
-    {(alert||prepareUnconfirmed)&&<p role="alert" data-testid="prepare-payment-unknown">{t.failed}</p>}
-    {retryAllowed&&<button type="button" className="min-h-11 text-cinnabar-dark" data-testid="retry-receipt" disabled={pending} onClick={()=>{
+    {(alert||prepareUnconfirmed)&&<p role="alert" data-testid="prepare-payment-unknown" className="rounded-md bg-gold-soft px-4 py-3 text-center text-sm text-gold-ink">{t.failed}</p>}
+    {retryAllowed&&<Button variant="primary" data-testid="retry-receipt" pending={pending} className="w-full rounded-xl text-base font-semibold" onClick={()=>{
       if(pendingFile.current)void upload(pendingFile.current.file);else if(allowRetry.current){pickerIntent.current="retry";fileInput.current?.click();}
-    }}>{t.receiptRetry}</button>}
-    <button type="button" className="min-h-11 text-cinnabar-dark" data-testid="check-receipt-status" disabled={pending} onClick={()=>{
-      freshnessEpoch.current++;
-      allowRetry.current=false;
-      canRepeatPrepare.current=false;
-      setRetryAllowed(false);
-      setCopied(false);
-      setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:
-        old?.state==="ready"&&prepareKey.current?{state:"unavailable"}:old);
-      refresh((n)=>n+1);
-    }}>{t.check}</button>
+    }}>{t.receiptRetry}</Button>}
+    {!settled&&<div className="text-center">
+      <button type="button" className="min-h-11 px-3 text-sm font-medium text-cinnabar-dark disabled:opacity-60" data-testid="check-receipt-status" disabled={pending} onClick={()=>{
+        freshnessEpoch.current++;
+        allowRetry.current=false;
+        canRepeatPrepare.current=false;
+        setRetryAllowed(false);
+        setCopied(false);
+        setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:
+          old?.state==="ready"&&prepareKey.current?{state:"unavailable"}:old);
+        refresh((n)=>n+1);
+      }}>{t.check}</button>
+    </div>}
   </div>;
 }
 

@@ -66,6 +66,7 @@ customerPaymentHistory.get("/", async (c) => {
        JOIN bank_reconciliation_transactions tx ON tx.id = e.bank_tx_id AND tx.instruction_id = p.id
        WHERE ?2 <> 'payments' AND e.status = 'refunded_manually'
          AND length(trim(e.refund_evidence_ref)) >= 3
+         AND NOT EXISTS (SELECT 1 FROM buyer_paybacks b WHERE b.source_ref = e.id)
          AND NOT EXISTS (
            SELECT 1 FROM refund_intents ri WHERE ri.status = 'verified_refund'
              AND ri.transfer_evidence_ref = e.refund_evidence_ref
@@ -75,6 +76,10 @@ customerPaymentHistory.get("/", async (c) => {
            WHERE duplicate.id <> e.id AND duplicate.status = 'refunded_manually'
              AND duplicate.refund_evidence_ref = e.refund_evidence_ref
          )
+       UNION ALL
+       SELECT b.id, 'refund', 'verified_refund', b.amount_minor, b.currency, b.paid_at, o.order_ref
+       FROM owned_orders o JOIN buyer_paybacks b ON b.order_ref = o.order_ref
+       WHERE ?2 <> 'payments'
      ), normalized AS (
        SELECT id, kind, status, amount_minor, currency,
               strftime('%Y-%m-%dT%H:%M:%fZ', actual_at) AS occurred_at, order_ref

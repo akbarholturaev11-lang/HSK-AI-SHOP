@@ -272,6 +272,8 @@ export const POLICY = {
     stepUp: true,
   },
   "refund.approve_reviewed_return": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
+  // Panel plan 3.4: an extra payment, or what was left after the purchase.
+  "refund.record_payback": { resource:"refund",actors:["owner"],write:"create",money:true,obligation:true,stepUp:true },
   "refund.record_reviewed_transfer": { resource:"refund",actors:["owner"],write:"update",money:true,obligation:true,stepUp:true },
   "refund.approve": {
     resource: "refund",

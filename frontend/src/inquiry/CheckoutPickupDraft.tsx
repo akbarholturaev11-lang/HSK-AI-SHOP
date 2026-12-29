@@ -45,7 +45,7 @@ export function savePickupDraft(scope: PickupScope | undefined, locality: string
 
 const copy = {
   tj: {
-    change: "Шаҳри гирифтани молро иваз кунед", city: "Шаҳри гирифтани мол", filter: "Ҷустуҷӯи шаҳр",
+    city: "Шаҳри гирифтани мол", filter: "Ҷустуҷӯи шаҳр",
     selected: "Шаҳри интихобшуда", wait: "Масир ва нарх санҷида мешаванд…", restore: "Бозгашт ба масири пешниҳод",
     unavailable: "Барои шаҳри интихобшуда ҳоло масир ё нархи тасдиқшаванда нест. Пардохт накунед.",
     choice: "Барои ин шаҳр чанд масир ҳаст. Пеш аз идома бо дастгирӣ масири дақиқро муайян кунед.",
@@ -57,7 +57,7 @@ const copy = {
     noRecipient: "Барои ин шаҳр қабулкунандаи сабтшуда нест.", support: "Тамос бо дастгирӣ",
   },
   ru: {
-    change: "Изменить город получения", city: "Город получения", filter: "Поиск города",
+    city: "Город получения", filter: "Поиск города",
     selected: "Выбранный город", wait: "Проверяем маршрут и стоимость…", restore: "Вернуться к маршруту предложения",
     unavailable: "Для выбранного города пока нет подтверждённого маршрута или расчёта. Не оплачивайте.",
     choice: "Для города есть несколько маршрутов. Уточните подходящий маршрут в поддержке.",
@@ -70,12 +70,11 @@ const copy = {
   },
 } as const;
 
-export function CheckoutPickupChoice({ lang, selected, current, currentLabel, disabled, fetcher, choose }: {
+export function CheckoutPickupChoice({ lang, selected, current, currentLabel, disabled, fetcher, choose, open }: {
   lang: Lang; selected: string; current: string; currentLabel: string; disabled: boolean;
-  fetcher: typeof fetch; choose: (id: string) => void;
+  fetcher: typeof fetch; choose: (id: string) => void; open: boolean;
 }) {
   const t = copy[lang];
-  const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{ attempt: number; data: CustomerLocalityDirectory | null }>();
@@ -92,8 +91,6 @@ export function CheckoutPickupChoice({ lang, selected, current, currentLabel, di
   const known = directory?.localities.find((row) => row.id === selected);
   const shown = (directory?.localities ?? []).filter((row) => row.id !== current && (row.id === selected || matchesLocality(row, filter)));
   return <div className="space-y-2">
-    <button type="button" disabled={disabled} aria-expanded={open} data-testid="checkout-pickup-open"
-      className="min-h-11 text-sm font-medium text-cinnabar-dark disabled:opacity-65" onClick={() => setOpen((old) => !old)}>{t.change}</button>
     {selected !== current && <p role="status" data-testid="checkout-pickup-selection" data-locality={selected} className="text-sm text-ink-secondary">
       {t.selected}{known ? `: ${label(known)}` : ""}</p>}
     {open && <div className="space-y-2 rounded-lg border border-divider p-3">
