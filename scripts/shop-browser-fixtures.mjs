@@ -237,7 +237,7 @@ async function run(browser, size, ru) {
   if (x.endsWith("/customer/evidence") && req.method()==="POST") {
    assert.ok(referenceMode && !guest && u.searchParams.get("kind")==="custom_reference_photo");
    const key=req.headers()["idempotency-key"];
-   assert.ok(key.startsWith(`ref:${u.searchParams.get("intent")}:`));
+   assert.ok(key.startsWith(`ref_${u.searchParams.get("intent")}_`));
    assert.equal(req.headers()["x-shop-expected-customer"],fixtureCustomer);
    assert.equal(req.headers()["content-type"],"image/png");
    // Chromium can omit blob request bytes in the interception protocol.
