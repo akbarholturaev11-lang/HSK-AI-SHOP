@@ -2392,6 +2392,30 @@ paths:
           description: Current tasks and evidence; unknown spend is not represented as a purchase
         "403":
           description: Owner authority required
+  /api/v1/owner/checkout-terms:
+    get:
+      summary: Read the newest contract terms of a China order and whether they count now
+      responses:
+        "200": {description: The terms with their state, or null when none were recorded.}
+        "403": {description: Owner authority required.}
+    post:
+      summary: Record the next version of the reviewed terms with the reviewers' conclusion; opens no payment by itself.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: X-Step-Up-Receipt, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: The version that counts from now on.}
+        "403": {description: Owner authority and a passkey for exactly this text required.}
+        "409": {description: "Another version was recorded meanwhile, or the conclusion belongs to an earlier one."}
+  /api/v1/owner/checkout-terms/end:
+    post:
+      summary: End the terms that count now; no price can be sent until new ones are recorded.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: X-Step-Up-Receipt, in: header, required: true, schema: {type: string}}
+      responses:
+        "200": {description: The version that ended.}
+        "403": {description: Owner authority and a passkey required.}
   /api/v1/owner/custom-commerce/purchases/{ref}:
     post:
       summary: Record once what the owner bought for a paid order, or that the result is unclear or came to nothing.

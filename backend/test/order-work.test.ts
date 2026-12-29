@@ -60,7 +60,22 @@ const rate = (hours = 0, key = "fixture-rate-0001") => own("/finance/rates", { c
 const quote = { source_url: "https://detail.1688.com/offer/77.html", exact_variant: "Bamboo, set of 5", unit_cost: 40, currency: "CNY", available_qty: 9, service_fee_tjs: 15, evidence_id: ev("page-1") };
 const save = (operation_key: string, change: object = {}, token = agent) => tool("order_save", { operation_key, order_ref: ref, quote: { ...quote, ...change } }, token);
 
+// The reviewed contract terms (checkout-terms.test.ts records them for real).
+const recordTerms = async () => {
+  for (const id of ["terms", "seller"]) await proof(id, "supplier_document", "owner", owner);
+  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until)
+    VALUES (1,'Fixture seller','Шартҳо','Условия',?,?,?,?,?)`).bind(ev("terms"), ev("seller"), owner, at(-2), at(100)).run();
+};
+
+it("asks for no price before the contract terms are recorded", async () => {
+  expect(await tool("order_list", {})).toEqual({ orders: [] });
+  expect(await tool("order_get", { order_ref: ref })).toMatchObject({ order: { todo: "owner_records_terms" } });
+  expect(await save("fixture-quote-no-terms")).toEqual({ error: { code: "state_conflict", reason: "owner_records_contract_terms" } });
+  expect((await (await own(`/custom-commerce/quotes/${ref}/issuance`)).json())).toMatchObject({ issuance: null });
+});
+
 it("prepares a price the owner only has to send, and never shows who the buyer is", async () => {
+  await recordTerms();
   expect(await tool("order_list", {})).toMatchObject({ orders: [{ order_ref: ref, todo: "quote", quantity: 2, wanted: "Brush set, 5 sizes. Call … or …" }] });
   expect(await save("fixture-quote-no-rate")).toEqual({ error: { code: "state_conflict", reason: "owner_enters_exchange_rate" } });
   // A picture of the rate that is three days old no longer counts.
@@ -103,6 +118,7 @@ it("sends, confirms, buys and refunds nothing", async () => {
   }
   expect(await tool("order_save", { operation_key: "fixture-cargo-unpaid", order_ref: ref, cargo: { stage: "accepted", at: at(-1), evidence_id: ev("page-1") } })).toMatchObject({ error: { code: "not_found" } });
   // The owner's pause stops an agent before a new price.
+  await recordTerms();
   expect((await rate()).status).toBe(200);
   expect((await own("/pauses/automation", { active: true, expected_revision: 1 }, "fixture-pause-agents")).status).toBe(200);
   expect(await save("fixture-quote-paused")).toEqual({ error: { code: "paused" } });
