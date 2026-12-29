@@ -222,6 +222,8 @@ describe("the switch and the settings", () => {
     SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN, SHOP_DB: db, SHOP_MEDIA: media, ASSETS: { fetch: () => Promise.resolve(new Response("x")) },
     RELEASE_FLAGS: on, SHOP_P7_PARENT_ORIGIN: PARENT, SHOP_P7_SIGNING_KEY: seed, ...over,
   });
+  // The same hourly turn asks the banks for their rates (bank-rates.test.ts).
+  const beyondBanks = (calls: readonly (readonly unknown[])[]) => calls.filter(([url]) => !/^https:\/\/(alif|dc|nbt)\.tj\//.test(String(url)));
   const run = (bindings: Record<string, unknown>) => worker.scheduled({} as ScheduledController, bindings as unknown as Env);
 
   it("opens nothing else: the flag reaches no ambient flag", () => {
@@ -243,7 +245,7 @@ describe("the switch and the settings", () => {
     try {
       expect(validateEnv(bindings).parentSnapshot).toBeNull();
       await run(bindings);
-      expect(spy).not.toHaveBeenCalled();
+      expect(beyondBanks(spy.mock.calls)).toEqual([]);
     } finally { spy.mockRestore(); }
     expect((await app.request(`${SHOP_PRODUCTION_ORIGIN}/api/v1/catalog/home`, {}, bindings)).status).toBe(200);
   });
@@ -254,8 +256,9 @@ describe("the switch and the settings", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await run(production());
-      expect(spy).toHaveBeenCalledTimes(1);
-      const token = (JSON.parse(String(spy.mock.calls[0]?.[1]?.body)) as { snapshot: string }).snapshot;
+      const sent = beyondBanks(spy.mock.calls);
+      expect(sent).toHaveLength(1);
+      const token = (JSON.parse(String((sent[0]?.[1] as RequestInit | undefined)?.body)) as { snapshot: string }).snapshot;
       const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as SnapshotClaims;
       expect(claims.offers.length).toBeGreaterThan(0);
       expect(claims.offers.every((o) => o.source === "laklak")).toBe(true);
