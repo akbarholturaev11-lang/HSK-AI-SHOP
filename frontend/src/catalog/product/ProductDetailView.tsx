@@ -1,7 +1,7 @@
 // Step 6.4: C03.1 Canonical product detail view (S04.01c, S04.02a).
 // One canonical product detail for both LakLak and China independent offers:
 // - Top bar: accessible Back and Share
-// - Gallery bound to selected SKU's approved square WebP images (opens C03.2)
+// - Gallery bound to selected SKU's approved square WebP images: swipe here, tap opens C03.2
 // - Independent dual-offer selector when both LakLak and China offers exist
 // - Prominent TJS price, truthful availability, ETA, compact variant entry
 // - Persistent action bar: independent favorite heart + ONE dominant CTA
@@ -16,6 +16,7 @@ import { FavoriteHeart } from "../../ui/FavoriteHeart";
 import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
+import { ProductPhotos } from "./ProductPhotos";
 import {
   getSelectedOffer,
   getSelectedSku,
@@ -139,7 +140,6 @@ export function ProductDetailView({
   const localUnknown = offer?.channel === "laklak" && !isFreshLaklakOffer(offer, now);
   const observedAt = localUnknown && offer.observed_at && Date.parse(offer.observed_at) <= now ? offer.observed_at : null;
   const laklakUrl = verifiedLaklakUrl(offer, now);
-  const primaryMedia = sku?.media[0] ?? null;
 
   const title = lang === "ru" ? product.title_ru : product.title_tj;
   const description = lang === "ru" ? product.description_ru : product.description_tj;
@@ -253,36 +253,13 @@ export function ProductDetailView({
         <div className="shop-product-layout grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-10 lg:items-start">
           {/* Gallery bound to exact SKU media */}
           <div className="shop-product-gallery mx-auto w-full max-w-[480px] lg:max-w-[560px]">
-            <button
-              type="button"
-              data-testid="product-gallery-trigger"
-              disabled={!primaryMedia}
-              onClick={() => {
-                if (primaryMedia) onOpenGallery(0);
-              }}
-              className="shop-product-gallery-image relative block aspect-square w-full overflow-hidden rounded-[16px] bg-card-surface"
-            >
-              {primaryMedia ? (
-                <img
-                  src={primaryMedia.url}
-                  alt={lang === "ru" ? primaryMedia.alt_ru : primaryMedia.alt_tj}
-                  data-testid="product-main-image"
-                  width={primaryMedia.width}
-                  height={primaryMedia.height}
-                  fetchPriority="high"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center px-4 text-sm text-ink-secondary">
-                  {t.card.noImage}
-                </div>
-              )}
-              {sku && sku.media.length > 0 && (
-                <span className="absolute bottom-3.5 right-3 min-w-[54px] rounded-full bg-ink/72 px-2 py-1.5 text-xs font-semibold text-paper-raised tabular-nums">
-                  1 / {sku.media.length}
-                </span>
-              )}
-            </button>
+            <ProductPhotos
+              lang={lang}
+              media={sku?.media ?? []}
+              index={state.galleryIndex}
+              onSelectIndex={onSelectGalleryIndex}
+              onOpen={onOpenGallery}
+            />
           </div>
 
           {/* Details & offer controls */}
