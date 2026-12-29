@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Independent sales contracts
-Shop MUST distinguish ordinary LakLak sales, fixed delivered-price catalog Salam and authorized Custom agency, with lawful goods, actual authority and funds; no customer-owned resale, interest or disguised seller cost. Eligible Salam requires full capital at valid formation, sufficiently specified goods, definite delivery deadline/place and reviewed electronic timing; ordinary LakLak sales require lawful ownership/qabd.
+Shop MUST distinguish ordinary LakLak sales, which require lawful ownership/qabd, from the authorized purchasing agency used for every order from China, catalog goods included (owner, 2026-12-29). Catalog Salam and its requirements below apply only after a new owner decision. Every path needs lawful goods, actual authority and funds; no customer-owned resale, interest or disguised seller cost.
 
 #### Scenario: Independent sales contracts acceptance
 - **WHEN** A customer selects a supported China or external LakLak offer
@@ -65,7 +65,7 @@ Custom MUST use disclosed purchasing agency, principal-owned goods, agreed fee a
 - **THEN** block affected publication/activation; record evidence for qualified scholar/legal review; no self-certification.
 
 ### Requirement: S01.04 Delivered price and agency freight
-Salam MUST fix TJS delivered total by supported locality/service before formation, including all mandatory freight to agreed warehouse. Actual freight is seller expense. Custom uses direct customer carrier payment or sufficient verified specifically authorized entrusted funds; no Shop advance.
+Catalog goods from China MUST show an approximate price of the goods and follow the Custom rules: exact price, fee as a sum, freight and terms before any payment, no resale margin (owner, 2026-12-29). Salam MUST fix TJS delivered total by supported locality/service before formation, including all mandatory freight to agreed warehouse. Actual freight is seller expense. Custom uses direct customer carrier payment or sufficient verified specifically authorized entrusted funds; no Shop advance.
 
 #### Scenario: S01.04 Delivered price and agency freight acceptance
 - **WHEN** Actual freight rises after formation

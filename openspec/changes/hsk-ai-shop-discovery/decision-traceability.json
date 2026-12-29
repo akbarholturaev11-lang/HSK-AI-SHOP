@@ -1,6 +1,6 @@
 {
   "source_commit": "bd5a8363f304d9b4590f019d0c84d3c6fd322977",
-  "source_plan_blob": "2d5aa28127fbb46ae2806363ebc0bb40c3843cbb",
+  "source_plan_blob": "635b9016207d7bc5614127fd854f6f905362ad9c",
   "source_version": "1.167",
   "mapping_kind": "157 pinned source decisions mapped to 188 explicit core contracts; 25 original concrete boundary scenarios preserved, repetitive reference-only requirements consolidated; complete clause-level reconciliation OPEN",
   "decisions": {
