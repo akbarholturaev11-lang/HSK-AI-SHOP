@@ -31,7 +31,7 @@ Goods from China work the same way: send the agent the photo and the seller's li
 The server, not the agent, holds these rules:
 
 - Price and stock come from the LakLak page with a new screenshot and count for 72 hours. LakLak blocks programs, so the agent needs a real browser; without one it asks you for a screenshot.
-- Your own photo is approved at once. A supplier's photo waits for you.
+- A photo goes live without your approval, your own or the seller's (your word, 2026-12-29). It has to be a square WebP and show this exact item. The record keeps where it came from. A photo you blocked stays blocked.
 - Banned goods, promises of results and false urgency are refused before anything is saved.
 - At most 20 products go live in a day by agents. You have no limit.
 - A price that moved more than 30 % takes the product off the website and you get one message. If the price is right, open the product and publish it. If the agent had misread it, the corrected price brings the product back by itself.

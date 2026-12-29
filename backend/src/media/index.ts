@@ -34,8 +34,12 @@ import { quarantinedSql } from "../recovery/gates";
 import { publicSquareSide } from "./webp";
 
 const TABLE = "sku_media";
-// Where an agent said the photo comes from (O3, 2026-12-28).
+// Where an agent said the photo comes from.
 export const PHOTO_FROM = { owner: "from: owner", supplier: "from: supplier" } as const;
+// Owner, 2026-12-29: no photo waits for a hand approval. A seller's photo of the
+// goods the Shop sells is shown on the owner's standing word, not on a licence
+// somebody checked; the note keeps the two apart.
+const ON_OWNERS_WORD = `${PHOTO_FROM.supplier}; owner's standing word of 2026-12-29`;
 const SKU_ID = /^sku_[A-Za-z0-9_-]{22}$/;
 const EVIDENCE_ID = /^ev_[A-Za-z0-9_-]{22}$/;
 const SOURCE_ID = /^src_[A-Za-z0-9_-]{22}$/;
@@ -378,14 +382,17 @@ export async function reviewSkuMedia(
 
   const row = await db.prepare("SELECT * FROM sku_media WHERE id = ?").bind(input.mediaId).first<SkuMediaRow>();
   if (row === null) return { outcome: "not_found" };
-  // An agent approves the owner's own photo and nothing else: never a
-  // supplier's, and never one the owner already decided on.
-  if (principal.kind === "agent" && !(row.status === "PENDING" && row.source_id === null && row.rights_note !== PHOTO_FROM.supplier &&
-      input.rightsState === "VERIFIED_OWNED" && input.accuracyState === "APPROVED" && input.squareEvidenceId === undefined)) {
+  // An agent approves a photo it brought itself, under the origin it named when
+  // it brought it, and never one the owner already decided on.
+  const sellers = row.rights_note === PHOTO_FROM.supplier;
+  if (principal.kind === "agent" && !(row.status === "PENDING" && row.source_id === null &&
+      input.rightsState === (sellers ? "VERIFIED_SUPPLIER_LICENSE" : "VERIFIED_OWNED") && input.rightsNote === undefined &&
+      input.accuracyState === "APPROVED" && input.squareEvidenceId === undefined)) {
     return { outcome: "forbidden" };
   }
 
-  const nextRightsNote = input.rightsNote === undefined ? row.rights_note : input.rightsNote;
+  const nextRightsNote = principal.kind === "agent" && sellers ? ON_OWNERS_WORD
+    : input.rightsNote === undefined ? row.rights_note : input.rightsNote;
   const nextExactColor = input.exactColor === undefined ? row.exact_color : input.exactColor;
   const nextAltTj = input.altTj === undefined ? row.alt_tj : input.altTj;
   const nextAltRu = input.altRu === undefined ? row.alt_ru : input.altRu;

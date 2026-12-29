@@ -80,7 +80,7 @@ export const saveProductRequestSchema = z.object({
   }).strict().optional().describe("goods the Shop buys in China for the customer; the server works out the approximate price in somoni"),
   photo: z.object({
     evidence_id: id("ev").describe("square WebP, 480-2048 px, up to 1.5 MB"),
-    from: z.enum(["owner", "supplier"]).describe("owner: the owner gave it or it is in the owner's own listing"),
+    from: z.enum(["owner", "supplier"]).describe("owner: the owner gave it or it is in the owner's own listing; supplier: from the seller's page. Both go live without waiting"),
     alt_tj: z.string().trim().min(1).max(240),
     alt_ru: z.string().trim().min(1).max(240),
   }).strict().optional().describe("it must show this exact item"),
@@ -173,7 +173,7 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   intake_submit: { command: "intake.submit", description: "Start an intake from a supplier link or uploaded photos. Never guess a price, pack or stock: leave unknown facts out, the intake keeps them as missing." },
   intake_resume: { command: "intake.resume", description: "Add verified facts to an intake. When nothing is missing the server makes the SKU, the DRAFT offer and the source, and finishes the job; otherwise the job is BLOCKED with the reason." },
   media_list: { command: "media.list", description: "List the photos of one SKU with their review state." },
-  media_bind: { command: "media.bind", description: "Attach an uploaded photo to a SKU. The owner reviews the usage rights." },
+  media_bind: { command: "media.bind", description: "Attach an uploaded photo to a SKU without putting it on the website; product_save does both." },
   source_get: { command: "source.get", description: "Read one supplier source with its link and exact variant, for example the target of a catalog.source_check job." },
   source_observe: { command: "source.observe", description: "Record what the supplier page shows now, with a screenshot as evidence. Give the full terms: a term left out becomes unknown. The variant must match exactly." },
   source_schedule_checks: { command: "source.schedule_checks", description: "Queue one catalog.source_check job per source whose 12 or 24 hour check is due. Repeating it in the same window adds nothing." },

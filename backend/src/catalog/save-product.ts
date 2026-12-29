@@ -266,7 +266,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     }
   }
 
-  // 5. The photo. Only the owner's own is approved here (O3).
+  // 5. The photo, approved here whether it is the owner's or the seller's (owner, 2026-12-29).
   if (skuId !== null && input.photo !== undefined) {
     const photo = await savePhoto(db, principal, ctx.media, { skuId, photo: input.photo, stepKey, now });
     if (photo === "missing") fix.add("photo: evidence_id must be a photo you uploaded");
@@ -284,10 +284,8 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
       pricePolicy: createD1PricePolicy(db), now, ...(publish ? {} : { dryRun: true }),
     });
     if (r.outcome === "blocked" || r.outcome === "dry_run") {
-      const waiting = skuId !== null && await supplierPhotoWaits(db, skuId);
       for (const code of r.evaluation.blockers) {
-        if (code === "missing_or_revoked_media_rights" && waiting) owner.add("The photo comes from a supplier. The owner approves it, or send the owner's own photo.");
-        else if (code === "missing_price" && channel === "china" && fix.has(NO_RATE)) continue;
+        if (code === "missing_price" && channel === "china" && fix.has(NO_RATE)) continue;
         else if (BLOCKED[code]?.owner !== undefined) { if (code !== "removed_by_owner" || !jumped) owner.add(BLOCKED[code].owner); }
         else if (code !== "stale_availability" || !r.evaluation.blockers.includes("missing_price")) fix.add((channel === "china" ? CHINA_BLOCKED[code] : undefined) ?? BLOCKED[code]?.fix ?? code);
       }
@@ -539,7 +537,8 @@ async function savePhoto(db: D1Database, principal: Principal, media: R2Bucket, 
   const { photo, skuId } = i;
   const ev = await ownImage(db, principal, photo.evidence_id);
   if (ev === null) return "missing";
-  const find = () => db.prepare("SELECT id, revision, status FROM sku_media WHERE sku_id = ? AND evidence_id = ?").bind(skuId, ev.id).first<{ id: string; revision: number; status: string }>();
+  const find = () => db.prepare("SELECT id, revision, status, rights_note FROM sku_media WHERE sku_id = ? AND evidence_id = ?").bind(skuId, ev.id)
+    .first<{ id: string; revision: number; status: string; rights_note: string | null }>();
   let row = await find();
   if (row === null) {
     // Further photos come after the ones already there.
@@ -550,10 +549,10 @@ async function savePhoto(db: D1Database, principal: Principal, media: R2Bucket, 
     }));
     row = await find();
   }
-  if (row === null || row.status !== "PENDING" || photo.from === "supplier") return "saved";
+  if (row === null || row.status !== "PENDING") return "saved";
   const r = await reviewSkuMedia(db, media, principal, {
     key: await i.stepKey("photo_ok", row.id, row.revision), mediaId: row.id, expectedRevision: row.revision,
-    rightsState: "VERIFIED_OWNED", accuracyState: "APPROVED", altTj: photo.alt_tj, altRu: photo.alt_ru, now: i.now,
+    rightsState: row.rights_note === PHOTO_FROM.supplier ? "VERIFIED_SUPPLIER_LICENSE" : "VERIFIED_OWNED", accuracyState: "APPROVED", altTj: photo.alt_tj, altRu: photo.alt_ru, now: i.now,
   });
   // The one thing left to refuse here is the picture itself.
   if (r.outcome === "invalid_request") return "not_square";
@@ -561,6 +560,3 @@ async function savePhoto(db: D1Database, principal: Principal, media: R2Bucket, 
   settled(r);
   return "saved";
 }
-
-const supplierPhotoWaits = async (db: D1Database, skuId: string) => (await db
-  .prepare("SELECT 1 FROM sku_media WHERE sku_id = ? AND status = 'PENDING' AND rights_note = ? LIMIT 1").bind(skuId, PHOTO_FROM.supplier).first()) !== null;
