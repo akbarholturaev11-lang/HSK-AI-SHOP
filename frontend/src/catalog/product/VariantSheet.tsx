@@ -25,7 +25,6 @@ const SHEET_COPY = {
     packLabel: "Баста",
     packUnit: "дона",
     subtotalLabel: "Ҷамъи тахминӣ",
-    preliminaryNote: "Нархи ниҳоӣ бо интиқоли карго пеш аз тасдиқ ҳисоб мешавад.",
     invalidVariant: "Ин мувофиқа дастрас нест",
     unavailableOffer: "Ин навъ ҳоло барои фармоиш дастрас нест",
     continueCta: "Идома додан",
@@ -35,12 +34,18 @@ const SHEET_COPY = {
     packLabel: "Упаковка",
     packUnit: "шт.",
     subtotalLabel: "Примерный итог",
-    preliminaryNote: "Итоговая цена с доставкой карго рассчитывается до подтверждения.",
     invalidVariant: "Эта комбинация недоступна",
     unavailableOffer: "Этот вариант сейчас недоступен для заказа",
     continueCta: "Продолжить",
   },
 } as const;
+
+// The names an agent gives a choice, in the buyer's language.
+const ATTRIBUTE_NAMES: Record<string, Record<Lang, string>> = {
+  color: { tj: "Ранг", ru: "Цвет" }, colour: { tj: "Ранг", ru: "Цвет" }, size: { tj: "Андоза", ru: "Размер" }, level: { tj: "Сатҳ", ru: "Уровень" },
+  material: { tj: "Мавод", ru: "Материал" }, model: { tj: "Модел", ru: "Модель" }, thickness: { tj: "Ғафсӣ", ru: "Толщина" },
+};
+export const attributeName = (key: string, lang: Lang) => ATTRIBUTE_NAMES[key]?.[lang] ?? (lang === "ru" ? "Вариант" : "Навъ");
 
 export function getVariantSheetCopy(lang: Lang) {
   return SHEET_COPY[lang];
@@ -162,7 +167,7 @@ export function VariantSheet({
         <div className="shop-variant-controls mt-7 flex flex-col gap-5">
           {attrOptions.map(({ key, values }) => (
             <fieldset key={key} className="flex flex-col gap-2">
-              <legend className="text-base font-semibold capitalize text-ink">{key}</legend>
+              <legend className="text-base font-semibold capitalize text-ink">{attributeName(key, lang)}</legend>
               <div className="flex flex-wrap gap-2">
                 {values.map((val) => {
                   const selected = state.selectedAttributes[key] === val;
@@ -227,10 +232,9 @@ export function VariantSheet({
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-base font-medium text-ink-secondary">{copy.subtotalLabel}</span>
             <span data-testid="variant-sheet-subtotal" className="text-xl font-bold tabular-nums" aria-live="polite">
-              {intent ? formatTjs(intent.estimatedSubtotalTjsMinor) : "—"}
+              {intent ? formatTemplate(t.offer.priceFrom, { price: formatTjs(intent.estimatedSubtotalTjsMinor) }) : "—"}
             </span>
           </div>
-          <p className="mt-1 text-xs text-ink-secondary">{copy.preliminaryNote}</p>
 
           <div className="mt-4">
             <Button

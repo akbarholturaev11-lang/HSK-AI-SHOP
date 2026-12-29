@@ -7,11 +7,12 @@ import { issueCredential, resolveCredential, revokeCredential } from "../src/aut
 import type { Principal } from "../src/auth/policy";
 import { editOffer } from "../src/catalog/admin";
 import { AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS, createD1PricePolicy, publishWebsiteOffer } from "../src/catalog/publication";
-import { laklakListing, saveProduct } from "../src/catalog/save-product";
+import { laklakListing, saveProduct, supplierListing } from "../src/catalog/save-product";
 import { uploadEvidence } from "../src/evidence/store";
 import { updateFinanceSettings } from "../src/finance/capacity";
 import { app } from "../src/index";
 import { reviewSkuMedia } from "../src/media";
+import { recordVerifiedFxRate } from "../src/pricing/quote";
 import { applyMigrations, localStack, seedOperators, testEnvBindings } from "./helpers";
 import { encodeSquareVp8lWebp } from "./webp-fixture";
 
@@ -116,11 +117,11 @@ describe("from a link and a photo to the website", () => {
   it("names everything that is missing in one answer and keeps what was right", async () => {
     const empty = await call({});
     expect(empty.on_website).toBe(false);
-    expect(empty.to_fix.map((line) => line.split(":")[0])).toEqual(["text", "variant", "laklak", "photo"]);
+    expect(empty.to_fix.map((line) => line.split(":")[0])).toEqual(["text", "variant", "laklak or china", "photo"]);
     expect(await count("products")).toBe(0);
 
     const half = await call({ text, variant });
-    expect(half.to_fix.map((line) => line.split(":")[0])).toEqual(["laklak", "photo"]);
+    expect(half.to_fix.map((line) => line.split(":")[0])).toEqual(["laklak or china", "photo"]);
     const png2 = await call({ product_id: half.product_id, laklak: await listing(), photo: { ...await photo(), evidence_id: await shot() } });
     expect(png2.to_fix).toEqual(["photo: send it as a square WebP, 480-2048 px, up to 1.5 MB", "photo: a square WebP of this exact item"]);
     // From here the listing link alone names the product.
@@ -451,6 +452,91 @@ describe("off sale at the owner's word", () => {
 describe("before the owner has set the profit limits", () => {
   it("says so in plain words", async () => {
     expect(await call(await complete())).toMatchObject({ on_website: false, to_fix: [], waits_for_owner: [expect.stringContaining("profit limits")] });
+  });
+});
+
+describe("goods the Shop buys in China for the customer", () => {
+  withLimits();
+  const SELLER = "https://detail.1688.com/offer/712345678901.html";
+  const seller = async (more: Record<string, unknown> = {}) => ({ url: `${SELLER}?spm=a26&sk=secret`, price_cny: 40, in_stock: true, evidence_id: await shot(), ...more });
+  const rate = (rateMicros = 1_400_000, daysAgo = 0) => recordVerifiedFxRate(db, owner, {
+    requestId: key("fx"), baseCurrency: "CNY", rateMicros, sourceName: "nbt", evidenceRef: "ev_fx_000000000000000001",
+    observedAt: new Date(Date.now() - daysAgo * 86400_000).toISOString(), expiresAt: new Date(Date.now() + (3 - daysAgo) * 86400_000).toISOString(),
+  });
+  const site = async (path: string) => (await app.request(`${ORIGIN}${path}`, {}, { ...env(), RELEASE_FLAGS: '{"catalog.laklak":true,"catalog.china":true}' })).text();
+
+  it("one call shows an approximate price, and buyers never see the seller", async () => {
+    // An older rate than the three days a price for payment allows is enough here.
+    expect((await rate(1_412_500, 9)).outcome).toBe("ok");
+    const args = { text, variant, china: await seller(), photo: await photo() }, operation = key();
+    const live = await call(args, operation);
+    // 40 yuan at 1.4125 is 56.50; an approximate price has no small change.
+    expect(live).toMatchObject({ on_website: true, price_tjs: 57, url: `${ORIGIN}/p/hsk-1-cards`, to_fix: [], waits_for_owner: [] });
+    expect(Date.parse(live.check_again_by ?? "") - Date.now()).toBeGreaterThan(29 * 86400_000);
+    expect(await call(args, operation)).toEqual(live);
+    expect(await count("supplier_sources")).toBe(1);
+    expect(await count("owner_alerts", "summary LIKE 'Тахминий нарх: 57,00 сомони%'")).toBe(1);
+
+    const shown = await site("/api/v1/catalog/products/hsk-1-cards");
+    expect(JSON.parse(shown)).toMatchObject({ skus: [{ offers: [{ channel: "china", price_tjs_minor: 5700, price_preliminary: true, eta_min_days: 25, eta_max_days: 35, action: { kind: "preorder" } }] }] });
+    for (const text of [shown, await site("/api/v1/catalog/home"), await site("/p/hsk-1-cards")]) expect(text).not.toMatch(/1688|712345678901|yuan|cny/i);
+    // Kept clean for the order that follows.
+    expect(await one("SELECT provider, verified_url, source_price_minor AS price, currency FROM supplier_sources")).toEqual({ provider: "1688", verified_url: SELLER, price: 4000, currency: "CNY" });
+  });
+
+  it("the page alone names the product; stock and price follow it, a jump waits for the owner", async () => {
+    await rate();
+    const { product_id } = await call({ text, variant, china: await seller(), photo: await photo() });
+    expect(await call({ china: await seller({ price_cny: 45 }) })).toMatchObject({ product_id, on_website: true, price_tjs: 63 });
+    expect(await count("products")).toBe(1);
+    expect(await call({ china: await seller({ price_cny: 90 }) })).toMatchObject({ on_website: false, waits_for_owner: [expect.stringContaining("from 63 to 126 somoni")] });
+    expect(await count("owner_alerts", "summary LIKE '%Хитойда энди 126,00%'")).toBe(1);
+    expect(await call({ china: await seller({ price_cny: 45 }) })).toMatchObject({ on_website: true, price_tjs: 63 });
+    const out = await call({ china: await seller({ price_cny: 45, in_stock: false }) });
+    expect(out.to_fix).toEqual([]);
+    expect(JSON.parse(await site("/api/v1/catalog/products/hsk-1-cards"))).toMatchObject({ skus: [{ offers: [] }] });
+  });
+
+  it("without a yuan rate it says once what the owner does, and goes live after it", async () => {
+    const first = await call({ text, variant, china: await seller(), photo: await photo() });
+    expect(first).toMatchObject({ on_website: false, price_tjs: null, to_fix: [], waits_for_owner: [expect.stringContaining("yuan rate")] });
+    await rate(1_400_000, 31);
+    expect((await call({ china: await seller() })).waits_for_owner).toEqual([expect.stringContaining("yuan rate")]);
+    await rate();
+    expect(await call({ china: await seller() })).toMatchObject({ on_website: true, price_tjs: 56 });
+  });
+
+  it("explains a short link, an old or foreign screenshot, another product's page and two parts at once", async () => {
+    await rate();
+    const seen = await seller();
+    expect((await call({ china: { ...seen, url: "https://m.tb.cn/h.abc" } })).to_fix[0]).toMatch(/^china: url must be the full address/);
+    const live = await call({ text, variant, china: seen, photo: await photo() });
+    const other = await issue("agent", "stranger", ["catalog.prepare", "jobs.run", "routine.work"]);
+    expect((await call({ china: await seller({ evidence_id: await shot(other.p) }) })).to_fix).toEqual([expect.stringMatching(/^china: evidence_id must be/)]);
+    await call({ china: await seller({ price_cny: 41 }) });
+    expect((await call({ china: seen })).to_fix).toEqual([expect.stringMatching(/^china: this screenshot is older/)]);
+    const second = await call({ text: { ...text, slug: "second", title_ru: "Другие" }, variant, china: await seller(), photo: await photo() });
+    expect(second.product_id).toBe(live.product_id);
+    expect((await call({ laklak: await listing(), china: await seller() })).to_fix[0]).toMatch(/^laklak, china: send one of them/);
+  });
+
+  it("one product sold both ways: LakLak first, both leave together at the owner's word", async () => {
+    await rate();
+    const { product_id } = await call(await complete());
+    expect(await call({ product_id, china: await seller() })).toMatchObject({ on_website: true, price_tjs: 56 });
+    expect(JSON.parse(await site("/api/v1/catalog/products/hsk-1-cards"))).toMatchObject({ skus: [{ offers: [{ channel: "laklak" }, { channel: "china" }] }] });
+    expect(await count("skus")).toBe(1);
+    expect(await call({ product_id, take_off_sale: { reason: "хозяин попросил" } })).toMatchObject({ on_website: false });
+    expect(await count("offers", "status = 'UNPUBLISHED'")).toBe(2);
+    expect(await count("owner_alerts", "dedupe_key LIKE 'taken_off:%'")).toBe(2);
+  });
+
+  it("keeps a seller's page without tracking, whatever the marketplace", () => {
+    expect(["https://m.1688.com/offer/712345678901.html?a=1", "https://item.taobao.com/item.htm?spm=x&id=6123456789", "https://detail.tmall.com/item.htm?id=6123456789&sku=1",
+      "https://mobile.yangkeduo.com/goods2.html?goods_id=512345678901&refer=x", "https://item.jd.com/100012043978.html#x"].map((u) => supplierListing(u)?.url)).toEqual([
+      SELLER, "https://item.taobao.com/item.htm?id=6123456789", "https://detail.tmall.com/item.htm?id=6123456789",
+      "https://mobile.yangkeduo.com/goods.html?goods_id=512345678901", "https://item.jd.com/100012043978.html"]);
+    for (const u of ["https://laklak.tj/ru/products/900000000101", "https://1688.com/", "http://detail.1688.com/offer/712345678901.html", "https://evil.example/offer/712345678901.html"]) expect(supplierListing(u)).toBeNull();
   });
 });
 

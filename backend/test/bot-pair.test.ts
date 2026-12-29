@@ -1,15 +1,13 @@
 // Step 7.12: B01.3 private Shop bot chat pairing tests (Miniflare D1).
 // Verifies:
 // - Explicit consent, same-owner proof, and confirmation without adding a login method.
-// - Separate one-use return code for Google-only owners confirmed in the original
-//   signed-in Shop context.
+// - A buyer who never signed in with Telegram connects by one answer in the chat.
 // - Rejection of plain /start, non-private chat, occupied chat, replay, wrong owner,
 //   and sign-in codes used for delivery.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { issueCredential } from "../src/auth/credentials";
 import {
-  confirmGoogleOnlyPairCode,
   handleBotPairUpdate,
   startBotChatPairing,
 } from "../src/bot/pair";
@@ -136,79 +134,20 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
     if (!replayed.ok) expect(replayed.errorCode).toBe("challenge_replayed");
   });
 
-  it("pairs a Google-only owner via a separate one-use return code without adding a Telegram login method", async () => {
+  it("connects a buyer without a Telegram login by one answer, once, and never adds a login method", async () => {
     const googleToken = await seedCustomerWithIdentity("cust_google_only", {
       kind: "hsk_ai_issuer",
       subject: "hsk_google_sub_001",
     });
-    const otherToken = await seedCustomerWithIdentity("cust_other_google", {
-      kind: "hsk_ai_issuer",
-      subject: "hsk_google_sub_002",
-    });
-
     const started = await startBotChatPairing(db, { sessionToken: googleToken }, NOW);
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    expect(started.mode).toBe("google_only_return_code");
-
-    // Bot receives private chat consent and returns a one-use code; NOT active yet.
-    const botStep = await handleBotPairUpdate(
-      db,
-      {
-        chatType: "private",
-        telegramUserId: "777001",
-        telegramChatId: "777001",
-        startPayload: started.startPayload,
-        explicitConsent: true,
-      },
-      NOW,
-    );
-    expect(botStep.ok).toBe(true);
-    if (!botStep.ok || botStep.status !== "awaiting_return_code") return;
-    expect(botStep.returnCode).toMatch(/^BPC-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-
-    // Before code confirmation in the original signed-in Shop context, readiness is still false.
-    const beforeConfirm = await checkNotificationReadiness(db, "cust_google_only");
-    expect(beforeConfirm.ready).toBe(false);
-
-    // Another signed-in customer cannot use this return code.
-    const wrongBrowser = await confirmGoogleOnlyPairCode(
-      db,
-      { sessionToken: otherToken, returnCode: botStep.returnCode },
-      NOW,
-    );
-    expect(wrongBrowser.ok).toBe(false);
-    if (!wrongBrowser.ok) expect(wrongBrowser.errorCode).toBe("owner_mismatch");
-
-    // Original signed-in Google-only owner confirms the return code -> destination active.
-    const confirmed = await confirmGoogleOnlyPairCode(
-      db,
-      { sessionToken: googleToken, returnCode: botStep.returnCode },
-      NOW,
-    );
-    expect(confirmed.ok).toBe(true);
-    if (!confirmed.ok) return;
-    expect(confirmed.bindingRevision).toBe(1);
-
-    const readiness = await checkNotificationReadiness(db, "cust_google_only");
-    expect(readiness.ready).toBe(true);
-    expect(readiness.activeBinding?.channel).toBe("telegram");
-
-    // CRITICAL: Confirmed delivery destination NEVER adds a Telegram login method.
-    const identities = await db
-      .prepare("SELECT kind FROM customer_identities WHERE customer_id = ?")
-      .bind("cust_google_only")
-      .all<{ kind: string }>();
+    if (!started.ok) throw new Error("not started");
+    const answer = (chat: string) => handleBotPairUpdate(db, { chatType: "private", telegramUserId: chat, telegramChatId: chat, startPayload: started.startPayload, explicitConsent: true }, NOW);
+    expect(await answer("777001")).toMatchObject({ ok: true, status: "confirmed", customerId: "cust_google_only", bindingRevision: 1 });
+    expect((await checkNotificationReadiness(db, "cust_google_only")).activeBinding?.channel).toBe("telegram");
+    const identities = await db.prepare("SELECT kind FROM customer_identities WHERE customer_id = ?").bind("cust_google_only").all<{ kind: string }>();
     expect(identities.results).toEqual([{ kind: "hsk_ai_issuer" }]);
-
-    // Replaying the one-use return code fails.
-    const replayCode = await confirmGoogleOnlyPairCode(
-      db,
-      { sessionToken: googleToken, returnCode: botStep.returnCode },
-      NOW,
-    );
-    expect(replayCode.ok).toBe(false);
-    if (!replayCode.ok) expect(replayCode.errorCode).toBe("challenge_replayed");
+    // The link is spent: nobody it is passed on to can connect with it.
+    expect(await answer("777002")).toEqual({ ok: false, errorCode: "challenge_replayed" });
   });
 
   it("rejects plain /start, non-private chats, occupied chats, and sign-in codes used for delivery", async () => {
@@ -251,7 +190,7 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
     expect(groupChat.ok).toBe(false);
     if (!groupChat.ok) expect(groupChat.errorCode).toBe("private_chat_required");
 
-    // Sign-in code passed to bot pair handler OR Google-only confirmation is rejected.
+    // A sign-in code passed to the bot pair handler is rejected.
     const signinInBot = await handleBotPairUpdate(
       db,
       {
@@ -265,14 +204,6 @@ describe("7.12 B01.3 private Shop chat pairing", () => {
     );
     expect(signinInBot.ok).toBe(false);
     if (!signinInBot.ok) expect(signinInBot.errorCode).toBe("signin_code_not_allowed");
-
-    const signinInConfirm = await confirmGoogleOnlyPairCode(
-      db,
-      { sessionToken: owner2Token, returnCode: "login_abcdef123456" },
-      NOW,
-    );
-    expect(signinInConfirm.ok).toBe(false);
-    if (!signinInConfirm.ok) expect(signinInConfirm.errorCode).toBe("signin_code_not_allowed");
 
     // Owner 1 legitimately pairs chat 888111.
     const s1 = await startBotChatPairing(db, { sessionToken: owner1Token }, NOW);

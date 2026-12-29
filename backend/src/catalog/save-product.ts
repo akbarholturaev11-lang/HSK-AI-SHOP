@@ -1,5 +1,6 @@
-// The one call that takes a LakLak product to the website and keeps it right
-// (owner decisions O1-O4 of 2026-12-28). An agent sends the parts it knows; each
+// The one call that takes a product to the website and keeps it right (owner
+// decisions O1-O4 of 2026-12-28): one sold on LakLak, or one the Shop buys in
+// China for the customer (owner decision 2026-12-29, S01.03). An agent sends the parts it knows; each
 // part is saved through the same guarded command the owner's screens use, so
 // this file only decides the order and says plainly what is still missing.
 //
@@ -12,19 +13,27 @@ import { payloadHash } from "../auth/operator";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
 import type { DependentInsert, SqlValue } from "../db";
 import { canReadEvidence, loadEvidence } from "../evidence/store";
+import { validateApprovedUrl } from "../intake";
 import { bindSkuMedia, listPublicSkuMedia, PHOTO_FROM, reviewSkuMedia } from "../media";
 import { runUpdate } from "../operations";
+import { convertToTjsMinor } from "../pricing/quote";
 import { OFFER_MATERIAL_COLUMNS, offerRevision, type OfferMaterial } from "./admin";
-import { createOffer, createProduct, editProductText, normalizeValue, resolveSku, type CatalogDenial } from "./index";
+import { type Channel, createOffer, createProduct, editProductText, normalizeValue, resolveSku, type CatalogDenial } from "./index";
 import { listingTextProblems } from "./listing-text";
 import {
   AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS, countToday, createD1PricePolicy, dayNoticeId, dayNumberTaken, ownerNotice, priceJumpKey, publishWebsiteOffer,
   somoni, takenOffKey,
 } from "./publication";
-import { SOURCE_LIMITS } from "./sources";
+import { attachSource, observeSource, SOURCE_LIMITS } from "./sources";
 
 // O4: a published price that moved further than this waits for the owner.
 export const PRICE_JUMP_PERCENT = 30;
+// The approximate price of goods from China stays on the website this long
+// after a look at the seller's page: it binds nobody, and the exact price is
+// looked up again for every order (S06.04a). The yuan rate may be as old.
+const CHINA_LIFE_MS = SOURCE_LIMITS.maxTtlMs;
+// Standard cargo, a planning estimate and never a promise (S01.05).
+const CHINA_DAYS = { min: 25, max: 35 } as const;
 // What the history keeps in front of an agent's reason for a take-off, so its
 // words can never read as one of the server's own reasons.
 const TAKEN_OFF = "taken_off: ";
@@ -41,7 +50,7 @@ interface ProductRow {
   title_tj: string; title_ru: string; description_tj: string | null; description_ru: string | null;
 }
 interface OfferRow extends OfferMaterial {
-  id: string; status: string; revision: number;
+  id: string; status: string; revision: number; channel: Channel;
   price_tjs_minor: number | null; available_qty: number | null; observed_at: string | null; expires_at: string | null;
   destination_ref: string | null;
 }
@@ -63,15 +72,37 @@ export function laklakListing(raw: string): { number: string; url: string } | nu
   const m = /^https:\/\/(?:www\.)?laklak\.tj\/(tg|ru|en)\/products\/([1-9][0-9]{0,11})\/?(?:[?#]|$)/.exec(raw.trim());
   return m === null ? null : { number: m[2] as string, url: `https://laklak.tj/${m[1] as string}/products/${m[2] as string}` };
 }
+// The seller's page in China without tracking. null for a short link or a page
+// that is not one product.
+export function supplierListing(raw: string): { provider: string; ref: string; url: string } | null {
+  const checked = validateApprovedUrl(raw.trim());
+  if (!checked.ok || checked.domainChannel !== "china") return null;
+  const u = new URL(checked.url), provider = checked.inferredProvider;
+  const ref = u.searchParams.get("goods_id") ?? u.searchParams.get("id") ?? /\/(\d+)(?:\.html)?\/?$/.exec(u.pathname)?.[1] ?? "";
+  if (!/^[1-9]\d{4,19}$/.test(ref)) return null;
+  const pages: Record<string, string> = {
+    "1688": `https://detail.1688.com/offer/${ref}.html`, taobao: `https://item.taobao.com/item.htm?id=${ref}`,
+    tmall: `https://detail.tmall.com/item.htm?id=${ref}`, pinduoduo: `https://mobile.yangkeduo.com/goods.html?goods_id=${ref}`,
+  };
+  return { provider, ref, url: pages[provider] ?? `${u.origin}/${ref}.html` };
+}
 const listingUrls = (number: string) => ["tg", "ru", "en"].map((lang) => `https://laklak.tj/${lang}/products/${number}`);
 
 const OWNER_PUTS_BACK = "This product was taken off the website. Only the owner puts it back.";
 const NEEDS = {
   variant: "variant: pack_qty, and attributes when the item has a colour, size or level",
   laklak: "laklak: the product page, price and stock, with a new screenshot",
+  china: "china: the seller's page, the price in yuan and stock, with a new screenshot",
+  where: "laklak or china: where it is sold, with the price, stock and a new screenshot of that page",
   photo: "photo: a square WebP of this exact item",
 } as const;
+const NO_RATE = "The owner has to write the yuan rate once in the Shop's finance section; then repeat this call.";
 // What each refusal means for the agent, in one plain sentence.
+const CHINA_BLOCKED: Partial<Record<PublicationBlocker, string>> = {
+  missing_price: NEEDS.china, missing_verified_source_cost: NEEDS.china, missing_source_cost: NEEDS.china,
+  stale_availability: "china: look at the seller's page again and send a new screenshot",
+  not_available: "china: the seller has no stock; send it again when it is back, or another seller's page",
+};
 const BLOCKED: Partial<Record<PublicationBlocker, { fix?: string; owner?: string }>> = {
   prohibited_or_unlawful_goods: { fix: "text: the Shop does not sell this kind of goods" },
   unsupported_claim: { fix: "text: remove promises of results, false urgency and free PRO" },
@@ -106,11 +137,20 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     `ps_${(await digestToken(JSON.stringify([principal.ref, key, step, target, revision]))).slice(0, 48)}`;
 
   // 1. Which product. The listing link is enough for one that exists.
+  if (input.laklak !== undefined && input.china !== undefined) {
+    return answer(ctx.origin, null, null, null, ["laklak, china: send one of them in a call; a product sold both ways takes two calls"]);
+  }
   const listing = input.laklak === undefined ? null : laklakListing(input.laklak.url);
   if (input.laklak !== undefined && listing === null) fix.add("laklak: url must be a product page, for example https://laklak.tj/ru/products/123");
-  const listed = listing === null ? [] : (await db
+  const supplier = input.china === undefined ? null : supplierListing(input.china.url);
+  if (input.china !== undefined && supplier === null) fix.add("china: url must be the full address of one product on 1688, Taobao, Tmall, JD or Pinduoduo, not a short link");
+  const part = input.china === undefined ? "laklak" : "china";
+  const listed = listing !== null ? (await db
     .prepare("SELECT o.sku_id, s.product_id FROM offers o JOIN skus s ON s.id = o.sku_id WHERE o.channel = 'laklak' AND o.destination_ref IN (?, ?, ?) ORDER BY o.id")
-    .bind(...listingUrls(listing.number)).all<{ sku_id: string; product_id: string }>()).results;
+    .bind(...listingUrls(listing.number)).all<{ sku_id: string; product_id: string }>()).results
+    : supplier !== null ? (await db
+      .prepare("SELECT x.sku_id, s.product_id FROM supplier_sources x JOIN skus s ON s.id = x.sku_id WHERE x.provider = ? AND x.listing_ref = ? AND s.status = 'ACTIVE' ORDER BY x.id")
+      .bind(supplier.provider, supplier.ref).all<{ sku_id: string; product_id: string }>()).results : [];
   let skuId: string | null = input.sku_id ?? null;
   let productId: string | null = input.product_id ?? null;
   if (skuId !== null) {
@@ -126,7 +166,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
   }
   const elsewhere = listed.find((l) => l.product_id !== productId);
   if (productId !== null && elsewhere !== undefined) {
-    fix.add(`laklak: this listing already belongs to product ${elsewhere.product_id}`);
+    fix.add(`${part}: this listing already belongs to product ${elsewhere.product_id}`);
     skuId = input.sku_id ?? null;
   }
 
@@ -134,7 +174,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
   let product = await loadProduct(db, productId === null ? { slug: input.text?.slug ?? "" } : { id: productId });
   if (productId !== null && product === null) throw new Refused("not_found");
   if (input.take_off_sale !== undefined) {
-    const alone = [input.text, input.variant, input.laklak, input.photo].every((part) => part === undefined) && input.publish !== true;
+    const alone = [input.text, input.variant, input.laklak, input.china, input.photo].every((part) => part === undefined) && input.publish !== true;
     if (!alone || product === null) {
       return answer(ctx.origin, null, null, null, ["take_off_sale: nothing was taken off; send it with product_id or sku_id and no other part, catalog_list_products shows the ids"]);
     }
@@ -171,7 +211,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
   if (product === null) {
     if (text === undefined) fix.add("text: Tajik and Russian title and description, category and slug");
     if (input.variant === undefined) fix.add(NEEDS.variant);
-    if (input.laklak === undefined) fix.add(NEEDS.laklak);
+    if (input.laklak === undefined && input.china === undefined) fix.add(NEEDS.where);
     if (input.photo === undefined) fix.add(NEEDS.photo);
     return answer(ctx.origin, null, null, null, fix);
   }
@@ -192,21 +232,37 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     else fix.add(own.length === 0 ? NEEDS.variant : "sku_id: this product has several variants, name one");
   }
 
-  // 4. What the LakLak page shows.
-  let offer = skuId === null ? null : await loadOffer(db, skuId);
+  // 4. What the page shows. Without a page the call goes on with the offer
+  // the variant has, LakLak first.
+  const page = input.laklak ?? input.china, url = listing?.url ?? supplier?.url;
+  let channel: Channel = part, offer = skuId === null ? null : await loadOffer(db, skuId, part);
+  if (page === undefined && offer === null && skuId !== null) {
+    offer = await loadOffer(db, skuId, "china");
+    if (offer !== null) channel = "china";
+  }
   let jumped = false;
-  if (skuId !== null && input.laklak !== undefined && listing !== null && elsewhere === undefined) {
+  if (skuId !== null && page !== undefined && url !== undefined && elsewhere === undefined) {
     if (offer === null) {
-      settled(await createOffer(db, principal, { key: await stepKey("offer", skuId, 0), skuId, channel: "laklak", now }));
-      offer = await loadOffer(db, skuId);
+      settled(await createOffer(db, principal, { key: await stepKey(channel === "laklak" ? "offer" : "offer_china", skuId, 0), skuId, channel, now }));
+      offer = await loadOffer(db, skuId, channel);
     }
-    if (offer !== null) {
-      const seen = await observeListing(db, principal, { key: await stepKey("listing", offer.id, offer.revision), offer, product, url: listing.url, seen: input.laklak, now });
-      if (seen === "screenshot_missing") fix.add("laklak: evidence_id must be a screenshot you uploaded");
-      if (seen === "screenshot_old") fix.add("laklak: this screenshot is older than the last check, take a new one");
+    const problem = supplier === null || input.china === undefined ? null
+      : await saveSupplier(db, principal, { skuId, supplier, seen: input.china, stepKey, now });
+    if (problem !== null) fix.add(problem);
+    else if (offer !== null) {
+      const rate = input.china === undefined ? null : await yuanRate(db, now);
+      if (input.china !== undefined && rate === null) owner.add(NO_RATE);
+      const seen = await observeListing(db, principal, {
+        key: await stepKey("listing", offer.id, offer.revision), offer, product, channel, url, now,
+        seen: { evidence_id: page.evidence_id, in_stock: page.in_stock, qty: page.qty,
+          price: input.laklak !== undefined ? Math.round(input.laklak.price_tjs * 100)
+            : rate === null || input.china === undefined ? offer.price_tjs_minor : aboutTjs(input.china.price_cny, rate) },
+      });
+      if (seen === "screenshot_missing") fix.add(`${part}: evidence_id must be a screenshot you uploaded`);
+      if (seen === "screenshot_old") fix.add(`${part}: this screenshot is older than the last check, take a new one`);
       jumped = typeof seen === "object";
       if (typeof seen === "object") owner.add(`The price moved from ${seen.from} to ${seen.to} somoni, so the product left the website. If it is right, the owner publishes it again.`);
-      offer = await loadOffer(db, skuId);
+      offer = await loadOffer(db, skuId, channel);
     }
   }
 
@@ -219,7 +275,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
 
   // 6. The website.
   if (offer === null) {
-    if (input.laklak === undefined) fix.add(NEEDS.laklak);
+    if (page === undefined) fix.add(NEEDS.where);
     if (input.photo === undefined && (skuId === null || (await listPublicSkuMedia(db, skuId)).length === 0)) fix.add(NEEDS.photo);
   } else if (offer.status !== "PUBLISHED") {
     const publish = input.publish !== false && fix.size === 0;
@@ -231,11 +287,12 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
       const waiting = skuId !== null && await supplierPhotoWaits(db, skuId);
       for (const code of r.evaluation.blockers) {
         if (code === "missing_or_revoked_media_rights" && waiting) owner.add("The photo comes from a supplier. The owner approves it, or send the owner's own photo.");
+        else if (code === "missing_price" && channel === "china" && owner.has(NO_RATE)) continue;
         else if (BLOCKED[code]?.owner !== undefined) { if (code !== "removed_by_owner" || !jumped) owner.add(BLOCKED[code].owner); }
-        else if (code !== "stale_availability" || !r.evaluation.blockers.includes("missing_price")) fix.add(BLOCKED[code]?.fix ?? code);
+        else if (code !== "stale_availability" || !r.evaluation.blockers.includes("missing_price")) fix.add((channel === "china" ? CHINA_BLOCKED[code] : undefined) ?? BLOCKED[code]?.fix ?? code);
       }
     } else if (r.outcome !== "published" && r.outcome !== "replayed") throw new Refused(r.outcome);
-    offer = skuId === null ? null : await loadOffer(db, skuId);
+    offer = skuId === null ? null : await loadOffer(db, skuId, channel);
   }
   return answer(ctx.origin, product, skuId, offer, fix, owner);
 }
@@ -264,9 +321,9 @@ function sameText(p: ProductRow, t: NonNullable<SaveProductRequest["text"]>): bo
     list(JSON.parse(p.categories) as string[]) === list(t.categories) && (t.tags === undefined || list(JSON.parse(p.tags) as string[]) === list(t.tags));
 }
 
-const loadOffer = (db: D1Database, skuId: string) => db
-  .prepare(`SELECT id, revision, ${OFFER_MATERIAL_COLUMNS.join(", ")} FROM offers WHERE sku_id = ? AND channel = 'laklak'`)
-  .bind(skuId).first<OfferRow>();
+const loadOffer = (db: D1Database, skuId: string, channel: Channel) => db
+  .prepare(`SELECT id, revision, channel, ${OFFER_MATERIAL_COLUMNS.join(", ")} FROM offers WHERE sku_id = ? AND channel = ?`)
+  .bind(skuId, channel).first<OfferRow>();
 
 const material = (offer: OfferRow) => Object.fromEntries(OFFER_MATERIAL_COLUMNS.map((c) => [c, offer[c]])) as OfferMaterial;
 
@@ -275,27 +332,73 @@ async function ownImage(db: D1Database, principal: Principal, id: string) {
   return ev !== null && ev.content_type.startsWith("image/") && await canReadEvidence(db, ev, principal) ? ev : null;
 }
 
+// The newest yuan rate the owner wrote, in millionths of a somoni.
+const yuanRate = async (db: D1Database, now: Date) => (await db
+  .prepare("SELECT rate_micros FROM fx_rates WHERE base_currency = 'CNY' AND quote_currency = 'TJS' AND observed_at <= ? AND observed_at > ? ORDER BY observed_at DESC, id DESC LIMIT 1")
+  .bind(now.toISOString(), new Date(now.getTime() - CHINA_LIFE_MS).toISOString()).first<{ rate_micros: number }>())?.rate_micros ?? null;
+// An approximate price has no small change.
+const aboutTjs = (cny: number, rate: number) => Math.ceil(convertToTjsMinor(Math.round(cny * 100), rate) / 100) * 100;
+
+// Keeps which page in China the variant comes from, for the orders that follow.
+// null when it is saved, otherwise what to put right.
+async function saveSupplier(db: D1Database, principal: Principal, i: {
+  skuId: string; supplier: { provider: string; ref: string; url: string }; seen: NonNullable<SaveProductRequest["china"]>;
+  stepKey: (step: string, target: string, revision: number) => Promise<string>; now: Date;
+}): Promise<string | null> {
+  const { skuId, supplier, seen, now } = i;
+  const ev = await ownImage(db, principal, seen.evidence_id);
+  if (ev === null || (ev.kind !== "listing_capture" && ev.kind !== "supplier_document")) return "china: evidence_id must be a screenshot you uploaded, listing_capture or supplier_document";
+  const sku = await db.prepare("SELECT variant_key, variant_attributes, pack_qty FROM skus WHERE id = ?").bind(skuId)
+    .first<{ variant_key: string; variant_attributes: string; pack_qty: number }>();
+  if (sku === null) throw new Refused("not_found");
+  const variantRef = sku.variant_key.length <= SOURCE_LIMITS.refLength ? sku.variant_key : (await digestToken(sku.variant_key)).slice(0, 64);
+  const old = await db.prepare(`SELECT id, sku_id, revision, status, evidence_ref, observed_at, source_price_minor, availability_state, source_qty
+    FROM supplier_sources WHERE provider = ? AND listing_ref = ? AND exact_variant_ref = ?`).bind(supplier.provider, supplier.ref, variantRef)
+    .first<{ id: string; sku_id: string; revision: number; status: string; evidence_ref: string | null; observed_at: string | null; source_price_minor: number | null; availability_state: string; source_qty: number | null }>();
+  if (old !== null && old.sku_id !== skuId) return `china: this page already belongs to sku ${old.sku_id}`;
+  if (old !== null && old.status !== "ACTIVE") return "china: this seller's page was closed before; send another seller's page";
+  const inStock = seen.in_stock && seen.qty !== 0, qty = inStock ? seen.qty ?? null : 0, price = Math.round(seen.price_cny * 100);
+  if (old !== null && old.evidence_ref === ev.id && old.source_price_minor === price && old.source_qty === qty &&
+    old.availability_state === (inStock ? "in_stock" : "out_of_stock")) return null;
+  const observedAt = new Date(ev.created_at);
+  if (now.getTime() - observedAt.getTime() >= CHINA_LIFE_MS || (old?.observed_at != null && observedAt.toISOString() < old.observed_at)) {
+    return "china: this screenshot is older than the last check, take a new one";
+  }
+  const facts = {
+    packQty: sku.pack_qty, attributes: JSON.parse(sku.variant_attributes) as Record<string, string>, now,
+    terms: { verifiedUrl: supplier.url, originCountry: "CN", priceMinor: price, priceBasis: "normal_payable" as const, currency: "CNY",
+      availability: inStock ? "in_stock" as const : "out_of_stock" as const, qty },
+    observation: { evidenceRef: ev.id, observedAt, expiresAt: new Date(observedAt.getTime() + CHINA_LIFE_MS) },
+  };
+  settled(old === null
+    ? await attachSource(db, principal, { ...facts, key: await i.stepKey("seller", `${skuId}:${supplier.provider}:${supplier.ref}`, 0), skuId, provider: supplier.provider, listingRef: supplier.ref, exactVariantRef: variantRef })
+    : await observeSource(db, principal, { ...facts, key: await i.stepKey("seller", old.id, old.revision), sourceId: old.id, expectedRevision: old.revision }));
+  return null;
+}
+
 // Saves price and stock as the screenshot shows them. The facts count from the
 // moment the screenshot arrived. A published price that moved too far is saved
 // too, but the offer leaves the website until the owner puts it back, or until
 // the price proves to have been misread and is near the old one again.
 async function observeListing(db: D1Database, principal: Principal, i: {
-  key: string; offer: OfferRow; product: ProductRow; url: string; seen: NonNullable<SaveProductRequest["laklak"]>; now: Date;
+  key: string; offer: OfferRow; product: ProductRow; channel: Channel; url: string; now: Date;
+  seen: { evidence_id: string; price: number | null; in_stock: boolean; qty: number | undefined };
 }): Promise<"saved" | "same" | "screenshot_missing" | "screenshot_old" | { from: number; to: number }> {
-  const { offer, seen } = i;
+  const { offer, seen } = i, { price } = seen, china = i.channel === "china";
   const ev = await ownImage(db, principal, seen.evidence_id);
   if (ev === null) return "screenshot_missing";
-  const price = Math.round(seen.price_tjs * 100);
   const inStock = seen.in_stock && seen.qty !== 0;
   const observedAt = new Date(ev.created_at).toISOString();
   const before = material(offer);
   const old = offer.price_tjs_minor;
   const known = offer.status === "PUBLISHED" ? old : await priceBeforeJump(db, offer);
-  const far = known !== null && known > 0 && Math.abs(price - known) * 100 > known * PRICE_JUMP_PERCENT;
+  const far = known !== null && known > 0 && price !== null && Math.abs(price - known) * 100 > known * PRICE_JUMP_PERCENT;
   const held = offer.status === "PUBLISHED" && far, corrected = offer.status === "UNPUBLISHED" && known !== null && !far;
   const after: OfferMaterial = {
     ...before, price_tjs_minor: price, availability_state: inStock ? "in_stock" : "out_of_stock", available_qty: inStock ? seen.qty ?? null : 0,
-    observed_at: observedAt, expires_at: new Date(Date.parse(observedAt) + SOURCE_LIMITS.defaultTtlMs).toISOString(), destination_ref: i.url,
+    observed_at: observedAt, expires_at: new Date(Date.parse(observedAt) + (china ? CHINA_LIFE_MS : SOURCE_LIMITS.defaultTtlMs)).toISOString(),
+    // The seller in China is not shown to buyers.
+    ...(china ? { eta_min_days: CHINA_DAYS.min, eta_max_days: CHINA_DAYS.max } : { destination_ref: i.url }),
     ...(held ? { status: "UNPUBLISHED" } : {}),
     // Back to a draft: the same call then publishes it through every check.
     ...(corrected ? { status: "DRAFT" } : {}),
@@ -318,7 +421,7 @@ async function observeListing(db: D1Database, principal: Principal, i: {
   if (held) rows.push(ownerNotice({
     id: `alt_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`, dedupeKey: priceJumpKey(offer.id), category: "source_degraded", severity: "material",
     title: `Нарх кескин ўзгарди: ${i.product.title_ru}`,
-    summary: `${somoni(known)} эди, LakLak’да энди ${somoni(price)}. Товар сайтдан вақтинча олинди. Нарх тўғри бўлса, уни очиб, қайта нашр қилинг.`,
+    summary: `${somoni(known)} эди, ${china ? "Хитойда" : "LakLak’да"} энди ${somoni(price)}. Товар сайтдан вақтинча олинди. Нарх тўғри бўлса, уни очиб, қайта нашр қилинг.`,
     productId: i.product.id, actor, needsOwner: true, at,
   }));
   settled(await runUpdate(db, {
@@ -353,25 +456,41 @@ async function takeOffSale(db: D1Database, principal: Principal, i: {
   product: ProductRow; skuId: string | null; reason: string; origin: string; now: Date;
   stepKey: (step: string, target: string, revision: number) => Promise<string>;
 }): Promise<SavedProduct> {
-  const { product, reason, now } = i;
+  const { product } = i;
   const offers = (await db
-    .prepare(`SELECT o.sku_id, o.id, o.revision, ${OFFER_MATERIAL_COLUMNS.map((c) => `o.${c}`).join(", ")} FROM offers o JOIN skus s ON s.id = o.sku_id
-      WHERE s.product_id = ? AND s.status = 'ACTIVE' AND o.channel = 'laklak' ORDER BY o.id`)
+    .prepare(`SELECT o.sku_id, o.id, o.revision, o.channel, ${OFFER_MATERIAL_COLUMNS.map((c) => `o.${c}`).join(", ")} FROM offers o JOIN skus s ON s.id = o.sku_id
+      WHERE s.product_id = ? AND s.status = 'ACTIVE' ORDER BY o.channel DESC, o.id`)
     .bind(product.id).all<OfferRow & { sku_id: string }>()).results.filter((o) => i.skuId === null || o.sku_id === i.skuId);
   // On sale now, or off only until its price proves to have been misread.
   const mayReturn = await Promise.all(offers.map((o) => priceBeforeJump(db, o)));
   const open = offers.filter((o, n) => o.status === "PUBLISHED" || typeof mayReturn[n] === "number");
-  if (open.length > 1) {
+  const variants = [...new Set(open.map((o) => o.sku_id))];
+  if (variants.length > 1) {
     const { url, on_website } = answer(i.origin, product, null, open.find((o) => o.status === "PUBLISHED") ?? null, []);
-    const which = `sku_id: nothing was taken off; several variants are on sale, send one call for each the owner named: ${open.map((o) => o.sku_id).join(", ")}`;
+    const which = `sku_id: nothing was taken off; several variants are on sale, send one call for each the owner named: ${variants.join(", ")}`;
     return { ...answer(i.origin, product, null, null, [which]), url, on_website };
   }
-  const offer = open[0];
-  if (offer === undefined) {
+  if (open.length === 0) {
     const only = offers.length === 1 ? offers[0] : undefined;
     return answer(i.origin, product, only?.sku_id ?? i.skuId, only ?? null, [], offers.some((o) => o.status === "UNPUBLISHED") ? [OWNER_PUTS_BACK] : []);
   }
 
+  // LakLak and the order from China are two offers of one variant: both go.
+  for (const offer of open) {
+    if (await takeOfferOff(db, principal, offer, i)) continue;
+    return answer(i.origin, product, offer.sku_id, offer, [
+      `take_off_sale: ${String(AGENT_DAILY_TAKE_OFFS)} products were already taken off today; the owner can take it off in the admin panel, or repeat this call tomorrow`,
+    ]);
+  }
+  const { sku_id, channel } = open[0] as OfferRow & { sku_id: string };
+  return answer(i.origin, product, sku_id, await loadOffer(db, sku_id, channel), [], [OWNER_PUTS_BACK]);
+}
+
+// false when the day's number is used up.
+async function takeOfferOff(db: D1Database, principal: Principal, offer: OfferRow, i: {
+  product: ProductRow; reason: string; now: Date; stepKey: (step: string, target: string, revision: number) => Promise<string>;
+}): Promise<boolean> {
+  const { product, reason, now } = i;
   // One key per call and offer whatever its revision: a late repeat of this
   // call never takes off what the owner has put back since.
   const key = await i.stepKey("off", offer.id, 0);
@@ -406,14 +525,12 @@ async function takeOffSale(db: D1Database, principal: Principal, i: {
           set: { state: "RESOLVED", resolved_by: actor, resolved_at: at, updated_at: at },
         }],
       }));
-      return answer(i.origin, product, offer.sku_id, await loadOffer(db, offer.sku_id), [], [OWNER_PUTS_BACK]);
+      return true;
     } catch (err) {
       if (!dayNumberTaken(err)) throw err;
     }
   }
-  return answer(i.origin, product, offer.sku_id, offer, [
-    `take_off_sale: ${String(AGENT_DAILY_TAKE_OFFS)} products were already taken off today; the owner can take it off in the admin panel, or repeat this call tomorrow`,
-  ]);
+  return false;
 }
 
 async function savePhoto(db: D1Database, principal: Principal, media: R2Bucket, i: {

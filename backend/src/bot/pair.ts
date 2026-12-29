@@ -1,29 +1,30 @@
-// Step 7.12. B01.3 private Shop bot chat pairing with explicit consent,
-// same-owner proof, and separate one-use return code for Google-only owners
-// (PLAN §3A, S05.01a, S05.02a, S05.03b, ID-06).
+// Step 7.12. B01.3 private Shop bot chat pairing (PLAN §3A, S05.01a, S05.02a,
+// S05.03b, ID-06). Owner decision 2026-12-29: no step the buyer can be lost on.
 //
 // Invariants:
 // - Purpose is strictly 'shop_delivery_pair'; sign-in codes are rejected.
 // - Plain /start (without a valid pair_ payload) and non-private chats are rejected.
-// - Explicit delivery consent is required before binding.
+// - A buyer who signed in with Telegram has pressed the Shop's button and Start
+//   in the very same Telegram account: that is the consent and the proof.
+// - Anyone else answers one question in the chat, which says what it is for.
 // - Occupied chats (actively owned by another customer) are rejected.
 // - Confirmed destination activates ONLY in customer_notification_bindings and
 //   NEVER adds a login method to customer_identities.
-// - For Google-only owners, the bot returns a separate one-use pairing code
-//   that must be confirmed inside the original signed-in Shop context.
+// - The link works once, for half an hour, while the browser session that made
+//   it is live. /stop in the chat ends its notices.
 import { quarantinedSql } from "../recovery/gates";
 import { digestToken, resolveCredential } from "../auth/credentials";
 import {
   checkNotificationReadiness,
   hashNotificationDestination,
+  revokeNotificationBinding,
   stagePendingNotificationBinding,
   verifyAndSwitchNotificationDestination,
 } from "../notifications/channels";
 
 export const SHOP_DELIVERY_PAIR_PURPOSE = "shop_delivery_pair" as const;
 export const PAIR_START_PREFIX = "pair_";
-export const PAIR_RETURN_CODE_PREFIX = "BPC-";
-export const DEFAULT_PAIR_TTL_SECONDS = 600;
+export const DEFAULT_PAIR_TTL_SECONDS = 1800;
 
 export type BotPairMode = "same_telegram_owner" | "google_only_return_code";
 
@@ -40,25 +41,14 @@ export type BotPairErrorCode =
   | "challenge_replayed"
   | "owner_mismatch"
   | "chat_occupied"
-  | "invalid_return_code"
   | "revision_conflict";
 
 const NUMERIC_TG_ID = /^\d{1,20}$/;
 const SIGNIN_PREFIX_RE = /^(signin|login|oauth|auth|hsk_login|tg_login)[_:-]/i;
-const PAIR_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function randomHexId(prefix: string, byteLength = 16): string {
   const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
   return prefix + [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function generateReturnCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  let body = "";
-  for (const b of bytes) {
-    body += PAIR_CODE_ALPHABET[b % PAIR_CODE_ALPHABET.length] ?? "A";
-  }
-  return `${PAIR_RETURN_CODE_PREFIX}${body.slice(0, 4)}-${body.slice(4, 8)}`;
 }
 
 export function isSignInCodePattern(value: string): boolean {
@@ -89,8 +79,8 @@ export type StartBotChatPairingResult =
 
 /**
  * Initiates a B01.3 private Shop chat pairing challenge for the currently
- * signed-in Shop customer. Detects whether the owner already has a verified
- * Telegram login identity or is Google-only (requiring a return code).
+ * signed-in Shop customer. The mode, kept in the row, tells whether the bot can
+ * recognise them by a verified Telegram login or has to ask.
  */
 export async function startBotChatPairing(
   db: D1Database,
@@ -181,22 +171,11 @@ export type HandleBotPairUpdateResult =
       customerId: string;
       activeBindingId: string;
       bindingRevision: number;
-      returnCode: null;
-      errorCode: null;
-    }
-  | {
-      ok: true;
-      status: "awaiting_return_code";
-      customerId: string;
-      activeBindingId: null;
-      bindingRevision: null;
-      returnCode: string;
-      expiresAt: string;
       errorCode: null;
     }
   | {
       ok: false;
-      errorCode: Exclude<BotPairErrorCode, "unauthorized" | "invalid_return_code">;
+      errorCode: Exclude<BotPairErrorCode, "unauthorized">;
     };
 
 interface PairChallengeRow {
@@ -217,10 +196,8 @@ interface PairChallengeRow {
  * Processes the verified private Shop bot B01.3 interaction.
  * - Rejects non-private chats, plain /start, sign-in codes, missing consent,
  *   replays, expired challenges, wrong Telegram owner, and occupied chats.
- * - For same-owner Telegram accounts, activates the verified notification
- *   destination immediately without touching customer_identities.
- * - For Google-only owners, stages the pending binding and issues a separate
- *   one-use return code to confirm inside the original signed-in Shop browser.
+ * - Activates the verified notification destination without touching
+ *   customer_identities.
  */
 export async function handleBotPairUpdate(
   db: D1Database,
@@ -321,82 +298,15 @@ export async function handleBotPairUpdate(
     if (ownerMatch === null) {
       return { ok: false, errorCode: "owner_mismatch" };
     }
-
-    const staged = await stagePendingNotificationBinding(
-      db,
-      {
-        customerId: challenge.customer_id,
-        channel: "telegram",
-        destinationKey,
-        evidenceRef: `b013_init_${challenge.id}`,
-        evidenceProof: `shop-bot-private-chat:${tgChatId}:user:${tgUserId}:consent:1`,
-      },
-      now,
-    );
-    if (!staged.staged) {
-      return { ok: false, errorCode: "customer_not_active" };
-    }
-
-    const switched = await verifyAndSwitchNotificationDestination(
-      db,
-      {
-        customerId: challenge.customer_id,
-        pendingBindingId: staged.bindingId,
-        expectedRevision: challenge.expected_revision,
-        verificationEvidenceRef: `b013_ack_${challenge.id}`,
-        verificationProof: `verified-private-chat:${tgChatId}:user:${tgUserId}:${nowIso}`,
-      },
-      now,
-    );
-    if (!switched.switched) {
-      if (switched.errorCode === "destination_in_use") {
-        return { ok: false, errorCode: "chat_occupied" };
-      }
-      if (switched.errorCode === "revision_conflict") {
-        return { ok: false, errorCode: "revision_conflict" };
-      }
-      return { ok: false, errorCode: "customer_not_active" };
-    }
-
-    const closed = await db
-      .prepare(
-        `UPDATE shop_bot_pair_challenges
-         SET status = 'confirmed',
-             telegram_user_id = ?,
-             telegram_chat_id = ?,
-             destination_key = ?,
-             pending_binding_id = ?,
-             consent_confirmed = 1,
-             consumed_at = ?
-         WHERE id = ? AND status = 'pending' AND consumed_at IS NULL`,
-      )
-      .bind(tgUserId, tgChatId, destinationKey, staged.bindingId, nowIso, challenge.id)
-      .run();
-
-    if (closed.meta.changes !== 1) {
-      return { ok: false, errorCode: "challenge_replayed" };
-    }
-
-    return {
-      ok: true,
-      status: "confirmed",
-      customerId: challenge.customer_id,
-      activeBindingId: switched.activeBindingId,
-      bindingRevision: switched.bindingRevision,
-      returnCode: null,
-      errorCode: null,
-    };
   }
 
-  // Google-only owner: stage pending binding (NOT active yet) and issue a
-  // separate one-use return code for the original signed-in Shop context.
   const staged = await stagePendingNotificationBinding(
     db,
     {
       customerId: challenge.customer_id,
       channel: "telegram",
       destinationKey,
-      evidenceRef: `b013_google_init_${challenge.id}`,
+      evidenceRef: `b013_init_${challenge.id}`,
       evidenceProof: `shop-bot-private-chat:${tgChatId}:user:${tgUserId}:consent:1`,
     },
     now,
@@ -405,182 +315,18 @@ export async function handleBotPairUpdate(
     return { ok: false, errorCode: "customer_not_active" };
   }
 
-  const returnCode = generateReturnCode();
-  const returnCodeDigest = await digestToken(returnCode);
-
-  const updated = await db
-    .prepare(
-      `UPDATE shop_bot_pair_challenges
-       SET status = 'awaiting_return_code',
-           telegram_user_id = ?,
-           telegram_chat_id = ?,
-           destination_key = ?,
-           pending_binding_id = ?,
-           return_code_digest = ?,
-           consent_confirmed = 1
-       WHERE id = ? AND status = 'pending' AND consumed_at IS NULL`,
-    )
-    .bind(
-      tgUserId,
-      tgChatId,
-      destinationKey,
-      staged.bindingId,
-      returnCodeDigest,
-      challenge.id,
-    )
-    .run();
-
-  if (updated.meta.changes !== 1) {
-    return { ok: false, errorCode: "challenge_replayed" };
-  }
-
-  return {
-    ok: true,
-    status: "awaiting_return_code",
-    customerId: challenge.customer_id,
-    activeBindingId: null,
-    bindingRevision: null,
-    returnCode,
-    expiresAt: challenge.expires_at,
-    errorCode: null,
-  };
-}
-
-export interface ConfirmGoogleOnlyPairCodeInput {
-  sessionToken: string;
-  returnCode: string;
-  purpose?: string;
-}
-
-export type ConfirmGoogleOnlyPairCodeResult =
-  | {
-      ok: true;
-      customerId: string;
-      activeBindingId: string;
-      bindingRevision: number;
-      destinationKey: string;
-      errorCode: null;
-    }
-  | {
-      ok: false;
-      errorCode:
-        | "unauthorized"
-        | "wrong_purpose"
-        | "signin_code_not_allowed"
-        | "invalid_return_code"
-        | "invalid_or_expired_challenge"
-        | "challenge_replayed"
-        | "owner_mismatch"
-        | "chat_occupied"
-        | "revision_conflict"
-        | "customer_not_active";
-    };
-
-/**
- * Completes B01.3 pairing for a Google-only owner by verifying the one-use
- * return code inside the original signed-in Shop context. Activates the
- * notification binding ONLY — never adds a Telegram login identity.
- */
-export async function confirmGoogleOnlyPairCode(
-  db: D1Database,
-  input: ConfirmGoogleOnlyPairCodeInput,
-  now: Date = new Date(),
-): Promise<ConfirmGoogleOnlyPairCodeResult> {
-  if (input.purpose !== undefined && input.purpose !== SHOP_DELIVERY_PAIR_PURPOSE) {
-    return { ok: false, errorCode: "wrong_purpose" };
-  }
-
-  const rawCode = input.returnCode.trim();
-  if (rawCode.length === 0) {
-    return { ok: false, errorCode: "invalid_return_code" };
-  }
-  if (isSignInCodePattern(rawCode)) {
-    return { ok: false, errorCode: "signin_code_not_allowed" };
-  }
-  if (!rawCode.startsWith(PAIR_RETURN_CODE_PREFIX)) {
-    return { ok: false, errorCode: "invalid_return_code" };
-  }
-
-  const principal = await resolveCredential(db, input.sessionToken, now);
-  if (principal === null || principal.kind !== "customer") {
-    return { ok: false, errorCode: "unauthorized" };
-  }
-
-  const codeDigest = await digestToken(rawCode);
-  const challenge = await db
-    .prepare(
-      `SELECT id, customer_id, purpose, mode, expected_revision, status,
-              pending_binding_id, destination_key, expires_at, consumed_at, initiating_credential_id
-       FROM shop_bot_pair_challenges
-       WHERE return_code_digest = ?`,
-    )
-    .bind(codeDigest)
-    .first<PairChallengeRow>();
-
-  if (challenge === null || challenge.purpose !== SHOP_DELIVERY_PAIR_PURPOSE) {
-    return { ok: false, errorCode: "invalid_return_code" };
-  }
-
-  if (challenge.customer_id !== principal.ref || challenge.initiating_credential_id !== principal.credentialId) {
-    return { ok: false, errorCode: "owner_mismatch" };
-  }
-
-  if (challenge.consumed_at !== null || challenge.status === "confirmed") {
-    return { ok: false, errorCode: "challenge_replayed" };
-  }
-
-  if (
-    challenge.status !== "awaiting_return_code" ||
-    challenge.pending_binding_id === null ||
-    challenge.destination_key === null
-  ) {
-    return { ok: false, errorCode: "invalid_return_code" };
-  }
-
-  const nowIso = now.toISOString();
-  if (challenge.expires_at <= nowIso) {
-    await db
-      .prepare(
-        "UPDATE shop_bot_pair_challenges SET status = 'expired' WHERE id = ? AND status = 'awaiting_return_code'",
-      )
-      .bind(challenge.id)
-      .run();
-    return { ok: false, errorCode: "invalid_or_expired_challenge" };
-  }
-
-  // Atomically claim the one-use return code before activating the binding.
-  const claimed = await db
-    .prepare(
-      `UPDATE shop_bot_pair_challenges
-       SET status = 'confirmed', consumed_at = ?
-       WHERE id = ? AND customer_id = ? AND status = 'awaiting_return_code' AND consumed_at IS NULL`,
-    )
-    .bind(nowIso, challenge.id, principal.ref)
-    .run();
-  if (claimed.meta.changes !== 1) {
-    return { ok: false, errorCode: "challenge_replayed" };
-  }
-
   const switched = await verifyAndSwitchNotificationDestination(
     db,
     {
       customerId: challenge.customer_id,
-      pendingBindingId: challenge.pending_binding_id,
+      pendingBindingId: staged.bindingId,
       expectedRevision: challenge.expected_revision,
-      verificationEvidenceRef: `b013_google_ack_${challenge.id}`,
-      verificationProof: `google-only-return-code-verified:${challenge.id}:${nowIso}`,
+      verificationEvidenceRef: `b013_ack_${challenge.id}`,
+      verificationProof: `verified-private-chat:${tgChatId}:user:${tgUserId}:${nowIso}`,
     },
     now,
   );
-
   if (!switched.switched) {
-    // Roll back challenge status on conflict/occupied so state stays truthful.
-    await db
-      .prepare(
-        "UPDATE shop_bot_pair_challenges SET status = 'rejected' WHERE id = ? AND status = 'confirmed'",
-      )
-      .bind(challenge.id)
-      .run();
     if (switched.errorCode === "destination_in_use") {
       return { ok: false, errorCode: "chat_occupied" };
     }
@@ -590,12 +336,55 @@ export async function confirmGoogleOnlyPairCode(
     return { ok: false, errorCode: "customer_not_active" };
   }
 
+  const closed = await db
+    .prepare(
+      `UPDATE shop_bot_pair_challenges
+       SET status = 'confirmed',
+           telegram_user_id = ?,
+           telegram_chat_id = ?,
+           destination_key = ?,
+           pending_binding_id = ?,
+           consent_confirmed = 1,
+           consumed_at = ?
+       WHERE id = ? AND status = 'pending' AND consumed_at IS NULL`,
+    )
+    .bind(tgUserId, tgChatId, destinationKey, staged.bindingId, nowIso, challenge.id)
+    .run();
+
+  if (closed.meta.changes !== 1) {
+    return { ok: false, errorCode: "challenge_replayed" };
+  }
+
   return {
     ok: true,
+    status: "confirmed",
     customerId: challenge.customer_id,
     activeBindingId: switched.activeBindingId,
     bindingRevision: switched.bindingRevision,
-    destinationKey: switched.destinationKey,
     errorCode: null,
   };
+}
+
+// What the bot needs before it answers a link: whom it may recognise, and
+// whether the buyer has just sent a request.
+export async function readBotPairLink(db: D1Database, payload: string, telegramChatId: string): Promise<{ recognises: boolean; connected: boolean; ordered: boolean } | null> {
+  const row = await db
+    .prepare("SELECT customer_id, mode FROM shop_bot_pair_challenges WHERE start_token_digest = ? AND purpose = ?")
+    .bind(await digestToken(payload), SHOP_DELIVERY_PAIR_PURPOSE).first<{ customer_id: string; mode: BotPairMode }>();
+  if (row === null) return null;
+  const [chat, order] = await db.batch([
+    db.prepare("SELECT id FROM customer_notification_bindings WHERE customer_id = ? AND channel = 'telegram' AND destination_key = ? AND status = 'active'")
+      .bind(row.customer_id, await hashNotificationDestination("telegram", telegramChatId)),
+    db.prepare(`SELECT 1 FROM orders WHERE customer_id = ? AND order_status IN ('inquiry_submitted', 'quote_pending')
+      AND julianday(created_at) > julianday('now', '-1 day') LIMIT 1`).bind(row.customer_id),
+  ]);
+  return { recognises: row.mode === "same_telegram_owner", connected: chat?.results[0] !== undefined, ordered: order?.results[0] !== undefined };
+}
+
+// /stop in a connected chat.
+export async function stopBotNotices(db: D1Database, telegramChatId: string): Promise<boolean> {
+  const owner = await db
+    .prepare("SELECT customer_id FROM customer_notification_bindings WHERE channel = 'telegram' AND destination_key = ? AND status = 'active'")
+    .bind(await hashNotificationDestination("telegram", telegramChatId)).first<{ customer_id: string }>();
+  return owner !== null && (await revokeNotificationBinding(db, { customerId: owner.customer_id, reason: "customer_requested" })).revoked;
 }

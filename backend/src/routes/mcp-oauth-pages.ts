@@ -86,7 +86,7 @@ export function consentPage(c:AppContext, name:string, loopback:boolean, req:Aut
   const routine=req.scope.split(" ").includes(ROUTINE_SCOPE);
   const rights=(routine?[
     `Товарни тайёрлаш ва сайтга чиқариш, кунига ${String(AGENT_DAILY_PUBLICATIONS)} тагача`,
-    "LakLak нархи ва қолдиғини ёзиш",
+    "LakLak нархи ва қолдиғини, Хитой товарининг тахминий нархини ёзиш",
     "Сиз берган расмни тасдиқлаш",
     `Сиз айтган товарни сотувдан олиш, кунига ${String(AGENT_DAILY_TAKE_OFFS)} тагача (қайтариш фақат сизда)`,
     "Хитой буюртмасининг нархини тайёрлаш ва юкини белгилаш, мижознинг исми ва телефонисиз",

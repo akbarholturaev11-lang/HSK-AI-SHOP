@@ -181,7 +181,7 @@ describe("6.1 shared minimal product card and grid (S03.03a)", () => {
     expect(html).toContain("grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4");
     expect(html).toContain("aspect-square");
     expect(html).toContain("39 TJS");
-    expect(html).toContain("аз 29 TJS");
+    expect(html).toContain("≈ 29 TJS");
     expect(html).toContain(MESSAGES.tj.offer.laklakInStock);
     expect(html).toContain(MESSAGES.tj.offer.chinaPreorder);
     // Stale item suppresses price and stock claim, shows last check time

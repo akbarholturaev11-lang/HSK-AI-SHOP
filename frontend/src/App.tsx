@@ -93,7 +93,7 @@ const ShopOrdersRoute = laterView(() => import("./orders/ShopOrdersRoute").then(
 const OrderRecordPanel = laterView(() => import("./orders/OrderTrackingPanels").then((m) => m.OrderRecordPanel));
 const OrderTrackingView = laterView(() => import("./orders/OrderTrackingPanels").then((m) => m.OrderTrackingView));
 const C052InquirySubmitted = laterView(() => import("./inquiry/C052InquirySubmitted").then((m) => m.C052InquirySubmitted));
-const CatalogSelectionReview = laterView(() => import("./catalog/product/CatalogSelectionReview").then((m) => m.CatalogSelectionReview));
+const CatalogOrder = laterView(() => import("./catalog/product/CatalogOrder").then((m) => m.CatalogOrder));
 const InboxRoutePanel = laterView(() => import("./inbox/InboxRoutePanel").then((m) => m.InboxRoutePanel));
 const ShopAddressBookRoute = laterView(() => import("./account/address-book/ShopAddressBookRoute").then((m) => m.ShopAddressBookRoute));
 const ReturnHistory = laterView(() => import("./account/return-history/ReturnHistory").then((m) => m.ReturnHistory));
@@ -283,7 +283,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   // Browser auth returns to the saved page. This marker only requests a
   // session read; it never asserts sign-in or automatically submits a draft.
   const requiresSession = routeQuery.get("auth") === "complete" || accountPath !== null ||
-    route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout";
+    route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout" || route.kind === "catalog-review";
   useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
   useEffect(() => {
     if (requiresSession) setSessionStarted(true);
@@ -503,24 +503,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     }
   };
   const isSending = useRef(false);
-  const resumeDraftChannel = useRef<string | null>(null);
-  const [draftChannelVerifiedFor, markDraftChannelVerified] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (route.kind !== "order" || !ownerKey || ownerKey !== resumeDraftChannel.current || offline) return;
-    const controller = new AbortController();
-    const start = setTimeout(() => {
-      resumeDraftChannel.current = null;
-      // Only the verified destination read clears the gate on return. Never resend
-      // an order automatically and never switch the idempotency key for its draft.
-      void import("./account/shop-customer/settingsPreview").then(({ readSettingsPreview }) => readSettingsPreview(controller.signal)).then((result) => {
-        if (controller.signal.aborted || result.kind !== "ready" || result.data.destination.status !== "verified_destination") return;
-        markDraftChannelVerified(ownerKey);
-        setSubmitError((previous) => previous === "reachability_required" ? undefined : previous);
-      }).catch(() => { /* Leave the retry/configuration path visible. */ });
-    }, 0);
-    return () => { clearTimeout(start); controller.abort(); };
-  }, [route.kind, ownerKey, offline]);
   useEffect(() => {
     if (!draftMatchesOwner) return;
     const hasDraft = hasRequestDraftContent(orderEntryState.draft);
@@ -589,7 +571,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     isSending.current = true;
     setSubmittingDraft(true);
     setSubmitError(undefined);
-    markDraftChannelVerified(null);
     const epoch = inquirySessionEpoch.current;
     try {
       const read = await withCustomerReadDeadline(new AbortController().signal, (signal) => readShopCustomerSession(undefined, signal));
@@ -1108,10 +1089,20 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
 
       {route.kind === "catalog-review" && (
         <RouteLoadBoundary key="catalog-review" loading={<ScreenLoading lang={lang} />} failed={<SplitRouteError lang={lang} />}>
-          <CatalogSelectionReview draft={catalogDraft} product={currentProduct} loadingState={loadingProduct} lang={lang}
+          <CatalogOrder key={catalogDraft?.chosenAt} draft={catalogDraft} product={currentProduct} loadingState={loadingProduct} lang={lang}
           offline={offline}
+          account={customerSession.kind === "guest" ? { state: "guest" } : customerSession.kind === "unavailable" ? { state: "unavailable" }
+            : customerSession.kind !== "customer" ? { state: "checking" }
+            : customerSession.status === "active" && customerSession.documentsAccepted && ownerKey !== null ? { state: "ready", ownerKey } : { state: "closed" }}
+          onSignIn={() => navigateAccount("/auth", "/orders/catalog/checkout")} onRetryAccount={refreshCustomerSession}
+          onSent={(owner, receipt) => {
+            rememberCatalogDraft(null);
+            setCatalogDraft(null);
+            setRequestReceipt({ ownerKey: owner, receipt });
+            navigate(buildStorefrontPath("/order", lang), true);
+          }}
           onBack={() => goBackFrom(previousCatalogProduct.current ?? buildStorefrontPath(catalogDraft ? `/p/${catalogDraft.slug}` : "/", lang), ["product"])}
-          onSupport={() => navigate(buildStorefrontPath("/support", lang))} onRetry={retryProduct} />
+          onRetry={retryProduct} />
         </RouteLoadBoundary>
       )}
 
@@ -1121,9 +1112,6 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           <C052InquirySubmitted
             locale={lang}
             orderRef={requestReceipt.public_ref}
-            description={requestReceipt.request_text}
-            quantity={requestReceipt.request_quantity}
-            notificationsConfigured={false}
             onOpenRequests={(to) => {
               setRequestReceipt(undefined);
               navigate(buildStorefrontPath(to, lang));
@@ -1216,14 +1204,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           submitting={submittingDraft}
           confirmationPending={draftMatchesOwner && confirmationPending}
           draftHidden={!draftMatchesOwner}
-          {...(submitError === "reachability_required" && ownerKey ? { onConfigureChannel: () => {
-            resumeDraftChannel.current = ownerKey;
-            navigateAccount("/settings/notifications");
-          } } : {})}
-          channelVerified={Boolean(ownerKey && ownerKey === draftChannelVerifiedFor)}
-          {...(submitError || (draftMatchesOwner && confirmationPending) ? { submissionNotice: submitError === "reachability_required"
-            ? (lang === "ru" ? "Подключите проверенный канал уведомлений. Черновик сохранён." : "Канали тасдиқшудаи огоҳиномаро пайваст кунед. Пешнавис нигоҳ дошта шуд.")
-            : submitError === "photo_invalid"
+          {...(submitError || (draftMatchesOwner && confirmationPending) ? { submissionNotice: submitError === "photo_invalid"
               ? (lang === "ru" ? "Этот файл не подошёл. Выберите фото." : "Ин файл мувофиқ нест. Акс интихоб кунед.")
             : submitError === "photo_limit"
               ? (lang === "ru" ? "Можно добавить до 8 фото." : "То 8 акс илова кардан мумкин аст.")

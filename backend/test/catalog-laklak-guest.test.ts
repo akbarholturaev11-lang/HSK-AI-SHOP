@@ -80,10 +80,12 @@ describe("guest LakLak-only release seam", () => {
       expect(validateEnv(testEnvBindings({ RELEASE_FLAGS: ON }))).toMatchObject({
         guestShopLaklak: false, releaseFlags: { "catalog.laklak": true },
       });
+      // Goods from China open with their own switch, still outside the ambient flags.
+      const BOTH = '{"catalog.laklak":true,"catalog.china":true}';
+      expect(validateEnv({ ...config, RELEASE_FLAGS: BOTH })).toMatchObject({ guestShopLaklak: true, guestShopChina: true, releaseFlags: {} });
       expect(() => validateEnv(testEnvBindings({ RELEASE_FLAGS: ON, SHOP_ENV: "local" }))).toThrow(BindingError);
       expect(() => validateEnv(testEnvBindings({ RELEASE_FLAGS: ON, SHOP_ORIGIN: "https://shop.fixture.invalid" }))).toThrow(BindingError);
       for (const flags of [
-        '{"catalog.laklak":true,"catalog.china":true}',
         '{"catalog.laklak":true,"parent.china":true}',
         '{"catalog.laklak":true,"customer_sign_in":true}',
         '{"catalog.laklak":true,"checkout":true}',
@@ -100,6 +102,13 @@ describe("guest LakLak-only release seam", () => {
         .toEqual([{ kind: "link_out", url: CANONICAL }]);
       expect(home.recommendations).toEqual([]);
       expect(home.has_verified_laklak_stock).toBe(true);
+      const both = publicHomeResponseSchema.parse(await (await get(`${api}/home`, BOTH)).json());
+      const fromChina = both.recommendations.filter((item) => item.channel === "china");
+      expect(fromChina.length).toBeGreaterThan(0);
+      for (const item of fromChina) expect(item).toMatchObject({ price_tjs_minor: 4500, price_preliminary: true, action: { kind: "preorder" } });
+      // Search engines and the learning app still get no price from China.
+      expect(await (await get("/p/test-wrong-host", BOTH)).text()).not.toContain("product:price:amount");
+      expect(JSON.stringify(await (await get(`${api}/home?surface=parent`, BOTH)).json())).not.toContain('"china"');
       const unverified = {
         action: null, availability: "unknown", fresh: false, price_tjs_minor: null, available_qty: null,
       };

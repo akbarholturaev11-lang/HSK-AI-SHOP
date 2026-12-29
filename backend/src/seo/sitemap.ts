@@ -239,7 +239,7 @@ export async function buildLlmsTxt(
     "## Channels & Fulfillment",
     "- **LakLak local stock**: Verified in-stock educational items in Tajikistan; checkout and delivery are handled on LakLak.",
     ...(open.china
-      ? ["- **China catalog preorder**: Fixed delivered TJS price to agreed pickup warehouse in Tajikistan (typical standard cargo estimate 25-35 days)."]
+      ? ["- **China catalog order**: HSK AI Shop buys the item in China on the customer's behalf for a disclosed service fee. The catalog price is approximate; the exact price and fee are shown before payment (typical standard cargo estimate 25-35 days)."]
       : []),
     ...(open.custom
       ? ["- **Custom China order**: Individual sourcing request for eligible educational or non-educational goods with transparent quote before payment."]

@@ -24,9 +24,13 @@ const QUOTE_HOURS = 24;
 
 const LIVE_REVIEW = `EXISTS (SELECT 1 FROM quote_drafts d JOIN custom_checkout_source_reviews r ON r.draft_id = d.id AND r.draft_revision = d.revision
   WHERE d.order_id = o.id AND d.${openDraft} AND julianday(r.valid_until) > julianday('now'))`;
+// A price can be sent only to a buyer with a connected channel.
+const REACHABLE = `EXISTS (SELECT 1 FROM customer_notification_guard g JOIN customer_notification_bindings n ON n.id = g.active_binding_id
+  WHERE g.customer_id = o.customer_id AND n.status = 'active')`;
 // What comes next, and whose turn it is. An agent acts on "quote" and "cargo".
 // Before the contract terms are recorded no price can be sent, so none is asked for.
 const TODO = `CASE WHEN o.order_status IN ('completed', 'cancelled') THEN 'closed'
+  WHEN o.order_status IN ('inquiry_submitted', 'quote_pending') AND NOT ${REACHABLE} THEN 'buyer_connects_telegram'
   WHEN o.order_status IN ('inquiry_submitted', 'quote_pending') THEN CASE WHEN ${LIVE_REVIEW} THEN 'owner_sends_quote'
     WHEN ${CHECKOUT_TERMS_LIVE} THEN 'quote' ELSE 'owner_records_terms' END
   WHEN o.order_status IN ('quote_ready', 'expired') THEN 'buyer_answers'
@@ -77,9 +81,16 @@ export async function readOrderWork(db: D1Database, p: Principal, ref: string) {
   ]);
   const o = order?.results[0];
   if (o === undefined) return { outcome: "not_found" } as const;
+  // Ordered from a catalogue card: the seller's page saved with that variant.
+  const sku = /\/p\/[a-z0-9-]+\?sku=(sku_[A-Za-z0-9_-]{22})$/.exec(String(o.source_url ?? ""))?.[1];
+  const catalog = sku === undefined ? null : await db.prepare(`SELECT s.verified_url AS seller_url, s.source_price_minor / 100.0 AS price_cny, s.observed_at AS seen_at,
+      k.variant_attributes AS attributes, k.pack_qty FROM supplier_sources s JOIN skus k ON k.id = s.sku_id
+    WHERE s.sku_id = ? AND s.status = 'ACTIVE' AND s.currency = 'CNY' ORDER BY s.observed_at DESC, s.id LIMIT 1`).bind(sku)
+    .first<{ seller_url: string; price_cny: number; seen_at: string; attributes: string; pack_qty: number }>();
   return { outcome: "ok", order: {
     ...o, wanted: withoutContacts(o.wanted as string | null), preferences: withoutContacts(o.preferences as string | null),
     photos: (photos?.results ?? []).map((r) => r.id), quote: quote?.results[0] ?? null, purchase: purchase?.results[0] ?? null, cargo: cargo?.results[0] ?? null,
+    catalog: catalog === null ? null : { ...catalog, attributes: JSON.parse(catalog.attributes) as Record<string, string> },
   } } as const;
 }
 

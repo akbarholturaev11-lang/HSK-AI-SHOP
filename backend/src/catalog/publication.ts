@@ -41,7 +41,6 @@ export type PricePolicyRejectReason =
   | "missing_margin_policy"
   | "below_min_margin"
   | "missing_source_cost"
-  | "missing_landed_cost_basis"
   | "invalid_price";
 
 export interface PricePolicyInput {
@@ -78,12 +77,10 @@ export function createD1PricePolicy(db: D1Database): PricePolicyChecker {
     if (!Number.isSafeInteger(input.priceTjsMinor) || input.priceTjsMinor < 1) {
       return { ok: false, reason: "invalid_price" };
     }
-    if (input.channel === "china") {
-      return {
-        ok: false,
-        reason: input.verifiedSourceCost === null ? "missing_source_cost" : "missing_landed_cost_basis",
-      };
-    }
+    // Goods from China are bought for the customer (S01.03, owner decision
+    // 2026-12-29): the website shows about what they cost, the fee and the
+    // exact sum come before payment. There is no resale margin to check.
+    if (input.channel === "china" && input.verifiedSourceCost === null) return { ok: false, reason: "missing_source_cost" };
     return { ok: true, policyRevision: settings.version, contributionMarginBps: null };
   };
 }
@@ -534,7 +531,7 @@ export async function publishWebsiteOffer(
   const notice = (number: number) => ownerNotice({
     id: dayNoticeId("pub", now, number), dedupeKey: `published:${evalRes.row.offer_id}`,
     category: "report_digest", severity: "routine", title: `Сайтга чиқди: ${evalRes.row.product_title_ru}`,
-    summary: `Нарх: ${somoni(evalRes.row.offer_price_tjs_minor ?? 0)}.${marginBps === null ? "" : ` Фойда: ${(marginBps / 100).toFixed(0)}%.`} Олиб ташлаш: товарни очиб, «Сотувдан олиб, ўзгартириш»ни босинг.`,
+    summary: `${evalRes.row.offer_channel === "china" ? "Тахминий нарх" : "Нарх"}: ${somoni(evalRes.row.offer_price_tjs_minor ?? 0)}.${marginBps === null ? "" : ` Фойда: ${(marginBps / 100).toFixed(0)}%.`} Олиб ташлаш: товарни очиб, «Сотувдан олиб, ўзгартириш»ни босинг.`,
     productId: evalRes.row.product_id, actor, needsOwner: false, at: nowIso,
   });
   const updates: DependentUpdate[] = [

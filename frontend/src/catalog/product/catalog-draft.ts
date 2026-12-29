@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { SingleSkuOrderIntent } from "./state";
 
 // A single, public catalog choice for this tab, never a Custom request, cart or accepted quote.
-// No account credentials, contact, address or payment data.
+// No credentials, contact, address or payment data. `attempt` is the exact
+// request once sent: until its answer is known, only it is sent again.
 const KEY = "hsk-shop.catalog-selection.v1";
 const MAX_AGE_MS = 30 * 60_000;
 const catalogDraft = z.object({
@@ -12,6 +13,9 @@ const catalogDraft = z.object({
   quantity: z.number().int().min(1).max(99),
   unitPriceTjsMinor: z.number().int().nonnegative().max(100_000_000),
   chosenAt: z.number().int().nonnegative(),
+  attempt: z.object({
+    ownerKey: z.string().min(1).max(128), key: z.string().uuid(), query: z.string().min(1).max(2000), sourceUrl: z.string().max(1000),
+  }).strict().optional(),
 }).strict();
 
 export type CatalogDraft = z.infer<typeof catalogDraft>;
@@ -42,6 +46,6 @@ export function readCatalogDraft(storage = tabStorage(), now = Date.now()): Cata
   } catch { return null; }
 }
 
-export function rememberCatalogDraft(draft: CatalogDraft, storage = tabStorage()): void {
-  try { storage?.setItem(KEY, JSON.stringify(draft)); } catch { /* current in-memory choice is still available */ }
+export function rememberCatalogDraft(draft: CatalogDraft | null, storage = tabStorage()): void {
+  try { if (draft) storage?.setItem(KEY, JSON.stringify(draft)); else storage?.removeItem(KEY); } catch { /* current in-memory choice is still available */ }
 }

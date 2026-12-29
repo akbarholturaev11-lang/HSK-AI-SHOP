@@ -382,9 +382,9 @@ it.each([["source_unavailable", "not_found"], ["unsupported_item", "unsupported"
   };
   expect(await (await list(customer.token)).json()).toEqual({ requests: [legacyItem], has_more: false });
   expect(await (await list(customer.token, "?outcomes=1")).json()).toEqual({
-    requests: [{ ...legacyItem, quote_unavailable_reason: outcome }], has_more: false,
+    requests: [{ ...legacyItem, quote_unavailable_reason: outcome }], has_more: false, reachable: true,
   });
-  expect(await (await list(foreign.token, "?outcomes=1")).json()).toEqual({ requests: [], has_more: false });
+  expect(await (await list(foreign.token, "?outcomes=1")).json()).toEqual({ requests: [], has_more: false, reachable: false });
   // An ordinary historical cancellation is not evidence of an unavailable quote.
   const cancelled = await submitCustomInquiry(db, {
     customerId: "cust_q_decision", originHost: "browser", intentKey: "iq_q_cancelled_0001", description: "Synthetic cancellation",

@@ -57,7 +57,6 @@ const publicationCopy: Record<string, string> = {
   missing_or_revoked_media_rights: "Расм ёки ундан фойдаланиш ҳуқуқи тасдиқланмаган.",
   missing_verified_source_cost: "Манба нархи тасдиқланмаган.",
   missing_source_cost: "Манба нархи тасдиқланмаган.",
-  missing_landed_cost_basis: "Етказиш билан тўлиқ таннарх тасдиқланмаган.",
   missing_margin_policy: "Нарх ва фойда қоидаси тасдиқланмаган.",
   below_min_margin: "Нарх тасдиқланган фойда меъёрига мос эмас.",
   invalid_price: "Нархни текширинг.",

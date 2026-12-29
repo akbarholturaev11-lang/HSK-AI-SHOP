@@ -62,7 +62,6 @@ describe("2.2 runtime bindings", () => {
       { SHOP_ENV: "local" },
       { SHOP_ENV: "production", SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN },
       { SHOP_ORIGIN: "https://shop.example" },
-      { RELEASE_FLAGS: '{"catalog.laklak":true,"catalog.china":true}' },
       { RELEASE_FLAGS: '{"catalog.laklak":true,"payments":true}' },
     ]) expect(() => validateEnv(testEnvBindings({ RELEASE_FLAGS: laklak, ...override }))).toThrow(BindingError);
   });
@@ -189,12 +188,15 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
     expect(() => validateWranglerConfig(config)).toThrow(BindingError);
   });
 
-  it("admits only the reviewed guest LakLak flag in the production descriptor validation", () => {
+  it("admits only the reviewed guest catalogue flags in the production descriptor validation", () => {
     expect(() => validateProductionWranglerConfig({
       ...config, vars: { ...config.vars, RELEASE_FLAGS: '{"catalog.laklak":true}' },
     }, resources)).not.toThrow();
     expect(() => validateProductionWranglerConfig({
       ...config, vars: { ...config.vars, RELEASE_FLAGS: '{"catalog.laklak":true,"catalog.china":true}' },
+    }, resources)).not.toThrow();
+    expect(() => validateProductionWranglerConfig({
+      ...config, vars: { ...config.vars, RELEASE_FLAGS: '{"catalog.laklak":true,"parent.china":true}' },
     }, resources)).toThrow(BindingError);
   });
 

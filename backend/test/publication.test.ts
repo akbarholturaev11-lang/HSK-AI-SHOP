@@ -376,7 +376,7 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     })).toEqual({ ok: false, reason: "price_policy_unwired" });
   });
 
-  it("do not publish China on supplier-only margin or report a target as actual LakLak margin", async () => {
+  it("China needs a verified supplier price, and no target is reported as an actual margin", async () => {
     const seeded = await seedOffer({ slug: "d1-policy-check" });
     const d1Policy = createD1PricePolicy(db);
 
@@ -417,18 +417,18 @@ describe("step 5.4 — scoped autonomous website publication", () => {
     });
     expect(fxRes.outcome).toBe("ok");
 
-    // A known supplier price and FX cannot verify landed margin.
-    const blocked = await publishWebsiteOffer(db, owner, {
-      key: key("d1-incomplete-cost"),
+    // Bought for the customer (S01.03, 2026-12-29): a verified supplier price is
+    // enough for an approximate price, and no resale margin is reported.
+    expect(await d1Policy({ offerId: seeded.offerId, skuId: seeded.skuId, channel: "china", priceTjsMinor: 4500, verifiedSourceCost: null, now: NOW }))
+      .toEqual({ ok: false, reason: "missing_source_cost" });
+    const shown = await publishWebsiteOffer(db, owner, {
+      key: key("d1-approximate"),
       offerId: seeded.offerId,
       expectedRevision: seeded.offerRevision,
       pricePolicy: d1Policy,
       now: NOW,
     });
-    expect(blocked.outcome).toBe("blocked");
-    if (blocked.outcome === "blocked") {
-      expect(blocked.evaluation.blockers).toContain("missing_landed_cost_basis");
-    }
+    expect(shown).toMatchObject({ outcome: "published" });
     expect(await d1Policy({
       offerId: seeded.offerId,
       skuId: seeded.skuId,

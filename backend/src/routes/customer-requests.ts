@@ -6,6 +6,7 @@ import { EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER, operationKeySchema
 import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
+import { checkNotificationReadiness } from "../notifications/channels";
 import { submitCustomInquiry } from "../inquiry/submit";
 import { customerOrderRecords } from "./customer-order-records";
 import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement, readCustomerPickupPreview } from "../quotes/customer-checkout";
@@ -112,7 +113,9 @@ customerRequests.get("/custom-requests", async (c) => {
      WHERE o.customer_id = ? AND o.order_kind = 'custom_inquiry' AND i.line_no = 1
      ORDER BY o.created_at DESC, o.id DESC LIMIT 51`,
   ).bind(customer.ref).all();
-  return c.json({ requests: rows.results.slice(0, 50), has_more: rows.results.length > 50 });
+  return c.json({ requests: rows.results.slice(0, 50), has_more: rows.results.length > 50,
+    // A request sent before a channel was connected waits for one tap.
+    ...(outcomes ? { reachable: (await checkNotificationReadiness(c.env.SHOP_DB, customer.ref)).ready } : {}) });
 });
 
 // Older issued versions use zero for both an unspecified cost and an

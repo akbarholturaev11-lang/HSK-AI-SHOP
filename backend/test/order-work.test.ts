@@ -111,6 +111,28 @@ it("prepares a price the owner only has to send, and never shows who the buyer i
   expect(await db.prepare("SELECT approved_by, prepared_by FROM custom_checkout_source_reviews ORDER BY rowid DESC LIMIT 1").first()).toEqual({ approved_by: owner, prepared_by: agentRef });
 });
 
+it("waits for a buyer who has not connected Telegram yet, and appears the moment they do", async () => {
+  await recordTerms();
+  await db.prepare("UPDATE customer_notification_guard SET active_binding_id = NULL").run();
+  expect(await tool("order_list", {})).toEqual({ orders: [] });
+  expect(await tool("order_get", { order_ref: ref })).toMatchObject({ order: { todo: "buyer_connects_telegram" } });
+  await db.prepare("UPDATE customer_notification_guard SET active_binding_id = (SELECT id FROM customer_notification_bindings WHERE status = 'active')").run();
+  expect(await tool("order_list", {})).toMatchObject({ orders: [{ order_ref: ref, todo: "quote" }] });
+});
+
+it("an order from a catalogue card comes with the seller's page the card was made from", async () => {
+  expect(await tool("order_get", { order_ref: ref })).toMatchObject({ order: { catalog: null } });
+  const now = at(-1), sku = "sku_" + "c".repeat(22), product = "prd_" + "c".repeat(22);
+  await db.batch([
+    db.prepare("INSERT INTO products (id,slug,title_tj,title_ru,scope,status,created_by,created_at,updated_at,last_operation_key) VALUES (?,'brush-set','Мӯқалам','Кисти','educational','PUBLISHED','fixture',?,?,'fixture-prd-0001')").bind(product, now, now),
+    db.prepare("INSERT INTO skus (id,product_id,variant_key,variant_attributes,pack_qty,created_by,created_at,updated_at,last_operation_key) VALUES (?,?,'pack=5|color=red','{\"color\":\"red\"}',5,'fixture',?,?,'fixture-sku-0001')").bind(sku, product, now, now),
+    db.prepare(`INSERT INTO supplier_sources (id,sku_id,provider,listing_ref,exact_variant_ref,variant_key,verified_url,origin_country,source_price_minor,currency,availability_state,verification_state,evidence_ref,observed_at,expires_at,created_by,created_at,updated_at,last_operation_key)
+      VALUES (?,?,'1688','77','pack=5|color=red','pack=5|color=red','https://detail.1688.com/offer/77.html','CN',4000,'CNY','in_stock','VERIFIED',?,?,?,'fixture',?,?,'fixture-src-0001')`).bind("src_" + "c".repeat(22), sku, ev("page-1"), now, at(100), now, now),
+    db.prepare("UPDATE order_items SET inquiry_source_url = ? WHERE order_id = (SELECT id FROM orders WHERE order_ref = ?)").bind(`https://shop.hskai.app/ru/p/brush-set?sku=${sku}`, ref),
+  ]);
+  expect(await tool("order_get", { order_ref: ref })).toMatchObject({ order: { catalog: { seller_url: "https://detail.1688.com/offer/77.html", price_cny: 40, attributes: { color: "red" }, pack_qty: 5 } } });
+});
+
 it("sends, confirms, buys and refunds nothing", async () => {
   for (const path of [`custom-commerce/quotes/${ref}/issuance`, `custom-commerce/payments/${ref}/bank-review`, `custom-commerce/purchases/${ref}`, "return-cases/cs_aaaaaaaaaaaa/refund-approval", "finance/rates"]) {
     const res = await app.request("/api/v1/owner/" + path, { method: "POST", body: "{}", headers: { Authorization: `Bearer ${agent}`, "Content-Type": "application/json", "Idempotency-Key": "fixture-agent-tries" } }, testEnvBindings({ SHOP_DB: db }));

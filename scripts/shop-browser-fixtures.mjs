@@ -84,11 +84,13 @@ async function run(browser, size, ru) {
    }
    postKeys.push(req.headers()["idempotency-key"]);
    const draft=req.postDataJSON(); postDrafts.push(draft);
-    return !channelReady ? route.fulfill({status:409,json:{error_code:"reachability_required"}})
-      : send({public_ref:REF,revision:1,order_status:"inquiry_submitted",
+    return send({public_ref:REF,revision:1,order_status:"inquiry_submitted",
         request_text:inquiryReceipt==="mismatched"?"Different inquiry in fixture":draft.request_text,
         request_quantity:inquiryReceipt==="mismatched"?2:draft.request_quantity});
   }
+  if(x.endsWith("/customer/bot/pair/start"))return route.fulfill({status:201,json:{challenge_id:`bpr_${"0".repeat(32)}`,bot_username:"hsk_shop_fixture_bot",
+   start_payload:`pair_${"0".repeat(36)}`,expires_at:new Date(Date.now()+18e5).toISOString()}});
+  if(x.endsWith("/customer/bot/binding"))return send({binding_revision:null});
   if(boundQuote && x.endsWith(`/custom-requests/${REF}/agreement`)){
    const b=boundQuote;
    if(req.method()==="POST"){
@@ -613,17 +615,10 @@ async function run(browser, size, ru) {
   await goto("/order"); await get("order-open-custom-cta").click();
   await get("custom-draft-query").fill("Preserved fixture draft");
   await get("custom-draft-submit").click();
-  await get("custom-draft-channel").click();
-  await page.waitForURL("**/settings/notifications");
-  await page.locator('[data-shop-account-settings="channel"]').waitFor();
-  channelReady=true; // Represents an independently verified binding, not a live bot call.
-  await page.goBack();
-  await get("custom-draft-channel-ready").waitFor();
-  assert.equal(await get("custom-draft-query").inputValue(),"Preserved fixture draft");
-  assert.equal(postKeys.length,1,"return must not submit automatically");
-  await get("custom-draft-submit").click();
+  // Accepted before any channel; the one step on is the Shop's bot.
   await page.locator('[data-c052-action="open-requests"]').waitFor();
-  assert.equal(postKeys.length,2); assert.equal(postKeys[0],postKeys[1]);
+  assert.equal(postKeys.length,1);
+  assert.equal(await get("telegram-link").getAttribute("href"),`https://t.me/hsk_shop_fixture_bot?start=pair_${"0".repeat(36)}`);
  });
  await verify("C05.1-review / approved Order CTA is still a no-payment inquiry",async()=>{
   await goto("/order"); await get("order-open-custom-cta").click();
@@ -660,7 +655,7 @@ async function run(browser, size, ru) {
    assert.equal(postKeys[before],postKeys[before+1]);
    assert.deepEqual(postDrafts[before],postDrafts[before+1]);
    assert.deepEqual(Object.keys(postDrafts[before]).sort(),["intent_key","request_preferences","request_quantity","request_text"]);
-   assert.equal(await page.locator('[data-c052-description]').textContent(),text);
+   assert.equal(await page.locator('[data-c052-inquiry-submitted]').getAttribute("data-c052-inquiry-submitted"),REF);
   } finally {channelReady=initialChannel; inquiryReceipt="matching";}
  });
  await verify("C05.1-review / guest draft returns to one deliberate submission",async()=>{
@@ -682,7 +677,7 @@ async function run(browser, size, ru) {
    await page.locator('[data-c052-action="open-requests"]').waitFor();
    assert.equal(postKeys.length,before+1);
    assert.equal(postDrafts[before]?.request_quantity,1);
-   assert.equal(await page.locator('[data-c052-description]').textContent(),text);
+   assert.equal(await page.locator('[data-c052-inquiry-submitted]').getAttribute("data-c052-inquiry-submitted"),REF);
   } finally {guest=false; channelReady=initialChannel;}
  });
  await verify("C05.1 reference photo / guest stays private, missing file restored, one exact retry",async()=>{
@@ -863,27 +858,27 @@ async function run(browser, size, ru) {
   const startOwner=fixtureCustomer,startGuest=guest,startChannel=channelReady,before=postKeys.length;
   const reads=[];
   const watch=r=>{ if(new URL(r.url()).pathname==="/api/v1/auth/session") reads.push(fixtureCustomer); };
-  const description=page.locator("[data-c052-description]");
+  const receipt=page.locator("[data-c052-inquiry-submitted]");
   const text="Private fixture receipt";
   try {
    fixtureCustomer="fixture-receipt-author"; guest=false; channelReady=true; page.on("request",watch);
    await goto("/order?auth=complete"); await get("order-open-custom-cta").click();
    await byText("Фармоиш додан","Заказать").waitFor();
    await get("custom-draft-query").fill(text); await get("custom-draft-submit").click();
-   await description.waitFor(); assert.equal(await description.textContent(),text);
+   await receipt.waitFor(); assert.equal(await receipt.getAttribute("data-c052-inquiry-submitted"),REF);
    const beforeReturn=reads.length;
    if(replaced) fixtureCustomer="fixture-receipt-replacement";
    await page.evaluate(()=>{
     globalThis.dispatchEvent(new globalThis.Event("blur"));
    });
-   await description.waitFor({state:"hidden",timeout:3000});
+   await receipt.waitFor({state:"hidden",timeout:3000});
    const currentRead=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/auth/session");
    await page.evaluate(()=>globalThis.dispatchEvent(new globalThis.Event("focus")));
    await currentRead;
    if(replaced) {
-    await get("order-open-custom-cta").waitFor(); assert.equal(await description.isVisible(),false);
+    await get("order-open-custom-cta").waitFor(); assert.equal(await receipt.isVisible(),false);
    } else {
-    await description.waitFor(); assert.equal(await description.textContent(),text);
+    await receipt.waitFor(); assert.equal(await receipt.getAttribute("data-c052-inquiry-submitted"),REF);
    }
    assert.ok(reads.length>beforeReturn);
    assert.equal(postKeys.length,before+1,"receipt resumption never repeats the prior inquiry");
