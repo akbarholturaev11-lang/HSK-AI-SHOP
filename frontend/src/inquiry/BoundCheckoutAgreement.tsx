@@ -4,7 +4,7 @@ import { OPERATION_KEY_HEADER, type CustomerCustomCheckout } from "@hsk-ai-shop/
 import { withCustomerReadDeadline } from "../account/customerRead";
 import type { Lang } from "../locales";
 import { customerNumberFormat, formatDushanbeTime } from "../locales/dushanbe-time";
-import { CheckoutFrame } from "./CheckoutFrame";
+import { CheckoutFrame, type CheckoutAction } from "./CheckoutFrame";
 import { PaymentCard, PaymentRow, PaymentSum } from "../payments/PaymentParts";
 import { ReviewedCustomerPayment } from "../payments/ReviewedCustomerPayment";
 import { Button } from "../ui/Button";
@@ -13,7 +13,7 @@ import { CheckoutPickupChoice, CheckoutPickupPreview, readPickupDraft, savePicku
 const agreementCopy = {
   tj: { heading:"Тасдиқи фармоиш", terms:"Шартҳои фармоиш", read:"Муфассал", consent:"Шартҳоро қабул мекунам", details:"Тафсилоти фармоиш", toPay:"Барои пардохт", before:"То", goods:"Мол", pieces:"дона",
     supplier:"Фурӯшанда", route:"Гирифтан аз анбор", recipient:"Қабулкунанда", select:"Қабулкунандаро интихоб кунед",
-    add:"Суроғаҳо ва қабулкунандагон", addNote:"Сабти қабулкунандаро барои ҳамин шаҳр интихоб ё илова кунед.",
+    changeCity:"Шаҳрро иваз кардан", add:"Суроғаҳо ва қабулкунандагон", addNote:"Сабти қабулкунандаро барои ҳамин шаҳр интихоб ё илова кунед.",
     until:"Муҳлати расонидан", accept:"Ба пардохт", loading:"Боргирӣ…",
     sourceCost:"Мол аз таъминкунанда", freightCost:"Боркашонӣ (тахмин)", direct:"Алоҳида ба боркашон пардохт мешавад; ба ҷамъи мағоза дохил нест.",
     entrusted:"Амонат барои боркашонӣ ба маблағи фармоиш дохил аст.",
@@ -22,7 +22,7 @@ const agreementCopy = {
     retry:"Аз нав санҷидан", retryReady:"Қабули шартҳо ҳанӯз сабт нашудааст. Метавонед бо ҳамон интихоб дубора фиристед.", resend:"Дубора фиристодан" },
   ru: { heading:"Подтверждение заказа", terms:"Условия заказа", read:"Подробнее", consent:"Принимаю условия", details:"Детали заказа", toPay:"К оплате", before:"До", goods:"Товар", pieces:"шт.",
     supplier:"Продавец", route:"Получение на складе", recipient:"Получатель", select:"Выберите получателя",
-    add:"Адреса и получатели", addNote:"Выберите или добавьте получателя для этого города.",
+    changeCity:"Изменить город", add:"Адреса и получатели", addNote:"Выберите или добавьте получателя для этого города.",
     until:"Срок доставки", accept:"Перейти к оплате", loading:"Загрузка…",
     sourceCost:"Товар у поставщика", freightCost:"Доставка (оценка)", direct:"Оплачивается перевозчику отдельно; не входит в сумму магазина.",
     entrusted:"Депозит на перевозку включён в сумму заказа.",
@@ -45,12 +45,10 @@ const acceptResult = z.object({state:z.literal("accepted"),order_revision:revisi
 
 export const paymentTitle = { tj: "Пардохт", ru: "Оплата" } as const;
 
-export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher, support }: { lang: Lang; orderRef: string; fetcher: typeof fetch; support: () => void }) {
-  const t = agreementCopy[lang];
-  return <div data-testid="bound-quote-accepted">
-    <ReviewedCustomerPayment key={orderRef} orderRef={orderRef} lang={lang} fetcher={fetcher}
-      support={<button type="button" className="min-h-11 px-3 text-sm font-medium text-cinnabar-dark" onClick={support}>{t.support}</button>} />
-  </div>;
+export const contactAction = (lang: Lang, support: () => void): CheckoutAction => ({ id: "support", label: agreementCopy[lang].support, onSelect: support });
+
+export function AcceptedCheckoutAgreement({ lang, orderRef, fetcher }: { lang: Lang; orderRef: string; fetcher: typeof fetch }) {
+  return <div data-testid="bound-quote-accepted"><ReviewedCustomerPayment key={orderRef} orderRef={orderRef} lang={lang} fetcher={fetcher} /></div>;
 }
 
 export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addressesPage, fetcher, refreshQuote, checkoutDraftScope }: {
@@ -72,15 +70,12 @@ export function BoundCheckoutAgreement({ quote, costs, lang, back, support, addr
   if (value?.state === "available") return <AgreementForm key={JSON.stringify([quote.quote_revision,value.order_revision,value.policy_version,value.delivery_locality_id,checkoutDraftScope,lang])}
     quote={quote} costs={costs} value={value} lang={lang} back={back} support={support} openAddresses={addressesPage} path={path} fetcher={fetcher}
     refresh={refreshQuote} done={() => setValue({state:"accepted"})} checkoutDraftScope={checkoutDraftScope} />;
-  return <CheckoutFrame lang={lang} title={value?.state === "accepted" ? paymentTitle[lang] : t.heading} back={back}>
+  return <CheckoutFrame lang={lang} title={value?.state === "accepted" ? paymentTitle[lang] : t.heading} back={back} actions={[contactAction(lang, support)]}>
     {!value ? <p role="status" className="py-8">{t.loading}</p>
-      : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} support={support} />
+      : value.state === "accepted" ? <AcceptedCheckoutAgreement lang={lang} orderRef={quote.public_ref} fetcher={fetcher} />
       : <div className="space-y-4 py-8">
         <p role="status">{t.invalid}</p>
-        <div className="flex flex-wrap gap-x-5">
-          <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button>
-          <button type="button" className="min-h-11 text-cinnabar-dark" onClick={support}>{t.support}</button>
-        </div>
+        <button type="button" className="min-h-11 text-cinnabar-dark" onClick={refreshQuote}>{t.retry}</button>
       </div>}
   </CheckoutFrame>;
 }
@@ -95,6 +90,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   const amount = (minor:number,currency:string) => `${number.format(minor / 100)} ${currency}`;
   const fx = (currency:string,value:number) => `1 ${currency} = ${number.format(value/1_000_000)} TJS`;
   const [showDetails,setShowDetails] = useState(false);
+  const [cityOpen,setCityOpen] = useState(false);
   // The buyer's own default recipient, or the only one; it is shown and can be changed.
   const usual = (value.recipients.find((r) => r.is_default) ?? (value.recipients.length === 1 ? value.recipients[0] : undefined))?.id ?? "";
   const [address,setAddress] = useState(usual);
@@ -159,10 +155,11 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
   }
   const city = lang === "ru" ? value.locality_ru : value.locality_tj;
   const cityChoice = <CheckoutPickupChoice lang={lang} selected={pickup} current={value.delivery_locality_id} currentLabel={city} disabled={frozen} fetcher={fetcher}
-    choose={(locality) => { changePickup(locality); setShowDetails(false); }}
-    aside={!alternatePickup && openAddresses ? <button type="button" disabled={frozen} className="min-h-11 text-sm font-medium text-cinnabar-dark disabled:opacity-65" onClick={openAddresses}>{t.add}</button> : undefined} />;
-  const quiet = "min-h-11 px-3 text-sm font-medium text-cinnabar-dark disabled:opacity-60";
-  if (showDetails) return <CheckoutFrame lang={lang} title={t.details} back={() => setShowDetails(false)}>
+    open={cityOpen} choose={(locality) => { changePickup(locality); setCityOpen(false); }} />;
+  const actions: CheckoutAction[] = [contactAction(lang, support),
+    { id: "city", label: t.changeCity, disabled: frozen, onSelect: () => { setShowDetails(false); setCityOpen((old) => !old); } },
+    ...(openAddresses ? [{ id: "addresses", label: t.add, disabled: frozen, onSelect: openAddresses }] : [])];
+  if (showDetails) return <CheckoutFrame lang={lang} title={t.details} back={() => setShowDetails(false)} actions={actions}>
     <div className="mx-auto max-w-[560px] space-y-5 pb-8 pt-2" data-testid="bound-quote-details">
       <PaymentCard>
         <PaymentRow label={t.supplier} value={value.seller_legal_name} />
@@ -177,14 +174,13 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       </PaymentCard>
       <p className="px-1 text-sm text-ink-secondary">{value.freight_mode === "carrier_direct" ? t.direct : t.entrusted}</p>
       {costs}
-      {cityChoice}
       <article className="space-y-3 border-t border-divider pt-5" data-testid="bound-quote-terms"><h2 className="text-lg font-semibold">{t.terms} · №{value.policy_version}</h2>
         <p className="whitespace-pre-wrap break-words text-sm leading-6">{lang === "ru" ? value.terms_ru : value.terms_tj}</p></article>
     </div>
   </CheckoutFrame>;
   // One short screen (owner, 2026-12-29): the sum, the consent, one button. All the
   // rest is behind one link, and the bank details open in this same place.
-  return <CheckoutFrame lang={lang} title={paymentTitle[lang]} back={back}>
+  return <CheckoutFrame lang={lang} title={paymentTitle[lang]} back={back} actions={actions}>
     <div className="mx-auto max-w-[560px] space-y-5 pb-8" data-testid="bound-quote-agreement">
       {!alternatePickup && <>
         <div data-testid="checkout-quote-costs"><PaymentSum label={t.toPay} minor={quote.exact_total_minor}
@@ -199,7 +195,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
         {!value.recipients.length && <div className="rounded-md bg-gold-soft px-4 py-2 text-sm text-gold-ink"><p className="py-1">{t.addNote}</p>
           {openAddresses && <button type="button" disabled={frozen} className="min-h-11 font-medium text-cinnabar-dark" onClick={openAddresses}>{t.add}</button>}</div>}
       </>}
-      {alternatePickup && cityChoice}
+      {(cityOpen || alternatePickup) && cityChoice}
       {alternatePickup ? <CheckoutPickupPreview key={pickup} lang={lang} path={path} locality={pickup}
         orderRevision={value.order_revision} quoteRevision={value.quote_revision} support={support} fetcher={fetcher} /> : <>
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 text-[15px]"><label className="flex min-h-11 items-center gap-3"><input className="size-[22px] accent-cinnabar-dark" type="checkbox" checked={consent}
@@ -212,10 +208,7 @@ function AgreementForm({ quote, costs, value, lang, back, support, openAddresses
       <Button variant="primary" pending={pending} disabled={!recipient || !consent || error === "conflict"}
         onClick={() => void accept()} className="w-full rounded-xl text-base font-semibold disabled:bg-card-surface disabled:text-ink-secondary">
         {error === "unknown" ? t.retry : error === "retryable" ? t.resend : t.accept}</Button>
-      <div className="flex flex-wrap items-center justify-center gap-x-4">
-        {error === "conflict" && <button type="button" className={quiet} onClick={refresh}>{t.retry}</button>}
-        <button type="button" className={quiet} onClick={support}>{t.support}</button>
-      </div>
+      {error === "conflict" && <div className="text-center"><button type="button" className="min-h-11 px-3 text-sm font-medium text-cinnabar-dark" onClick={refresh}>{t.retry}</button></div>}
       </>}
     </div>
   </CheckoutFrame>;

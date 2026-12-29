@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { evidenceRecordSchema, OPERATION_KEY_HEADER } from "@hsk-ai-shop/shared";
 import { withCustomerReadDeadline } from "../account/customerRead";
@@ -46,7 +46,7 @@ export function PaymentPart({lang,received,remaining}:{lang:Lang;received:number
   </div>;
 }
 
-export function ReviewedCustomerPayment({orderRef,lang,fetcher,support}:{orderRef:string;lang:Lang;fetcher:typeof fetch;support?:ReactNode}) {
+export function ReviewedCustomerPayment({orderRef,lang,fetcher}:{orderRef:string;lang:Lang;fetcher:typeof fetch}) {
   const t=langCopy[lang],path=`/api/v1/customer/orders/custom-requests/${encodeURIComponent(orderRef)}/payment`;
   const [view,setView]=useState<PaymentView|null>(null);
   const [attempt,refresh]=useState(0);
@@ -299,7 +299,6 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher,support}:{orderRe
   const settled=view?.state==="verified"||view?.state==="refunded";
   const another=()=>{if(inFlight.current)return;pickerIntent.current="another";fileInput.current?.click();};
   const progress=part&&<PaymentPart lang={lang} received={part.received_minor} remaining={part.remaining_minor}/>;
-  const quiet="min-h-11 px-3 text-sm font-medium text-cinnabar-dark disabled:opacity-60";
   return <div className="space-y-6 pb-8" data-testid="reviewed-customer-payment">
     {receiptUnconfirmed?<PaymentState mark="clock" title={t.unconfirmed} text={t.noRepeat} testId="receipt-result-unknown"/>
       :view?.state==="refunded"?<PaymentState mark="back" tone="jade" title={t.refunded}/>
@@ -331,8 +330,8 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher,support}:{orderRe
     {retryAllowed&&<Button variant="primary" data-testid="retry-receipt" pending={pending} className="w-full rounded-xl text-base font-semibold" onClick={()=>{
       if(pendingFile.current)void upload(pendingFile.current.file);else if(allowRetry.current){pickerIntent.current="retry";fileInput.current?.click();}
     }}>{t.receiptRetry}</Button>}
-    <div className="flex flex-wrap items-center justify-center gap-x-4">
-      {!settled&&<button type="button" className={quiet} data-testid="check-receipt-status" disabled={pending} onClick={()=>{
+    {!settled&&<div className="text-center">
+      <button type="button" className="min-h-11 px-3 text-sm font-medium text-cinnabar-dark disabled:opacity-60" data-testid="check-receipt-status" disabled={pending} onClick={()=>{
         freshnessEpoch.current++;
         allowRetry.current=false;
         canRepeatPrepare.current=false;
@@ -341,9 +340,8 @@ export function ReviewedCustomerPayment({orderRef,lang,fetcher,support}:{orderRe
         setView((old)=>old?.state==="payable"?{state:"unavailable",can_submit_receipt:true}:
           old?.state==="ready"&&prepareKey.current?{state:"unavailable"}:old);
         refresh((n)=>n+1);
-      }}>{t.check}</button>}
-      {support}
-    </div>
+      }}>{t.check}</button>
+    </div>}
   </div>;
 }
 

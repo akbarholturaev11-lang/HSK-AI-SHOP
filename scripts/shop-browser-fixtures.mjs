@@ -983,7 +983,7 @@ async function run(browser, size, ru) {
   try {
    await prepareBoundQuote("normal",{pendingPost:pending.promise});
    const accept=byText("Ба пардохт","Перейти к оплате");
-   const support=byText("Тамос бо мо","Связаться с нами");
+   const support=get("checkout-more");
    const before={accept:await actionGeometry(accept),support:await actionGeometry(support)};
    const post=agreementRequest("POST");
    // Dispatch both taps before the first request can resolve.
@@ -1005,7 +1005,7 @@ async function run(browser, size, ru) {
   try {
    const panel=await reviewBoundQuote("interaction",{pendingReconcile:pending.promise});
    const retry=byText("Аз нав санҷидан","Проверить снова");
-   const support=byText("Тамос бо мо","Связаться с нами");
+   const support=get("checkout-more");
    const warning=panel.getByRole("alert");
    const previousNotice=panel.getByText(await warning.innerText(),{exact:true});
    const before={retry:await actionGeometry(retry),support:await actionGeometry(support)};
@@ -1122,9 +1122,9 @@ async function run(browser, size, ru) {
   await clearPickupFixture();
   await prepareBoundQuote("normal");
   const pickup=get("checkout-pickup-locality");
-  // The city and every detail of the order are behind one link.
-  await byText("Муфассал","Подробнее").click();
-  await get("checkout-pickup-open").click();
+  // Everything beside the payment is behind one icon in the header.
+  await get("checkout-more").click();
+  await byText("Шаҳрро иваз кардан","Изменить город").click();
   await pickup.selectOption(secondAddress.locality.id);
   await get("checkout-pickup-preview").and(page.locator('[data-state="review_required"]')).waitFor();
   assert.equal(await get("checkout-pickup-preview-total").textContent(),"36 TJS");
@@ -1216,7 +1216,10 @@ async function run(browser, size, ru) {
   try{
    await goto("/orders/"+REF+"/checkout");
    await get("bound-quote-agreement").waitFor();
+   await get("checkout-more").click();
    assert.equal(await support.isEnabled(),true);
+   await page.keyboard.press("Escape");
+   await support.waitFor({state:"hidden"});
    assert.equal(await accept.isDisabled(),true); // Normal ready checkout still requires recipient and explicit consent.
    boundQuote.outcome="carrier-hold";
    await page.reload(); await held.waitFor();
