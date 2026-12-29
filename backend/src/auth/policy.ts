@@ -444,6 +444,14 @@ export const POLICY = {
     write: "create",
     agentScope: "catalog.prepare",
   },
+  // Only what buyers read; the exact variant itself never changes (S06.01e).
+  "sku.edit_names": {
+    resource: "sku",
+    actors: ["agent"],
+    fields: ["names"],
+    write: "update",
+    agentScope: ROUTINE_SCOPE,
+  },
   // Step 4.6. Catalog list, detail and offer editor (A02.1, A02.2).
   // Agents with catalog.prepare may read products/SKUs to prepare drafts.
   "product.read": {

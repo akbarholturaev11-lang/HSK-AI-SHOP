@@ -3,6 +3,7 @@ export { createProductDetailClient, type ProductDetailClient } from "./api";
 export { GalleryModal, type GalleryModalProps } from "./GalleryModal";
 export { getProductDetailCopy, ProductDetailView, type ProductDetailViewProps } from "./ProductDetailView";
 export {
+  attributeLabel,
   buildSingleSkuOrderIntent,
   canContinueChinaOrder,
   clampQuantity,

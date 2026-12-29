@@ -571,6 +571,30 @@ export async function resolveSku(db: D1Database, principal: Principal, input: Sk
   }
 }
 
+// Saves what buyers read in place of a variant's attribute values, null for
+// the values themselves. The exact variant (its key, attributes and pack) is
+// what orders and supplier sources point to and never changes here.
+export async function editSkuNames(db: D1Database, principal: Principal, input: {
+  key: string; skuId: string; expectedRevision: number; names: string | null; now?: Date;
+}): Promise<UpdateResult> {
+  const now = input.now ?? new Date();
+  const decision = allowed(principal, "sku.edit_names", "sku", ["names"], input.key, input.expectedRevision, now);
+  if (!decision.allow) return { outcome: decision.code };
+  const r = await runUpdate(db, {
+    table: "skus",
+    id: input.skuId,
+    expectedRevision: input.expectedRevision,
+    operation: { key: input.key, actor: actorLabel(principal), action: "sku.edit_names", payloadHash: await payloadHash("sku.edit_names", input.skuId, { names: input.names }) },
+    credentialId: principal.credentialId,
+    pauseScopes: pauseScopesFor(decision.rule, principal),
+    conditions: [{ column: "status", op: "=", value: "ACTIVE" }],
+    set: { variant_names: input.names, updated_at: iso(now) },
+    resourceType: "sku",
+    audit: { named: input.names === null ? 0 : 1 },
+  });
+  return r.outcome === "applied" || r.outcome === "replayed" ? { outcome: r.outcome, revision: r.revision } : lost(r.outcome);
+}
+
 // ------------------------------------------------------------------ offers
 
 export interface OfferInput {

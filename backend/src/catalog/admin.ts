@@ -23,6 +23,7 @@ import type {
   AvailabilityState,
   CatalogChannel,
   CatalogStatus,
+  VariantNames,
 } from "@hsk-ai-shop/shared";
 import { payloadHash } from "../auth/operator";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
@@ -234,7 +235,7 @@ export async function getAdminProduct(
     db.prepare("SELECT id, slug, title_tj, title_ru, description_tj, description_ru, scope, tags, status, revision, updated_at FROM products WHERE id = ?1").bind(productId),
     db.prepare(`SELECT c.slug FROM product_categories pc JOIN categories c ON c.id = pc.category_id
       WHERE pc.product_id = ?1 AND c.status = 'ACTIVE' ORDER BY c.sort_order, c.slug`).bind(productId),
-    db.prepare(`SELECT id, variant_key, variant_attributes, pack_qty, barcode, weight_g, status, revision FROM skus
+    db.prepare(`SELECT id, variant_key, variant_attributes, variant_names, pack_qty, barcode, weight_g, status, revision FROM skus
       WHERE product_id = ?1 ORDER BY pack_qty, variant_key`).bind(productId),
     db.prepare(`SELECT o.id, o.sku_id, o.channel, o.status, o.price_tjs_minor, o.availability_state, o.available_qty, o.observed_at, o.expires_at,
       o.eta_min_days, o.eta_max_days, o.destination_ref, o.revision, o.updated_at
@@ -248,7 +249,7 @@ export async function getAdminProduct(
   ]) as [
     D1Result<Omit<AdminProductDetail, "categories" | "tags" | "skus" | "pending_jobs"> & { tags: string }>,
     D1Result<{ slug: string }>,
-    D1Result<Omit<AdminSku, "attributes" | "offers" | "sources"> & { variant_attributes: string }>,
+    D1Result<Omit<AdminSku, "attributes" | "names" | "offers" | "sources"> & { variant_attributes: string; variant_names: string | null }>,
     D1Result<OfferRow>,
     D1Result<Record<string, unknown>>,
     D1Result<AdminPendingJob>,
@@ -257,9 +258,10 @@ export async function getAdminProduct(
   if (product === undefined) return { outcome: "not_found" };
   const categories = categoryRows.results.map((r) => r.slug);
   const allSources = sourceRows.results.map((row) => sourceView(row, now));
-  const skus = skuRows.results.map(({ variant_attributes, ...s }): AdminSku => ({
+  const skus = skuRows.results.map(({ variant_attributes, variant_names, ...s }): AdminSku => ({
     ...s,
     attributes: JSON.parse(variant_attributes) as Record<string, string>,
+    ...(variant_names === null ? {} : { names: JSON.parse(variant_names) as VariantNames }),
     offers: offerRows.results.filter((o) => o.sku_id === s.id).map((o) => toAdminOffer(o, nowIso)),
     sources: allSources.filter((src) => src.skuId === s.id).map((src): AdminSourceSummary => ({
       id: src.id,

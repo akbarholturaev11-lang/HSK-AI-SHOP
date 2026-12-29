@@ -460,11 +460,19 @@ export const adminSourceSummarySchema = z
   .strict();
 export type AdminSourceSummary = z.infer<typeof adminSourceSummarySchema>;
 
+// A variant's short names, by attribute: what buyers read in place of the value.
+export const variantNamesSchema = z.record(
+  z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
+  z.object({ tj: z.string().trim().min(1).max(40), ru: z.string().trim().min(1).max(40) }).strict(),
+);
+export type VariantNames = z.infer<typeof variantNamesSchema>;
+
 export const adminSkuSchema = z
   .object({
     id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
     variant_key: z.string(),
     attributes: z.record(z.string(), z.string()),
+    names: variantNamesSchema.optional(),
     pack_qty: z.number().int().min(1),
     barcode: z.string().nullable(),
     weight_g: z.number().int().nullable(),
@@ -1175,6 +1183,9 @@ export const publicProductSkuSchema = z
     sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/),
     pack_qty: z.number().int().min(1),
     attributes: z.record(z.string(), z.string()),
+    // Sent only when the variant has them: an open page of the release before
+    // this field refuses a key it does not know.
+    names: variantNamesSchema.optional(),
     media: z.array(publicProductMediaItemSchema),
     offers: z.array(publicProductOfferSchema),
     primary: catalogChannelSchema.nullable(),

@@ -12,6 +12,7 @@ import {
   resumeIntakeRequestSchema,
   scheduleSourceChecksRequestSchema,
   submitIntakeRequestSchema,
+  variantNamesSchema,
 } from "./api";
 
 const id = (prefix: string) => z.string().min(1).max(64).describe(`${prefix}_…`);
@@ -64,6 +65,7 @@ export const saveProductRequestSchema = z.object({
     pack_qty: z.number().int().min(1).max(10_000).describe("pieces in one pack, as the listing says"),
     attributes: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.string().min(1).max(64)).default({}).describe("what makes this variant exact, buyers read the value, so in Russian: {\"color\":\"красный\"}"),
   }).strict().optional().describe("for a new product or variant"),
+  variant_names: variantNamesSchema.optional().describe("short names buyers read in place of long attribute values, up to 40 characters, by attribute: {\"color\":{\"tj\":\"сурх\",\"ru\":\"красный\"}}. For a variant that exists send sku_id. The same name for the same choice in every pack. {} shows the values again"),
   laklak: z.object({
     url: z.string().min(1).max(2048).describe("product page on laklak.tj"),
     price_tjs: z.number().min(0.01).max(1_000_000).describe("somoni, as shown: 45.5"),
@@ -160,7 +162,7 @@ export type CatalogCommandArgs<N extends CatalogCommandName> = z.infer<(typeof C
 export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; description: string }> = {
   catalog_list_products: { command: "product.list", description: "List Shop products. Look here before creating one." },
   catalog_get_product: { command: "product.get", description: "Read one product with its variants (SKU), offers and supplier sources with price, stock and freshness." },
-  product_save: { command: "product.save", description: "Put a product on the Shop website, sold on LakLak (laklak) or bought in China for the customer (china), correct its text, price or stock, or add a photo. Send only the parts you know or change; for a price or stock change the laklak or china part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). When the owner asks to take a product off sale, send only product_id and take_off_sale with the reason; only the owner puts it back. Never guess a value." },
+  product_save: { command: "product.save", description: "Put a product on the Shop website, sold on LakLak (laklak) or bought in China for the customer (china), correct its text, price or stock, add a photo, or give a variant short names for buyers (variant_names). Send only the parts you know or change; for a price or stock change the laklak or china part is enough. The server saves what is right, publishes when nothing is missing, and answers to_fix (send it next) and waits_for_owner (tell the owner). When the owner asks to take a product off sale, send only product_id and take_off_sale with the reason; only the owner puts it back. Never guess a value." },
   order_list: { command: "order.list", description: "China orders that wait for you. todo quote: find the goods and prepare the price. todo cargo: the owner bought them, record where the parcel is." },
   order_get: { command: "order.get", description: "Read one China order: what the buyer wants, photo ids for evidence_view, the prepared price, what was bought and where the parcel is. It never shows who the buyer is." },
   order_save: { command: "order.save", description: "Save one part of a China order. quote: the supplier's price; the server adds the owner's exchange rate, and only the owner sends it to the buyer. cargo: one step of the parcel with the carrier's proof. Send one part per call." },

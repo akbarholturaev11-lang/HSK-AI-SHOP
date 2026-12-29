@@ -49,7 +49,7 @@ export function CatalogOrder({ draft, product, loadingState, lang, offline, acco
   const sku = product?.product_id === draft?.productId ? product?.skus.find((s) => s.sku_id === draft?.skuId) : undefined;
   const offer = sku?.offers.find((o) => o.channel === "china" && o.action?.kind === "preorder" && o.price_tjs_minor !== null);
   // A single piece needs no word about its pack.
-  const variant = sku ? [...Object.values(sku.attributes), ...(sku.pack_qty > 1 ? [formatTemplate(t.pack, { n: String(sku.pack_qty) })] : [])] : [];
+  const variant = sku ? [...Object.entries(sku.attributes).map(([key, value]) => sku.names?.[key]?.[lang] ?? value), ...(sku.pack_qty > 1 ? [formatTemplate(t.pack, { n: String(sku.pack_qty) })] : [])] : [];
   const loading = draft !== null && loadingState === "loading";
 
   const send = async (ownerKey: string) => {
