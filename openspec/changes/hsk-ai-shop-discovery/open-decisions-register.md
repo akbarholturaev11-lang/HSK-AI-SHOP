@@ -330,6 +330,8 @@ Decided by default under the owner instruction of 2026-12-18. Each line can be r
 
 Owner decision 2026-12-29 (supersedes "unpublishes" in the agents row above): an agent with the routine-work right (`routine.work`) takes a LakLak product off sale when the owner asks it to. It is a mark of its own with a reason in `product_save`, not a new meaning of `publish: false`. The owner gets a notice each time, agents take off at most 20 products a day, and only the owner puts a product back. Connections that already have the right get it without a new approval. Details: `docs/shop-mcp-owner-oauth.md`.
 
+Owner request 2026-12-30: variant names on the page are short and uniform. A SKU may carry one short name per attribute in Tajik and Russian (`skus.variant_names`, action `sku.edit_names`, `variant_names` in `product_save`); buyers read it in place of the value. By default, reversible: `variant_key` and `variant_attributes` never change, so sources, orders and history keep their references (S06.01e), and the choice of a variant still goes by the exact values (S04.01c); a variant without a short name shows its values; two choices of one product cannot share a name. The owner's panel shows the exact values as before and has no editor for the names.
+
 ### Implementation defaults — task 3.8, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.

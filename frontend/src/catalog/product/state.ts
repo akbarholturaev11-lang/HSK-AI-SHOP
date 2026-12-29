@@ -132,6 +132,23 @@ export function collectAttributeOptions(skus: readonly PublicProductSku[]): Arra
     .map(([key, set]) => ({ key, values: Array.from(set) }));
 }
 
+/** What the buyer reads for a value: the variant's short name, or the value itself. */
+export function attributeLabel(
+  skus: readonly PublicProductSku[],
+  key: string,
+  value: string,
+  packQty: number | null,
+  lang: "tj" | "ru",
+): string {
+  const named = skus.filter((sku) => sku.attributes[key] === value && sku.names?.[key]);
+  return (named.find((sku) => sku.pack_qty === packQty) ?? named[0])?.names?.[key]?.[lang] ?? value;
+}
+
+/** The chosen values as the buyer reads them. */
+export function chosenLabels(product: PublicProductDetailResponse, state: ProductSelectionState, lang: "tj" | "ru"): string[] {
+  return Object.entries(state.selectedAttributes).map(([key, value]) => attributeLabel(product.skus, key, value, state.selectedPackQty, lang));
+}
+
 export function collectPackOptions(skus: readonly PublicProductSku[]): number[] {
   return Array.from(new Set(skus.map((s) => s.pack_qty))).sort((a, b) => a - b);
 }

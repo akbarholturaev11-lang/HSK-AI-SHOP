@@ -162,6 +162,13 @@ active deployment and closed domain again before moving traffic. A
 different deployment always uses strict mode, including a rollback;
 a mismatch in the pinned bootstrap state blocks the first release.
 
+## Short variant names
+
+Migration `0101_variant_short_names.sql` goes to production before the code that
+reads it: every public product page reads the new column. It adds one empty
+column to `skus` and changes no row, and the code before it does not see it.
+Apply it by step 4 above and replace the manifest pin, then merge.
+
 ## Paying buyers back
 
 Migration `0100_money_owed_to_buyer.sql` goes to production before the code that

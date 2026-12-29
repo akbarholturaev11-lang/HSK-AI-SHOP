@@ -7,7 +7,9 @@ import { useEffect, useRef } from "react";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { Button, IconButton, QuantityControl } from "../../ui";
 import {
+  attributeLabel,
   buildSingleSkuOrderIntent,
+  chosenLabels,
   collectAttributeOptions,
   collectPackOptions,
   getSelectedOffer,
@@ -155,7 +157,7 @@ export function VariantSheet({
               {lang === "ru" ? product.title_ru : product.title_tj}
             </p>
             {!sku && state.selectedSkuId && state.selectedPackQty !== null &&
-              <p className="mt-1 break-words text-sm text-ink-secondary">{[...Object.values(state.selectedAttributes), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
+              <p className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
             {blocked ? <p role="status" data-testid="variant-sheet-check" className="mt-1.5 text-sm text-ink-secondary">{verificationLabel}</p> :
               <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">{unitPriceText}</p>}
             {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
@@ -186,7 +188,7 @@ export function VariantSheet({
                           : "border-divider bg-paper-raised text-ink"
                       }`}
                     >
-                      {val}
+                      {attributeLabel(product.skus, key, val, state.selectedPackQty, lang)}
                     </button>
                   );
                 })}

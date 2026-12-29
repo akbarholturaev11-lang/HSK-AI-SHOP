@@ -52,6 +52,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "product.publish": {},
   "product.unpublish": {},
   "sku.resolve": { pack_qty: "int" },
+  "sku.edit_names": { named: "int" },
   "offer.create": { channel: "enum" },
   "offer.edit": { channel: "enum", changed: "int" },
   "offer.observe_listing": { changed: "int", held: "int" },

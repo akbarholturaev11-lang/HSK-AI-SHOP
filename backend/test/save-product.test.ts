@@ -550,6 +550,52 @@ describe("goods the Shop buys in China for the customer", () => {
   });
 });
 
+describe("the short names buyers read for a variant", () => {
+  withLimits();
+  const LONG = "голубой, 72 карточки в блоке", names = { set: { tj: "кабуд", ru: "голубой" } };
+  const page = async () => (await app.request("/api/v1/catalog/products/hsk-1-cards", {}, env())).json() as Promise<{ skus: Record<string, unknown>[] }>;
+
+  it("change only what is read: the variant, its price and its place on the website stay", async () => {
+    const live = await call({ text, variant: { pack_qty: 1, attributes: { set: LONG } }, laklak: await listing(), photo: await photo() });
+    const sku_id = String(live.sku_id), identity = () => one("SELECT variant_key, variant_attributes, pack_qty FROM skus WHERE id = ?", sku_id);
+    const [before, was] = [await page(), await identity()];
+    // An open page of the release before this field refuses a key it does not know.
+    expect(before.skus[0]).not.toHaveProperty("names");
+
+    const writes = await count("operation_journal");
+    expect(await call({ sku_id, variant_names: names })).toEqual(live);
+    expect((await page()).skus).toEqual([{ ...before.skus[0], names }]);
+    expect(await identity()).toEqual(was);
+    expect(await count("operation_journal")).toBe(writes + 1);
+    expect(await call({ sku_id, variant_names: names })).toEqual(live);
+    expect(await count("operation_journal")).toBe(writes + 1);
+    const read = await rpc("tools/call", { name: "catalog_get_product", arguments: { product_id: live.product_id } });
+    expect(JSON.stringify(read.structuredContent)).toContain('"names":{"set":{"tj":"кабуд","ru":"голубой"}}');
+
+    // An empty set of names shows the values again.
+    expect(await call({ sku_id, variant_names: {} })).toEqual(live);
+    expect((await page()).skus).toEqual(before.skus);
+  });
+
+  it("the packs of one choice share a name, two choices never do, and the words are checked", async () => {
+    const make = async (pack_qty: number, set: string, more = {}) => call({ ...(pack_qty === 1 && set === LONG ? { text } : { product_id: (await one<{ id: string }>("SELECT id FROM products")).id }), variant: { pack_qty, attributes: { set } }, ...more });
+    const single = await make(1, LONG, { variant_names: names }), five = await make(5, LONG, { variant_names: names });
+    expect([single, five].flatMap((r) => r.to_fix).filter((line) => line.startsWith("variant_names"))).toEqual([]);
+    expect(await count("skus", "variant_names IS NOT NULL")).toBe(2);
+
+    const green = await make(1, "зелёный, 72 карточки в блоке");
+    const says = async (variant_names: unknown) => (await call({ sku_id: green.sku_id, variant_names })).to_fix.find((line) => line.startsWith("variant_names"));
+    expect(await says({ set: { tj: "сабз", ru: "Голубой" } })).toMatch(/already read this name for another choice, sku sku_/);
+    expect(await says({ color: { tj: "сабз", ru: "зелёный" } })).toBe("variant_names: this variant has no color, only set");
+    expect(await says({ set: { tj: "сабз", ru: "только сегодня" } })).toMatch(/^variant_names: remove promises/);
+    expect(await count("skus", "variant_names IS NOT NULL")).toBe(2);
+    expect(await says({ set: { tj: "сабз", ru: "зелёный" } })).toBeUndefined();
+    // Both languages or nothing.
+    expect(await call({ sku_id: green.sku_id, variant_names: { set: { ru: "зелёный" } } })).toMatchObject({ isError: true });
+    expect(await count("skus", "variant_names IS NOT NULL")).toBe(3);
+  });
+});
+
 describe("what the agent is shown", () => {
   it("fewer tools and one clear way with the right, the old ones without it", async () => {
     const names = async (secret: string) => ((await rpc("tools/list", undefined, secret)).tools as { name: string }[]).map((t) => t.name);

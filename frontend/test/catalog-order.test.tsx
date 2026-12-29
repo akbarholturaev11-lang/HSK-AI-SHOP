@@ -26,6 +26,13 @@ describe("ordering goods from China on the site", () => {
     expect(screen()).not.toContain('disabled=""');
   });
 
+  it("a variant's short name stands in place of its value, in the buyer's language", () => {
+    const goods = product();
+    const named = { ...goods, skus: goods.skus.map((sku) => ({ ...sku, attributes: { set: "красный, 72 карточки в блоке" }, names: { set: { tj: "сурх", ru: "красный" } } })) };
+    expect(text(screen({ product: named }))).toContain("Набор кистей красный · по 5 шт. Количество");
+    expect(text(screen({ product: named, lang: "tj" }))).toContain("Маҷмӯи мӯқалам сурх · 5-донагӣ Миқдор");
+  });
+
   it("a guest signs in from here; an account that cannot order is told so", () => {
     const as = (state: "checking" | "guest" | "closed" | "unavailable") => text(screen({ account: { state } as CatalogOrderAccount }));
     expect(as("guest")).toMatch(/Войти и заказать$/);

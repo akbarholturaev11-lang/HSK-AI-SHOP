@@ -18,6 +18,7 @@ import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
 import { ProductPhotos } from "./ProductPhotos";
 import {
+  chosenLabels,
   getSelectedOffer,
   getSelectedSku,
   isFreshLaklakOffer,
@@ -180,7 +181,7 @@ export function ProductDetailView({
         : copy.chinaFulfillmentFallback;
 
   const variantSummary = state.selectedPackQty !== null
-    ? [...Object.values(state.selectedAttributes), `${state.selectedPackQty} ${copy.packUnit}`].join("  ·  ")
+    ? [...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join("  ·  ")
     : "—";
 
   const similarCards = product.similar_items.map((item) => toProductCardItem(item, lang, favoriteIds));

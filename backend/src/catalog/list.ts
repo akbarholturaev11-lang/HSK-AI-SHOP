@@ -458,6 +458,7 @@ export async function getPublicProductDetail(
     sku_id: sku.sku_id,
     pack_qty: sku.pack_qty,
     attributes: sku.attributes,
+    ...(sku.names === undefined ? {} : { names: sku.names }),
     media: (sku.offers.length === 0 ? [] : own.mediaOf(sku.sku_id)).map((m) => ({
       id: m.id,
       url: `/api/v1/catalog/media/${m.id}.webp`,

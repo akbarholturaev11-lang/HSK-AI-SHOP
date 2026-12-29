@@ -17,6 +17,7 @@
 //     and a delivery estimate. Otherwise it is left out, not shown disabled.
 // Channel switches come from release flags (all off until an authorized
 // release), so nothing is purchasable by default.
+import type { VariantNames } from "@hsk-ai-shop/shared";
 import type { Channel } from "./index";
 import { readCatalog, type CatalogRows } from "./read";
 
@@ -84,6 +85,7 @@ export interface PublicSku {
   sku_id: string;
   pack_qty: number;
   attributes: Record<string, string>;
+  names?: VariantNames;
   offers: PublicOffer[];
   primary: Channel | null;
   // Why China is primary: the local listing is verifiably out of stock.
@@ -210,7 +212,11 @@ export function projectProduct(catalog: CatalogRows, options: ProjectionOptions)
     // Preparing a variant must not show it: its name and attributes become
     // public only with an offer that was published through the offer gate.
     if (!rows.some((r) => r.status !== "DRAFT")) continue;
-    out.push({ sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>, ...projectSku(rows, options.channels, catalog.newOrdersPaused, now, options.laklakLinks) });
+    out.push({
+      sku_id: s.id, pack_qty: s.pack_qty, attributes: JSON.parse(s.variant_attributes) as Record<string, string>,
+      ...(s.variant_names === null ? {} : { names: JSON.parse(s.variant_names) as VariantNames }),
+      ...projectSku(rows, options.channels, catalog.newOrdersPaused, now, options.laklakLinks),
+    });
   }
   return {
     product_id: product.id,
