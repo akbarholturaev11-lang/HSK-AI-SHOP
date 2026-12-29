@@ -26,7 +26,7 @@ A connection approved before 2026-12-28 only prepares. Connect again once and ap
 
 What you do: send the agent the photo and the LakLak link. What it does: looks at the page, writes the Tajik and Russian text, and calls `product_save` once. The server checks and publishes, or answers in plain words what is missing.
 
-Goods from China work the same way: send the agent the photo and the seller's link (1688, Taobao, Tmall, JD or Pinduoduo). It reads the yuan price from the page; the server shows an approximate price in somoni from the newest yuan rate you wrote in the finance section, at most 30 days old. A buyer sends a request, and the exact price, your fee and the terms come before payment.
+Goods from China work the same way: send the agent the photo and the seller's link (1688, Taobao, Tmall, JD or Pinduoduo). It reads the yuan price from the page; the server shows an approximate price in somoni from the yuan rate the Shop reads from Alif, or Dushanbe City when Alif does not answer, right before it counts. A buyer sends a request, and the exact price, your fee and the terms come before payment.
 
 The server, not the agent, holds these rules:
 

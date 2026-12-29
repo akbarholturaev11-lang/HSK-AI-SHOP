@@ -77,11 +77,11 @@ it("asks for no price before the contract terms are recorded", async () => {
 it("prepares a price the owner only has to send, and never shows who the buyer is", async () => {
   await recordTerms();
   expect(await tool("order_list", {})).toMatchObject({ orders: [{ order_ref: ref, todo: "quote", quantity: 2, wanted: "Brush set, 5 sizes. Call … or …" }] });
-  expect(await save("fixture-quote-no-rate")).toEqual({ error: { code: "state_conflict", reason: "owner_enters_exchange_rate" } });
+  expect(await save("fixture-quote-no-rate")).toEqual({ error: { code: "state_conflict", reason: "exchange_rate_unavailable_try_later" } });
   // A picture of the rate that is three days old no longer counts.
   expect((await rate(-73)).status).toBe(400);
   expect((await rate(-49)).status).toBe(200);
-  expect(await save("fixture-quote-old-rate")).toEqual({ error: { code: "state_conflict", reason: "owner_enters_exchange_rate" } });
+  expect(await save("fixture-quote-old-rate")).toEqual({ error: { code: "state_conflict", reason: "exchange_rate_unavailable_try_later" } });
   expect((await rate(0, "fixture-rate-0002")).status).toBe(200);
   expect(await save("fixture-quote-foreign", { evidence_id: ev("foreign") })).toMatchObject({ error: { reason: "needs_new_supplier_document" } });
   expect(await save("fixture-quote-owners", { evidence_id: ev("rate") })).toMatchObject({ error: { reason: "needs_new_supplier_document" } });

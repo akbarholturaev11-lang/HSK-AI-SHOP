@@ -35,6 +35,7 @@ import {
   type McpJobToolName,
 } from "@hsk-ai-shop/shared";
 import { uploadChatGptFile } from "../evidence/receive";
+import { updateBankRates } from "../pricing/bank-rates";
 import { MAX_EVIDENCE_BYTES } from "../evidence/sniff";
 import { readEvidenceImage } from "../evidence/store";
 import { fail, jsonBody, type AppEnv } from "../http";
@@ -208,7 +209,7 @@ mcp.post("/", async (c) => {
         const outcome = await runCatalogCommand(c.env.SHOP_DB, principal, catalogTool.command, {
           operationKey: typeof operation_key === "string" ? operation_key : undefined,
           body: write || operation_key === undefined ? body : args,
-        }, { media: c.env.SHOP_MEDIA, origin: config.origin });
+        }, { media: c.env.SHOP_MEDIA, origin: config.origin, ...(config.bankRates ? { freshRates: () => updateBankRates(c.env.SHOP_DB) } : {}) });
         return reply(id, { result: outcome.ok ? toolResult(outcome.body, false) : refusal(outcome) });
       }
       const tool = MCP_JOB_TOOLS[params.name as McpJobToolName];

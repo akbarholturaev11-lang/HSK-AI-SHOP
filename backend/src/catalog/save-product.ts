@@ -96,7 +96,7 @@ const NEEDS = {
   where: "laklak or china: where it is sold, with the price, stock and a new screenshot of that page",
   photo: "photo: a square WebP of this exact item",
 } as const;
-const NO_RATE = "The owner has to write the yuan rate once in the Shop's finance section; then repeat this call.";
+const NO_RATE = "china: the banks' yuan rate is not here yet; repeat this call in an hour";
 // What each refusal means for the agent, in one plain sentence.
 const CHINA_BLOCKED: Partial<Record<PublicationBlocker, string>> = {
   missing_price: NEEDS.china, missing_verified_source_cost: NEEDS.china, missing_source_cost: NEEDS.china,
@@ -251,7 +251,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     if (problem !== null) fix.add(problem);
     else if (offer !== null) {
       const rate = input.china === undefined ? null : await yuanRate(db, now);
-      if (input.china !== undefined && rate === null) owner.add(NO_RATE);
+      if (input.china !== undefined && rate === null) fix.add(NO_RATE);
       const seen = await observeListing(db, principal, {
         key: await stepKey("listing", offer.id, offer.revision), offer, product, channel, url, now,
         seen: { evidence_id: page.evidence_id, in_stock: page.in_stock, qty: page.qty,
@@ -287,7 +287,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
       const waiting = skuId !== null && await supplierPhotoWaits(db, skuId);
       for (const code of r.evaluation.blockers) {
         if (code === "missing_or_revoked_media_rights" && waiting) owner.add("The photo comes from a supplier. The owner approves it, or send the owner's own photo.");
-        else if (code === "missing_price" && channel === "china" && owner.has(NO_RATE)) continue;
+        else if (code === "missing_price" && channel === "china" && fix.has(NO_RATE)) continue;
         else if (BLOCKED[code]?.owner !== undefined) { if (code !== "removed_by_owner" || !jumped) owner.add(BLOCKED[code].owner); }
         else if (code !== "stale_availability" || !r.evaluation.blockers.includes("missing_price")) fix.add((channel === "china" ? CHINA_BLOCKED[code] : undefined) ?? BLOCKED[code]?.fix ?? code);
       }
@@ -332,7 +332,7 @@ async function ownImage(db: D1Database, principal: Principal, id: string) {
   return ev !== null && ev.content_type.startsWith("image/") && await canReadEvidence(db, ev, principal) ? ev : null;
 }
 
-// The newest yuan rate the owner wrote, in millionths of a somoni.
+// The newest yuan rate, in millionths of a somoni.
 const yuanRate = async (db: D1Database, now: Date) => (await db
   .prepare("SELECT rate_micros FROM fx_rates WHERE base_currency = 'CNY' AND quote_currency = 'TJS' AND observed_at <= ? AND observed_at > ? ORDER BY observed_at DESC, id DESC LIMIT 1")
   .bind(now.toISOString(), new Date(now.getTime() - CHINA_LIFE_MS).toISOString()).first<{ rate_micros: number }>())?.rate_micros ?? null;

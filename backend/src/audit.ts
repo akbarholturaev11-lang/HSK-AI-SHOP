@@ -93,6 +93,7 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   "carrier.coverage_verified": { active: "int", carrier_version: "int" },
   // Step 10.4. Verified FX rates and concluded Salam commercial quotes.
   "fx.record": { base_currency: "enum", rate_micros: "int" },
+  "fx.record_bank": { base_currency: "enum", rate_micros: "int" },
   "quote.conclude_salam": { fixed_total_minor: "int", margin_bps: "int" },
   // Step 10.5. Single-transaction conditional reserve & payable intentions.
   "reserve.intention_create": { kind: "enum", total_minor: "int", residual_minor: "int" },

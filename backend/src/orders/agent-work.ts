@@ -141,7 +141,7 @@ Promise<{ outcome: "saved"; quote: PreparedQuote } | Denied | Blocked> {
   const rate = await getLatestVerifiedFxRate(db, v.currency, now);
   const usable = rate !== null && (v.currency === "TJS" || (Date.parse(rate.expires_at) > now.getTime() + QUOTE_HOURS * 3_600_000 &&
     await db.prepare(`SELECT 1 FROM fx_rates f WHERE f.id = ? AND ${recoverableFxGate("f")}`).bind(rate.id).first() !== null));
-  if (!usable) return { outcome: "state_conflict", reason: "owner_enters_exchange_rate" };
+  if (!usable) return { outcome: "state_conflict", reason: "exchange_rate_unavailable_try_later" };
   const goodsTjs = convertToTjsMinor(goods, rate.rate_micros), fee = Math.round(v.service_fee_tjs * 100), total = goodsTjs + fee;
   const quote: PreparedQuote = { goods_tjs: goodsTjs / 100, fee_tjs: fee / 100, total_tjs: total / 100, valid_until: until };
 
