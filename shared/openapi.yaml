@@ -1627,6 +1627,16 @@ paths:
                 sku_id: { type: string }
                 text: { type: object, required: [title_tj, title_ru, description_tj, description_ru, categories] }
                 variant: { type: object, required: [pack_qty] }
+                variant_names:
+                  type: object
+                  description: Short names buyers read in place of the variant's attribute values, by attribute. An empty object shows the values again.
+                  additionalProperties:
+                    type: object
+                    additionalProperties: false
+                    required: [tj, ru]
+                    properties:
+                      tj: { type: string, minLength: 1, maxLength: 40 }
+                      ru: { type: string, minLength: 1, maxLength: 40 }
                 laklak: { type: object, required: [url, price_tjs, in_stock, evidence_id] }
                 photo: { type: object, required: [evidence_id, from, alt_tj, alt_ru] }
                 publish: { type: boolean }

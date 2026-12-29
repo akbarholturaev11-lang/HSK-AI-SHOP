@@ -7,7 +7,7 @@
 // Every step compares first and writes only a difference. Repeating the call
 // after a lost answer, or with one corrected part, therefore changes nothing
 // twice and needs no revision numbers from the agent.
-import { ROUTINE_SCOPE, type PublicationBlocker, type SavedProduct, type SaveProductRequest } from "@hsk-ai-shop/shared";
+import { ROUTINE_SCOPE, type PublicationBlocker, type SavedProduct, type SaveProductRequest, type VariantNames } from "@hsk-ai-shop/shared";
 import { digestToken } from "../auth/credentials";
 import { payloadHash } from "../auth/operator";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
@@ -18,7 +18,7 @@ import { bindSkuMedia, listPublicSkuMedia, PHOTO_FROM, reviewSkuMedia } from "..
 import { runUpdate } from "../operations";
 import { convertToTjsMinor } from "../pricing/quote";
 import { OFFER_MATERIAL_COLUMNS, offerRevision, type OfferMaterial } from "./admin";
-import { type Channel, createOffer, createProduct, editProductText, normalizeValue, resolveSku, type CatalogDenial } from "./index";
+import { type Channel, createOffer, createProduct, editProductText, editSkuNames, normalizeValue, resolveSku, type CatalogDenial } from "./index";
 import { listingTextProblems } from "./listing-text";
 import {
   AGENT_DAILY_PUBLICATIONS, AGENT_DAILY_TAKE_OFFS, countToday, createD1PricePolicy, dayNoticeId, dayNumberTaken, ownerNotice, priceJumpKey, publishWebsiteOffer,
@@ -174,7 +174,7 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
   let product = await loadProduct(db, productId === null ? { slug: input.text?.slug ?? "" } : { id: productId });
   if (productId !== null && product === null) throw new Refused("not_found");
   if (input.take_off_sale !== undefined) {
-    const alone = [input.text, input.variant, input.laklak, input.china, input.photo].every((part) => part === undefined) && input.publish !== true;
+    const alone = [input.text, input.variant, input.variant_names, input.laklak, input.china, input.photo].every((part) => part === undefined) && input.publish !== true;
     if (!alone || product === null) {
       return answer(ctx.origin, null, null, null, ["take_off_sale: nothing was taken off; send it with product_id or sku_id and no other part, catalog_list_products shows the ids"]);
     }
@@ -230,6 +230,11 @@ async function save(db: D1Database, principal: Principal, key: string, input: Sa
     const own = (await db.prepare("SELECT id FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY id LIMIT 2").bind(product.id).all<{ id: string }>()).results;
     if (own[0] !== undefined && own.length === 1) skuId = own[0].id;
     else fix.add(own.length === 0 ? NEEDS.variant : "sku_id: this product has several variants, name one");
+  }
+
+  if (skuId !== null && input.variant_names !== undefined) {
+    const problem = await saveNames(db, principal, { productId: product.id, skuId, names: input.variant_names, stepKey, now });
+    if (problem !== null) fix.add(problem);
   }
 
   // 4. What the page shows. Without a page the call goes on with the offer
@@ -324,6 +329,36 @@ const loadOffer = (db: D1Database, skuId: string, channel: Channel) => db
   .bind(skuId, channel).first<OfferRow>();
 
 const material = (offer: OfferRow) => Object.fromEntries(OFFER_MATERIAL_COLUMNS.map((c) => [c, offer[c]])) as OfferMaterial;
+
+// The variant's short names for buyers. null when they are saved, otherwise
+// what to put right.
+async function saveNames(db: D1Database, principal: Principal, i: {
+  productId: string; skuId: string; names: VariantNames; stepKey: (step: string, target: string, revision: number) => Promise<string>; now: Date;
+}): Promise<string | null> {
+  const variants = (await db.prepare("SELECT id, revision, variant_attributes, variant_names FROM skus WHERE product_id = ? AND status = 'ACTIVE' ORDER BY id")
+    .bind(i.productId).all<{ id: string; revision: number; variant_attributes: string; variant_names: string | null }>()).results
+    .map((v) => ({ ...v, attributes: JSON.parse(v.variant_attributes) as Record<string, string>, names: JSON.parse(v.variant_names ?? "{}") as VariantNames }));
+  const own = variants.find((v) => v.id === i.skuId);
+  if (own === undefined) throw new Refused("not_found");
+  const given = Object.entries(i.names).sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [attribute, name] of given) {
+    if (!Object.hasOwn(own.attributes, attribute)) return `variant_names: this variant has no ${attribute}, only ${Object.keys(own.attributes).join(", ") || "its pack"}`;
+    const [wrong] = listingTextProblems({ titleTj: name.tj, titleRu: name.ru, descriptionTj: name.tj, descriptionRu: name.ru });
+    if (wrong !== undefined) return BLOCKED[wrong]?.fix?.replace(/^text/, "variant_names") ?? wrong;
+    // Two choices that read the same cannot be told apart.
+    const twin = variants.find((v) => {
+      const value = v.attributes[attribute];
+      if (value === undefined || value === own.attributes[attribute]) return false;
+      return (["tj", "ru"] as const).some((lang) => (v.names[attribute]?.[lang] ?? value).toLowerCase() === name[lang].toLowerCase());
+    });
+    if (twin !== undefined) return `variant_names: buyers already read this name for another choice, sku ${twin.id}`;
+  }
+  const names = given.length === 0 ? null : JSON.stringify(Object.fromEntries(given));
+  if (names !== own.variant_names) {
+    settled(await editSkuNames(db, principal, { key: await i.stepKey("names", own.id, own.revision), skuId: own.id, expectedRevision: own.revision, names, now: i.now }));
+  }
+  return null;
+}
 
 async function ownImage(db: D1Database, principal: Principal, id: string) {
   const ev = await loadEvidence(db, id);

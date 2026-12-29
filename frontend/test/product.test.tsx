@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import {
+  attributeLabel,
   buildSingleSkuOrderIntent,
   canContinueChinaOrder,
   closeGallery,
@@ -323,6 +324,25 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       expect(html).not.toContain('data-testid="product-cta-china"');
       expect(html.includes('data-testid="variant-sheet-retry"')).toBe(status === "failed");
     }
+  });
+
+  it("shows a variant's short name in the buyer's language, and the value itself where it has none", () => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black) throw new Error("fixture requires two SKUs");
+    const long = "голубой, 72 карточки в блоке", names = { color: { tj: "кабуд", ru: "голубой" } };
+    const named = { ...SAMPLE_PRODUCT, skus: [{ ...blue, attributes: { color: long }, names }, { ...blue, sku_id: `sku_${"5".repeat(22)}`, pack_qty: 5, attributes: { color: long } }, black] };
+    const one = openVariantSheet(createInitialProductState(named));
+    const ru = renderProduct(one, "ru", false, "idle", named), tj = renderProduct(one, "tj", false, "idle", named);
+    expect(ru).toContain(">голубой</button>");
+    expect(tj).toContain(">кабуд</button>");
+    // The other choice has no short name yet and reads as before.
+    for (const html of [ru, tj]) expect(html).toContain(">Сиёҳ</button>");
+    expect(ru).toContain("голубой  ·  1 шт.");
+    // Choosing still goes by the exact value, and a pack not named yet borrows the name.
+    const five = selectPackQty(one, named, 5);
+    expect(five).toMatchObject({ selectedSkuId: `sku_${"5".repeat(22)}`, selectedAttributes: { color: long } });
+    expect(attributeLabel(named.skus, "color", long, 5, "tj")).toBe("кабуд");
+    expect(attributeLabel(SAMPLE_PRODUCT.skus, "color", "Кабуд", 1, "ru")).toBe("Кабуд");
   });
 
   it("never reuses a known SKU ID for changed dimensions or silently changes selected channel after verification", () => {

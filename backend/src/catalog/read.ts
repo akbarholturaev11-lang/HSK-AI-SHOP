@@ -23,6 +23,7 @@ export interface CatalogSkuRow {
   pack_qty: number;
   variant_key: string;
   variant_attributes: string;
+  variant_names: string | null;
 }
 
 export interface CatalogMediaRow {
@@ -83,7 +84,7 @@ export async function readCatalog(db: D1Database, pick: CatalogPick): Promise<Ca
       WHERE c.status = 'ACTIVE' AND pc.product_id IN (${ids})
       ORDER BY c.sort_order, c.slug`).bind(...binds),
     db.prepare(`
-      SELECT id, product_id, pack_qty, variant_key, variant_attributes FROM skus
+      SELECT id, product_id, pack_qty, variant_key, variant_attributes, variant_names FROM skus
       WHERE status = 'ACTIVE' AND product_id IN (${ids})
       ORDER BY pack_qty, variant_key`).bind(...binds),
     db.prepare(`

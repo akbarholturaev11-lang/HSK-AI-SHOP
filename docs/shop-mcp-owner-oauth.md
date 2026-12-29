@@ -40,6 +40,8 @@ The server, not the agent, holds these rules:
 
 A connection that already has the routine-work right can do this without a new approval (owner decision 2026-12-29).
 
+Ask an agent for short variant names and it sends `product_save` with the variant's `sku_id` and `variant_names`, one name in Tajik and one in Russian for each attribute, such as «кабуд» and «голубой» for "голубой, 72 карточки в блоке". Buyers read them on the product page, in the choice of variants and on the order screen. A variant without them shows its attribute values. The exact variant, its price, photos and history stay as they are, and orders from China still show the agent the full values. The server refuses a name that another choice of the same product already has.
+
 Each product that goes live is listed under Хабарлар with its price and a link. Each one an agent took off is listed there under Муҳим with the reason, until you close the notice or put the product back.
 
 ## Routine work: an order from China
