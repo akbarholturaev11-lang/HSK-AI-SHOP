@@ -18,12 +18,13 @@ import type {
 import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
 import type { Channel } from "./index";
 import { enabledChannels, projectProduct, projectSku, type LaklakLinkPolicy, type OfferRow, type PublicOffer, type Surface } from "./offers";
-import { readCatalog, type CatalogProductRow, type CatalogRows } from "./read";
+import { readCatalog, type CatalogMediaRow, type CatalogProductRow, type CatalogRows } from "./read";
 
 export interface HomeCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
   laklakLinks?: LaklakLinkPolicy | undefined;
+  gallery?: boolean;
   category?: string | null;
   limit?: number;
   now?: Date;
@@ -33,6 +34,7 @@ export interface SearchCatalogOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
   laklakLinks?: LaklakLinkPolicy | undefined;
+  gallery?: boolean;
   mode?: Channel;
   query?: string;
   category?: string | null;
@@ -49,6 +51,8 @@ interface CandidateCard {
   skuId: string;
   categories: string[];
   offer: PublicOffer;
+  photos?: CatalogMediaRow[];
+  lowestPrice?: NonNullable<PublicCatalogCard["lowest_price"]>;
   priorityTier: 1 | 2 | 3; // 1 = fresh LakLak in stock, 2 = eligible China preorder, 3 = stale/unverified LakLak
 }
 
@@ -63,12 +67,19 @@ function pickBestCandidate(
   nowIso: string,
   laklakLinks?: LaklakLinkPolicy,
   requiredChannel?: Channel,
+  gallery = false,
 ): CandidateCard | null {
   let best: CandidateCard | null = null;
+  const withPublicPhotos: string[] = [];
+  const prices: PublicOffer[] = [];
 
   for (const sku of catalog.skusOf(product.id)) {
     const projected = projectSku(catalog.offersOf(sku.id), channels, catalog.newOrdersPaused, nowIso, laklakLinks);
     if (projected.offers.length === 0) continue;
+    if (gallery) {
+      withPublicPhotos.push(sku.id);
+      for (const offer of projected.offers) if (offer.action !== null && offer.price_tjs_minor !== null) prices.push(offer);
+    }
 
     const laklak = projected.offers.find((o) => o.channel === "laklak");
     const china = projected.offers.find((o) => o.channel === "china");
@@ -104,11 +115,39 @@ function pickBestCandidate(
     }
   }
 
+  if (gallery && best !== null) {
+    // Preserve the representative variant and prioritize its photo. Other
+    // photos must belong to a SKU with a currently public offer.
+    const byBytes = new Map<string, CatalogMediaRow>();
+    for (const skuId of [best.skuId, ...withPublicPhotos.filter((id) => id !== best.skuId)]) {
+      for (const photo of catalog.mediaOf(skuId)) {
+        if (!byBytes.has(photo.webp_sha256)) byBytes.set(photo.webp_sha256, photo);
+      }
+    }
+    best.photos = [...byBytes.values()];
+    // Never show a China price under a LakLak label (or the reverse).
+    // A range is useful even when the representative is already cheapest.
+    let lowest: CandidateCard["lowestPrice"];
+    let highest = 0;
+    for (const { channel, price_tjs_minor, stale_after } of prices) {
+      if (channel !== best.offer.channel || price_tjs_minor === null || stale_after === null) continue;
+      highest = Math.max(highest, price_tjs_minor);
+      if (!lowest || price_tjs_minor < lowest.price_tjs_minor ||
+          (price_tjs_minor === lowest.price_tjs_minor && stale_after > lowest.expires_at)) {
+        lowest = { price_tjs_minor, expires_at: stale_after };
+      }
+    }
+    if (best.offer.action !== null && lowest && highest > lowest.price_tjs_minor) best.lowestPrice = lowest;
+  }
   return best;
 }
 
+function cardPrice(candidate: CandidateCard): number | null {
+  return candidate.lowestPrice?.price_tjs_minor ?? (candidate.offer.action !== null ? candidate.offer.price_tjs_minor : null);
+}
+
 function toPublicCard(catalog: CatalogRows, candidate: CandidateCard): PublicCatalogCard {
-  const primaryMedia = catalog.mediaOf(candidate.skuId)[0] ?? null;
+  const primaryMedia = candidate.photos?.[0] ?? catalog.mediaOf(candidate.skuId)[0] ?? null;
   const offer = candidate.offer;
 
   return {
@@ -121,6 +160,10 @@ function toPublicCard(catalog: CatalogRows, candidate: CandidateCard): PublicCat
     image_url: primaryMedia ? `/api/v1/catalog/media/${primaryMedia.id}.webp` : null,
     image_alt_tj: primaryMedia?.alt_tj ?? null,
     image_alt_ru: primaryMedia?.alt_ru ?? null,
+    ...(candidate.photos !== undefined ? { gallery: candidate.photos.map((m) => ({
+      url: `/api/v1/catalog/media/${m.id}.webp`, alt_tj: m.alt_tj, alt_ru: m.alt_ru,
+    })) } : {}),
+    ...(candidate.lowestPrice !== undefined ? { lowest_price: candidate.lowestPrice } : {}),
     channel: offer.channel,
     sold_by: offer.sold_by,
     price_tjs_minor: offer.action !== null ? offer.price_tjs_minor : null,
@@ -253,7 +296,7 @@ export async function listHomeCatalog(
   const recommendationCandidates: CandidateCard[] = [];
 
   for (const product of products) {
-    const best = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks);
+    const best = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, undefined, options.gallery);
     if (best === null) continue;
 
     if (best.priorityTier === 1) {
@@ -305,7 +348,7 @@ export async function searchPublicCatalog(
   const fallbackPool: CandidateCard[] = [];
 
   for (const product of catalog.products) {
-    const modeCandidate = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, mode);
+    const modeCandidate = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, mode, options.gallery);
 
     const score = scoreProductMatch(product, catalog.categoriesOf(product.id), query);
     if (modeCandidate !== null && score > 0) {
@@ -313,7 +356,7 @@ export async function searchPublicCatalog(
     }
 
     // Build a pool of eligible similar items (preferring actionable offers) for verified no-match
-    const anyCandidate = modeCandidate ?? pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks);
+    const anyCandidate = modeCandidate ?? pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, undefined, options.gallery);
     if (anyCandidate !== null && anyCandidate.offer.action !== null) {
       fallbackPool.push(anyCandidate);
     }
@@ -324,7 +367,7 @@ export async function searchPublicCatalog(
     if (inStockOnly && (candidate.offer.action === null || candidate.offer.availability !== "in_stock")) {
       return false;
     }
-    const priceMinor = candidate.offer.action !== null ? candidate.offer.price_tjs_minor : null;
+    const priceMinor = cardPrice(candidate);
     if (minPriceTjs !== null && (priceMinor === null || priceMinor < minPriceTjs * 100)) return false;
     if (maxPriceTjs !== null && (priceMinor === null || priceMinor > maxPriceTjs * 100)) return false;
     return true;
@@ -332,8 +375,8 @@ export async function searchPublicCatalog(
 
   filtered.sort((a, b) => {
     if (sort === "price_asc" || sort === "price_desc") {
-      const pa = a.candidate.offer.action !== null ? a.candidate.offer.price_tjs_minor : null;
-      const pb = b.candidate.offer.action !== null ? b.candidate.offer.price_tjs_minor : null;
+      const pa = cardPrice(a.candidate);
+      const pb = cardPrice(b.candidate);
       if (pa === null && pb === null) return 0;
       if (pa === null) return 1;
       if (pb === null) return -1;
@@ -387,6 +430,7 @@ export interface ProductDetailOptions {
   flags: Readonly<Record<string, boolean>>;
   surface?: Surface;
   laklakLinks?: LaklakLinkPolicy | undefined;
+  gallery?: boolean;
   now?: Date;
 }
 
@@ -454,20 +498,29 @@ export async function getPublicProductDetail(
   const projected = projectProduct(own, { channels, now, laklakLinks: options.laklakLinks });
   if (projected === null) return null;
 
+  const galleryIds = new Map<string, string>();
+  const defaultSku = options.gallery && own.products[0]
+    ? pickBestCandidate(own, own.products[0], channels, nowIso, options.laklakLinks)?.skuId
+    : undefined;
   const skus: PublicProductSku[] = projected.skus.map((sku) => ({
     sku_id: sku.sku_id,
     pack_qty: sku.pack_qty,
     attributes: sku.attributes,
     ...(sku.names === undefined ? {} : { names: sku.names }),
-    media: (sku.offers.length === 0 ? [] : own.mediaOf(sku.sku_id)).map((m) => ({
-      id: m.id,
-      url: `/api/v1/catalog/media/${m.id}.webp`,
-      alt_tj: m.alt_tj,
-      alt_ru: m.alt_ru,
-      width: m.webp_width,
-      height: m.webp_height,
-      sort_order: m.sort_order,
-    })),
+    media: (sku.offers.length === 0 ? [] : own.mediaOf(sku.sku_id)).map((m) => {
+      const galleryId = galleryIds.get(m.webp_sha256) ?? m.id;
+      if (options.gallery) galleryIds.set(m.webp_sha256, galleryId);
+      return {
+        id: m.id,
+        url: `/api/v1/catalog/media/${m.id}.webp`,
+        alt_tj: m.alt_tj,
+        alt_ru: m.alt_ru,
+        width: m.webp_width,
+        height: m.webp_height,
+        sort_order: m.sort_order,
+        ...(options.gallery ? { gallery_id: galleryId } : {}),
+      };
+    }),
     offers: sku.offers.map(toProductOffer),
     primary: sku.primary,
     route_reason: sku.route_reason ?? null,
@@ -480,7 +533,7 @@ export async function getPublicProductDetail(
 
   for (const prod of others.products) {
     if (sameCategoryPool.length >= MAX_SIMILAR) break;
-    const best = pickBestCandidate(others, prod, channels, nowIso, options.laklakLinks);
+    const best = pickBestCandidate(others, prod, channels, nowIso, options.laklakLinks, undefined, options.gallery);
     if (best === null || best.offer.action === null) continue;
 
     if (best.categories.some((c) => currentCats.has(c))) {
@@ -503,6 +556,7 @@ export async function getPublicProductDetail(
     description_ru: projected.description_ru,
     categories: projected.categories,
     skus,
+    ...(defaultSku ? { default_sku_id: defaultSku } : {}),
     similar_items: similarItems,
   };
 }

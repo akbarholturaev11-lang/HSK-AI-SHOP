@@ -38,6 +38,7 @@ export function createSearchClient(deps: { fetch: typeof fetch }): SearchClient 
       if (params.inStockOnly) qs.set("in_stock_only", "true");
       if (params.sort && params.sort !== "relevance") qs.set("sort", params.sort);
 
+      qs.set("view", "gallery");
       const url = `/api/v1/catalog/search?${qs.toString()}`;
 
       let response: Response;

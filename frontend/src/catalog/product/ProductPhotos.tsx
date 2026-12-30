@@ -1,5 +1,5 @@
-// C03.1 photos (S04.01c): the buyer swipes through every photo of the chosen
-// variant on the product page itself; a tap opens the same photo full screen
+// C03.1 photos (S04.01c): the buyer swipes through all public photos of the
+// product, starting with the chosen variant; a tap opens the same photo full screen
 // (C03.2). The browser's own sideways scroll does the moving, so a finger that
 // starts on a photo still scrolls the page up and down.
 import type { PublicProductMediaItem } from "@hsk-ai-shop/shared";
@@ -10,12 +10,13 @@ import { photoAtScroll } from "./state";
 export interface ProductPhotosProps {
   lang: Lang;
   media: readonly PublicProductMediaItem[];
+  otherVariant?: (photo: PublicProductMediaItem) => boolean;
   index: number;
   onSelectIndex: (index: number) => void;
   onOpen: (index: number) => void;
 }
 
-export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen }: ProductPhotosProps) {
+export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen, otherVariant }: ProductPhotosProps) {
   const strip = useRef<HTMLDivElement>(null);
   // Where the strip stands now. A swipe writes it before the page hears of the
   // new photo, so the page never pulls the strip back from under the finger.
@@ -86,6 +87,7 @@ export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen }: Pro
           />
         ))}
       </div>
+      {otherVariant?.(photo) && <span className="pointer-events-none absolute bottom-3.5 left-3 rounded-full bg-ink/72 px-2 py-1.5 text-xs text-paper-raised">{lang === "ru" ? "Другой вариант" : "Навъи дигар"}</span>}
       <span
         aria-live="polite"
         data-testid="product-gallery-counter"

@@ -28,11 +28,13 @@ function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true
   surface: Surface;
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
+  gallery: boolean;
 } {
   const config = c.get("config");
+  const gallery = surface === "shop" && c.req.query("view") === "gallery";
   return surface === "shop" && allowGuestLaklak
-    ? { surface, ...publicChannels(config) }
-    : { surface, flags: config.releaseFlags };
+    ? { surface, gallery, ...publicChannels(config) }
+    : { surface, gallery, flags: config.releaseFlags };
 }
 
 export const publicCatalog = new Hono<AppEnv>();

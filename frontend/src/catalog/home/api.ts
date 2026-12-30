@@ -11,7 +11,7 @@ const homeUrl = (qs: URLSearchParams) => qs.size > 0 ? `/api/v1/catalog/home?${q
 
 /** The shelf the page brought along, ready for the very first drawing. */
 export function takeFirstHome(category: string | null): PublicHomeResponse | undefined {
-  const first = publicHomeResponseSchema.safeParse(takeFirstData(homeUrl(new URLSearchParams({ ...(category ? { category } : {}), surface: "shop" }))));
+  const first = publicHomeResponseSchema.safeParse(takeFirstData(homeUrl(new URLSearchParams({ ...(category ? { category } : {}), surface: "shop", view: "gallery" }))));
   return first.success ? first.data : undefined;
 }
 
@@ -21,6 +21,7 @@ export function createHomeClient(deps: { fetch: typeof fetch }): HomeClient {
       const qs = new URLSearchParams();
       if (params.category) qs.set("category", params.category);
       if (params.surface) qs.set("surface", params.surface);
+      if (params.surface !== "parent") qs.set("view", "gallery");
       const url = homeUrl(qs);
 
       let response: Response;

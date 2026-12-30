@@ -12,6 +12,7 @@ export interface GalleryModalProps {
   open: boolean;
   lang: Lang;
   media: readonly PublicProductMediaItem[];
+  otherVariant?: (photo: PublicProductMediaItem) => boolean;
   title?: string;
   index: number;
   onSelectIndex: (index: number) => void;
@@ -19,7 +20,7 @@ export interface GalleryModalProps {
   onShare?: () => void;
 }
 
-export function GalleryModal({ open, lang, media, title, index, onSelectIndex, onClose, onShare }: GalleryModalProps) {
+export function GalleryModal({ open, lang, media, title, index, onSelectIndex, onClose, onShare, otherVariant }: GalleryModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -101,6 +102,7 @@ export function GalleryModal({ open, lang, media, title, index, onSelectIndex, o
           />
         </button>
         {title && <p className="mt-6 px-4 text-center text-base font-medium">{title}</p>}
+        {otherVariant?.(current) && <p className="mt-1 text-sm text-ink-secondary">{lang === "ru" ? "Другой вариант" : "Навъи дигар"}</p>}
         {media.length > 1 && <div className="mt-3 flex gap-3">
           <IconButton label={copy.prev} disabled={safeIdx === 0} onClick={() => select(safeIdx - 1)}>←</IconButton>
           <IconButton label={copy.next} disabled={safeIdx === media.length - 1} onClick={() => select(safeIdx + 1)}>→</IconButton>

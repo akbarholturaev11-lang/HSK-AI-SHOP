@@ -1069,6 +1069,13 @@ export const publicOfferActionSchema = z.union([
 ]);
 export type PublicOfferAction = z.infer<typeof publicOfferActionSchema>;
 
+// Opt-in storefront projection. Legacy API clients keep the original keys.
+const publicGalleryPhotoSchema = z.object({
+  url: z.string().min(1),
+  alt_tj: z.string().min(1).max(240),
+  alt_ru: z.string().min(1).max(240),
+}).strict();
+
 export const publicCatalogCardSchema = z
   .object({
     product_id: z.string().regex(/^prd_[A-Za-z0-9_-]{22}$/),
@@ -1080,6 +1087,11 @@ export const publicCatalogCardSchema = z
     image_url: z.string().nullable(),
     image_alt_tj: z.string().nullable(),
     image_alt_ru: z.string().nullable(),
+    gallery: z.array(publicGalleryPhotoSchema).optional(),
+    lowest_price: z.object({
+      price_tjs_minor: z.number().int().positive(),
+      expires_at: z.string(),
+    }).strict().optional(),
     channel: catalogChannelSchema,
     sold_by: z.enum(["laklak", "hsk_ai_shop"]),
     price_tjs_minor: z.number().int().min(0).nullable(),
@@ -1155,6 +1167,8 @@ export const publicProductMediaItemSchema = z
     width: z.number().int().min(1),
     height: z.number().int().min(1),
     sort_order: z.number().int().min(0).max(100),
+    // An approved public media ID for the same derivative bytes, not a private hash.
+    gallery_id: z.string().regex(/^med_[A-Za-z0-9_-]{22}$/).optional(),
   })
   .strict();
 export type PublicProductMediaItem = z.infer<typeof publicProductMediaItemSchema>;
@@ -1212,6 +1226,7 @@ export const publicProductDetailResponseSchema = z
     description_ru: z.string().nullable(),
     categories: z.array(z.string()),
     skus: z.array(publicProductSkuSchema),
+    default_sku_id: z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).optional(),
     similar_items: z.array(publicCatalogCardSchema),
   })
   .strict();

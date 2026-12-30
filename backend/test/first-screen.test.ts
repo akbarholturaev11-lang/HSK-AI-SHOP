@@ -89,9 +89,9 @@ describe("the first screen inside the page", () => {
       expect(page, path).not.toBeNull();
       expect(settled(page?.body)).toEqual(settled(JSON.parse(await get(page?.url ?? "")) as Record<string, unknown>));
     }
-    expect(carried(await get("/ru"))?.url).toBe("/api/v1/catalog/home?surface=shop");
-    expect(carried(await get("/ru/catalog/writing"))?.url).toBe("/api/v1/catalog/home?category=writing&surface=shop");
-    expect(carried(await get("/ru/p/pad-3"))?.url).toBe("/api/v1/catalog/products/pad-3?surface=shop");
+    expect(carried(await get("/ru"))?.url).toBe("/api/v1/catalog/home?surface=shop&view=gallery");
+    expect(carried(await get("/ru/catalog/writing"))?.url).toBe("/api/v1/catalog/home?category=writing&surface=shop&view=gallery");
+    expect(carried(await get("/ru/p/pad-3"))?.url).toBe("/api/v1/catalog/products/pad-3?surface=shop&view=gallery");
   });
 
   it("keeps a product name as plain text", async () => {
