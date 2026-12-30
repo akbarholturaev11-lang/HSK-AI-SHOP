@@ -262,12 +262,12 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(chinaHtml).toContain(getProductDetailCopy("ru").orderFromChina);
   });
 
-  it("blocks invalid attribute/pack combinations without silent substitution, updates exact SKU image/subtotal, and preserves selection across C04.1 close/reopen", () => {
+  it("blocks a choice no variant has without silent substitution, updates exact SKU image/subtotal, and preserves selection across C04.1 close/reopen", () => {
     let state = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
 
-    // Selecting Сиёҳ while pack_qty is still 1 has no exact SKU -> invalid, Continue disabled
-    expect(isAttributeOptionValid(SAMPLE_PRODUCT.skus, state, "color", "Сиёҳ")).toBe(false);
-    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сиёҳ");
+    // No variant is green -> invalid, Continue disabled
+    expect(isAttributeOptionValid(SAMPLE_PRODUCT.skus, state, "color", "Сабз")).toBe(false);
+    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сабз");
     expect(findExactSku(SAMPLE_PRODUCT.skus, state.selectedAttributes, state.selectedPackQty)).toBeNull();
     expect(canContinueChinaOrder(SAMPLE_PRODUCT, state)).toBe(false);
     expect(buildSingleSkuOrderIntent(SAMPLE_PRODUCT, state)).toBeNull();
@@ -278,7 +278,7 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(invalidHtml).toContain(getVariantSheetCopy("tj").invalidVariant);
 
     // Selecting valid pack 2 resolves exact SKU_BLACK_2 (local_stockout -> China)
-    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 1)).toBe(false);
+    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 3)).toBe(false);
     expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 2)).toBe(true);
     state = selectPackQty(state, SAMPLE_PRODUCT, 2);
     state = setQuantity(state, 3);
@@ -309,6 +309,58 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       estimatedSubtotalTjsMinor: 15600,
       pricePreliminary: true,
     });
+  });
+
+  // Like the highlighters: single pens in some colors, sets of 6 and 12 in another.
+  const PENS = (() => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black) throw new Error("fixture requires two SKUs");
+    const pen = (n: number, set: string, pack_qty: number, minor: number, named: { tj: string; ru: string }) => ({
+      ...black, sku_id: `sku_${String(n).repeat(22)}`, pack_qty, attributes: { set }, names: { set: named }, primary: "china" as const,
+      offers: black.offers.filter((offer) => offer.channel === "china").map((offer) => ({ ...offer, price_tjs_minor: minor })),
+    });
+    return { ...SAMPLE_PRODUCT, skus: [
+      pen(1, "случайный цвет", 1, 1100, { tj: "ранги тасодуфӣ", ru: "случайный цвет" }), pen(2, "фиолетовый", 1, 1300, { tj: "бунафш", ru: "фиолетовый" }),
+      pen(6, "6 цветов", 6, 1200, { tj: "6 ранг", ru: "6 цветов" }), pen(7, "6 цветов", 12, 2400, { tj: "6 ранг", ru: "6 цветов" }),
+    ] };
+  })();
+
+  it("reaches every variant on sale from any other, and shows every choice that moved with the tap", () => {
+    const start = openVariantSheet(createInitialProductState(PENS));
+    expect(start.selectedPackQty).toBe(1);
+    // Each choice leads somewhere from each variant: nothing on sale is out of reach.
+    for (const from of PENS.skus) {
+      const at = createInitialProductState(PENS, { skuId: from.sku_id });
+      for (const to of PENS.skus) {
+        expect(isAttributeOptionValid(PENS.skus, at, "set", to.attributes.set ?? "")).toBe(true);
+        expect(isPackOptionValid(PENS.skus, at, to.pack_qty)).toBe(true);
+        const there = selectPackQty(selectAttribute(at, PENS, "set", to.attributes.set ?? ""), PENS, to.pack_qty);
+        expect(there.selectedSkuId).toBe(to.sku_id);
+      }
+    }
+    // "6 цветов" comes in packs of 6 and 12: the nearest pack to 1 moves with it.
+    const six = selectAttribute(start, PENS, "set", "6 цветов");
+    expect(six).toMatchObject({ selectedAttributes: { set: "6 цветов" }, selectedPackQty: 6, sheetOpen: true });
+    // A tap keeps the other choice whenever such a variant exists.
+    expect(selectPackQty(six, PENS, 12)).toMatchObject({ selectedAttributes: { set: "6 цветов" }, selectedPackQty: 12 });
+    expect(selectAttribute(start, PENS, "set", "фиолетовый")).toMatchObject({ selectedPackQty: 1 });
+
+    for (const [lang, chosen] of [["ru", "6 цветов · 6 шт."], ["tj", "6 ранг · 6 дона"]] as const) {
+      const html = renderProduct(six, lang, false, "ready", PENS).replace(/<!-- -->/g, "");
+      expect(html).toMatch(new RegExp(`data-testid="variant-sheet-chosen"[^>]*>${chosen}<`));
+      const pressed = [...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
+      expect(pressed).toEqual(chosen.split(" · "));
+      expect(html).toMatch(/data-testid="variant-sheet-unit-price"[^>]*>[^<]*12/);
+    }
+  });
+
+  it("keeps a choice disabled when every variant that has it was taken off sale", () => {
+    const withdrawn = { ...PENS, skus: PENS.skus.map((sku) => sku.pack_qty === 12 || sku.attributes.set === "фиолетовый" ? { ...sku, offers: [], media: [], primary: null } : sku) };
+    const start = createInitialProductState(withdrawn);
+    expect(isPackOptionValid(withdrawn.skus, start, 12)).toBe(false);
+    expect(isAttributeOptionValid(withdrawn.skus, start, "set", "фиолетовый")).toBe(false);
+    expect(isAttributeOptionValid(withdrawn.skus, start, "set", "6 цветов")).toBe(true);
+    expect(selectPackQty(start, withdrawn, 12).selectedSkuId).toBeNull();
   });
 
   it("suppresses both old offer actions and purchase amounts while a selected variant is unverified", () => {

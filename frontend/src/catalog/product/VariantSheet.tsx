@@ -1,6 +1,7 @@
 // Step 6.4: C04.1 Variant and quantity bottom sheet (S04.01c, S04.02a).
 // Binds exact SKU image, price, availability, quantity, and estimated subtotal.
-// Disables invalid combinations; preserves selection on close; single SKU only
+// Disables choices no variant on sale has; names the chosen variant; preserves
+// selection on close; single SKU only
 // (no cart / add-to-cart); Continue never places an order or payment.
 import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { useEffect, useRef } from "react";
@@ -154,8 +155,9 @@ export function VariantSheet({
             <p className="break-words text-base font-semibold">
               {lang === "ru" ? product.title_ru : product.title_tj}
             </p>
-            {!sku && state.selectedSkuId && state.selectedPackQty !== null &&
-              <p className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
+            {/* What is chosen now, in words: a tap may also change the pack or the color. */}
+            {state.selectedPackQty !== null &&
+              <p aria-live="polite" data-testid="variant-sheet-chosen" className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
             {blocked ? <p role="status" data-testid="variant-sheet-check" className="mt-1.5 text-sm text-ink-secondary">{verificationLabel}</p> :
               <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">{unitPriceText}</p>}
             {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
@@ -163,7 +165,7 @@ export function VariantSheet({
           </div>
         </div>
 
-        {/* Attribute selectors (invalid combinations disabled, no silent substitution) */}
+        {/* Attribute selectors (a choice no variant on sale has is disabled) */}
         <div className="shop-variant-controls mt-7 flex flex-col gap-5">
           {attrOptions.map(({ key, values }) => (
             <fieldset key={key} className="flex flex-col gap-2">

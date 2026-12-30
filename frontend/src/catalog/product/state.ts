@@ -1,8 +1,9 @@
 // Step 6.4: Shared exact-variant, single-SKU product state across C03.1,
 // C03.2 (gallery), and C04.1 (variant & quantity sheet).
 // Enforces S04.01c & S04.02a:
-// - Exact SKU matching only; invalid attribute/pack combinations cannot continue
-//   and never silently substitute another SKU.
+// - Exact SKU matching only. A choice no variant on sale has is disabled. When a
+//   tapped choice goes with another pack or color, the picker shows that change
+//   too, so every variant can be reached and none is substituted silently.
 // - Closing and reopening C04.1 preserves selected SKU, channel, and quantity.
 // - Single SKU only (no cart or multi-distinct-SKU basket).
 // - Verified external LakLak URL only (never local Shop checkout for LakLak).
@@ -154,17 +155,34 @@ export function collectPackOptions(skus: readonly PublicProductSku[]): number[] 
   return Array.from(new Set(skus.map((s) => s.pack_qty))).sort((a, b) => a - b);
 }
 
-// Checks whether choosing (key=value) with the remaining current selections
-// yields an actual active SKU. Used to disable invalid combinations without
-// silent substitution (S04.01c).
+type Choice = { key: string; value: string } | { packQty: number };
+
+// The variant on sale a tapped choice leads to: with the other current choices
+// kept when such a variant exists, otherwise the one that keeps most of them,
+// then the nearest pack (owner, 2026-12-30). Null: no variant on sale has the
+// choice, and it stays disabled (S04.01c).
+function skuForChoice(
+  skus: readonly PublicProductSku[],
+  state: ProductSelectionState,
+  choice: Choice,
+): PublicProductSku | null {
+  const wanted = "key" in choice ? { ...state.selectedAttributes, [choice.key]: choice.value } : state.selectedAttributes;
+  const pack = "key" in choice ? state.selectedPackQty : choice.packQty;
+  const candidates = skus.filter((sku) => sku.offers.length > 0 &&
+    ("key" in choice ? sku.attributes[choice.key] === choice.value : sku.pack_qty === choice.packQty));
+  const kept = (sku: PublicProductSku) => Object.entries(wanted).filter(([key, value]) => sku.attributes[key] === value).length;
+  const gap = (sku: PublicProductSku) => Math.abs(sku.pack_qty - (pack ?? sku.pack_qty));
+  return findExactSku(candidates, wanted, pack) ??
+    [...candidates].sort((a, b) => kept(b) - kept(a) || gap(a) - gap(b))[0] ?? null;
+}
+
 export function isAttributeOptionValid(
   skus: readonly PublicProductSku[],
   state: ProductSelectionState,
   key: string,
   value: string,
 ): boolean {
-  const nextAttrs = { ...state.selectedAttributes, [key]: value };
-  return findExactSku(skus, nextAttrs, state.selectedPackQty) !== null;
+  return skuForChoice(skus, state, { key, value }) !== null;
 }
 
 export function isPackOptionValid(
@@ -172,7 +190,7 @@ export function isPackOptionValid(
   state: ProductSelectionState,
   packQty: number,
 ): boolean {
-  return findExactSku(skus, state.selectedAttributes, packQty) !== null;
+  return skuForChoice(skus, state, { packQty }) !== null;
 }
 
 export function selectAttribute(
@@ -182,8 +200,7 @@ export function selectAttribute(
   value: string,
 ): ProductSelectionState {
   const nextAttrs = { ...state.selectedAttributes, [key]: value };
-  const matched = findExactSku(product.skus, nextAttrs, state.selectedPackQty);
-  return applyMatchedSku(state, nextAttrs, state.selectedPackQty, matched);
+  return applyMatchedSku(state, nextAttrs, state.selectedPackQty, skuForChoice(product.skus, state, { key, value }));
 }
 
 export function selectPackQty(
@@ -191,8 +208,7 @@ export function selectPackQty(
   product: PublicProductDetailResponse,
   packQty: number,
 ): ProductSelectionState {
-  const matched = findExactSku(product.skus, state.selectedAttributes, packQty);
-  return applyMatchedSku(state, state.selectedAttributes, packQty, matched);
+  return applyMatchedSku(state, state.selectedAttributes, packQty, skuForChoice(product.skus, state, { packQty }));
 }
 
 function applyMatchedSku(
@@ -202,7 +218,7 @@ function applyMatchedSku(
   matched: PublicProductSku | null,
 ): ProductSelectionState {
   if (matched === null) {
-    // Invalid combination: clear selectedSkuId so Continue is disabled; never silently substitute!
+    // No variant on sale has this choice: clear selectedSkuId so Continue is disabled.
     return {
       ...state,
       selectedSkuId: null,
