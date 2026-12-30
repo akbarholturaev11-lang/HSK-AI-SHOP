@@ -5,6 +5,7 @@ import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import { ownerQrProductId } from "../queue-record";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { CreatePublicLinkCard, SelectedLinkControls } from "./ProductCodeActions";
+import { RewardCampaignsPanel } from "./RewardCampaignsPanel";
 
 const registrySchema = z.object({
   links: z.array(z.object({
@@ -161,7 +162,10 @@ export function ProductCodesView({ lang, navigate, uzbek = false, recordRef, has
       </section>}
     </div>
     {uzbek && state.status === "ready" && (
-      <CreatePublicLinkCard defaultProductId={productId} onCreated={state.retry} />
+      <>
+        <CreatePublicLinkCard defaultProductId={productId} onCreated={state.retry} />
+        <RewardCampaignsPanel />
+      </>
     )}
   </div>;
 }

@@ -1,6 +1,7 @@
 // Step 16.1 (Q01.1): Safe public QR landing screen for active, paused, and missing links.
 // No scan ever grants entitlement or exposes secrets.
 import { useCallback, useEffect, useState } from "react";
+import { rememberAcquisitionSlug } from "../inquiry/acquisition-link";
 import { getQrCopy } from "./i18n";
 import type { PublicQrResolveResponse, QrLocale } from "./types";
 
@@ -31,6 +32,7 @@ export function PublicQrLanding({ slug, locale, onNavigate }: PublicQrLandingPro
         return;
       }
       const data = (await res.json()) as PublicQrResolveResponse;
+      if (data.outcome === "active") rememberAcquisitionSlug(slug);
       setState({ kind: "resolved", data });
     } catch {
       setState({ kind: "error" });

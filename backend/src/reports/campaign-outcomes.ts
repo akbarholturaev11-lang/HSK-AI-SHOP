@@ -2,6 +2,7 @@ import { queryWindowMetrics } from "./experiments";
 
 interface Evidence {
   material_id: string;
+  public_link_id: string;
   version: number;
   campaign_ref: string;
   variant_start: string;
@@ -17,7 +18,7 @@ interface Evidence {
 // route accepting a campaign, cash amount, conversion count or attribution claim.
 export async function shopCampaignOutcomes(db: D1Database, experimentId: string) {
   const row = await db.prepare(
-    `SELECT e.material_id, m.version, l.campaign_ref, e.variant_start, e.variant_end, e.evaluated_at,
+    `SELECT e.material_id, l.id AS public_link_id, m.version, l.campaign_ref, e.variant_start, e.variant_end, e.evaluated_at,
        e.actual_outcome_json, e.bounded_cost_tjs_minor,
        CASE WHEN length(trim(e.owner_approval_ref)) > 0 THEN 1 ELSE 0 END approved_cost,
        EXISTS (SELECT 1 FROM analytics_period_aggregates a WHERE a.cohort_domain = 'shop_commerce'
@@ -51,14 +52,48 @@ export async function shopCampaignOutcomes(db: D1Database, experimentId: string)
   const current = await queryWindowMetrics(db, row.material_id, row.variant_start, row.variant_end, cost, row.evaluated_at);
   const complete = row.covered === 1 && current.verifiedRevenueTjsMinor !== null &&
     current.returnedTjsMinor !== null && Object.entries(current).every(([key, value]) => saved[key] === value);
+
+  const bound = await db
+    .prepare(
+      `SELECT
+         COUNT(*) AS bound_requests,
+         COUNT(DISTINCT CASE WHEN EXISTS (
+           SELECT 1 FROM analytics_canonical_events s
+           WHERE s.cohort_domain = 'shop_commerce'
+             AND s.event_kind = 'valid_contract_sale'
+             AND s.order_ref = b.order_ref
+             AND s.observed_at >= ?2 AND s.observed_at < ?3
+             AND s.observed_at < ?4
+         ) OR EXISTS (
+           SELECT 1 FROM ledger_entries l
+           WHERE l.order_id = b.order_id
+             AND l.source_kind IN ('salam_sale', 'laklak_sale', 'agency_fee')
+             AND l.category IN ('recognized_revenue', 'agency_fee_revenue')
+             AND l.accounting_effect = 'increase'
+             AND l.signed_amount_minor > 0
+             AND l.entry_kind = 'original'
+             AND l.currency = 'TJS'
+             AND l.effective_at >= ?2 AND l.effective_at < ?4
+         ) THEN b.order_id END) AS converted_requests
+       FROM order_acquisition_bindings b
+       WHERE b.public_link_id = ?1
+         AND b.bound_at >= ?2 AND b.bound_at < ?3`,
+    )
+    .bind(row.public_link_id, row.variant_start, row.variant_end, row.evaluated_at)
+    .first<{ bound_requests: number; converted_requests: number }>();
+
+  const convertedRequests =
+    complete && (bound?.bound_requests ?? 0) > 0 ? Number(bound?.converted_requests ?? 0) : null;
+
   return {
     version: 1, product: "shop", revision: row.version, level: "campaign",
     campaign: row.campaign_ref, source: null, from: row.variant_start, until: row.variant_end,
     asOf: row.evaluated_at, complete,
     counts: {
       requests: complete ? current.requests : null,
-      // The canonical facts do not have a verified request-to-contract key.
-      convertedRequests: null,
+      // Verified only when authenticated orders are bound via order_acquisition_bindings;
+      // stays null when no verified binding exists in the window.
+      convertedRequests,
       sales: complete ? current.verifiedSales : null,
       refunds: complete ? current.refunds : null,
       revenueMinor: complete ? current.verifiedRevenueTjsMinor : null,

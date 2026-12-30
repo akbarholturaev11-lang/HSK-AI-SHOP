@@ -56,6 +56,7 @@ const PASSKEY = [
   "POST return-cases/:case/refund-approval",
   "POST return-cases/:case/refund-destination-review",
   "POST return-cases/:case/refunds/:intent/transfer",
+  "POST rewards/campaigns/:id/state",
 ];
 const SHOP_ONLY = [
   "POST agent-access/catalog",
@@ -115,6 +116,10 @@ const ROUTINE = [
   "POST reports/quotas",
   "POST reports/telegram-channel",
   "POST return-cases/:case/review",
+  "POST rewards/campaigns",
+  "POST rewards/campaigns/:id/coupons",
+  "POST rewards/campaigns/:id/unit-codes",
+  "POST rewards/unit-claims/:id/reconcile",
   "POST skus/:skuId/bundle",
   "POST skus/:skuId/media",
   "POST skus/:skuId/stock-ledger/:lotId/freeze",
@@ -219,6 +224,9 @@ const ACTIONS: {
   { action: "laklak.commission_profile", path: "marketplace/laklak/commission-profiles", target: "laklak-commission-profile", bound: panelApprovalBody,
     body: { profile_code: "LL-2027-A", category_key: "books", rate_bps: 500, basis: "gross_sale", effective_from: "2027-07-01T00:00:00.000Z", evidence_ref: "laklak-tariff-2027" },
     other: { profile_code: "LL-2027-A", category_key: "books", rate_bps: 900, basis: "gross_sale", effective_from: "2027-07-01T00:00:00.000Z", evidence_ref: "laklak-tariff-2027" } },
+  { action: "rewards.campaign_activate", path: "rewards/campaigns/rcmp_aaaaaaaaaaaa/state", target: "rcmp_aaaaaaaaaaaa", bound: panelApprovalBody,
+    body: { expected_revision: 1, state: "ACTIVE", owner_approval_ref: "apr_001" },
+    other: { expected_revision: 2, state: "ACTIVE", owner_approval_ref: "apr_001" } },
   { action: "finance.settings_update", path: "finance/settings", target: "shop-finance-settings", bound: createStepUpBody as (k: string, b: unknown) => unknown,
     body: { expected_version: 0, budget_tjs_minor: null, protected_reserve_tjs_minor: null, min_margin_bps: 2000, target_margin_bps: 3000 },
     other: { expected_version: 0, budget_tjs_minor: null, protected_reserve_tjs_minor: null, min_margin_bps: 1000, target_margin_bps: 3000 } },

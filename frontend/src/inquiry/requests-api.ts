@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EXPECTED_INQUIRY_OWNER_HEADER, OPERATION_KEY_HEADER, evidenceRecordSchema } from "@hsk-ai-shop/shared";
 import type { OrderDraft } from "../ui";
+import { readAcquisitionSlug } from "./acquisition-link";
 
 const REQUESTS_API = "/api/v1/customer/orders/custom-requests";
 
@@ -33,6 +34,7 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, expect
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const description = draft.query.trim();
   const quantity = draft.quantity;
+  const acquisitionSlug = readAcquisitionSlug();
   // Without a readable success receipt, the request may already have
   // committed. The caller keeps the original draft and operation key.
   const unconfirmed = (cause: unknown) => new Error(
@@ -52,6 +54,7 @@ export async function sendCustomerRequest(draft: OrderDraft, key: string, expect
         ...(photoRefs.length > 0 ? { request_media_refs: photoRefs } : {}),
         ...(draft.notes.trim() ? { request_preferences: draft.notes.trim() } : {}),
         ...(draft.sourceUrl.trim() ? { request_source_url: draft.sourceUrl.trim() } : {}),
+        ...(acquisitionSlug ? { acquisition_link_slug: acquisitionSlug } : {}),
       }),
     }).catch((cause: unknown) => { throw unconfirmed(cause); });
     if (response.status === 408 || response.status >= 500) throw unconfirmed(new Error(`HTTP ${response.status}`));

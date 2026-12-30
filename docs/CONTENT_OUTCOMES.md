@@ -1,8 +1,8 @@
 # Content and commerce evidence
 
-The existing owner session can read `GET /api/v1/owner/reports/campaign-outcomes/{experimentId}`. This returns only the product aggregate consumed by Kantent. An approved published material version, a single unchanged public link, an actual publication receipt, recorded costs and a reconciled period aggregate must agree. Missing evidence stays null or incomplete. Request-to-order conversion stays null because the current order contract has no verified acquisition binding. These reads do not change prices, stock, publication or customer access.
+The existing owner session can read `GET /api/v1/owner/reports/campaign-outcomes/{experimentId}`. This returns only the product aggregate consumed by Kantent. An approved published material version, a single unchanged public link, an actual publication receipt, recorded costs and a reconciled period aggregate must agree. Missing evidence stays null or incomplete. Request-to-order conversion (`convertedRequests`) is populated only when authenticated orders carry verified append-only rows in `order_acquisition_bindings` (`migrations/0102_order_acquisition_binding.sql`) matching the campaign's active first-party public link and a verified sale; otherwise it remains null. These reads do not change prices, stock, publication or customer access.
 
-`GET /api/v1/owner/analytics/funnel-sources?from=<UTC>&until=<UTC>` reports source milestones separately. It uses the same owner authentication and returns no order, customer, evidence or account identifiers. It does not attribute the source totals to a campaign.
+`GET /api/v1/owner/analytics/funnel-sources?from=<UTC>&until=<UTC>` reports source milestones separately (including `boundOrders` from `order_acquisition_bindings`). It uses the same owner authentication and returns no order, customer, evidence or account identifiers. It does not attribute the source totals to a campaign.
 
 | Milestone | Existing source and writer |
 | --- | --- |

@@ -186,6 +186,14 @@ const DETAIL_FIELDS: Record<string, Record<string, "enum" | "int">> = {
   // Step 13.3. Manual LakLak marketplace facts & commission profiles.
   "laklak.fact_ingest": { kind: "enum", channel: "enum" },
   "laklak.commission_profile": { rate_bps: "int" },
+  // Tasks 18.3–18.5: P7 reward campaigns, per-unit Pro QR claims & milestone coupons.
+  "rewards.campaign_create": { kind: "enum", max_grants: "int", budget_minor: "int" },
+  "rewards.campaign_state": { state: "enum" },
+  "rewards.unit_mint": { count: "int" },
+  "rewards.unit_claim": { outcome: "enum" },
+  "rewards.unit_reconcile": { outcome: "enum" },
+  "rewards.coupon_load": { count: "int" },
+  "rewards.milestone_claim": { outcome: "enum" },
 };
 
 const ENUM_VALUE = /^[a-z][a-z0-9_./-]{0,40}$/;

@@ -118,6 +118,8 @@ export const POLICY = {
       "request_preferences",
       "request_source_url",
       "request_media_refs",
+      "acquisition_link_slug",
+      "acquisition_event_id",
     ],
     write: "create",
     ownership: true,

@@ -7,6 +7,7 @@ import { canAccessRestrictedService } from "../account/deletion";
 import { authorize } from "../auth/policy";
 import { fail, jsonBody, type AppEnv } from "../http";
 import { checkNotificationReadiness } from "../notifications/channels";
+import { bindOrderAcquisition } from "../analytics/acquisition";
 import { submitCustomInquiry } from "../inquiry/submit";
 import { customerOrderRecords } from "./customer-order-records";
 import { acceptCustomerReviewedQuote, readCustomerCheckoutAgreement, readCustomerPickupPreview } from "../quotes/customer-checkout";
@@ -19,6 +20,8 @@ const inquirySchema = z.object({
   request_preferences: z.string().trim().max(1000).optional(),
   request_source_url: z.string().trim().max(1000).url().refine((value) => /^https:\/\//i.test(value)).optional(),
   request_media_refs: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(8).optional(),
+  acquisition_link_slug: z.string().regex(/^[a-z0-9-]{3,48}$/).optional(),
+  acquisition_event_id: z.string().regex(/^ple_[A-Za-z0-9_-]{6,60}$/).optional(),
 }).strict();
 
 export const customerRequests = new Hono<AppEnv>();
@@ -75,6 +78,16 @@ customerRequests.post("/custom-requests", async (c) => {
       default:
         return fail(c, "invalid_request");
     }
+  }
+  if (result.outcome === "created" && body.acquisition_link_slug) {
+    await bindOrderAcquisition(c.env.SHOP_DB, {
+      orderId: result.order.id,
+      orderRef: result.order.orderRef,
+      linkSlug: body.acquisition_link_slug,
+      ...(body.acquisition_event_id ? { linkEventId: body.acquisition_event_id } : {}),
+      direction: "china_agency",
+      observedAt: result.order.createdAt,
+    }).catch(() => undefined);
   }
   return c.json({
     public_ref: result.order.orderRef,
