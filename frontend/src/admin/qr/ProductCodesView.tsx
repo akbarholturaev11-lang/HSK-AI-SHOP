@@ -4,8 +4,6 @@ import type { Lang } from "../access/copy";
 import { OWNER_SESSION_INVALID_EVENT } from "../access/api";
 import { ownerQrProductId } from "../queue-record";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
-import { CreatePublicLinkCard, SelectedLinkControls } from "./ProductCodeActions";
-import { RewardCampaignsPanel } from "./RewardCampaignsPanel";
 
 const registrySchema = z.object({
   links: z.array(z.object({
@@ -13,12 +11,7 @@ const registrySchema = z.object({
     targetKind: z.enum(["product", "batch", "catalog", "hsk_level", "order_entry"]),
     printGroupRef: z.string().nullable(), productId: z.string().nullable(),
     destination: z.string(), source: z.string().nullable(),
-    medium: z.string().nullable().optional(),
-    campaignRef: z.string().nullable().optional(),
-    rightsEvidenceRef: z.string().nullable().optional(),
-    packagingRightsVerified: z.boolean(), productPrintAvailable: z.boolean().optional(),
-    state: z.enum(["ACTIVE", "PAUSED"]),
-    revision: z.number().int().positive().default(1),
+    packagingRightsVerified: z.boolean(), productPrintAvailable: z.boolean().optional(), state: z.enum(["ACTIVE", "PAUSED"]),
   })).max(200),
 });
 
@@ -143,7 +136,6 @@ export function ProductCodesView({ lang, navigate, uzbek = false, recordRef, has
               </div>)}
             </dl>
             <p className="mt-4 inline-flex rounded-full bg-paper-raised px-3 py-1 text-sm font-semibold">{item.state === "ACTIVE" ? t.active : t.paused}</p>
-            {uzbek && <SelectedLinkControls item={item} onChanged={state.retry} />}
           </>}
         {state.status === "ready" && state.data.links.length === 200 && <p className="mt-3 text-xs text-ink-secondary">{t.limit}</p>}
         {uzbek && productId && item && item.productPrintAvailable === true && /^lnk_[A-Za-z0-9_-]{22}$/.test(item.id) ?
@@ -161,11 +153,5 @@ export function ProductCodesView({ lang, navigate, uzbek = false, recordRef, has
         <p className="mt-5 rounded-xl bg-paper-raised p-5 text-sm text-ink-secondary">{t.blocked}</p>
       </section>}
     </div>
-    {uzbek && state.status === "ready" && (
-      <>
-        <CreatePublicLinkCard defaultProductId={productId} onCreated={state.retry} />
-        <RewardCampaignsPanel />
-      </>
-    )}
   </div>;
 }

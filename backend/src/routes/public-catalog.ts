@@ -35,11 +35,13 @@ function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true
   surface: Surface;
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
+  gallery: boolean;
 } {
   const config = c.get("config");
+  const gallery = surface === "shop" && c.req.query("view") === "gallery";
   return surface === "shop" && allowGuestLaklak
-    ? { surface, ...publicChannels(config) }
-    : { surface, flags: config.releaseFlags };
+    ? { surface, gallery, ...publicChannels(config) }
+    : { surface, gallery, flags: config.releaseFlags };
 }
 
 export const publicCatalog = new Hono<AppEnv>();
@@ -105,6 +107,28 @@ publicCatalog.get("/search", async (c) => {
 });
 
 publicCatalog.all("/search", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+// Read-only incremental public publication feed. No private sources, costs,
+// stock, owner metadata or unpublished product details are exposed.
+publicCatalog.get("/publication-feed", async (c) => {
+  const raw = c.req.query("after") ?? "0";
+  if (!/^(0|[1-9][0-9]{0,14})$/.test(raw)) return fail(c, "invalid_request");
+  const after = Number(raw);
+  const rows = (await c.env.SHOP_DB.prepare(
+    `SELECT e.seq, p.id AS product_id, p.slug, p.title_ru, p.title_tj
+     FROM kantent_product_publications e JOIN products p ON p.id = e.product_id
+     WHERE e.seq > ? AND p.status = 'PUBLISHED' AND p.scope = 'educational'
+     ORDER BY e.seq LIMIT 21`,
+  ).bind(after).all<{ seq: number; product_id: string; slug: string; title_ru: string; title_tj: string }>()).results;
+  const products = rows.slice(0, 20);
+  return c.json({
+    version: 1,
+    products,
+    cursor: products.at(-1)?.seq ?? after,
+    more: rows.length > 20,
+  }, 200, { "Cache-Control": "no-store" });
+});
+publicCatalog.all("/publication-feed", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
 publicCatalog.get("/products/:slug", async (c) => {
   const slug = c.req.param("slug");

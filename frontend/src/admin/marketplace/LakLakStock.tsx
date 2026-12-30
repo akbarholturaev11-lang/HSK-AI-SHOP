@@ -2,7 +2,6 @@ import { useState } from "react";
 import { ownerLakLakSnapshotSchema } from "@hsk-ai-shop/shared";
 import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
-import { LakLakManualManager } from "./LakLakManualManager";
 
 const copy = {
   tj: { crumb: "Маҳсулот / Захира", title: "Захира ва интиқол ба LakLak", batch: "Рамзи силсила", products: "Маҳсулот", tabs: ["Ҳаракати мол", "Қабули LakLak", "Пуркунии захира"], metrics: ["Моликият", "Дар LakLak", "Бандшуда", "Барои фурӯш"], snapshot: "Охирин сабти LakLak", units: "дона", none: "Барои LakLak ҳанӯз сабти захира нест.", held: "Манбаи тасдиқшуда дастрас нест.", details: ["SKU", "Манбаъ", "Миқдор", "Санаи сабт"], disclaimer: "Як SKU аз охирин сабт. Ин бақияи зинда ё ҷамъи захира нест." },
@@ -36,7 +35,6 @@ export function LakLakStock({ lang, navigate, uzbek = false }: { lang: Lang; nav
             </dl>}
         <p className="mt-3 text-sm text-ink-secondary">Бу битта SKU’нинг охирги ёзуви. Жонли қолдиқ ёки жами захира эмас.</p>
       </section>
-      <LakLakManualManager onSummaryRefresh={state.retry} />
     </section>;
   }
   return <section data-testid="laklak-stock">

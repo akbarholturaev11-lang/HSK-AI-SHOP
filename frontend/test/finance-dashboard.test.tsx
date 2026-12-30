@@ -1,5 +1,4 @@
 import { LakLakFinanceEvidence } from "../src/admin/finance/LakLakFinanceEvidence";
-import { ShopFinanceSummaryCard, shopFinanceSummarySchema } from "../src/admin/finance/ShopFinanceSummary";
 // Step 14.2. A06.1 Finance dashboard UI tests (TJ/RU, partial warning, unavailable metrics).
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -64,45 +63,4 @@ it("does not show zero when sale/payout evidence is missing or the read failed",
   const failure = renderToStaticMarkup(<LakLakFinanceEvidence lang="tj" state="failed" snapshot={null} />);
   expect(failure).toContain('role="alert"');
   expect(failure).not.toMatch(/finance-laklak-pending|0.00 TJS/);
-});
-
-it("renders Uzbek Cyrillic Shop A06.1 summary with partial warning and safe CSV export trigger", () => {
-  const data = shopFinanceSummarySchema.parse({
-    from: "2026-12-24T00:00:00.000Z",
-    to: "2026-12-30T00:00:00.000Z",
-    unverified_proof_count: 1,
-    report: {
-      period: "week",
-      channel: "all",
-      currency: "TJS",
-      factCount: 3,
-      partial: true,
-      recognizedRevenueMinor: 5000,
-      recognizedCostMinor: null,
-      netProfitMinor: null,
-      ownerTimeCostMinor: 6000,
-      ownerTimeDeductedMinor: 6000,
-      economicProfitMinor: null,
-      cashBalanceMinor: 15000,
-      liabilitiesMinor: 10000,
-      receivablesMinor: 0,
-      inventoryValueMinor: 0,
-    },
-  });
-  const html = renderToStaticMarkup(
-    <ShopFinanceSummaryCard
-      data={data}
-      channel="all"
-      onChannelChange={() => undefined}
-      onExportCsv={() => undefined}
-      exporting={false}
-      exportError={null}
-    />,
-  );
-  expect(html).toContain("Shop молиявий хулосаси");
-  expect(html).toContain("CSV юклаб олиш");
-  expect(html).toContain("Ҳисобот тўлиқ эмас");
-  expect(html).toContain("50.00 TJS");
-  expect(html).toContain("Номаълум");
-  expect(html).toContain("мижоз телефонлари, карта рақамлари");
 });

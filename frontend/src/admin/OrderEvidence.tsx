@@ -1,10 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
-import type { AccessClient } from "./access/api";
 import type { Lang } from "./access/copy";
 import { ownerCommerceRecordPath } from "./queue-record";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
-import { PurchaseRecordingControl } from "./PurchaseRecordingControl";
 import { QuoteOwnerActions } from "./QuoteOwnerActions";
 
 const text = z.string().nullable();
@@ -15,13 +13,9 @@ const quote = z.object({
   quote_status: text, currency, total_minor: number, expires_at: text, draft_status: text, cost_verified: number,
   source_unit_cost_minor: number.optional(), source_currency: text.optional(), shipping_estimate_tjs_minor: number.optional(), service_fee_tjs_minor: number.optional(),
 }).strict();
-const signedInt = z.number().int().nullable();
 const purchase = z.object({
   order_ref: z.string(), task_status: z.enum(["prepared_pending_checks", "ready_to_purchase"]), contract_kind: z.enum(["salam", "custom_agency"]),
   supplier_platform: text, source_url: text.optional(), exact_variant_spec: text, quantity: number,
-  order_revision: number.optional(), agreed_minor: number.optional(), agreed_currency: currency.optional(),
-  can_record: number.optional(), cancel_asked: number.optional(),
-  price_discrepancy_minor: signedInt.optional(), unused_principal_owed_minor: number.optional(),
   attempt_status: z.enum(["in_progress", "outcome_unknown", "confirmed_purchased", "failed_not_purchased", "cancelled_before_purchase"]).nullable(),
   approved_ceiling_minor: number, approved_currency: currency, actual_cost_minor: number, actual_currency: currency, purchased_at: text,
 }).strict();
@@ -60,7 +54,7 @@ function statusLabel(lang: Lang, key: string | null, uzbek = false) {
 }
 
 type Area = "quotes" | "purchase";
-type EvidenceProps = { lang: Lang; client?: AccessClient | undefined; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined; uzbek?: boolean; hasContextBack?: boolean };
+type EvidenceProps = { lang: Lang; navigate?: ((path: string) => void) | undefined; recordRef?: string | undefined; uzbek?: boolean; hasContextBack?: boolean };
 export function OrderEvidence({ area, ...props }: EvidenceProps & { area: Area }) {
   return area === "quotes" ? <QuoteEvidence {...props} /> : <PurchaseEvidence {...props} />;
 }
@@ -87,7 +81,7 @@ function QuoteEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBac
       {uzbek && recordRef && <QuoteOwnerActions key={recordRef} reference={recordRef} lang={lang} onChanged={api.retry} />}
       {row.draft_status && <p>{row.cost_verified === 1 ? t.verified : t.draft}</p>}</> : null} />;
 }
-function PurchaseEvidence({ lang, client, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {
+function PurchaseEvidence({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: EvidenceProps) {
   const t = uzbek ? UZ : copy[lang];
   const api = useOwnerRead(recordRef ? `/api/v1/owner/custom-commerce/purchases?record=${encodeURIComponent(recordRef)}`
     : "/api/v1/owner/custom-commerce/purchases", purchaseSchema, 12_000);
@@ -102,8 +96,7 @@ function PurchaseEvidence({ lang, client, navigate, recordRef, uzbek = false, ha
     </button>) : <OwnerReadMessage lang={lang} state={api} rows={4} uzbek={uzbek} />} empty={api.status === "ready" && (!rows.length || Boolean(recordRef && !row))}
     detail={row ? <Fields labels={t.buyLabels} values={[row.supplier_platform, [row.exact_variant_spec, row.quantity].filter((value) => value != null).join(" · "),
       money(row.approved_ceiling_minor, row.approved_currency), money(row.actual_cost_minor, row.actual_currency), outcome(row), row.purchased_at]} /> : null}
-    aside={row ? <><p>{row.attempt_status === "outcome_unknown" ? t.unknown : row.task_status === "ready_to_purchase" ? t.ready : t.pending}</p>
-      {uzbek && client && <PurchaseRecordingControl key={`${row.order_ref}:${row.order_revision ?? 0}:${row.attempt_status ?? "none"}`} item={row} client={client} onChanged={api.retry} />}</> : null} />;
+    aside={row ? <p>{row.attempt_status === "outcome_unknown" ? t.unknown : row.task_status === "ready_to_purchase" ? t.ready : t.pending}</p> : null} />;
 }
 function Fields({ labels, values }: { labels: readonly string[]; values: (string | null | undefined)[] }) {
   return <dl className="mt-[18px] divide-y divide-divider">{labels.map((label, index) => <div className="grid min-h-[77px] items-center gap-1 py-3 sm:grid-cols-[220px_1fr] sm:gap-2" key={label}>

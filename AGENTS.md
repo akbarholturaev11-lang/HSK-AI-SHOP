@@ -51,6 +51,8 @@ Set `WRANGLER_SEND_METRICS=false` when running wrangler locally.
 - The owner has two doors: the Shop's own passkey session and the admin panel in HSK AI. Both use `backend/src/auth/owner-guard.ts`;
   do not test `via` in a route. Through the panel, what publishes or removes, or touches money, a limit or a receiving account needs a
   passkey for that exact content. `owner-guard.test.ts` lists every owner write and fails until a new one is sorted. Agent connections stay in the Shop.
+- **Standalone Shop admin UI is frozen (owner, 2026-12-30):** Do NOT build new screens, panels, or features in `frontend/src/admin/*` (`shop.hskai.app/admin/*`). All owner admin UI development goes into the connected HSK AI Admin Panel (`hskai.app/admin/` in `HSK-AI`); once HSK AI's admin panel is complete, the Shop's standalone admin UI will be closed (only agent connections stay in the Shop).
+- **Mandatory reuse & anti-duplication check before every task (owner, 2026-12-30):** Before starting any task or writing any code, inspect what already exists across **both** `HSK AI SHOP` (backend routes, services, migrations, storefront) and the connected `HSK-AI` admin PWA (`app/static/admin-pwa/app.js`, `shop.js`, `app/admin_api/pwa_shop_bridge.py`), and explicitly ask: *"What of this is already ready, and what already exists in the project that I can reuse without duplicating?"* Never re-implement or duplicate existing logic or UI.
 - Every state write goes through `guardedWrite` with an expected revision and an
   `Idempotency-Key`.
 - Customer storefront and listing content: TJ first, RU second. The owner-approved standalone admin redesign uses Uzbek Cyrillic for operator UI; do not change the customer locale, listing data contract, or auth.

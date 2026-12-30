@@ -2,7 +2,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LakLakReadOnlySnapshot } from "../src/admin/marketplace/LakLakEvidencePanel";
-import { LakLakCommissionsView, LakLakFactsView } from "../src/admin/marketplace/LakLakManualManager";
 import {
   LakLakEvidencePanel,
   MARKETPLACE_COPY,
@@ -58,54 +57,4 @@ it("renders the authenticated projection without import actions or unverified pr
   expect(html).toContain("HSK3: <strong>0</strong>");
   expect(html).toContain("Это не остатки LakLak в реальном времени");
   expect(html).not.toMatch(/<form|<button|Валовые продажи|Прибыль сверена/);
-});
-
-it("renders Uzbek Cyrillic manual LakLak facts and commission profiles with unknown fee distinction", () => {
-  const factsHtml = renderToStaticMarkup(
-    <LakLakFactsView
-      facts={[
-        {
-          id: "llf_1",
-          fact_kind: "sale",
-          external_key: "ll-order-01",
-          channel: "laklak_manual",
-          sku: "HSK1-BOOK",
-          lot_id: null,
-          qty: 2,
-          gross_amount_minor: 12000,
-          fee_amount_minor: null,
-          net_amount_minor: null,
-          currency: "TJS",
-          listing_url: null,
-          event_at: "2026-12-28T09:00:00.000Z",
-          evidence_ref: "stmt-01",
-        },
-      ]}
-      onRecorded={() => undefined}
-    />,
-  );
-  expect(factsHtml).toContain("Янги LakLak ёзуви қўшиш");
-  expect(factsHtml).toContain("ll-order-01");
-  expect(factsHtml).toContain("Комиссия: Номаълум");
-
-  const commHtml = renderToStaticMarkup(
-    <LakLakCommissionsView
-      profiles={[
-        {
-          id: "llcp_1",
-          profile_code: "LL-2027-A",
-          category_key: "books",
-          rate_bps: 500,
-          basis: "gross_sale",
-          effective_from: "2027-07-01T00:00:00.000Z",
-          effective_to: null,
-          evidence_ref: "tariff-2027",
-        },
-      ]}
-      onCreated={() => undefined}
-    />,
-  );
-  expect(commHtml).toContain("Комиссия профили қўшиш");
-  expect(commHtml).toContain("LL-2027-A");
-  expect(commHtml).toContain("5.00%");
 });

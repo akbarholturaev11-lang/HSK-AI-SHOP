@@ -54,22 +54,25 @@ const firstPhotos = (items: readonly PublicCatalogCard[]) => items.slice(0, 4).m
  * engines are told stays with resolveSeoPage (PLAN S04.05a).
  */
 async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos"> & { productId?: string }> {
-  const shelf = { ...channels, surface: "shop" } as const;
+  const shelf = { ...channels, surface: "shop", gallery: true } as const;
   const category = /^\/catalog\/([a-z][a-z0-9-]{1,47})$/.exec(basePath)?.[1] ?? null;
   if (basePath === "/" || basePath === "/catalog" || category !== null) {
     const body = await listHomeCatalog(db, { ...shelf, category });
     if (body.active_category !== category) return {};
     return {
-      data: { url: `/api/v1/catalog/home?${category === null ? "" : `category=${category}&`}surface=shop`, body },
+      data: { url: `/api/v1/catalog/home?${category === null ? "" : `category=${category}&`}surface=shop&view=gallery`, body },
       photos: firstPhotos([...body.laklak_items, ...body.recommendations]),
     };
   }
   const slug = /^\/p\/([a-z0-9][a-z0-9-]{1,79})$/.exec(basePath)?.[1];
   const body = slug === undefined ? null : await getPublicProductDetail(db, slug, shelf);
   if (body === null) return {};
+  const preferred = body.skus.find((sku) => sku.sku_id === body.default_sku_id)
+    ?? body.skus.find((sku) => sku.primary !== null) ?? body.skus[0];
+  const hero = preferred?.media[0] ?? body.skus.find((sku) => sku.media.length > 0)?.media[0];
   return {
-    data: { url: `/api/v1/catalog/products/${slug}?surface=shop`, body },
-    photos: [body.skus[0]?.media[0]?.url ?? null],
+    data: { url: `/api/v1/catalog/products/${slug}?surface=shop&view=gallery`, body },
+    photos: [hero?.url ?? null],
     productId: body.product_id,
   };
 }

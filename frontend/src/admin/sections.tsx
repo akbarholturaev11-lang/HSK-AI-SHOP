@@ -371,11 +371,11 @@ export function AdminSectionWorkspace({
       {sectionId === "intake" && (orderView !== undefined ? <IntakeEvidence lang={lang} navigate={navigate} /> : <LiveIntakeSection lang={lang} />)}
       {sectionId === "media" && (orderView !== undefined ? <MediaEvidence lang={lang} recordRef={recordRef} navigate={navigate} /> : <LiveMediaSection lang={lang} />)}
       {sectionId === "payments" && <CustomCommerceEvidence key={recordRef ?? "payments"} lang={lang} area="payments" client={accessClient} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
-      {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} client={accessClient} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {(sectionId === "quotes" || sectionId === "purchase") && <OrderEvidence key={sectionId} area={sectionId} lang={lang} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "carriers" && <CarrierDirectory lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "batches" && <LogisticsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "returns" && <ReturnCases lang={lang} navigate={navigate} uzbek={orderView !== undefined} client={accessClient} />}
-      {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" client={accessClient} navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
+      {sectionId === "refunds" && <CustomCommerceEvidence key={recordRef ? `record:${recordRef}` : "list"} lang={lang} area="refunds" navigate={navigate} recordRef={recordRef} uzbek={orderView !== undefined} hasContextBack={hasContextBack} />}
       {sectionId === "finance" && <FinanceOverview lang={lang} navigate={navigate} uzbek={orderView !== undefined} />}
       {sectionId === "finance-settings" && (
         <FinanceSettingsEvidence lang={lang} navigate={navigate} uzbek={orderView !== undefined} client={accessClient} />

@@ -1,7 +1,7 @@
 // Step 6.4: Public C03.1-C04.1 canonical product detail projection and route tests.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
-import { publicProductDetailResponseSchema } from "@hsk-ai-shop/shared";
+import { publicHomeResponseSchema, publicProductDetailResponseSchema, publicSearchResponseSchema } from "@hsk-ai-shop/shared";
 import { issueCredential, resolveCredential } from "../src/auth/credentials";
 import type { Principal } from "../src/auth/policy";
 import { createOffer, createProduct, publishProduct, resolveSku } from "../src/catalog";
@@ -171,6 +171,68 @@ async function seedProductCatalog() {
     similarProductId: sim.productId,
   };
 }
+
+
+it("returns an opt-in approved gallery and the lowest actionable price without changing the representative SKU", async () => {
+  const ids = await seedProductCatalog();
+  const now = new Date();
+  const observed = new Date(+now - 600_000).toISOString();
+  const expires = new Date(+now + 3600_000).toISOString();
+  const flags = { [CATALOG_FLAGS.laklak]: true, [CATALOG_FLAGS.china]: true };
+  const env = { ...makeEnv(), RELEASE_FLAGS: JSON.stringify(flags) };
+  const draft = await resolveSku(db, owner, { key: nextKey(), productId: ids.productId, attributes: { color: "draft" }, packQty: 1 });
+  if (draft.outcome !== "created") throw new Error("draft fixture");
+  await createOffer(db, owner, { key: nextKey(), skuId: draft.skuId, channel: "china" });
+  await db.batch([
+    db.prepare("UPDATE offers SET observed_at=?, expires_at=? WHERE sku_id IN (?, ?)").bind(observed, expires, ids.skuA, ids.skuB),
+    db.prepare("UPDATE offers SET price_tjs_minor=600 WHERE sku_id=? AND channel='china'").bind(ids.skuA),
+    db.prepare("UPDATE offers SET price_tjs_minor=400 WHERE sku_id=? AND channel='china'").bind(ids.skuB),
+    db.prepare("UPDATE offers SET price_tjs_minor=100 WHERE sku_id=? AND channel='china'").bind(draft.skuId),
+  ]);
+  const photo = (sku: string, digit: string, digest: string, sort: number, status = "APPROVED") => {
+    const id = digit.repeat(22);
+    return [
+      db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
+        VALUES (?,'listing_capture','owner','fixture','image/png',100,?,?,?)`).bind(`ev_${id}`, "f".repeat(64), `evidence/${id}`, `image-${id}`),
+      db.prepare(`INSERT INTO sku_media (id,sku_id,evidence_id,rights_state,accuracy_state,status,alt_tj,alt_ru,webp_object_key,webp_width,webp_height,webp_byte_size,webp_sha256,sort_order,created_by,created_at,updated_at,last_operation_key)
+        VALUES (?,?,?,'VERIFIED_OWNED','APPROVED',?,'Акс','Фото',?,512,512,100,?,?,'fixture',?,?,?)`)
+        .bind(`med_${id}`, sku, `ev_${id}`, status, `media/${id}.webp`, digest.repeat(64), sort, observed, observed, `media-${id}`),
+    ];
+  };
+  await db.batch([
+    ...photo(ids.skuA, "1", "a", 0),
+    ...photo(ids.skuA, "2", "b", 1),
+    ...photo(ids.skuB, "3", "c", 0),
+    ...photo(ids.skuB, "4", "b", 1), // same approved common photo, distinct media row
+    ...photo(draft.skuId, "5", "d", 0),
+    ...photo(ids.skuB, "6", "e", 2, "RETIRED"),
+  ]);
+  const get = async (path: string) => {
+    const result = await app.request(path, {}, env);
+    expect(result.status).toBe(200);
+    return result.json();
+  };
+  const urls = (...digits: string[]) => digits.map((digit) => `/api/v1/catalog/media/med_${digit.repeat(22)}.webp`);
+  const china = publicSearchResponseSchema.parse(await get("/api/v1/catalog/search?mode=china&max_price_tjs=4&view=gallery"));
+  expect(china.items).toHaveLength(1);
+  expect(china.items[0]).toMatchObject({
+    sku_id: ids.skuA, image_url: urls("1")[0], price_tjs_minor: 600, channel: "china",
+    lowest_price: { price_tjs_minor: 400, expires_at: expires },
+  });
+  expect(china.items[0]?.gallery?.map((item) => item.url)).toEqual(urls("1", "2", "3"));
+  const lk = publicHomeResponseSchema.parse(await get("/api/v1/catalog/home?view=gallery")).laklak_items.find((card) => card.product_id === ids.productId);
+  expect(lk?.price_tjs_minor).toBe(3900);
+  expect(lk?.lowest_price).toBeUndefined(); // do not advertise the China floor on a LakLak card
+  const legacy = publicHomeResponseSchema.parse(await get("/api/v1/catalog/home")).laklak_items.find((card) => card.product_id === ids.productId);
+  expect(legacy?.gallery).toBeUndefined();
+  const parent = publicHomeResponseSchema.parse(await get("/api/v1/catalog/home?surface=parent&view=gallery"));
+  expect(parent.laklak_items.every((card) => card.gallery === undefined)).toBe(true);
+  const details = publicProductDetailResponseSchema.parse(await get("/api/v1/catalog/products/hsk-writing-set?view=gallery"));
+  expect(details.default_sku_id).toBe(ids.skuA);
+  expect(details.skus.map((sku) => sku.sku_id)).toEqual([ids.skuA, ids.skuB]);
+  expect(details.skus[0]?.media[1]?.gallery_id).toBe(details.skus[1]?.media[1]?.gallery_id);
+  expect(details.skus[1]?.media.map((item) => item.url)).toEqual(urls("3", "4"));
+});
 
 describe("6.4 public C03.1-C04.1 canonical product detail projection", () => {
   it("projects multi-SKU offers, exact LakLak link-out, local_stockout routing, similar items, and blocks custom/draft products", async () => {
@@ -395,4 +457,46 @@ it("S12.04b serves only owner-reviewed fresh in-stock complementary products on 
   await db.prepare("UPDATE offers SET availability_state = 'out_of_stock', available_qty = 0 WHERE id = ?").bind(wbOffer.offerId).run();
   const oosRes = await app.request("/api/v1/catalog/products/hsk-writing-set/complementary", {}, env);
   expect(await oosRes.json()).toEqual({ status: "NO_SHOW", items: [] });
+});
+
+describe("Kantent public publication feed", () => {
+  it("paginates a burst of product publications without omissions", async () => {
+    const ids = await seedProductCatalog();
+    // Catalog status transitions, not offer or title edits, cause events.
+    for (let i = 0; i < 22; i++) {
+      await db.prepare("UPDATE products SET status = 'UNPUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+      await db.prepare("UPDATE products SET status = 'PUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    }
+    const a = await app.request("/api/v1/catalog/publication-feed?after=0", {}, makeEnv());
+    const first = await a.json() as { products: Array<{ seq: number }>; cursor: number; more: boolean };
+    expect(first.products).toHaveLength(20);
+    expect(first.more).toBe(true);
+    const b = await app.request(`/api/v1/catalog/publication-feed?after=${first.cursor}`, {}, makeEnv());
+    const second = await b.json() as { products: Array<{ seq: number }>; cursor: number; more: boolean };
+    expect(second.products).toHaveLength(4);
+    expect(second.more).toBe(false);
+    const all = [...first.products, ...second.products].map(x => x.seq);
+    expect(new Set(all).size).toBe(24);
+    expect(all).toEqual([...all].sort((x, y) => x - y));
+  });
+  it("records each publish transition, excludes private drafts, and resumes without duplicates", async () => {
+    const ids = await seedProductCatalog();
+    const read = async (after: number) => {
+      const res = await app.request(`/api/v1/catalog/publication-feed?after=${after}`, {}, makeEnv());
+      expect(res.status).toBe(200);
+      return await res.json() as { version: number; products: Array<{ seq: number; product_id: string; slug: string }>; cursor: number; more: boolean };
+    };
+    const first = await read(0);
+    expect(first.version).toBe(1);
+    expect(first.products.map(p => p.product_id).sort()).toEqual([ids.productId, ids.similarProductId].sort());
+    expect(first.more).toBe(false);
+    expect((await read(first.cursor)).products).toEqual([]);
+    await db.prepare("UPDATE products SET title_ru = ?, revision = revision + 1 WHERE id = ?").bind("Новое название", ids.productId).run();
+    expect((await read(first.cursor)).products).toEqual([]);
+    await db.prepare("UPDATE products SET status = 'UNPUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    expect((await read(0)).products.some(p => p.product_id === ids.productId)).toBe(false);
+    await db.prepare("UPDATE products SET status = 'PUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    expect((await read(first.cursor)).products.map(p => p.product_id)).toEqual([ids.productId]);
+    expect((await app.request("/api/v1/catalog/publication-feed?after=-1", {}, makeEnv())).status).toBe(400);
+  });
 });

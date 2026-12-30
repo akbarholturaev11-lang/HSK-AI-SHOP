@@ -26,7 +26,6 @@ import { productDraftSlug } from "./draftSlug";
 import { ownerProductCodesPath, ownerSkuMediaPath } from "../queue-record";
 import { StockEvidence } from "./StockEvidence";
 import { ProductVideoBlock } from "./ProductVideo";
-import { SourceMonitorControls } from "./SourceMonitorControls";
 import { VariantEditor } from "./VariantEditor";
 
 export interface OfferEditorProps {
@@ -612,11 +611,9 @@ export function ProductDetailView({ onEditText, product, lang, busyOffer, notice
             {uzbek && <StockEvidence key={sku.id} lang={lang} sku={sku.id} />}
             {uzbek && mediaPath && <ProductNav go={navigate} path={mediaPath} name={t.mediaLink} className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-cinnabar-dark" />}
             {sku.sources.length > 0 && <div className="mt-4" data-testid={`sku-sources-${sku.id}`}><h3 className="font-semibold">{copy.sourcesHeading}</h3>
-              {uzbek ? <SourceMonitorControls skuId={sku.id} sources={sku.sources} onReload={onReload} /> : (
-                <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
-                  {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
-                </li>)}</ul>
-              )}</div>}
+              <ul className="mt-2 space-y-1 text-sm text-ink-secondary">{sku.sources.map((value) => <li key={value.id}>
+                {sourceProvider(value.provider, t.recorded)} · {value.usable && valid(value.expires_at) ? copy.verified : copy.unverified}
+              </li>)}</ul></div>}
           </> : sku.offers.some((offer) => offer.channel === tab) ? null : <>
             <p className="mt-5 text-sm text-ink-secondary">{t.noOffer}</p>
             {tab === "laklak" && sku.status === "ACTIVE" && onCreateLaklak && <Button className="mt-3" disabled={busyOffer !== null}
@@ -924,12 +921,8 @@ function ProductsList({ client, lang, navigate, uzbek = false }: ProductsViewPro
           <tbody>{shown.map((p) => <tr key={p.id} className="border-b border-divider text-sm" onClick={() => open(p.id)}>
             <td className="h-[86px] px-2.5 break-words"><button type="button" className="min-h-11 text-left font-semibold" onClick={(e) => { e.stopPropagation(); open(p.id, e.currentTarget); }}>{lang === "ru" ? p.title_ru : p.title_tj}</button></td>
             <td className="px-2.5 break-words">{p.variant_keys?.length ? <>{p.variant_keys.slice(0, 2).join(" · ")}{p.variant_keys.length > 2 ? ` +${p.variant_keys.length - 2}` : ""}</> : "—"}</td>
-            <td className="px-2.5 text-ink-secondary" title={p.price_tjs_minor == null ? t.held : undefined}>
-              {p.price_tjs_minor != null && p.price_tjs_minor > 0 ? money(p.price_tjs_minor, "TJS") : "—"}
-            </td>
-            <td className="px-2.5 text-xs text-ink-secondary">
-              {p.stale_offer_count || p.pending_evidence_count ? t.stale : p.published_offer_count > 0 ? (uzbek ? "Сотувда" : t.published) : t.held}
-            </td>
+            <td className="px-2.5 text-ink-secondary" title={t.held}>—</td>
+            <td className="px-2.5 text-xs text-ink-secondary">{p.stale_offer_count || p.pending_evidence_count ? t.stale : t.held}</td>
             <td className="px-2.5 font-semibold text-cinnabar-dark">{t.view}</td>
           </tr>)}</tbody>
         </table>

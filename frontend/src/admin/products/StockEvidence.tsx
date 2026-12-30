@@ -1,5 +1,4 @@
 import { CargoEvidenceField, CargoIssue, useCargoEvidenceAction } from "../carriers/CarrierReviewControls";
-import { KitPackingAndReplenishment } from "./KitPackingAndReplenishment";
 import { StockIntake } from "./StockIntake";
 import { useState } from "react";
 import { z } from "zod";
@@ -50,7 +49,6 @@ function ExactStockEvidence({ lang, sku }: { lang: Lang; sku: string }) {
       </li>)}
     </ol>
     {more && <p className="text-sm">Энг сўнгги 20 та ҳаракат кўрсатилди.</p>}
-    <KitPackingAndReplenishment lang={lang} sku={sku} onChanged={state.retry} />
   </div>;
 }
 

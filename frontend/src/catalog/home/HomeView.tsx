@@ -101,6 +101,10 @@ export function toProductCardItem(
     ...(imageAlt ? { imageAlt } : {}),
     priceTjsMinor: card.price_tjs_minor,
     priceFrom: card.price_preliminary,
+    ...(card.gallery?.length ? { photos: card.gallery.map((photo) => ({ url: photo.url, alt: lang === "ru" ? photo.alt_ru : photo.alt_tj })) } : {}),
+    ...(card.lowest_price && Number.isFinite(Date.parse(card.lowest_price.expires_at))
+      ? { lowestPrice: { minor: card.lowest_price.price_tjs_minor, expiresAt: Date.parse(card.lowest_price.expires_at) } }
+      : {}),
     offerChannel: card.channel,
     offerState,
     ...(offerWindow ? { offerWindow } : {}),

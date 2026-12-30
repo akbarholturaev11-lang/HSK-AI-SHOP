@@ -42,7 +42,8 @@ export function createInitialProductState(
   restored?: { skuId?: string | null; quantity?: number },
 ): ProductSelectionState {
   const restoredSku = restored?.skuId ? product.skus.find((s) => s.sku_id === restored.skuId) : undefined;
-  const defaultSku = restoredSku ?? product.skus.find((s) => s.primary !== null) ?? product.skus[0] ?? null;
+  const preferredSku = product.skus.find((s) => s.sku_id === product.default_sku_id);
+  const defaultSku = restoredSku ?? preferredSku ?? product.skus.find((s) => s.primary !== null) ?? product.skus[0] ?? null;
 
   const initialChannel: CatalogChannel | null = defaultSku
     ? defaultSku.primary ?? defaultSku.offers[0]?.channel ?? null

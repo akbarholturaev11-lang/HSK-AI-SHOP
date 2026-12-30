@@ -44,6 +44,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [shop, parent], default: shop }
+        - name: view
+          in: query
+          required: false
+          description: Opt in to the Shop gallery projection (deduplicated approved images and same-channel price floor where applicable). Legacy readers omit this.
+          schema: { type: string, enum: [gallery] }
       responses:
         "200":
           description: Public home catalog in TJS.
@@ -87,6 +92,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [relevance, price_asc, price_desc], default: relevance }
+        - name: view
+          in: query
+          required: false
+          description: Opt in to the Shop gallery projection (deduplicated approved images and same-channel price floor where applicable). Legacy readers omit this.
+          schema: { type: string, enum: [gallery] }
       responses:
         "200":
           description: Search results, filter-empty, or verified no-match with similar items.
@@ -110,6 +120,11 @@ paths:
           in: query
           required: false
           schema: { type: string, enum: [shop, parent], default: shop }
+        - name: view
+          in: query
+          required: false
+          description: Opt in to the Shop gallery projection (deduplicated approved images and same-channel price floor where applicable). Legacy readers omit this.
+          schema: { type: string, enum: [gallery] }
       responses:
         "200":
           description: Canonical public product detail in TJS.

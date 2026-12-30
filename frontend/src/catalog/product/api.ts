@@ -15,8 +15,10 @@ export interface ProductDetailClient {
 export function createProductDetailClient(deps: { fetch: typeof fetch }): ProductDetailClient {
   return {
     async fetchProduct(slug, surface, options) {
-      const qs = surface ? `?surface=${encodeURIComponent(surface)}` : "";
-      const url = `/api/v1/catalog/products/${encodeURIComponent(slug)}${qs}`;
+      const qs = new URLSearchParams();
+      if (surface) qs.set("surface", surface);
+      if (surface !== "parent") qs.set("view", "gallery");
+      const url = `/api/v1/catalog/products/${encodeURIComponent(slug)}?${qs.toString()}`;
 
       const first = options?.fresh ? undefined : publicProductDetailResponseSchema.safeParse(takeFirstData(url));
       if (first?.success) return first.data;

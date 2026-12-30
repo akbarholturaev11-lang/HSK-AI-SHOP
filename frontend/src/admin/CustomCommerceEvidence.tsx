@@ -8,7 +8,6 @@ import { ownerCommerceRecordPath } from "./queue-record";
 import { OwnerReadMessage, useOwnerRead } from "./OwnerReadSections";
 import { AdminBackButton } from "./navigation/BackButton";
 import { useNestedAdminReadBack } from "./navigation/nested";
-import { MoneyBackPanel } from "./refunds/MoneyBackPanel";
 
 const paymentStates = ["awaiting_transfer", "receipt_submitted_pending_owner", "verified_paid", "expired_unpaid"] as const;
 const refundStates = ["approved_pending", "transfer_in_progress", "unknown_reconciling", "verified_refund", "failed"] as const;
@@ -121,7 +120,7 @@ function Payments({ lang, client, navigate, recordRef, uzbek = false, hasContext
     review={uzbek && recordRef && row ? <div key={recordRef} className="space-y-4"><PaymentReceiptReview lang={lang} reference={recordRef} />
       {client && <BankVerification reference={recordRef} client={client} afterRecorded={setCurrentBankResult} />}</div> : undefined} />;
 }
-function Refunds({ lang, client, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
+function Refunds({ lang, navigate, recordRef, uzbek = false, hasContextBack = false }: Props & { recordRef?: string | undefined }) {
   const path = "/api/v1/owner/custom-commerce/refunds";
   const state = useOwnerRead(recordRef ? `${path}?record=${encodeURIComponent(recordRef)}` : path, refundSchema, 12_000);
   const [selected, select] = useState<number>();
@@ -157,7 +156,6 @@ function Refunds({ lang, client, navigate, recordRef, uzbek = false, hasContextB
         </div> : visible.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">{t.empty}</p> :
           visible.map(({ item, index }) => <EvidenceButton key={index} id={item.order_ref} label={label(item)} open={() => { frames.forward(); select(index); }} />)}
       values={detailBody} status={row && label(row)} extra={row && evidence(row) ? `${t.verifiedAt}: ${displayDate(row.verified_at, lang, uzbek)}` : undefined} />
-    {uzbek && !recordRef && !row && <MoneyBackPanel client={client} navigate={navigate} />}
   </div>;
 }
 function EvidenceButton({ id, label, open }: { id: string; label: string; open: () => void }) {

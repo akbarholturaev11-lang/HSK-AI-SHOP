@@ -1,7 +1,4 @@
 import { PrivateMarketingDrafts } from "./PrivateMarketingDrafts";
-import { PublicationActions } from "./PublicationActions";
-import { SocialChannelManager } from "./SocialChannelManager";
-import { MarketingExperimentsPanel } from "./MarketingExperimentsPanel";
 import { useCallback, useState } from "react";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { AdminBackButton } from "../navigation/BackButton";
@@ -22,8 +19,6 @@ const tcopy = {
     archived: "Дар бойгонӣ", unknown: "Номаълум", emptyGroup: "Дар ин гурӯҳ мавод нест.",
     schedule: "Вақти ба нақша гирифташуда", receipt: "Далели беруна сабт шудааст", reconciled: "Санҷиши сабт",
     priceChanged: "Нархи дар матн зикршуда кӯҳна шудааст.", priceUnverified: "Нархи дар матн зикршуда тасдиқ нашуд.",
-    outOfStock: "Мол дар анбор тамом шудааст — нашр муваққатан боздошта шуд.",
-    paused: "Автоматика боздошта шудааст.", openPost: "Кушодани нашр",
   },
   ru: {
     title: "Маркетинг и публикации", nav: "Аналитика / Органические публикации", panel: "Материалы и следующий шаг",
@@ -36,8 +31,6 @@ const tcopy = {
     archived: "В архиве", unknown: "Неизвестно", emptyGroup: "В этой группе нет материалов.",
     schedule: "Запланировано на", receipt: "Внешнее подтверждение сохранено", reconciled: "Сверка записи",
     priceChanged: "Цена в тексте устарела.", priceUnverified: "Цена в тексте не подтверждена.",
-    outOfStock: "Товар закончился — публикация приостановлена.",
-    paused: "Автоматика приостановлена.", openPost: "Открыть пост",
   },
 } as const;
 const UZ = {
@@ -49,8 +42,6 @@ const UZ = {
   unknown: "Номаълум", emptyGroup: "Бу бўлимда материал йўқ.", emptyChannels: "Ҳали канал ёзуви йўқ.",
   schedule: "Режадаги вақт", receipt: "Ташқи тасдиқ сақланган", reconciled: "Текширилган вақт",
   priceChanged: "Матндаги нарх эскирган.", priceUnverified: "Матндаги нарх тасдиқланмаган.",
-  outOfStock: "Товар қолдиғи тугаган — пост тўхтатиб турилган.",
-  paused: "Автоматика паузада.", openPost: "Постни очиш",
   voluntaryShare: "Ихтиёрий улашиш", verified: "Канал тасдиқланган", unverified: "Тасдиқланмаган",
   review: "Материал тафсилоти", blocker: "Материалда ҳали тўсиқ бор.",
 } as const;
@@ -62,37 +53,19 @@ const chip = "min-h-10 min-w-[99px] shrink-0 rounded-[10px] px-3 text-sm font-me
 const label = "text-sm font-semibold text-cinnabar-dark";
 const time = (date: string, locale: MarketingLocale, uzbek = false) => new Date(date).toLocaleString(uzbek ? "uz-Cyrl-UZ" : locale === "ru" ? "ru-RU" : "tg-TJ", { timeZone: "UTC" }) + " UTC";
 
-export function PublicationCard({ publication: p, locale, uzbek = false, onUpdated }: { publication: Publication; locale: MarketingLocale; uzbek?: boolean; onUpdated?: () => void }) {
+function PublicationCard({ publication: p, locale, uzbek = false }: { publication: Publication; locale: MarketingLocale; uzbek?: boolean }) {
   const t = uzbek ? UZ : tcopy[locale];
-  const blockerText =
-    p.blockerCode === "offer_price_changed"
-      ? t.priceChanged
-      : p.blockerCode === "offer_price_unverified"
-        ? t.priceUnverified
-        : p.blockerCode === "offer_out_of_stock"
-          ? t.outOfStock
-          : p.blockerCode === "automation_paused"
-            ? t.paused
-            : null;
   return <li className="space-y-1 py-3">
     <p className="font-semibold">{platform[p.channel]}{p.provider === "zernio" ? ` · ${provider[p.provider]}` : ""}</p>
     <p className={p.confirmed ? "font-semibold text-jade-ink" : "text-ink-secondary"}>{p.confirmed ? t.confirmed : t.states[p.state]}</p>
-    {!p.confirmed && blockerText &&
-      <p className="text-sm text-cinnabar-dark" data-testid={p.blockerCode === "offer_price_changed" || p.blockerCode === "offer_price_unverified" ? "marketing-price-blocker" : "marketing-post-blocker"}>
-        {blockerText}
+    {!p.confirmed && (p.blockerCode === "offer_price_changed" || p.blockerCode === "offer_price_unverified") &&
+      <p className="text-sm text-cinnabar-dark" data-testid="marketing-price-blocker">
+        {p.blockerCode === "offer_price_changed" ? t.priceChanged : t.priceUnverified}
       </p>}
     {p.confirmed && <p className="text-sm">{t.receipt}</p>}
-    {p.confirmed && p.externalPostUrl && (
-      <p className="text-sm">
-        <a href={p.externalPostUrl} target="_blank" rel="noreferrer" className="text-cinnabar-dark underline">
-          {t.openPost}
-        </a>
-      </p>
-    )}
     {p.publishedAt && <p className="text-sm">{t.dated}: <time dateTime={p.publishedAt}>{time(p.publishedAt, locale, uzbek)}</time></p>}
     {p.scheduledFor && !p.confirmed && <p className="text-sm">{t.schedule}: <time dateTime={p.scheduledFor}>{time(p.scheduledFor, locale, uzbek)}</time></p>}
     {p.reconciledAt && <p className="text-sm">{t.reconciled}: <time dateTime={p.reconciledAt}>{time(p.reconciledAt, locale, uzbek)}</time></p>}
-    {uzbek && onUpdated && <PublicationActions publication={p} onUpdated={onUpdated} />}
   </li>;
 }
 function MaterialDetail({ item, locale, uzbek = false }: { item: Material; locale: MarketingLocale; uzbek?: boolean }) {
@@ -109,7 +82,7 @@ function MaterialDetail({ item, locale, uzbek = false }: { item: Material; local
     <div aria-busy={state.status === "loading" || undefined}>
       {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3} uzbek={uzbek} /> :
         state.data.publications.length === 0 ? <p className="mt-2 text-sm text-ink-secondary">{t.none}</p> :
-        <ul className="mt-2 divide-y divide-divider">{state.data.publications.map(p => <PublicationCard key={p.id} publication={p} locale={locale} uzbek={uzbek} onUpdated={state.retry} />)}</ul>}
+        <ul className="mt-2 divide-y divide-divider">{state.data.publications.map(p => <PublicationCard key={p.id} publication={p} locale={locale} uzbek={uzbek} />)}</ul>}
     </div>
   </section>;
 }
@@ -120,16 +93,9 @@ function Channels({ locale, uzbek = false }: { locale: MarketingLocale; uzbek?: 
   return <section className={`${card} mt-[26px]`} data-testid="marketing-channels">
     <h2 className="text-[19px] font-bold">{uzbek ? "Канал рухсатлари" : c.channelsTitle}</h2><p className="mt-2 text-sm text-ink-secondary">{t.channelNote}</p>
     {state.status !== "ready" ? <OwnerReadMessage lang={locale === "tg" ? "tj" : "ru"} state={state} rows={3} uzbek={uzbek} /> :
-      uzbek ? (
-        <SocialChannelManager
-          destinations={state.data.destinations}
-          postingEnabled={state.data.posting_enabled}
-          onChanged={state.retry}
-        />
-      ) :
-      state.data.destinations.length === 0 ? <p className="mt-4 text-sm">{c.emptyChannels}</p> :
+      state.data.destinations.length === 0 ? <p className="mt-4 text-sm">{uzbek ? UZ.emptyChannels : c.emptyChannels}</p> :
       <ul className="mt-3 divide-y divide-divider">{state.data.destinations.map(d => <li key={d.id} className="flex flex-wrap justify-between gap-3 py-3 text-sm">
-        <span className="break-all font-semibold">{d.handle} · {d.platform === "future_approved" ? t.unknown : platform[d.platform]}</span><span className="text-ink-secondary">{!d.enabled ? t.states.HELD : d.capabilityState === "PAUSED" ? t.states.HELD : d.capabilityState === "REVOKED" ? t.states.CANCELLED : d.capabilityState === "VERIFIED" ? c.verifiedBadge : c.unverifiedBadge}</span>
+        <span className="break-all font-semibold">{d.handle} · {d.platform === "future_approved" ? t.unknown : platform[d.platform]}</span><span className="text-ink-secondary">{!d.enabled ? t.states.HELD : d.capabilityState === "PAUSED" ? t.states.HELD : d.capabilityState === "REVOKED" ? t.states.CANCELLED : d.capabilityState === "VERIFIED" ? uzbek ? UZ.verified : c.verifiedBadge : uzbek ? UZ.unverified : c.unverifiedBadge}</span>
       </li>)}</ul>}
   </section>;
 }
@@ -205,7 +171,6 @@ function ShopMarketing({ locale }: { locale: MarketingLocale }) {
           <p className="mt-3 text-sm text-ink-secondary">{UZ.read}</p>
         </section>
         {tab===0&&<PrivateMarketingDrafts/>}
-        <MarketingExperimentsPanel />
       </>
     )}
   </div>;

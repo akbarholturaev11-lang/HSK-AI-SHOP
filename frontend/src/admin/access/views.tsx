@@ -133,7 +133,6 @@ export function AccessView({
   me,
   agentAccess,
   presentationSettings,
-  checkoutTerms,
   pauses,
   busy,
   message,
@@ -148,7 +147,6 @@ export function AccessView({
   me: OwnerMe;
   agentAccess?: ReactNode;
   presentationSettings?: ReactNode;
-  checkoutTerms?: ReactNode;
   pauses: PauseState[] | null;
   busy: PauseScope | null;
   message: AccessMessage;
@@ -241,7 +239,6 @@ export function AccessView({
           <p className="mt-6 rounded-xl bg-card-surface p-4 text-sm text-ink-secondary">{copy.pauseNote}</p>
         </section>
       </div>
-      {checkoutTerms}
     </main>
   );
 }

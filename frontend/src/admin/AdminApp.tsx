@@ -13,7 +13,6 @@ import type { AdminOrderView } from "./AdminOrdersWorkspace";
 import type { DemandPeriod } from "./demand/demandRead";
 import { ApiError, OWNER_SESSION_INVALID_EVENT, type AccessClient } from "./access/api";
 import { AgentAccessRow } from "./access/AgentAccessRow";
-import { CheckoutTermsPanel } from "./access/CheckoutTermsPanel";
 import { ADMIN_ACCESS_UZ, initialLang } from "./access/copy";
 import {
   AccessView,
@@ -293,7 +292,6 @@ export function AdminApp({ client, path, grant, agentGrant = null, supported, st
                   <input type="checkbox" checked={showAgentDetails} onChange={(event) => setShowAgentDetails(event.target.checked)} />
                   Агент вазифаларида техник маълумотларни кўрсатиш
                 </label>}
-                checkoutTerms={<CheckoutTermsPanel client={client} />}
                 pauses={pauses}
                 busy={busy}
                 message={message}
