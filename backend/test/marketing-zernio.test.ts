@@ -511,4 +511,81 @@ describe("4.3 MCP post_list / post_save and scheduled Zernio dispatch", () => {
       to_fix: [expect.stringContaining("post_list")],
     });
   });
+
+  it("lets only the owner update social destination state with revision fencing and reports posting_enabled on GET", async () => {
+    const { token: ownerToken } = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+    const { token: agentToken } = await issueCredential(db, { kind: "agent", ref: "agent_m", ttlSeconds: 3600, scopes: ["marketing.publish", "routine.work"] });
+    const ownerHeaders = {
+      Cookie: `__Host-hsk_shop_owner=${ownerToken}`,
+      Origin: "http://localhost:5173",
+      "Content-Type": "application/json",
+    };
+    const envOff = testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media });
+    const envOn = testEnvBindings({ SHOP_DB: db, SHOP_MEDIA: media, RELEASE_FLAGS: '{"marketing.posts":true}', SHOP_ZERNIO_API_KEY: "test-zernio-fixture_01" });
+
+    // Owner creates an UNVERIFIED destination first.
+    const created = await app.request("http://localhost:5173/api/v1/owner/marketing/destinations", {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        platform: "instagram",
+        provider: "zernio",
+        handle: "@hskai.shop",
+        external_account_ref: "acc_zernio_ig_state_1",
+        capability_state: "UNVERIFIED",
+        enabled: false,
+      }),
+    }, envOff);
+    expect(created.status).toBe(201);
+    const { destination } = (await created.json()) as { destination: { id: string; revision: number; enabled: boolean; capabilityState: string } };
+    expect(destination).toMatchObject({ revision: 1, enabled: false, capabilityState: "UNVERIFIED" });
+
+    // GET reports posting_enabled accurately.
+    expect(await (await app.request("http://localhost:5173/api/v1/owner/marketing/destinations", { headers: ownerHeaders }, envOff)).json())
+      .toMatchObject({ posting_enabled: false });
+    expect(await (await app.request("http://localhost:5173/api/v1/owner/marketing/destinations", { headers: ownerHeaders }, envOn)).json())
+      .toMatchObject({ posting_enabled: true });
+
+    // Agents cannot mutate destination state.
+    const agentTry = await app.request(`http://localhost:5173/api/v1/agent/marketing/destinations/${destination.id}/state`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${agentToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: 1, enabled: true, capability_state: "VERIFIED" }),
+    }, envOn);
+    expect(agentTry.status).toBe(403);
+
+    // Enabling while still UNVERIFIED is refused.
+    const badEnable = await app.request(`http://localhost:5173/api/v1/owner/marketing/destinations/${destination.id}/state`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ expected_revision: 1, enabled: true }),
+    }, envOn);
+    expect(badEnable.status).toBe(400);
+
+    // Owner verifies and enables with expected_revision 1 -> revision 2.
+    const verified = await app.request(`http://localhost:5173/api/v1/owner/marketing/destinations/${destination.id}/state`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ expected_revision: 1, capability_state: "VERIFIED", enabled: true }),
+    }, envOn);
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toMatchObject({ destination: { id: destination.id, revision: 2, enabled: true, capabilityState: "VERIFIED" } });
+
+    // Stale expected_revision 1 returns 409 revision_conflict.
+    const stale = await app.request(`http://localhost:5173/api/v1/owner/marketing/destinations/${destination.id}/state`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ expected_revision: 1, enabled: false }),
+    }, envOn);
+    expect(stale.status).toBe(409);
+
+    // Pausing disables automatically and bumps revision to 3.
+    const paused = await app.request(`http://localhost:5173/api/v1/owner/marketing/destinations/${destination.id}/state`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ expected_revision: 2, capability_state: "PAUSED" }),
+    }, envOn);
+    expect(paused.status).toBe(200);
+    expect(await paused.json()).toMatchObject({ destination: { id: destination.id, revision: 3, enabled: false, capabilityState: "PAUSED" } });
+  });
 });

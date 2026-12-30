@@ -7,7 +7,7 @@ The existing owner session can read `GET /api/v1/owner/reports/campaign-outcomes
 | Milestone | Existing source and writer |
 | --- | --- |
 | Short-link visit and QR scan | `links/service.ts`, `public_link_events`. The resolver now records the matching canonical fact atomically. A duplicate visit produces one source event and one fact. Paused links do not produce a visit fact. |
-| Product view | `analytics/product-view.ts` called via `waitUntil` from `GET /api/v1/catalog/products/:slug` (`surface=shop`). Filters bots and prefetch headers and deduplicates per product/day with a one-way daily visitor hash (zero raw IP or PII stored). Manual analytics writes cannot use the reserved `product-view:` prefix. |
+| Product view | `analytics/product-view.ts` called via `waitUntil` from `GET /api/v1/catalog/products/:slug` (`surface=shop`) and direct SSR `/p/:slug` (`/ru/p/:slug`). Filters bots and prefetch headers and deduplicates per product/day with a one-way daily visitor hash (zero raw IP or PII stored). Manual analytics writes cannot use the reserved `product-view:` prefix. |
 | Request | `orders/intent.ts`, `orders.created_at` and the order material event |
 | Quote | `quotes/issue.ts`, issued `quote_versions`, distinct by order |
 | Checkout consent | `quotes/customer-checkout.ts`, the exact `quote_accepted` material event |

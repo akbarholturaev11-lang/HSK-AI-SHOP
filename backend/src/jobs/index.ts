@@ -284,6 +284,8 @@ export interface CreateInput {
   // that is higher (S06.07a: source checks inherit obligation priority).
   inheritPriority?: number;
   maxAttempts?: number;
+  // Allowed only for internal Worker cron service turns with no caller credential.
+  systemNoCredential?: boolean;
   now?: Date;
 }
 
@@ -378,12 +380,16 @@ export async function createJob(db: D1Database, principal: Principal, input: Cre
     revision: 1,
   };
   let result;
+  const credentialId =
+    input.systemNoCredential === true && principal.kind === "service"
+      ? null
+      : principal.credentialId;
   try {
     result = await runCreate(db, {
       table: "agent_jobs",
       id,
       operation: { key: input.key, actor, action: "job.create", payloadHash: hash },
-      credentialId: principal.credentialId,
+      credentialId,
       pauseScopes: pauseFor(principal),
       values: {
         kind: row.kind,

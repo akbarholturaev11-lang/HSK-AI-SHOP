@@ -2,6 +2,7 @@
 // Read-only over existing public catalog projections — zero DB migrations, zero private leaks.
 import { Hono } from "hono";
 import type { PublicCatalogCard } from "@hsk-ai-shop/shared";
+import { isBotOrPrefetch, productViewVisitorSeed, recordProductView } from "../analytics/product-view";
 import { getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
 import { CATALOG_FLAGS, publicChannels, type PublicChannels } from "../catalog/offers";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -52,7 +53,7 @@ const firstPhotos = (items: readonly PublicCatalogCard[]) => items.slice(0, 4).m
  * catalog gives it to a guest. It is for the buyer's screen only: what search
  * engines are told stays with resolveSeoPage (PLAN S04.05a).
  */
-async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos">> {
+async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos"> & { productId?: string }> {
   const shelf = { ...channels, surface: "shop" } as const;
   const category = /^\/catalog\/([a-z][a-z0-9-]{1,47})$/.exec(basePath)?.[1] ?? null;
   if (basePath === "/" || basePath === "/catalog" || category !== null) {
@@ -66,7 +67,11 @@ async function readFirstScreen(db: D1Database, channels: PublicChannels, basePat
   const slug = /^\/p\/([a-z0-9][a-z0-9-]{1,79})$/.exec(basePath)?.[1];
   const body = slug === undefined ? null : await getPublicProductDetail(db, slug, shelf);
   if (body === null) return {};
-  return { data: { url: `/api/v1/catalog/products/${slug}?surface=shop`, body }, photos: [body.skus[0]?.media[0]?.url ?? null] };
+  return {
+    data: { url: `/api/v1/catalog/products/${slug}?surface=shop`, body },
+    photos: [body.skus[0]?.media[0]?.url ?? null],
+    productId: body.product_id,
+  };
 }
 
 function buildAlternates(origin: string, basePath: string) {
@@ -482,12 +487,31 @@ async function handlePublicHtml(c: AppContext, rawPath: string) {
     readFirstScreen(c.env.SHOP_DB, publicChannels(c.get("config")), basePath),
     loadHtmlShell(c, origin),
   ]);
+  const { productId, ...firstScreen } = first;
+  if (resolved.status === 200 && productId !== undefined && !isBotOrPrefetch(c.req.raw.headers)) {
+    let ctx: Pick<ExecutionContext, "waitUntil"> | null;
+    try {
+      ctx = c.executionCtx;
+    } catch {
+      ctx = null;
+    }
+    if (ctx !== null) {
+      const seed = productViewVisitorSeed(c.req.raw.headers);
+      ctx.waitUntil(
+        recordProductView(c.env.SHOP_DB, {
+          productId,
+          surface: "web",
+          visitorSeed: seed,
+        }).catch(() => undefined),
+      );
+    }
+  }
   const verification = readVerificationCodes(c.env);
   const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
   const html =
     shellHtml !== null
       ? injectSeoIntoHtml(shellHtml, headWithVerify, resolved.noscriptHtml, {
-          paint: firstPaint(basePath, resolved.status === 200, first.photos), ...first,
+          paint: firstPaint(basePath, resolved.status === 200, firstScreen.photos), ...firstScreen,
         })
       : renderSeoDocument(headWithVerify, resolved.noscriptHtml);
   const headers: Record<string, string> = {

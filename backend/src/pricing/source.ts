@@ -362,6 +362,7 @@ export interface ScheduleSourceChecksInput {
   // supported source on the same SKU already has fresh verified cost evidence.
   onlyWhenNeeded?: boolean;
   inheritPriority?: number;
+  systemNoCredential?: boolean;
   now?: Date;
 }
 
@@ -523,6 +524,7 @@ export async function scheduleDueSourceChecks(
       agentScope: "catalog.prepare",
       priority: "price_check",
       ...(input.inheritPriority === undefined ? {} : { inheritPriority: input.inheritPriority }),
+      ...(input.systemNoCredential === true ? { systemNoCredential: true } : {}),
       now,
     });
 
@@ -545,4 +547,30 @@ export async function scheduleDueSourceChecks(
   }
 
   return { outcome: "ok", ...empty };
+}
+
+const SCHEDULED_SOURCE_CHECK_PRINCIPAL: Principal = {
+  kind: "service",
+  ref: "shop-scheduled-source-checks",
+  credentialId: "",
+  expiresAt: "2999-12-31T23:59:59.000Z",
+  scopes: ["catalog.prepare"],
+};
+
+/**
+ * Scheduled Worker turn (PLAN S06.04a): queues overdue 12h/24h monitored
+ * supplier sources as `catalog.source_check` agent jobs, respecting automation
+ * pause and per-window deduplication.
+ */
+export function scheduleSystemDueSourceChecks(
+  db: D1Database,
+  now: Date = new Date(),
+): Promise<ScheduleSourceChecksResult> {
+  const hourBucket = Math.floor(now.getTime() / 3_600_000);
+  return scheduleDueSourceChecks(db, SCHEDULED_SOURCE_CHECK_PRINCIPAL, {
+    keyPrefix: `cron_srcchk_${String(hourBucket)}`,
+    onlyWhenNeeded: true,
+    systemNoCredential: true,
+    now,
+  });
 }

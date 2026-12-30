@@ -33,6 +33,7 @@ import { sendParentSnapshot } from "./parent/snapshot";
 import { sendOwnerNotices } from "./parent/owner-notices";
 import { remindBuyersToCollect } from "./reports/schedule";
 import { updateBankRates } from "./pricing/bank-rates";
+import { scheduleSystemDueSourceChecks } from "./pricing/source";
 import { customerAuth } from "./routes/customer-auth";
 import { customerRequests } from "./routes/customer-requests";
 import { customerPaymentHistory } from "./routes/customer-payment-history";
@@ -253,6 +254,7 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
     // Planned notices still go out; the next turn tries the deletions again.
     console.error("account deletion turn failed");
   }
+  await sourceCheckTurn(env, now);
   await buyerNoticeTurn(env, config, now, "all");
   await ownerNoticeTurn(env, config, now, true);
 }
@@ -300,10 +302,21 @@ async function marketingTurn(env: Env, config: ValidatedEnv, now: Date): Promise
   }
 }
 
+// PLAN S06.04a. Queues overdue 12h/24h monitored supplier sources as
+// `catalog.source_check` agent jobs; respects automation pause and dedupes.
+async function sourceCheckTurn(env: Env, now: Date): Promise<void> {
+  try {
+    await scheduleSystemDueSourceChecks(env.SHOP_DB, now);
+  } catch {
+    console.error("source check schedule turn failed");
+  }
+}
+
 // No Cron is configured by this patch. A separately approved trigger can
 // drain only already-planned customer Telegram deliveries and, when its own
 // switch is on, send the catalog snapshot to HSK AI, post queued organic social
-// posts to owner-named accounts, and look up the banks' rates, never commerce.
+// posts to owner-named accounts, queue overdue monitored source checks, and
+// look up the banks' rates, never commerce.
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);

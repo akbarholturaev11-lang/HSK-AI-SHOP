@@ -12,13 +12,19 @@ export const materialSchema = z.object({
 });
 export type Material = z.infer<typeof materialSchema>;
 export const materialsSchema = z.object({ materials: z.array(materialSchema).max(200) });
-export const destinationsSchema = z.object({ destinations: z.array(z.object({
+export const destinationSchema = z.object({
   id: z.string(),
   platform: z.enum(["instagram", "telegram", "future_approved"]),
   handle: z.string(),
   enabled: z.boolean(),
   capabilityState: z.enum(["UNVERIFIED", "VERIFIED", "PAUSED", "REVOKED"]),
-})) });
+  revision: z.number().int().positive().default(1),
+});
+export type Destination = z.infer<typeof destinationSchema>;
+export const destinationsSchema = z.object({
+  destinations: z.array(destinationSchema),
+  posting_enabled: z.boolean().optional(),
+});
 export const publicationSchema = z.object({
   id: z.string(),
   channel: z.enum(["instagram", "telegram"]),
@@ -26,6 +32,7 @@ export const publicationSchema = z.object({
   state: z.enum(["QUEUED", "DISPATCHING", "PUBLISHED", "UNKNOWN", "BLOCKED", "HELD", "CANCELLED"]),
   blockerCode: z.string().nullable().optional(),
   externalPostId: z.string().nullable(),
+  externalPostUrl: z.string().url().nullable().optional(),
   zernioReceiptRef: z.string().nullable(),
   scheduledFor: z.iso.datetime({ offset: true }).nullable(),
   publishedAt: z.iso.datetime({ offset: true }).nullable(),

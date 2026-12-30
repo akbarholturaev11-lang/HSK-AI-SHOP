@@ -449,4 +449,41 @@ describe("Shop Edge SEO & GEO", () => {
     expect(oldShellPath.status).toBe(308);
     expect(oldShellPath.headers.get("Location")).toBe("/");
   });
+
+  it("records one daily deduplicated non-bot product_view on direct SSR /p/:slug and /ru/p/:slug opens via waitUntil", async () => {
+    const pending: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(p: Promise<unknown>) { pending.push(p); },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+    const env = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN: ORIGIN });
+    const browser = {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+      "CF-Connecting-IP": "203.0.113.17",
+      "Accept-Language": "tg,ru;q=0.9",
+    };
+
+    const visit = async (path: string, headers: Record<string, string>) => {
+      const res = await app.request(path, { headers }, env, ctx);
+      await Promise.all(pending.splice(0));
+      return res;
+    };
+
+    // Bot and 404 product opens do not count.
+    expect((await visit("/p/hsk-3-textbook", { ...browser, "User-Agent": "TelegramBot (like TwitterBot)" })).status).toBe(200);
+    expect((await visit("/p/missing-slug-404", browser)).status).toBe(404);
+
+    // Direct TJ open + RU open + JSON API open by the same visitor on the same day deduplicate to 1.
+    expect((await visit("/p/hsk-3-textbook", browser)).status).toBe(200);
+    expect((await visit("/ru/p/hsk-3-textbook", browser)).status).toBe(200);
+    expect((await visit("/api/v1/catalog/products/hsk-3-textbook", browser)).status).toBe(200);
+
+    // Distinct visitor on /ru/p/:slug increments to 2.
+    expect((await visit("/ru/p/hsk-3-textbook", { ...browser, "CF-Connecting-IP": "203.0.113.88" })).status).toBe(200);
+
+    const row = await db
+      .prepare("SELECT COUNT(*) AS n FROM analytics_canonical_events WHERE event_kind = 'product_view' AND product_id = 'prd_hsk3_book' AND dedupe_scope = 'source' AND dedupe_key GLOB 'product-view:*'")
+      .first<{ n: number }>();
+    expect(row?.n).toBe(2);
+  });
 });

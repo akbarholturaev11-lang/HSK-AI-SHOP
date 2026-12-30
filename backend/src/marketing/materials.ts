@@ -159,6 +159,18 @@ export type RegisterDestinationResult =
       readonly error: string;
     };
 
+export interface UpdateDestinationInput {
+  readonly destinationId: string;
+  readonly expectedRevision: number;
+  readonly enabled?: boolean;
+  readonly capabilityState?: DestinationCapabilityState;
+  readonly now?: Date;
+}
+
+export type UpdateDestinationResult =
+  | { readonly outcome: "updated"; readonly destination: SocialDestinationView }
+  | { readonly outcome: "forbidden" | "not_found" | "conflict" | "invalid_request"; readonly error: string };
+
 export type CreateMaterialResult =
   | { readonly outcome: "created"; readonly material: MarketingMaterialView }
   | { readonly outcome: "forbidden" | "invalid_request" | "duplicate" | "not_found"; readonly error: string };
@@ -344,6 +356,63 @@ export async function registerSocialDestination(
     .first<SocialDestinationRow>();
   if (!row) return { outcome: "invalid_request", error: "failed to read created destination" };
   return { outcome: "created", destination: toDestinationView(row) };
+}
+
+export async function updateSocialDestination(
+  db: D1Database,
+  principal: Principal,
+  input: UpdateDestinationInput,
+): Promise<UpdateDestinationResult> {
+  if (principal.kind !== "owner") {
+    return { outcome: "forbidden", error: "only owner may update organic social destinations" };
+  }
+  if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
+    return { outcome: "invalid_request", error: "expectedRevision must be a positive integer" };
+  }
+  if (input.enabled === undefined && input.capabilityState === undefined) {
+    return { outcome: "invalid_request", error: "at least one destination change is required" };
+  }
+
+  const current = await db
+    .prepare("SELECT * FROM social_destinations WHERE id = ?")
+    .bind(input.destinationId)
+    .first<SocialDestinationRow>();
+  if (!current) return { outcome: "not_found", error: "destination not found" };
+  if (current.revision !== input.expectedRevision) {
+    return { outcome: "conflict", error: "destination revision conflict" };
+  }
+
+  const nextState: DestinationCapabilityState = input.capabilityState ?? current.capability_state;
+  let nextEnabled = input.enabled !== undefined ? (input.enabled ? 1 : 0) : current.enabled;
+  if (nextState !== "VERIFIED") {
+    if (input.enabled === true) {
+      return { outcome: "invalid_request", error: "only VERIFIED destinations may be enabled" };
+    }
+    nextEnabled = 0;
+  }
+
+  const nowStr = iso(input.now);
+  const nextVerifiedAt =
+    nextState === "VERIFIED" ? (current.verified_at ?? nowStr) : current.verified_at;
+
+  const res = await db
+    .prepare(
+      `UPDATE social_destinations
+       SET enabled = ?, capability_state = ?, verified_at = ?, revision = ?, updated_at = ?
+       WHERE id = ? AND revision = ?`,
+    )
+    .bind(nextEnabled, nextState, nextVerifiedAt, current.revision + 1, nowStr, current.id, current.revision)
+    .run();
+  if (res.meta.changes !== 1) {
+    return { outcome: "conflict", error: "destination revision conflict" };
+  }
+
+  const updated = await db
+    .prepare("SELECT * FROM social_destinations WHERE id = ?")
+    .bind(current.id)
+    .first<SocialDestinationRow>();
+  if (!updated) return { outcome: "not_found", error: "destination missing after update" };
+  return { outcome: "updated", destination: toDestinationView(updated) };
 }
 
 async function evaluateDraftBlockers(
