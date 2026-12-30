@@ -81,7 +81,7 @@ app.use("*", async (c, next) => {
   }
   await next();
   for (const [name, value] of Object.entries(cors)) c.header(name, value);
-  c.header("Access-Control-Expose-Headers", "X-Request-Id");
+  c.header("Access-Control-Expose-Headers", "X-Request-Id, Content-Disposition");
 });
 
 // Public.

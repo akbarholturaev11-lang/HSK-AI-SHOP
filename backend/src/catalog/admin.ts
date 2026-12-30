@@ -277,6 +277,7 @@ export async function getAdminProduct(
       observed_at: src.observedAt,
       expires_at: src.expiresAt,
       usable: src.usable,
+      monitor_interval_hours: src.monitorIntervalHours,
       revision: src.revision,
     })),
   }));

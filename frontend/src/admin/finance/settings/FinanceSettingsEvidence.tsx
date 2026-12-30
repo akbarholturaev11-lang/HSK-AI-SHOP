@@ -4,6 +4,7 @@ import type { Lang } from "../../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../../OwnerReadSections";
 import { BlockMessage } from "../../../ui/Card";
 import type { AccessClient } from "../../access/api";
+import { ExchangeRatesPanel } from "./ExchangeRatesPanel";
 import { FinanceSettingsForm } from "./FinanceSettingsForm";
 
 const nonnegative = z.number().int().nonnegative();
@@ -71,6 +72,7 @@ export function FinanceSettingsEvidence({ lang, navigate, uzbek = false, client 
         </div>
       </aside>
     </div>
+    <ExchangeRatesPanel editable={Boolean(client)} />
   </section>;
   const rows = view === 2 ? [4, 5] : view === 4 ? [5, 6] : [0, 1, 2, 3, 4, 5, 6];
   return <section data-testid="finance-settings-evidence">
