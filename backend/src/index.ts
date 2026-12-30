@@ -21,7 +21,7 @@ import { jobs } from "./routes/jobs";
 import { expireLeases } from "./jobs";
 import { ownerLinks, publicLinks } from "./links";
 import { ownerAnalytics } from "./analytics";
-import { ownerFeedback } from "./feedback";
+import { ownerFeedback, runAbandonmentFeedbackTurn } from "./feedback";
 import { ownerRecommendations } from "./recommendations";
 import { ownerReports } from "./reports";
 import { customerRewards, ownerRewards } from "./rewards";
@@ -33,6 +33,7 @@ import { publicChannels } from "./catalog/offers";
 import { sendParentSnapshot } from "./parent/snapshot";
 import { sendOwnerNotices } from "./parent/owner-notices";
 import { remindBuyersToCollect } from "./reports/schedule";
+import { processDueExpiredQuotes } from "./quotes/expiry";
 import { updateBankRates } from "./pricing/bank-rates";
 import { scheduleSystemDueSourceChecks } from "./pricing/source";
 import { customerAuth } from "./routes/customer-auth";
@@ -257,9 +258,32 @@ async function customerTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
     // Planned notices still go out; the next turn tries the deletions again.
     console.error("account deletion turn failed");
   }
+  await quoteExpiryTurn(env, now);
+  await feedbackTurn(env, config, now);
   await sourceCheckTurn(env, now);
   await buyerNoticeTurn(env, config, now, "all");
   await ownerNoticeTurn(env, config, now, true);
+}
+
+// Task 9.4. Expires overdue unpaid quotes (holding unresolved funds and honoring
+// auto-renew when enabled). Never throws into sibling Cron turns.
+async function quoteExpiryTurn(env: Env, now: Date): Promise<void> {
+  try {
+    await processDueExpiredQuotes(env.SHOP_DB, now);
+  } catch {
+    console.error("quote expiry turn failed");
+  }
+}
+
+// Task 16.5. Opens and dispatches due neutral abandonment feedback attempts.
+// Strictly no-op while `feedback_feature_config.enabled = 0` or paused.
+async function feedbackTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+  if (config.telegram === null) return;
+  try {
+    await runAbandonmentFeedbackTurn(env.SHOP_DB, config.telegram, { now });
+  } catch {
+    console.error("feedback turn failed");
+  }
 }
 
 async function buyerNoticeTurn(env: Env, { telegram, origin }: ValidatedEnv, now: Date, send: "new" | "all"): Promise<void> {

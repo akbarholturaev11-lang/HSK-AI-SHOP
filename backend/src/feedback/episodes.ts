@@ -323,7 +323,7 @@ async function hasActiveAccountDeletion(db: D1Database, customerId: string): Pro
   return row !== null;
 }
 
-async function isAutomationPaused(db: D1Database): Promise<boolean> {
+export async function isAutomationPaused(db: D1Database): Promise<boolean> {
   const row = await db
     .prepare("SELECT active FROM shop_pauses WHERE id = 'automation'")
     .first<{ active: number }>();

@@ -18,6 +18,11 @@ export const MARKETING_POSTS_FLAG = "marketing.posts";
 // PLAN S10.02a–S10.05a (P7). Per-unit PRO QR claims and milestone LakLak
 // coupon campaigns. Strictly OFF by default and independent of P3 sign-in.
 export const P7_REWARDS_FLAG = "p7.rewards";
+// Owner rule (2026-12-30): once the connected HSK AI Admin Panel covers all
+// operational workflows, standalone `/admin/*` screens on Shop redirect to the
+// parent Admin Panel while `/admin/settings`, `/admin/enroll` and MCP OAuth
+// stay open for agent connections.
+export const STANDALONE_ADMIN_CLOSED_FLAG = "admin.standalone_closed";
 
 // How long a buyer's photo of the wanted item is kept: long enough for the
 // search, the purchase, the delivery and a return.
@@ -128,6 +133,9 @@ export interface ValidatedEnv {
   marketingPostsEnabled: boolean;
   // P7 reward campaigns & claims (Tasks 18.3–18.5). Off by default.
   rewardsEnabled: boolean;
+  // Redirects standalone Shop admin screens (except `/admin/settings` and
+  // `/admin/enroll`) to `bridge.parentOrigin/admin/` when bridge is configured.
+  standaloneAdminClosed: boolean;
 }
 
 export interface ZernioSettings {
@@ -268,6 +276,7 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const zernio = switches.has(MARKETING_POSTS_FLAG) ? readZernio(record, envName as ShopEnvName) : null;
   const marketingPostsEnabled = zernio !== null;
   const rewardsEnabled = switches.has(P7_REWARDS_FLAG);
+  const standaloneAdminClosed = switches.has(STANDALONE_ADMIN_CLOSED_FLAG);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
     // A misspelled name is read by nothing: its own feature stays closed and the
@@ -279,10 +288,10 @@ export function validateEnv(raw: unknown): ValidatedEnv {
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, unknownSettings };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, standaloneAdminClosed, unknownSettings };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, unknownSettings: [] };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, standaloneAdminClosed, unknownSettings: [] };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -359,7 +368,7 @@ function parseReleaseFlags(
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
-    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG || flag === MARKETING_POSTS_FLAG || flag === P7_REWARDS_FLAG) && on === true && laklakMode) {
+    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG || flag === MARKETING_POSTS_FLAG || flag === P7_REWARDS_FLAG || flag === STANDALONE_ADMIN_CLOSED_FLAG) && on === true && laklakMode) {
       // Not ambient: each is read only by its own part, together with its settings.
       switches.add(flag);
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {

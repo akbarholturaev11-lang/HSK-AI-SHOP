@@ -478,12 +478,30 @@ const PAGE_POLICY = [
 ].join("; ");
 
 async function handlePublicHtml(c: AppContext, rawPath: string) {
-  const origin = c.get("config").origin;
+  const config = c.get("config");
+  const origin = config.origin;
   const langParam = c.req.query("lang");
   const forcedLang: SeoLang | undefined =
     langParam === "ru" ? "ru" : langParam === "tg" || langParam === "tj" ? "tg" : undefined;
 
   const { basePath } = normalizeBasePath(rawPath);
+  const trimmedBase = basePath.length > 1 ? basePath.replace(/\/+$/, "") : basePath;
+  // Owner rule (2026-12-30): standalone Shop admin screens redirect to the
+  // connected HSK AI Admin Panel once closed, leaving only `/admin/settings`
+  // (agent connections) and `/admin/enroll` (passkey enrollment) in the Shop.
+  if (
+    config.standaloneAdminClosed &&
+    config.bridge !== null &&
+    (trimmedBase === "/admin" || trimmedBase.startsWith("/admin/")) &&
+    trimmedBase !== "/admin/settings" &&
+    trimmedBase !== "/admin/enroll"
+  ) {
+    return c.body(null, 302, {
+      Location: `${config.bridge.parentOrigin}/admin/`,
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+    });
+  }
   // Side by side: the page waits for the slowest one only.
   const [resolved, first, shellHtml] = await Promise.all([
     resolveSeoPage(c.env.SHOP_DB, origin, c.get("config").releaseFlags, rawPath, forcedLang, c.get("config").customerSignIn !== null),

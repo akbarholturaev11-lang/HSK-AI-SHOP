@@ -22,10 +22,12 @@ export {
 
 export {
   acceptQuoteVersion,
+  processDueExpiredQuotes,
   processExpiredQuote,
   setQuoteAutoRenew,
   type AcceptQuoteInput,
   type AcceptQuoteResult,
+  type ProcessDueExpiredQuotesSummary,
   type ProcessExpiredQuoteInput,
   type ProcessExpiredQuoteResult,
   type SetQuoteAutoRenewInput,
