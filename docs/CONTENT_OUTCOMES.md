@@ -7,7 +7,7 @@ The existing owner session can read `GET /api/v1/owner/reports/campaign-outcomes
 | Milestone | Existing source and writer |
 | --- | --- |
 | Short-link visit and QR scan | `links/service.ts`, `public_link_events`. The resolver now records the matching canonical fact atomically. A duplicate visit produces one source event and one fact. Paused links do not produce a visit fact. |
-| Product view | No verified view writer was found. A link open does not establish a product view. This field stays null. |
+| Product view | `analytics/product-view.ts` called via `waitUntil` from `GET /api/v1/catalog/products/:slug` (`surface=shop`). Filters bots and prefetch headers and deduplicates per product/day with a one-way daily visitor hash (zero raw IP or PII stored). Manual analytics writes cannot use the reserved `product-view:` prefix. |
 | Request | `orders/intent.ts`, `orders.created_at` and the order material event |
 | Quote | `quotes/issue.ts`, issued `quote_versions`, distinct by order |
 | Checkout consent | `quotes/customer-checkout.ts`, the exact `quote_accepted` material event |
@@ -16,6 +16,6 @@ The existing owner session can read `GET /api/v1/owner/reports/campaign-outcomes
 | Fulfillment | `logistics/receipt.ts`, complete undisputed receipt and its recorded event. Partial receipt is not full fulfillment. |
 | Refund | `refunds/owner-reviewed.ts`, `owner_actual_refund_transfers`. A refund request is not a completed transfer. |
 
-The existing public link resolver is the only new canonical writer in this change. It can emit visits and QR scans. The owner-only canonical analytics writer retains its existing authority. Other source milestones are read without changing business state. A future acquisition binding must connect the actual authenticated order to its allowed source before campaign conversion can be stated. This change grants no new public write access.
+The public link resolver and the storefront product-detail route (`waitUntil`, non-blocking, zero PII) are the canonical source writers for visits, QR scans, and verified product views. The owner-only canonical analytics writer retains its existing authority and cannot forge reserved `product-view:` source keys. Other source milestones are read without changing business state. A future acquisition binding must connect the actual authenticated order to its allowed source before campaign conversion can be stated. This change grants no new public write access.
 
 Integration tests use a disposable D1 database and actual short-link resolution, simultaneous replay, approved version and receipt reconciliation, and the authenticated HTTP readers. Negative margin, missing costs, principal refunds, delayed refunds and changed links remain covered by the existing experiment tests. Production sales and external marketplace coverage require real source evidence.

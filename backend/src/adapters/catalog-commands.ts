@@ -15,6 +15,7 @@ import { getAdminProduct, listAdminProducts } from "../catalog/admin";
 import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
 import { observeSource, readSource, type SourceTerms } from "../catalog/sources";
 import { saveProduct } from "../catalog/save-product";
+import { listAgentPosts, saveAgentPost } from "../marketing/agent-post";
 import { listOrderWork, prepareQuote, readOrderWork } from "../orders/agent-work";
 import { recordCargo } from "../procurement/paid-order";
 import { getIntakeDraft, listIntakeDrafts, resumeIntake, searchIntakeProducts, submitIntake } from "../intake";
@@ -91,6 +92,8 @@ export interface CatalogContext {
   origin: string;
   // Looks at the banks' rates right before a sum is worked out from them.
   freshRates?: () => Promise<void>;
+  // Panel plan 4.3: stays false unless marketing.posts + Zernio key are set.
+  marketingPostsEnabled?: boolean;
 }
 type Run<N extends CatalogCommandName> = (db: D1Database, p: Principal, d: CatalogCommandArgs<N>, key: string, ctx: CatalogContext) => Promise<CatalogCommandOutcome>;
 
@@ -127,6 +130,14 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
     const r = await recordCargo(db, p, d.order_ref, key, d.cargo as NonNullable<typeof d.cargo>);
     if (r.outcome !== "saved") return fail(r.outcome);
     return ok({ ...r.payload, ...(r.payload.stage === "warehouse" ? { waits_for_owner: ["hand_over"] } : {}) });
+  },
+  "post.list": async (db, p, _d, _key, ctx) => {
+    const r = await listAgentPosts(db, p, ctx.marketingPostsEnabled === true);
+    return r.outcome === "ok" ? ok({ ...r.data }) : fail(r.outcome);
+  },
+  "post.save": async (db, p, d, key, ctx) => {
+    const r = await saveAgentPost(db, p, key, d, { marketingPostsEnabled: ctx.marketingPostsEnabled === true });
+    return r.outcome === "ok" ? ok({ ...r.data }) : fail(r.outcome);
   },
   "product.draft": async (db, p, d, key) => {
     const r = await createProduct(db, p, { key, slug: d.slug, titleTj: d.title_tj, titleRu: d.title_ru, scope: "educational", categories: d.categories });

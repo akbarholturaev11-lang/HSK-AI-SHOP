@@ -437,7 +437,7 @@ it("projects real short-link and QR visits once through the existing resolver wi
     dedupeKey:"manual_fact_is_not_source",observedAt:now.toISOString()});
   const actual=await readFunnelSources(db,VAR_START,VAR_END);
   expect(await readFunnelSources(db,VAR_START.replace(".000Z","Z"),VAR_END.replace(".000Z","Z"))).toEqual(actual);
-  expect(actual).toMatchObject({level:"product",counts:{visits:1,qrScans:1,productViews:null,requests:0,quotes:0,checkouts:0,fundsReceipts:0,sales:0,fulfilled:0,refundTransfers:0},campaignConversion:null});
+  expect(actual).toMatchObject({level:"product",counts:{visits:1,qrScans:1,productViews:0,requests:0,quotes:0,checkouts:0,fundsReceipts:0,sales:0,fulfilled:0,refundTransfers:0},campaignConversion:null,missing:["visit-to-order-binding"]});
   const credential=await issueCredential(db,{kind:"owner",ref:"op_owner",ttlSeconds:3600});
   const endpoint="/api/v1/owner/analytics/funnel-sources?from="+VAR_START+"&until="+VAR_END;
   expect((await app.request(endpoint,{},testEnvBindings({SHOP_DB:db}))).status).toBe(401);
@@ -449,4 +449,89 @@ it("projects real short-link and QR visits once through the existing resolver wi
   await db.prepare("UPDATE public_links SET state='PAUSED' WHERE id='lnk_realsource'").run();
   await resolvePublicLink(db,"source-fixture",{eventKind:"short_visit",dedupeInput:"another-visitor",now});
   expect((await queryWindowMetrics(db,id,VAR_START,VAR_END,null,VAR_END)).visits).toBe(1);
+});
+
+it("records verified deduplicated non-bot product views from the public product route without storing raw PII", async () => {
+  const productId = "prd_pview_book_00000000001";
+  const skuId = "sku_pview_book_00000000001";
+  const nowIso = new Date().toISOString();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO products (
+        id, slug, title_tj, title_ru, scope, category_ids, status,
+        created_by, created_at, updated_at, revision, last_operation_key
+      ) VALUES (?, 'hsk-2-pack', 'Китоби HSK 2', 'Учебник HSK 2', 'educational', '["cat_books"]', 'PUBLISHED', 'owner:op_owner', ?, ?, 1, 'seed-prd-pview')`,
+    ).bind(productId, nowIso, nowIso),
+    db.prepare(
+      `INSERT INTO skus (
+        id, product_id, variant_key, variant_attributes, pack_qty, status,
+        created_by, created_at, updated_at, revision, last_operation_key
+      ) VALUES (?, ?, 'pack=1', '{}', 1, 'ACTIVE', 'owner:op_owner', ?, ?, 1, 'seed-sku-pview')`,
+    ).bind(skuId, productId, nowIso, nowIso),
+  ]);
+  const pending: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil(p: Promise<unknown>) { pending.push(p); },
+    passThroughOnException() {},
+  } as unknown as ExecutionContext;
+  const env = testEnvBindings({ SHOP_DB: db });
+  const browser = {
+    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15",
+    "CF-Connecting-IP": "198.51.100.42",
+    "Accept-Language": "tg,ru;q=0.8",
+  };
+  const getProduct = async (headers: Record<string, string>, query = "") => {
+    const res = await app.request(`http://localhost:5173/api/v1/catalog/products/hsk-2-pack${query}`, { headers }, env, ctx);
+    await Promise.all(pending.splice(0));
+    return res;
+  };
+
+  // Bots, prefetch, missing User-Agent and parent surface never record storefront product views.
+  expect((await getProduct({})).status).toBe(200);
+  expect((await getProduct({ ...browser, "User-Agent": "Googlebot/2.1" })).status).toBe(200);
+  expect((await getProduct({ ...browser, "Sec-Purpose": "prefetch" })).status).toBe(200);
+  expect((await getProduct(browser, "?surface=parent")).status).toBe(200);
+
+  // Real browser open records once; same visitor reloading the same day deduplicates to 1.
+  expect((await getProduct(browser)).status).toBe(200);
+  expect((await getProduct(browser)).status).toBe(200);
+  // Second distinct visitor on the same day increments to 2.
+  expect((await getProduct({ ...browser, "CF-Connecting-IP": "198.51.100.99" })).status).toBe(200);
+
+  // Manual analytics events cannot forge reserved product-view: keys or inflate source productViews.
+  const owner = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+  const forged = await app.request("http://localhost:5173/api/v1/owner/analytics/events", {
+    method: "POST",
+    headers: { Cookie: `${OWNER_COOKIE}=${owner.token}`, Origin: "http://localhost:5173", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      event_kind: "product_view",
+      cohort_domain: "shop_commerce",
+      surface: "web",
+      dedupe_scope: "source",
+      dedupe_key: "product-view:forged_manual_key",
+      product_id: productId,
+    }),
+  }, env);
+  expect(forged.status).toBe(400);
+
+  await recordCanonicalEvent(db, {
+    eventKind: "product_view",
+    cohortDomain: "shop_commerce",
+    surface: "web",
+    dedupeScope: "first_entry",
+    dedupeKey: "manual_non_source_view_01",
+    productId,
+  });
+
+  const windowStart = new Date(Date.now() - 60_000).toISOString();
+  const windowEnd = new Date(Date.now() + 60_000).toISOString();
+  const sources = await readFunnelSources(db, windowStart, windowEnd);
+  expect(sources.counts.productViews).toBe(2);
+  expect(sources.missing).toEqual(["visit-to-order-binding"]);
+
+  // Zero raw IP or User-Agent stored in analytics_canonical_events.
+  const rows = await db.prepare("SELECT dedupe_key, actor_hash FROM analytics_canonical_events WHERE event_kind = 'product_view'").all();
+  const dumped = JSON.stringify(rows.results);
+  expect(dumped).not.toContain("198.51.100.42");
+  expect(dumped).not.toContain("Mozilla");
 });

@@ -133,6 +133,21 @@ export const saveOrderRequestSchema = z.object({
 }).strict();
 export type SaveOrderRequest = z.infer<typeof saveOrderRequestSchema>;
 
+// Organic social post to the accounts the owner named (panel plan, task 4.3).
+// Price and stock are checked when queued and checked again right before posting.
+export const savePostRequestSchema = z.object({
+  product_id: id("prd"),
+  offer_id: id("ofr").optional().describe("specific offer whose price and stock the post matches; omit when the product has one live offer"),
+  locale: z.enum(["tg", "ru"]).describe("tg for Tajik, ru for Russian"),
+  headline: z.string().trim().min(1).max(160),
+  body_copy: z.string().trim().min(1).max(2000),
+  destination_ids: z.array(id("dst")).min(1).max(4).optional().describe("named social accounts from post_list; omit to queue for all enabled accounts"),
+  media_ids: z.array(id("med")).max(6).optional().describe("approved product photos (med_…); omit to reuse the SKU's approved photos"),
+  public_link_id: id("lnk").optional().describe("optional active tracked link"),
+  scheduled_for: z.iso.datetime().optional().describe("optional future UTC time to post; omit to post on the next turn"),
+}).strict();
+export type SavePostRequest = z.infer<typeof savePostRequestSchema>;
+
 // write: the call carries an operation key (Idempotency-Key on REST).
 export const CATALOG_COMMANDS = {
   "product.list": { write: false, args: none },
@@ -141,6 +156,8 @@ export const CATALOG_COMMANDS = {
   "order.list": { write: false, args: none },
   "order.get": { write: false, args: z.object({ order_ref: orderRef }).strict() },
   "order.save": { write: true, args: saveOrderRequestSchema },
+  "post.list": { write: false, args: none },
+  "post.save": { write: true, args: savePostRequestSchema },
   "product.draft": { write: true, args: mcpCatalogDraftArgsSchema.omit({ operation_key: true }).strict() },
   "offer.create": { write: true, args: createOfferRequestSchema },
   "offer.publish": { write: true, args: publishWebsiteOfferRequestSchema.extend({ offer_id: id("ofr") }).strict() },
@@ -166,6 +183,8 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   order_list: { command: "order.list", description: "China orders that wait for you. todo quote: find the goods and prepare the price. todo cargo: the owner bought them, record where the parcel is." },
   order_get: { command: "order.get", description: "Read one China order: what the buyer wants, photo ids for evidence_view, the prepared price, what was bought and where the parcel is. It never shows who the buyer is." },
   order_save: { command: "order.save", description: "Save one part of a China order. quote: the supplier's price; the server adds the owner's exchange rate, and only the owner sends it to the buyer. cargo: one step of the parcel with the carrier's proof. Send one part per call." },
+  post_list: { command: "post.list", description: "List the social accounts the owner named for organic posts and recent posts with their state (QUEUED, PUBLISHED, HELD, BLOCKED)." },
+  post_save: { command: "post.save", description: "Queue one organic social post for a published Shop product to the accounts the owner named. Price and stock are checked now and again right before posting; out-of-stock or changed-price posts are held automatically. Stays off until social posting is enabled and accounts are named." },
   catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
   catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
   catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },
@@ -186,7 +205,7 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
 export const ROUTINE_SCOPE = "routine.work";
 export const PRODUCT_SAVE_TOOL = "product_save";
 // Tools that need the routine-work right.
-export const ROUTINE_TOOLS: ReadonlySet<string> = new Set([PRODUCT_SAVE_TOOL, "order_list", "order_get", "order_save"]);
+export const ROUTINE_TOOLS: ReadonlySet<string> = new Set([PRODUCT_SAVE_TOOL, "order_list", "order_get", "order_save", "post_list", "post_save"]);
 export const REPLACED_BY_PRODUCT_SAVE: ReadonlySet<string> = new Set(["catalog_create_product_draft", "catalog_create_offer", "catalog_publish_offer", "media_bind"]);
 
 export function catalogToolArgs(command: CatalogCommandName) {

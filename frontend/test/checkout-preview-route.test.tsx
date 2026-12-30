@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
+import { BoundCheckoutAgreement, contactAction } from "../src/inquiry/BoundCheckoutAgreement";
+import { CheckoutFrame } from "../src/inquiry/CheckoutFrame";
 import { CheckoutQuoteCosts, CustomerCheckout } from "../src/inquiry/CustomerCustomCheckout";
 import { readPickupDraft, savePickupDraft } from "../src/inquiry/CheckoutPickupDraft";
 import { effectiveQuoteState, readQuotePreview, readSavedCheckoutPreview } from "../src/inquiry/checkoutPreview";
@@ -94,5 +96,38 @@ it("restores only the same owned pickup scope without storing private checkout f
     expect(readPickupDraft(scope, scope.boundCity)).toBe(scope.boundCity);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("keeps single-action checkout header support button accessible by data-testid and aria-label in TJ and RU", () => {
+  for (const lang of ["tj", "ru"] as const) {
+    const label = lang === "ru" ? "Связаться с нами" : "Тамос бо мо";
+    const single = renderToString(
+      <BoundCheckoutAgreement
+        quote={quote}
+        costs={<CheckoutQuoteCosts quote={quote} lang={lang} />}
+        lang={lang}
+        back={() => undefined}
+        support={() => undefined}
+        fetcher={response({ state: "unavailable" })}
+        refreshQuote={() => undefined}
+      />,
+    );
+    expect(single).toContain('data-testid="checkout-more"');
+    expect(single).toContain(`aria-label="${label}"`);
+    expect(single).not.toContain("aria-expanded");
+
+    const menu = renderToString(
+      <CheckoutFrame
+        lang={lang}
+        back={() => undefined}
+        actions={[contactAction(lang, () => undefined), { id: "city", label: "City", onSelect: () => undefined }]}
+      >
+        <p>body</p>
+      </CheckoutFrame>,
+    );
+    expect(menu).toContain('data-testid="checkout-more"');
+    expect(menu).toContain(`aria-label="${lang === "ru" ? "Ещё" : "Амалҳои дигар"}"`);
+    expect(menu).toContain('aria-expanded="false"');
   }
 });

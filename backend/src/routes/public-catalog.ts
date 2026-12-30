@@ -2,6 +2,7 @@
 // Worldwide public browsing without sign-in or IP blocking (S01.01, S04.01a, S04.01b).
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
+import { isBotOrPrefetch, productViewVisitorSeed, recordProductView } from "../analytics/product-view";
 import { getPublicProductDetail, listHomeCatalog, publicMediaKey, searchPublicCatalog } from "../catalog/list";
 import { publicChannels, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
 import { publicVideoFile, videoResponse } from "../media/video";
@@ -110,6 +111,25 @@ publicCatalog.get("/products/:slug", async (c) => {
     ...catalogOptions(c, surface),
   });
   if (data === null) return fail(c, "not_found");
+
+  if (surface === "shop" && !isBotOrPrefetch(c.req.raw.headers)) {
+    let ctx: Pick<ExecutionContext, "waitUntil"> | null;
+    try {
+      ctx = c.executionCtx;
+    } catch {
+      ctx = null;
+    }
+    if (ctx !== null) {
+      const seed = productViewVisitorSeed(c.req.raw.headers);
+      ctx.waitUntil(
+        recordProductView(c.env.SHOP_DB, {
+          productId: data.product_id,
+          surface: "web",
+          visitorSeed: seed,
+        }).catch(() => undefined),
+      );
+    }
+  }
 
   return c.json(data, 200);
 });

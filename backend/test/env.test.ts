@@ -277,4 +277,48 @@ describe("route-less production preparation (S02.01a, S13.04a)", () => {
       await mf.dispose();
     }
   }, 30_000);
+
+  it("keeps marketing.posts fail-closed until both the switch and a valid SHOP_ZERNIO_API_KEY are set", () => {
+    const prodBase = {
+      SHOP_ENV: "production",
+      SHOP_ORIGIN: SHOP_PRODUCTION_ORIGIN,
+      SHOP_DB: { prepare() {} },
+      SHOP_MEDIA: { get() {} },
+      ASSETS: { fetch() {} },
+    };
+    const real = readWranglerConfig("wrangler.production.jsonc") as WranglerConfig;
+    const realFlags = JSON.parse(String(real.vars?.RELEASE_FLAGS ?? "{}")) as Record<string, unknown>;
+    expect(realFlags["marketing.posts"]).not.toBe(true);
+
+    // Off by default even with a key present.
+    expect(
+      validateEnv(testEnvBindings({ ...prodBase, RELEASE_FLAGS: "{}", SHOP_ZERNIO_API_KEY: "zernio_live_fixture_key_0001" })),
+    ).toMatchObject({ zernio: null, marketingPostsEnabled: false, unknownSettings: [] });
+
+    // Switch on without key or malformed key stays closed without breaking store.
+    expect(
+      validateEnv(testEnvBindings({ ...prodBase, RELEASE_FLAGS: '{"marketing.posts":true}' })),
+    ).toMatchObject({ zernio: null, marketingPostsEnabled: false });
+    expect(
+      validateEnv(testEnvBindings({ ...prodBase, RELEASE_FLAGS: '{"marketing.posts":true}', SHOP_ZERNIO_API_KEY: "short" })),
+    ).toMatchObject({ zernio: null, marketingPostsEnabled: false });
+
+    // Production with switch + valid key enables Zernio cleanly.
+    expect(
+      validateEnv(testEnvBindings({ ...prodBase, RELEASE_FLAGS: '{"marketing.posts":true}', SHOP_ZERNIO_API_KEY: "zernio_live_fixture_key_0001" })),
+    ).toMatchObject({ zernio: { apiKey: "zernio_live_fixture_key_0001" }, marketingPostsEnabled: true, unknownSettings: [] });
+
+    // Loopback test accepts only synthetic test-zernio-* keys, never a live key.
+    expect(
+      validateEnv(testEnvBindings({ RELEASE_FLAGS: '{"marketing.posts":true}', SHOP_ZERNIO_API_KEY: "zernio_live_fixture_key_0001" })),
+    ).toMatchObject({ zernio: null, marketingPostsEnabled: false });
+    expect(
+      validateEnv(testEnvBindings({ RELEASE_FLAGS: '{"marketing.posts":true}', SHOP_ZERNIO_API_KEY: "test-zernio-fixture_01" })),
+    ).toMatchObject({ zernio: { apiKey: "test-zernio-fixture_01" }, marketingPostsEnabled: true });
+
+    // Putting SHOP_ZERNIO_API_KEY into wrangler vars is rejected.
+    expect(() =>
+      validateWranglerConfig({ ...base, vars: { ...base.vars, SHOP_ZERNIO_API_KEY: "test-zernio-fixture_01" } }),
+    ).toThrow(BindingError);
+  });
 });

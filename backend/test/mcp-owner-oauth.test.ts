@@ -536,6 +536,7 @@ it("lets a remote agent send one photo with a one-time permit and nothing else",
 // Panel plan 4.1, the way the owner's own agent is connected: OAuth, one-time
 // photo addresses and a token that is renewed in the middle of the work.
 it("lets a remote agent prepare an order from China, and only with the right that names it",async()=>{
+ vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
  const {o,t}=await connected("catalog.prepare jobs.run routine.work offline_access"),at=new Date().toISOString();
  await db.prepare("INSERT INTO customers (id,status,terms_version,privacy_version,acknowledged_at,created_at,updated_at) VALUES ('oauth-buyer','active',?,?,?,?,?)")
   .bind(CURRENT_LEGAL_DOCS.termsVersion,CURRENT_LEGAL_DOCS.privacyVersion,at,at,at).run();

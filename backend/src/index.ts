@@ -24,7 +24,7 @@ import { ownerAnalytics } from "./analytics";
 import { ownerFeedback } from "./feedback";
 import { ownerRecommendations } from "./recommendations";
 import { ownerReports } from "./reports";
-import { ownerMarketing } from "./marketing";
+import { dispatchScheduledMarketingPublications, ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
 import { publicCatalog } from "./routes/public-catalog";
@@ -288,10 +288,22 @@ async function snapshotTurn(env: Env, config: ValidatedEnv, now: Date): Promise<
   }
 }
 
+// Panel plan 4.3. Sends queued organic social posts to the accounts the owner
+// named, after revalidating price, stock and pause. Stays off until
+// marketing.posts is on and SHOP_ZERNIO_API_KEY is configured.
+async function marketingTurn(env: Env, config: ValidatedEnv, now: Date): Promise<void> {
+  if (config.zernio === null) return;
+  try {
+    await dispatchScheduledMarketingPublications(env.SHOP_DB, config.zernio, config.origin, { now });
+  } catch {
+    console.error("marketing publish turn failed");
+  }
+}
+
 // No Cron is configured by this patch. A separately approved trigger can
 // drain only already-planned customer Telegram deliveries and, when its own
-// switch is on, send the catalog snapshot to HSK AI, and look up the banks'
-// rates, never commerce.
+// switch is on, send the catalog snapshot to HSK AI, post queued organic social
+// posts to owner-named accounts, and look up the banks' rates, never commerce.
 export default Object.assign(app, {
   async scheduled(_controller: ScheduledController, env: Env) {
     const config = validateEnv(env);
@@ -300,8 +312,12 @@ export default Object.assign(app, {
     try {
       await customerTurn(env, config, now);
     } finally {
-      // The banks' rates never throw; the snapshot goes out whatever they say.
-      await Promise.all([config.bankRates ? updateBankRates(env.SHOP_DB) : undefined, snapshotTurn(env, config, now)]);
+      // The banks' rates never throw; snapshot and social turns run independently.
+      await Promise.all([
+        config.bankRates ? updateBankRates(env.SHOP_DB) : undefined,
+        snapshotTurn(env, config, now),
+        marketingTurn(env, config, now),
+      ]);
     }
   },
 });

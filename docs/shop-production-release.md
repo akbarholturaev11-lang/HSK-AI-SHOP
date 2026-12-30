@@ -142,7 +142,25 @@ in `RELEASE_FLAGS`.
    already on and does nothing without them. The product card in the admin
    shows when the last snapshot went and how it was answered.
 
-To stop any of the three on purpose, delete its key or turn its switch off.
+#### 4. Social posting (Zernio, panel plan task 4.3)
+
+| Shop secret | Release flag |
+|---|---|
+| `SHOP_ZERNIO_API_KEY`: Zernio REST V2 API key (Worker secret, never in `vars`) | `marketing.posts` (stays off by default in `wrangler.production.jsonc`) |
+
+1. Register and verify the owner's organic Instagram and/or Telegram accounts
+   in `social_destinations` (strictly separate from the transactional Shop
+   Telegram bot). Until at least one verified account is named, `post_save`
+   refuses to queue posts.
+2. Add `SHOP_ZERNIO_API_KEY` as a Worker secret and enable `"marketing.posts": true`
+   in `RELEASE_FLAGS` only when ready to post.
+3. The scheduled Worker turn drains only `marketing.publish_requested`
+   deliveries (isolated from customer Telegram notices) and re-checks exact
+   advertised price, stock, media rights, and automation pause immediately
+   before every Zernio request. Out-of-stock or changed-price posts are held
+   with zero Zernio calls.
+
+To stop any of the connections on purpose, delete its key or turn its switch off.
 
 References: [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),
 [Cloudflare Worker Editor scope](https://developers.cloudflare.com/workers/authorization/workers/),

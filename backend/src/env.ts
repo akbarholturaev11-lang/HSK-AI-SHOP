@@ -12,6 +12,9 @@ export const PARENT_SNAPSHOT_FLAG = "parent.snapshot";
 // PLAN §3A. Customer sign-in with the shared HSK AI account. Off by default.
 export const CUSTOMER_SIGN_IN_FLAG = "customer.signin";
 export const MCP_OWNER_OAUTH_FLAG = "agent.mcp_oauth";
+// Panel plan 4.3. Organic social posting via Zernio. Stays off until enabled
+// and owner-named destinations are configured.
+export const MARKETING_POSTS_FLAG = "marketing.posts";
 
 // How long a buyer's photo of the wanted item is kept: long enough for the
 // search, the purchase, the delivery and a return.
@@ -40,6 +43,10 @@ export interface Env {
   SHOP_TELEGRAM_BOT_USERNAME?: string;
   SHOP_TELEGRAM_NOTICES_FROM?: string;
   SHOP_REFUND_DESTINATION_HMAC_KEY?: string;
+  // Panel plan 4.3. Dedicated Zernio API key for organic Instagram/Telegram
+  // posts; a Worker secret, never placed in vars. Stays off until
+  // marketing.posts is enabled and destinations are named.
+  SHOP_ZERNIO_API_KEY?: string;
   // Catalog snapshots to HSK AI: its origin and the Shop's own Ed25519 private
   // key, 32 bytes base64url, a Worker secret. Never the admin bridge key.
   // Missing or damaged settings only stop the sending.
@@ -78,7 +85,7 @@ const SIGN_IN_KEYS = [
   "SHOP_CUSTOMER_CLIENT_CREDENTIAL", "SHOP_CUSTOMER_SIGNING_KID", "SHOP_CUSTOMER_SIGNING_PUBLIC_KEY",
 ] as const;
 const BRIDGE_KEYS = ["PARENT_ADMIN_ORIGIN", "PARENT_BRIDGE_PUBLIC_KEY"] as const;
-const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY", "SHOP_CUSTOMER_CLIENT_CREDENTIAL"];
+const KNOWN_SECRETS: readonly string[] = [...TELEGRAM_KEYS, "SHOP_P7_SIGNING_KEY", "SHOP_CUSTOMER_CLIENT_CREDENTIAL", "SHOP_ZERNIO_API_KEY"];
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|SIGNING_KEY|CREDENTIAL)/i;
 
 export class BindingError extends Error {
@@ -113,6 +120,21 @@ export interface ValidatedEnv {
   customerSignIn: CustomerSignInSettings | null;
   // Separate owner-approved OAuth transport, no change to legacy agent credentials.
   mcpOwnerOAuth: boolean;
+  // null unless marketing.posts is on and SHOP_ZERNIO_API_KEY is valid.
+  zernio: ZernioSettings | null;
+  marketingPostsEnabled: boolean;
+}
+
+export interface ZernioSettings {
+  readonly apiKey: string;
+}
+
+function readZernio(record: Record<string, unknown>, envName: ShopEnvName): ZernioSettings | null {
+  const key = record.SHOP_ZERNIO_API_KEY;
+  // Local/test use synthetic keys only, never a live Zernio credential.
+  const pattern = envName === "production" ? /^[A-Za-z0-9_.-]{16,256}$/ : /^test-zernio-[A-Za-z0-9_-]{6,64}$/;
+  if (typeof key !== "string" || !pattern.test(key)) return null;
+  return { apiKey: key };
 }
 
 export interface CustomerSignInSettings {
@@ -238,21 +260,23 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const customerSignIn = switches.has(CUSTOMER_SIGN_IN_FLAG) ? readCustomerSignIn(record, envName as ShopEnvName, origin) : null;
   const hasLimiter = (v:unknown) => !!v && typeof (v as OAuthRateLimit).limit === "function";
   const mcpOwnerOAuth = switches.has(MCP_OWNER_OAUTH_FLAG) && hasLimiter(record.SHOP_MCP_OAUTH_IP_LIMIT) && hasLimiter(record.SHOP_MCP_OAUTH_GLOBAL_LIMIT);
+  const zernio = switches.has(MARKETING_POSTS_FLAG) ? readZernio(record, envName as ShopEnvName) : null;
+  const marketingPostsEnabled = zernio !== null;
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
     // A misspelled name is read by nothing: its own feature stays closed and the
     // store stays open (owner, 2026-12-28). The hourly turn names it in the log.
-    const known: readonly string[] = [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"];
+    const known: readonly string[] = [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_ZERNIO_API_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"];
     const unknownSettings = Object.keys(record).filter((name) => !known.includes(name));
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, unknownSettings };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, unknownSettings };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, unknownSettings: [] };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, unknownSettings: [] };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {
@@ -329,7 +353,7 @@ function parseReleaseFlags(
   for (const [flag, on] of Object.entries(parsed)) {
     if (on === false) {
       ambient.push([flag, false]);
-    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG) && on === true && laklakMode) {
+    } else if ((flag === PARENT_SNAPSHOT_FLAG || flag === CUSTOMER_SIGN_IN_FLAG || flag === MCP_OWNER_OAUTH_FLAG || flag === MARKETING_POSTS_FLAG) && on === true && laklakMode) {
       // Not ambient: each is read only by its own part, together with its settings.
       switches.add(flag);
     } else if (flag === CATALOG_FLAGS.laklak && on === true && laklakMode) {
