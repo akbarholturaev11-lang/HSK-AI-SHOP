@@ -172,13 +172,15 @@ export function ProductDetailView({
           ? copy.inStock
           : copy.preorder;
 
+  // Hidden while the offer is checked again, but its line keeps its place.
+  const placedOffer = blocked ? getSelectedOffer(sku, state.selectedChannel) : offer;
   const fulfillmentLine =
-    !offer ? null : offer.channel === "laklak"
+    !placedOffer ? null : placedOffer.channel === "laklak"
       ? copy.laklakFulfillment
-      : offer?.eta_min_days !== null && offer?.eta_min_days !== undefined && offer.eta_max_days !== null
+      : placedOffer.eta_min_days !== null && placedOffer.eta_max_days !== null
         ? formatTemplate(copy.chinaFulfillment, {
-            min: String(offer.eta_min_days),
-            max: String(offer.eta_max_days),
+            min: String(placedOffer.eta_min_days),
+            max: String(placedOffer.eta_max_days),
           })
         : copy.chinaFulfillmentFallback;
 
@@ -289,11 +291,11 @@ export function ProductDetailView({
 
             <div className="shop-product-summary flex flex-col gap-3">
               <div className="shop-product-price-group flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                {priceDisplay !== null && (
+                {priceDisplay !== null ? (
                   <p data-testid="product-price" className="text-2xl font-bold text-ink tabular-nums">
                     {priceDisplay}
                   </p>
-                )}
+                ) : blocked && <span aria-hidden="true" className="hidden h-[41px] lg:block" />}
                 <p data-testid="product-availability" className={`rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
                   {blocked ? <span role="status" data-testid="product-variant-check">{availabilityLabel}</span> : availabilityLabel}
                 </p>
@@ -305,7 +307,7 @@ export function ProductDetailView({
                 {copy.lastChecked} <time data-testid="product-last-observed" dateTime={observedAt}>{formatDushanbeTime(observedAt, lang)}</time>
               </p>}
               <h1 className="shop-product-title break-words text-xl font-bold leading-snug text-ink">{title}</h1>
-              {fulfillmentLine && <p className="shop-product-fulfillment text-[15px] text-ink-secondary">{fulfillmentLine}</p>}
+              {fulfillmentLine && <p className={`shop-product-fulfillment text-[15px] text-ink-secondary ${blocked ? "invisible" : ""}`}>{fulfillmentLine}</p>}
             </div>
 
             {/* Compact variant selector entry opening C04.1 sheet */}
@@ -331,8 +333,8 @@ export function ProductDetailView({
               </details>
             )}
 
-            {/* Desktop inline primary action bar */}
-            <div className="shop-product-actions hidden items-center gap-3 pt-2 lg:flex">
+            {/* Desktop inline primary action bar, with room for the reason a button is off */}
+            <div className="shop-product-actions hidden min-h-19 items-start gap-3 pt-2 lg:flex">
               <IconButton
                 label={heartLabel}
                 active={isSaved}
@@ -372,12 +374,13 @@ export function ProductDetailView({
         )}
       </main>
 
-      {/* Mobile/tablet fixed bottom action bar above safe area */}
+      {/* Mobile/tablet fixed bottom action bar above safe area. The reason a button is
+          off fits in its bottom edge, so the bar keeps its height. */}
       <div
         data-testid="product-action-bar"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-divider bg-paper-raised px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-divider bg-paper-raised px-4 pt-4 pb-[calc(0.25rem+env(safe-area-inset-bottom))] lg:hidden"
       >
-        <div className="mx-auto flex max-w-[560px] items-center gap-3">
+        <div className="mx-auto flex min-h-17 max-w-[560px] items-start gap-3">
           <IconButton
             label={heartLabel}
             active={isSaved}

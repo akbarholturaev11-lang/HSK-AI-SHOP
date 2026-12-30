@@ -29,7 +29,7 @@ import {
 } from "../src/catalog/product";
 import { productGallery, variantPhotos } from "../src/catalog/product/photos";
 import { photoAtScroll } from "../src/catalog/product/state";
-import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
+import { variantVerificationCopy, type VariantVerification } from "../src/catalog/product/variant-revalidation";
 
 const PRODUCT_ID = "prd_1111111111111111111111";
 const SKU_BLUE_1 = "sku_1111111111111111111111";
@@ -377,6 +377,22 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       expect(html).not.toContain('data-testid="product-cta-laklak"');
       expect(html).not.toContain('data-testid="product-cta-china"');
       expect(html.includes('data-testid="variant-sheet-retry"')).toBe(status === "failed");
+    }
+  });
+
+  it("keeps the place of what a check hides, so the picker and the page do not move", () => {
+    const exact = openVariantSheet({ ...createInitialProductState(SAMPLE_PRODUCT), selectedChannel: "china" });
+    for (const lang of ["tj", "ru"] as const) {
+      const eta = lang === "ru" ? "Из Китая  ·  Примерно 20–30 дней" : "Аз Чин  ·  Тақрибан 20–30 рӯз";
+      const line = (html: string) => new RegExp(`<p class="shop-product-fulfillment([^"]*)">${eta}</p>`).exec(html)?.[1];
+      expect(line(renderProduct(exact, lang, false, "ready"))).not.toContain("invisible");
+      const checking = renderProduct(exact, lang, false, "checking");
+      expect(line(checking)).toContain("invisible");
+      // The check's own words hold the price line open before they are shown.
+      const words = variantVerificationCopy(lang).checking;
+      expect(renderProduct(exact, lang, false, "ready")).toContain(`<span aria-hidden="true" class="invisible text-sm">${words}</span>`);
+      // A button with its reason stays as wide as the button alone.
+      expect(checking).toMatch(/<div class="flex min-w-0 flex-1 flex-col gap-1"><button id="variant-continue"/);
     }
   });
 

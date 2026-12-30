@@ -127,7 +127,7 @@ export function VariantSheet({
       <div className="flex h-full items-end justify-center lg:items-center" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
         data-testid="variant-sheet"
-        className="shop-desktop-variant relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
+        className="shop-desktop-variant relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
       >
         <div aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-divider lg:hidden" />
         <div className="shop-variant-heading mt-2 flex min-h-12 items-center justify-between gap-2">
@@ -158,8 +158,12 @@ export function VariantSheet({
             {/* What is chosen now, in words: a tap may also change the pack or the color. */}
             {state.selectedPackQty !== null &&
               <p aria-live="polite" data-testid="variant-sheet-chosen" className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
-            {blocked ? <p role="status" data-testid="variant-sheet-check" className="mt-1.5 text-sm text-ink-secondary">{verificationLabel}</p> :
-              <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">{unitPriceText}</p>}
+            {/* The price gives way to the check for a moment. The place is as high as the higher of the two, so the sheet stays still. */}
+            <div className="mt-1.5 grid min-h-7 items-center *:[grid-area:1/1]">
+              <span aria-hidden="true" className="invisible text-sm">{verificationCopy.checking}</span>
+              {blocked ? <p role="status" data-testid="variant-sheet-check" className="text-sm text-ink-secondary">{verificationLabel}</p> :
+                <p data-testid="variant-sheet-unit-price" className="text-lg font-bold tabular-nums">{unitPriceText}</p>}
+            </div>
             {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
               className="min-h-11 font-semibold text-cinnabar-dark" onClick={onRetryVariant}>{verificationCopy.retry}</button>}
           </div>
@@ -238,7 +242,8 @@ export function VariantSheet({
             </span>
           </div>
 
-          <div className="mt-4">
+          {/* Room for the reason under the button, so it comes and goes without moving the sheet. */}
+          <div className="mt-4 min-h-17">
             <Button
               id="variant-continue"
               variant="primary"
