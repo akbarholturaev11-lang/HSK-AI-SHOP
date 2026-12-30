@@ -28,6 +28,7 @@ import {
   verifiedLaklakUrl,
 } from "../src/catalog/product";
 import { productGallery, variantPhotos } from "../src/catalog/product/photos";
+import { needsFold } from "../src/catalog/product/ProductDescription";
 import { photoAtScroll } from "../src/catalog/product/state";
 import { variantVerificationCopy, type VariantVerification } from "../src/catalog/product/variant-revalidation";
 
@@ -475,8 +476,18 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(counter).toBe("1 / 3");
     expect(html).toMatch(/<img[^>]*med_3333333333333333333333[^>]*data-testid="variant-sheet-image"/);
     expect(html.replace(/<!-- -->/g, "").match(/1 \/ 3/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(html).toMatch(/<details data-testid="product-description"[^>]*><summary/);
-    expect(html).not.toMatch(/<details[^>]*\bopen(?:=|>)/);
+  });
+
+  it("shows the first lines of the description and folds only a text longer than them", () => {
+    for (const lang of ["tj", "ru"] as const) {
+      const html = renderProduct(createInitialProductState(SAMPLE_PRODUCT), lang);
+      const block = /<section data-testid="product-description".*?<\/section>/.exec(html)?.[0] ?? "";
+      expect(block).toContain(getProductDetailCopy(lang).description);
+      expect(block).toMatch(new RegExp(`<p [^>]*line-clamp-4[^>]*>${lang === "ru" ? SAMPLE_PRODUCT.description_ru : SAMPLE_PRODUCT.description_tj}</p>`));
+      // Nothing to press before the text is known to be longer than what is shown.
+      expect(block).not.toContain("<button");
+    }
+    expect([26, 104, 105, 106, 260].map((height) => needsFold(height, 26))).toEqual([false, false, false, true, true]);
   });
 
   it("deduplicates a common photo without losing the exact selected SKU attribution", () => {

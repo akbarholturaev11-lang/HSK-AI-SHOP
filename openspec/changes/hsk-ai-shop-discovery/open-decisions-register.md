@@ -336,6 +336,8 @@ Owner request 2026-12-30: a buyer reaches every variant on sale from any other. 
 
 Owner request 2026-12-30: photos of other variants carry no "another variant" label on the page, in full screen or in the picker.
 
+Owner request 2026-12-30 (supersedes the closed description of #51): the product page shows the first four lines of the description. A tap on the text or its heading opens the rest and folds it back; a text that fits in four lines has nothing to open.
+
 ### Implementation defaults — task 3.8, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.
