@@ -27,7 +27,7 @@ import {
   setQuantity,
   verifiedLaklakUrl,
 } from "../src/catalog/product";
-import { productGallery } from "../src/catalog/product/photos";
+import { productGallery, variantPhotos } from "../src/catalog/product/photos";
 import { photoAtScroll } from "../src/catalog/product/state";
 import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
 
@@ -475,6 +475,32 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     const product = { ...SAMPLE_PRODUCT, skus, default_sku_id: black.sku_id };
     const chosen = getSelectedSku(product, createInitialProductState(product));
     expect(productGallery(product, chosen).map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
+  });
+
+  it("asks for a photo at one address whatever the variant, so choosing another does not load it again", () => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black || !blue.media[0] || !black.media[0]) throw new Error("fixture requires two variants");
+    // The same photo on both variants: one file, stored once for each.
+    const shared = { ...black.media[0], id: "med_eeeeeeeeeeeeeeeeeeeeee", url: "/shared-copy.webp", gallery_id: MED_BLUE_1 };
+    const product = { ...SAMPLE_PRODUCT, skus: [{ ...blue, media: [{ ...blue.media[0], gallery_id: MED_BLUE_1 }] }, { ...black, media: [shared, { ...black.media[0], gallery_id: MED_BLACK_1 }] }] };
+    const addresses = (skuId: string, from: PublicProductDetailResponse = product) => productGallery(from, from.skus.find((sku) => sku.sku_id === skuId) ?? null).map((photo) => photo.url);
+    expect(addresses(SKU_BLACK_2)).toEqual([blue.media[0].url, black.media[0].url]);
+    expect(new Set([...addresses(SKU_BLUE_1), ...addresses(SKU_BLACK_2)]).size).toBe(2);
+    // The variant the page opens on has its photo on the phone already.
+    expect(addresses(SKU_BLUE_1, { ...product, default_sku_id: SKU_BLACK_2 })[0]).toBe("/shared-copy.webp");
+    expect([...variantPhotos(product)]).toEqual([blue.media[0].url]);
+  });
+
+  it("fetches the first photo of every variant ahead once the picker is open", () => {
+    const [sku] = SAMPLE_PRODUCT.skus;
+    const photo = sku?.media[0];
+    if (!sku || !photo) throw new Error("fixture requires a photo");
+    const skus = [1, 2, 3, 4, 5].map((n) => ({ ...sku, sku_id: `sku_${String(n).repeat(22)}`, pack_qty: n, media: [{ ...photo, id: `med_${String(n).repeat(22)}`, url: `/photo-${n}.webp` }] }));
+    const product = { ...SAMPLE_PRODUCT, skus };
+    const page = createInitialProductState(product);
+    const loading = (state: typeof page) => photoStrip(renderProduct(state, "tj", false, "idle", product)).photos.map((img) => /loading="(\w+)"/.exec(img)?.[1]);
+    expect(loading(page)).toEqual(["eager", "eager", "lazy", "lazy", "lazy"]);
+    expect(loading(openVariantSheet(page))).toEqual(["eager", "eager", "eager", "eager", "eager"]);
   });
 
   it("asks at once only for the photo in view and its neighbours", () => {

@@ -17,7 +17,7 @@ import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
 import { ProductPhotos } from "./ProductPhotos";
-import { productGallery } from "./photos";
+import { productGallery, variantPhotos } from "./photos";
 import {
   chosenLabels,
   getSelectedOffer,
@@ -257,9 +257,9 @@ export function ProductDetailView({
           {/* Exact variant first, then the product’s complete public collection. */}
           <div className="shop-product-gallery mx-auto w-full max-w-[480px] lg:max-w-[560px]">
             <ProductPhotos
-              key={sku?.sku_id ?? "overview"}
               lang={lang}
               media={photos}
+              {...(state.sheetOpen ? { soon: variantPhotos(product) } : {})}
               index={state.galleryIndex}
               onSelectIndex={onSelectGalleryIndex}
               onOpen={onOpenGallery}

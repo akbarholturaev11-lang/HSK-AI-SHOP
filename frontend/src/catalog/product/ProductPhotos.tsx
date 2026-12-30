@@ -5,29 +5,35 @@
 import type { PublicProductMediaItem } from "@hsk-ai-shop/shared";
 import { useLayoutEffect, useRef } from "react";
 import { getMessages, type Lang } from "../../locales";
+import { showPhoto } from "../../ui/SwipePhotoStrip";
 import { photoAtScroll } from "./state";
 
 export interface ProductPhotosProps {
   lang: Lang;
   media: readonly PublicProductMediaItem[];
+  /** Photos the buyer may ask for next: they are fetched ahead. */
+  soon?: ReadonlySet<string>;
   index: number;
   onSelectIndex: (index: number) => void;
   onOpen: (index: number) => void;
 }
 
-export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen }: ProductPhotosProps) {
+export function ProductPhotos({ lang, media, soon, index, onSelectIndex, onOpen }: ProductPhotosProps) {
   const strip = useRef<HTMLDivElement>(null);
   // Where the strip stands now. A swipe writes it before the page hears of the
   // new photo, so the page never pulls the strip back from under the finger.
   const shown = useRef(0);
   const current = Math.max(0, Math.min(index, media.length - 1));
+  const hero = media[0]?.url;
+  const shownHero = useRef(hero);
   useLayoutEffect(() => {
-    // The photo changed elsewhere: full screen, an arrow key, another variant.
-    if (shown.current === current) return;
+    // The photo changed elsewhere: full screen, an arrow key, or another variant,
+    // whose photos come first. The photos themselves stay, so none loads again.
+    if (shown.current === current && shownHero.current === hero) return;
     shown.current = current;
-    const target = strip.current;
-    if (target) target.scrollLeft = current * target.clientWidth;
-  }, [current]);
+    shownHero.current = hero;
+    if (strip.current) showPhoto(strip.current, current);
+  }, [current, hero]);
 
   const altText = (item: PublicProductMediaItem) => (lang === "ru" ? item.alt_ru : item.alt_tj);
   const photo = media[current];
@@ -74,8 +80,8 @@ export function ProductPhotos({ lang, media, index, onSelectIndex, onOpen }: Pro
         {media.map((item, i) => (
           // The next photo is ready before the finger asks for it; the rest wait.
           <img
-            key={item.id}
-            loading={Math.abs(i - current) <= 1 ? "eager" : "lazy"}
+            key={item.url}
+            loading={Math.abs(i - current) <= 1 || soon?.has(item.url) ? "eager" : "lazy"}
             fetchPriority={i === 0 ? "high" : "low"}
             src={item.url}
             alt={altText(item)}

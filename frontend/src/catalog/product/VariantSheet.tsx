@@ -143,7 +143,7 @@ export function VariantSheet({
         <div className="shop-variant-summary mt-4 flex items-center gap-4">
           <div className="shop-variant-media size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
             {photos.length ? (
-              <SwipePhotoStrip key={sku?.sku_id ?? "overview"} photos={photos} testId="variant-photo-strip" imageTestId="variant-sheet-image"
+              <SwipePhotoStrip photos={photos} subject={sku?.sku_id ?? "overview"} testId="variant-photo-strip" imageTestId="variant-sheet-image" heroLoading="eager"
                 label={lang === "ru" ? "Фотографии товара" : "Суратҳои мол"} />
             ) : (
               <div className="flex h-full w-full items-center justify-center px-2 text-center text-xs text-ink-secondary">
