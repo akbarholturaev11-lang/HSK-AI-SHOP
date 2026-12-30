@@ -3,7 +3,7 @@
 import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { quarantinedSql } from "../recovery/gates";
-import type { FinanceDirection } from "./allocation";
+import type { LedgerDirection } from "./ledger";
 import { readOwnerWorkTime } from "./owner-time";
 import {
   buildA061FinanceReport,
@@ -18,7 +18,7 @@ import {
 
 interface LedgerSummaryRow {
   id: string;
-  direction: FinanceDirection;
+  direction: LedgerDirection;
   source_kind: string;
   category: string;
   entry_kind: "original" | "reversal" | "correction";
@@ -27,15 +27,38 @@ interface LedgerSummaryRow {
   proof_available: number;
 }
 
+export interface ShopOwnerWorkTimeSummary {
+  readonly weeks_recorded: number;
+  readonly worked_minutes: number;
+  readonly hours: number;
+  readonly time_cost_tjs_minor: number | null;
+  readonly is_cash_expense: false;
+}
+
 export interface ShopFinanceSummaryResult {
   readonly report: A061FinanceReport;
   readonly from: string;
   readonly to: string;
+  readonly days: 7 | 30 | 90 | null;
   readonly unverifiedProofCount: number;
+  readonly sharedUnallocatedCostMinor: number | null;
+  readonly ownerWorkTime: ShopOwnerWorkTimeSummary | null;
   readonly rawRows: RawExportRow[];
 }
 
-export function resolveFinancePeriodWindow(period: ReportPeriod, now = new Date()): { from: string; to: string } {
+export function resolveFinancePeriodWindow(
+  period: ReportPeriod,
+  now = new Date(),
+  days?: 7 | 30 | 90,
+): { from: string; to: string } {
+  if (days !== undefined) {
+    // Match Dushanbe (UTC+5) day boundaries used by `/finance/shop-ledger` and
+    // HSK AI's 30-day rolling management economics window (S08.04d).
+    const dushanbe = new Date(now.getTime() + 5 * 3_600_000);
+    dushanbe.setUTCHours(0, 0, 0, 0);
+    const from = new Date(dushanbe.getTime() - 5 * 3_600_000 - (days - 1) * 86_400_000);
+    return { from: from.toISOString(), to: now.toISOString() };
+  }
   const fromDate = new Date(
     Date.UTC(
       now.getUTCFullYear(),
@@ -44,6 +67,61 @@ export function resolveFinancePeriodWindow(period: ReportPeriod, now = new Date(
     ),
   );
   return { from: fromDate.toISOString(), to: now.toISOString() };
+}
+
+function mondayIsoDushanbe(instantMs: number): string {
+  const day = new Date(instantMs + 5 * 3_600_000);
+  day.setUTCHours(0, 0, 0, 0);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+}
+
+async function readWindowOwnerWorkTime(
+  db: D1Database,
+  principal: Principal,
+  fromIso: string,
+  toIso: string,
+): Promise<ShopOwnerWorkTimeSummary | null> {
+  if (!isOwner(principal)) return null;
+  const fromMonday = mondayIsoDushanbe(Date.parse(fromIso));
+  const toMonday = mondayIsoDushanbe(Date.parse(toIso));
+  const rows = await db
+    .prepare(
+      `SELECT v.week_monday, v.worked_minutes, v.hourly_value_tjs_minor
+       FROM shop_owner_work_time_versions v
+       WHERE v.owner_ref = ?
+         AND v.week_monday >= ?
+         AND v.week_monday <= ?
+         AND v.version = (
+           SELECT MAX(v2.version) FROM shop_owner_work_time_versions v2
+           WHERE v2.owner_ref = v.owner_ref AND v2.week_monday = v.week_monday
+         )
+       ORDER BY v.week_monday ASC`,
+    )
+    .bind(principal.ref, fromMonday, toMonday)
+    .all<{ week_monday: string; worked_minutes: number; hourly_value_tjs_minor: number | null }>();
+
+  if (rows.results.length === 0) {
+    return { weeks_recorded: 0, worked_minutes: 0, hours: 0, time_cost_tjs_minor: 0, is_cash_expense: false };
+  }
+  let workedMinutes = 0;
+  let costMinor = 0;
+  let costUnknown = false;
+  for (const row of rows.results) {
+    workedMinutes += row.worked_minutes;
+    if (row.hourly_value_tjs_minor === null) {
+      costUnknown = true;
+    } else {
+      costMinor += Math.floor((row.worked_minutes * row.hourly_value_tjs_minor + 30) / 60);
+    }
+  }
+  return {
+    weeks_recorded: rows.results.length,
+    worked_minutes: workedMinutes,
+    hours: Math.round((workedMinutes / 60) * 100) / 100,
+    time_cost_tjs_minor: costUnknown ? null : costMinor,
+    is_cash_expense: false,
+  };
 }
 
 function toVerifiedFact(row: LedgerSummaryRow, period: ReportPeriod): VerifiedFinanceFact {
@@ -77,13 +155,14 @@ export async function queryVerifiedShopFinanceSummary(
   principal: Principal,
   options: {
     period: ReportPeriod;
+    days?: 7 | 30 | 90;
     channel: ReportChannelFilter;
     currency: "TJS" | "CNY" | "USD";
     includeDirectOwnerTime: boolean;
     now?: Date;
   },
 ): Promise<ShopFinanceSummaryResult> {
-  const { from, to } = resolveFinancePeriodWindow(options.period, options.now);
+  const { from, to } = resolveFinancePeriodWindow(options.period, options.now, options.days);
   const query = await db
     .prepare(
       `SELECT l.id, l.direction, l.source_kind, l.category, l.entry_kind,
@@ -105,13 +184,25 @@ export async function queryVerifiedShopFinanceSummary(
     .all<LedgerSummaryRow>();
 
   let unverifiedProofCount = 0;
+  let sharedUnallocatedSum = 0;
+  let sharedUnallocatedUnknown = false;
   const facts: VerifiedFinanceFact[] = [];
   const rawRows: RawExportRow[] = [];
 
   for (const row of query.results) {
+    const isCost =
+      row.category === "cogs" ||
+      row.category === "seller_freight_expense" ||
+      row.category === "operating_expense";
     if (row.proof_available !== 1) {
       unverifiedProofCount++;
+      if (row.direction === "shared_unallocated") {
+        sharedUnallocatedUnknown = true;
+      }
     } else {
+      if (row.direction === "shared_unallocated" && isCost) {
+        sharedUnallocatedSum += Math.abs(row.signed_amount_minor);
+      }
       rawRows.push({
         factId: row.id,
         direction: row.direction,
@@ -125,6 +216,7 @@ export async function queryVerifiedShopFinanceSummary(
   let ownerTime: OwnerTimeInput | undefined;
   if (
     options.includeDirectOwnerTime &&
+    options.days === undefined &&
     options.period === "week" &&
     options.currency === "TJS" &&
     isOwner(principal)
@@ -139,6 +231,11 @@ export async function queryVerifiedShopFinanceSummary(
     }
   }
 
+  const ownerWorkTime =
+    options.includeDirectOwnerTime && options.currency === "TJS"
+      ? await readWindowOwnerWorkTime(db, principal, from, to)
+      : null;
+
   const report = buildA061FinanceReport({
     period: options.period,
     channel: options.channel,
@@ -147,7 +244,16 @@ export async function queryVerifiedShopFinanceSummary(
     ...(ownerTime ? { ownerTime } : {}),
   });
 
-  return { report, from, to, unverifiedProofCount, rawRows };
+  return {
+    report,
+    from,
+    to,
+    days: options.days ?? null,
+    unverifiedProofCount,
+    sharedUnallocatedCostMinor: sharedUnallocatedUnknown ? null : sharedUnallocatedSum,
+    ownerWorkTime,
+    rawRows,
+  };
 }
 
 function csvCell(value: string | number | boolean): string {

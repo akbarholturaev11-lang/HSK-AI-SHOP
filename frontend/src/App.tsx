@@ -99,6 +99,7 @@ const ShopAddressBookRoute = laterView(() => import("./account/address-book/Shop
 const ReturnHistory = laterView(() => import("./account/return-history/ReturnHistory").then((m) => m.ReturnHistory));
 const PaymentHistoryPanel = laterView(() => import("./account/payment-history/Panel").then((m) => m.PaymentHistoryPanel));
 const CustomerCheckout = laterView(() => import("./inquiry/CustomerCustomCheckout").then((m) => m.CustomerCheckout));
+const RewardsView = laterView(() => import("./rewards/RewardsView").then((m) => m.RewardsView));
 
 /** A screen on its way: the same frame the page itself shows first. */
 function ScreenLoading({ lang, navigation }: { lang: Lang; navigation?: ReactNode }) {
@@ -165,6 +166,7 @@ export type StorefrontRoute =
   | { kind: "catalog-review"; basePath: string; lang: Lang }
   | { kind: "checkout"; basePath: string; ref: string; lang: Lang }
   | { kind: "support"; basePath: string; lang: Lang }
+  | { kind: "rewards"; basePath: string; lang: Lang }
   | { kind: "profile"; basePath: string; lang: Lang };
 
 export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
@@ -212,6 +214,9 @@ export function parseStorefrontRoute(rawPath: string): StorefrontRoute {
   }
   if (basePath === "/support") {
     return { kind: "support", basePath, lang };
+  }
+  if (basePath === "/rewards") {
+    return { kind: "rewards", basePath, lang };
   }
   if (isPrivateClientRoute(basePath)) {
     return { kind: "profile", basePath, lang };
@@ -283,7 +288,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   // Browser auth returns to the saved page. This marker only requests a
   // session read; it never asserts sign-in or automatically submits a draft.
   const requiresSession = routeQuery.get("auth") === "complete" || accountPath !== null ||
-    route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout" || route.kind === "catalog-review";
+    route.kind === "orders" || route.kind === "order-record" || route.kind === "checkout" || route.kind === "catalog-review" || route.kind === "rewards";
   useEffect(() => { sessionWasOpened.current = sessionStarted; }, [sessionStarted]);
   useEffect(() => {
     if (requiresSession) setSessionStarted(true);
@@ -842,7 +847,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     if (route.kind === "support") {
       return buildSupportSeo(origin, lang);
     }
-    if (route.kind === "profile" || route.kind === "orders" || route.kind === "order-record" || route.kind === "catalog-review" || route.kind === "checkout" || route.kind === "search") {
+    if (route.kind === "profile" || route.kind === "rewards" || route.kind === "orders" || route.kind === "order-record" || route.kind === "catalog-review" || route.kind === "checkout" || route.kind === "search") {
       return buildPrivateRouteSeo(origin, buildStorefrontPath(route.basePath, lang), lang);
     }
     return buildHomeSeo(origin, lang);
@@ -1295,6 +1300,23 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           addressesPage={() => navigateAccount("/addresses")} />
         </RouteLoadBoundary>
       )}
+
+      {route.kind === "rewards" && <>
+        {customerDesktopNavigation}
+        <PrivateSplitScreen key="rewards" offline={offline} lang={lang}
+          title={lang === "ru" ? "Награды и QR" : "Мукофотҳо ва QR"}
+          onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home"])}
+          navigation={customerNavigation}>
+          <RewardsView
+            lang={lang}
+            offline={offline}
+            session={offline ? { kind: "unavailable" } : customerSession}
+            onBack={() => goBackFrom(buildStorefrontPath("/profile", lang), ["profile", "home"])}
+            onSignIn={() => navigateAccount("/auth", "/rewards")}
+            navigation={customerNavigation}
+          />
+        </PrivateSplitScreen>
+      </>}
 
       {accountPath && customerDesktopNavigation}
       {accountPath === "/addresses" && <PrivateSplitScreen key={accountPath} offline={offline} lang={lang}

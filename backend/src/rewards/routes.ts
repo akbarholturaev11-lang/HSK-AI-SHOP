@@ -5,9 +5,15 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { OPERATION_KEY_HEADER, operationKeySchema } from "@hsk-ai-shop/shared";
 import { isOwner, panelApproval } from "../auth/owner-guard";
-import { fail, jsonBody, type AppEnv } from "../http";
+import { fail, jsonBody, sameOriginWrite, type AppEnv } from "../http";
 import { createRewardCampaign, listRewardCampaigns, setRewardCampaignState } from "./campaigns";
 import { addMilestoneCouponsToPool, claimMilestoneCoupon } from "./milestone";
+import {
+  createSignedMilestoneVerifier,
+  issuePremiumQrClaimHandoff,
+  P7_MAX_TOKEN_CHARS,
+  verifyCustomerMilestoneProof,
+} from "./p7-bridge";
 import {
   claimPerUnitProCode,
   inspectPerUnitClaimCode,
@@ -70,6 +76,29 @@ const reconcileBodySchema = z
     account_tier: z.enum(["new", "free", "trial", "pro"]).optional(),
   })
   .strict();
+
+const qrHandoffBodySchema = z
+  .object({
+    code: z.string().trim().min(8).max(64),
+  })
+  .strict();
+
+const milestoneProofBodySchema = z
+  .object({
+    proof: z.string().min(20).max(P7_MAX_TOKEN_CHARS),
+  })
+  .strict();
+
+const optionalMilestoneProofBodySchema = z
+  .object({
+    proof: z.string().min(20).max(P7_MAX_TOKEN_CHARS).optional(),
+  })
+  .strict();
+
+const P7_NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+} as const;
 
 export const ownerRewards = new Hono<AppEnv>();
 
@@ -216,14 +245,90 @@ ownerRewards.post("/unit-claims/:id/reconcile", async (c) => {
   return fail(c, r.outcome);
 });
 
+// Public P7 QR preview & handoff routes (mounted at /api/v1/public/rewards).
+// Buyers holding a physical LakLak box QR card may not have a Shop account;
+// scanning NEVER consumes the code and HSK AI remains sole claim authority.
+export const publicRewards = new Hono<AppEnv>();
+
+publicRewards.get("/unit/:code", async (c) => {
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
+  const res = await inspectPerUnitClaimCode(c.env.SHOP_DB, c.req.param("code"));
+  return c.json(
+    { ...res, handoff_available: config.p7RewardsBridge !== null },
+    res.status === "not_found" ? 404 : 200,
+    P7_NO_STORE_HEADERS,
+  );
+});
+
+publicRewards.post("/unit/handoff", async (c) => {
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
+  if (!sameOriginWrite(c)) return fail(c, "forbidden");
+  const body = qrHandoffBodySchema.safeParse(await jsonBody(c));
+  if (!body.success) return fail(c, "invalid_request");
+  const res = await issuePremiumQrClaimHandoff(
+    c.env.SHOP_DB,
+    config.p7RewardsBridge,
+    config.origin,
+    body.data.code,
+  );
+  if (res.outcome === "ready") {
+    return c.json(
+      {
+        outcome: res.outcome,
+        handoff_token: res.handoffToken,
+        parent_claim_url: res.parentClaimUrl,
+        expires_at: res.expiresAt,
+        benefit: res.benefit,
+      },
+      200,
+      P7_NO_STORE_HEADERS,
+    );
+  }
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, P7_NO_STORE_HEADERS);
+});
+
 // Customer P7 reward routes (mounted under /api/v1/customer/rewards).
 // Fail closed while `p7.rewards` release flag is OFF; never impacts P3 login or standalone Shop.
 export const customerRewards = new Hono<AppEnv>();
 
 customerRewards.get("/unit/:code", async (c) => {
-  if (!c.get("config").rewardsEnabled) return fail(c, "forbidden");
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
   const res = await inspectPerUnitClaimCode(c.env.SHOP_DB, c.req.param("code"));
-  return c.json(res, res.status === "not_found" ? 404 : 200, { "Cache-Control": "private, no-store" });
+  return c.json(
+    { ...res, handoff_available: config.p7RewardsBridge !== null },
+    res.status === "not_found" ? 404 : 200,
+    P7_NO_STORE_HEADERS,
+  );
+});
+
+customerRewards.post("/unit/:code/handoff", async (c) => {
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
+  const res = await issuePremiumQrClaimHandoff(
+    c.env.SHOP_DB,
+    config.p7RewardsBridge,
+    config.origin,
+    c.req.param("code"),
+  );
+  if (res.outcome === "ready") {
+    return c.json(
+      {
+        outcome: res.outcome,
+        handoff_token: res.handoffToken,
+        parent_claim_url: res.parentClaimUrl,
+        expires_at: res.expiresAt,
+        benefit: res.benefit,
+      },
+      200,
+      P7_NO_STORE_HEADERS,
+    );
+  }
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, P7_NO_STORE_HEADERS);
 });
 
 customerRewards.post("/unit/:code/claim", async (c) => {
@@ -231,7 +336,8 @@ customerRewards.post("/unit/:code/claim", async (c) => {
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!key.success) return fail(c, "invalid_request");
   const customer = c.get("principal");
-  // Parent PRO authority integration stays fail-closed until parent P7 claim endpoint is wired.
+  // Parent PRO authority stays on HSK AI; buyers claim via `/unit/:code/handoff`
+  // into HSK AI's authenticated `/shop-rewards` flow.
   const res = await claimPerUnitProCode(c.env.SHOP_DB, {
     customerId: customer.ref,
     rawCode: c.req.param("code"),
@@ -239,33 +345,125 @@ customerRewards.post("/unit/:code/claim", async (c) => {
     parentAuthority: null,
   });
   if (res.outcome === "claimed" || res.outcome === "replayed") {
-    return c.json(res, 200, { "Cache-Control": "private, no-store" });
+    return c.json(res, 200, P7_NO_STORE_HEADERS);
   }
   if (res.outcome === "not_found") return fail(c, "not_found");
-  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, {
-    "Cache-Control": "private, no-store",
+  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, P7_NO_STORE_HEADERS);
+});
+
+customerRewards.post("/milestones/redeem", async (c) => {
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = milestoneProofBodySchema.safeParse(await jsonBody(c));
+  if (!key.success || !body.success) return fail(c, "invalid_request");
+  const customer = c.get("principal");
+  const now = new Date();
+  const checked = await verifyCustomerMilestoneProof(
+    c.env.SHOP_DB,
+    config.p7RewardsBridge,
+    config.origin,
+    customer.ref,
+    body.data.proof,
+    { now },
+  );
+  if (!checked.ok) {
+    if (checked.reason === "parent_unavailable") {
+      return c.json({ outcome: "parent_unavailable" }, 503, P7_NO_STORE_HEADERS);
+    }
+    if (checked.reason === "expired") {
+      return c.json({ outcome: "proof_expired" }, 410, P7_NO_STORE_HEADERS);
+    }
+    if (checked.reason === "subject_mismatch") {
+      return c.json({ outcome: "account_mismatch" }, 403, P7_NO_STORE_HEADERS);
+    }
+    return c.json({ outcome: "proof_invalid" }, 400, P7_NO_STORE_HEADERS);
+  }
+
+  // First check whether this customer already received a grant for this milestone
+  // (replays stay idempotent even if the campaign paused afterwards — S10.05a).
+  const prior = await c.env.SHOP_DB.prepare(
+    `SELECT campaign_id FROM milestone_coupon_grants
+     WHERE customer_id = ? AND milestone_code = ?
+     ORDER BY granted_at DESC LIMIT 1`,
+  )
+    .bind(customer.ref, checked.milestone)
+    .first<{ campaign_id: string }>();
+
+  const nowIso = now.toISOString();
+  const campaign = prior
+    ? { id: prior.campaign_id }
+    : await c.env.SHOP_DB.prepare(
+        `SELECT id FROM reward_campaigns
+         WHERE campaign_kind = 'milestone_laklak_coupon'
+           AND milestone_code = ?
+           AND state = 'ACTIVE'
+           AND julianday(valid_from) <= julianday(?)
+           AND julianday(valid_until) >= julianday(?)
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+        .bind(checked.milestone, nowIso, nowIso)
+        .first<{ id: string }>();
+
+  if (!campaign) {
+    return c.json(
+      { outcome: "no_active_campaign", milestone_code: checked.milestone },
+      404,
+      P7_NO_STORE_HEADERS,
+    );
+  }
+
+  const res = await claimMilestoneCoupon(c.env.SHOP_DB, {
+    campaignId: campaign.id,
+    customerId: customer.ref,
+    idempotencyKey: key.data,
+    parentVerifier: {
+      verifyMilestone: async () => ({ verified: true, proofRef: checked.proofRef }),
+    },
+    now,
   });
+  if (res.outcome === "granted" || res.outcome === "replayed") {
+    return c.json(res, 200, P7_NO_STORE_HEADERS);
+  }
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, P7_NO_STORE_HEADERS);
 });
 
 customerRewards.post("/milestones/:campaignId/claim", async (c) => {
-  if (!c.get("config").rewardsEnabled) return fail(c, "forbidden");
+  const config = c.get("config");
+  if (!config.rewardsEnabled) return fail(c, "forbidden");
   const id = campaignIdSchema.safeParse(c.req.param("campaignId"));
   const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
   if (!id.success || !key.success) return fail(c, "invalid_request");
+  const rawBody = await c.req.text();
+  let proof: string | undefined;
+  if (rawBody.trim().length > 0) {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawBody);
+    } catch {
+      return fail(c, "invalid_request");
+    }
+    const parsed = optionalMilestoneProofBodySchema.safeParse(parsedJson);
+    if (!parsed.success) return fail(c, "invalid_request");
+    proof = parsed.data.proof;
+  }
   const customer = c.get("principal");
+  const parentVerifier =
+    proof && config.p7RewardsBridge !== null
+      ? createSignedMilestoneVerifier(c.env.SHOP_DB, config.p7RewardsBridge, config.origin, proof)
+      : null;
   const res = await claimMilestoneCoupon(c.env.SHOP_DB, {
     campaignId: id.data,
     customerId: customer.ref,
     idempotencyKey: key.data,
-    parentVerifier: null,
+    parentVerifier,
   });
   if (res.outcome === "granted" || res.outcome === "replayed") {
-    return c.json(res, 200, { "Cache-Control": "private, no-store" });
+    return c.json(res, 200, P7_NO_STORE_HEADERS);
   }
   if (res.outcome === "not_found") return fail(c, "not_found");
-  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, {
-    "Cache-Control": "private, no-store",
-  });
+  return c.json(res, res.outcome === "parent_unavailable" ? 503 : 409, P7_NO_STORE_HEADERS);
 });
 
 customerRewards.get("/my-grants", async (c) => {

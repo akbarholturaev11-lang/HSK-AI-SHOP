@@ -4,6 +4,14 @@ import { pinnedIssuerConfigSchema, type PinnedIssuerConfig } from "@hsk-ai-shop/
 import { CATALOG_FLAGS } from "./catalog/offers";
 import type { ParentSnapshotSettings } from "./parent/snapshot";
 
+export interface P7RewardsBridgeSettings {
+  parentOrigin: string;
+  // Ed25519 private seed (32 bytes) used to sign Shop → HSK AI P7 tokens.
+  signingKey: Uint8Array;
+  // Ed25519 raw public key (32 bytes) verifying HSK AI → Shop milestone proofs.
+  parentPublicKey: Uint8Array;
+}
+
 export type ShopEnvName = "local" | "test" | "production";
 
 export const SHOP_PRODUCTION_ORIGIN = "https://shop.hskai.app";
@@ -55,11 +63,13 @@ export interface Env {
   // posts; a Worker secret, never placed in vars. Stays off until
   // marketing.posts is enabled and destinations are named.
   SHOP_ZERNIO_API_KEY?: string;
-  // Catalog snapshots to HSK AI: its origin and the Shop's own Ed25519 private
-  // key, 32 bytes base64url, a Worker secret. Never the admin bridge key.
-  // Missing or damaged settings only stop the sending.
+  // Catalog snapshots & P7 rewards bridge with HSK AI: its origin, the Shop's
+  // own Ed25519 private key (32 bytes base64url, Worker secret) and HSK AI's
+  // Ed25519 public key (32 bytes base64url, non-secret) for verifying learner
+  // milestone proofs. Never the admin bridge key.
   SHOP_P7_PARENT_ORIGIN?: string;
   SHOP_P7_SIGNING_KEY?: string;
+  SHOP_P7_PARENT_PUBLIC_KEY?: string;
   // HSK AI as the customer issuer, all six from its SHOP_CUSTOMER_* settings:
   // origin, client, audience, the client credential (a Worker secret), and the
   // key id with the raw Ed25519 public key, 32 bytes base64url.
@@ -88,6 +98,7 @@ const ALLOWED_ENVS: readonly ShopEnvName[] = ["local", "test", "production"];
 const REQUIRED_BINDINGS = ["SHOP_DB", "SHOP_MEDIA", "SHOP_ENV", "RELEASE_FLAGS", "SHOP_ORIGIN"] as const;
 const TELEGRAM_KEYS = ["SHOP_TELEGRAM_BOT_TOKEN", "SHOP_TELEGRAM_WEBHOOK_SECRET", "SHOP_TELEGRAM_BOT_USERNAME", "SHOP_TELEGRAM_NOTICES_FROM"] as const;
 const SNAPSHOT_KEYS = ["SHOP_P7_PARENT_ORIGIN", "SHOP_P7_SIGNING_KEY"] as const;
+const P7_REWARDS_KEYS = ["SHOP_P7_PARENT_PUBLIC_KEY"] as const;
 const SIGN_IN_KEYS = [
   "SHOP_CUSTOMER_ISSUER", "SHOP_CUSTOMER_CLIENT_ID", "SHOP_CUSTOMER_AUDIENCE",
   "SHOP_CUSTOMER_CLIENT_CREDENTIAL", "SHOP_CUSTOMER_SIGNING_KID", "SHOP_CUSTOMER_SIGNING_PUBLIC_KEY",
@@ -133,6 +144,9 @@ export interface ValidatedEnv {
   marketingPostsEnabled: boolean;
   // P7 reward campaigns & claims (Tasks 18.3–18.5). Off by default.
   rewardsEnabled: boolean;
+  // null unless p7.rewards is on and SHOP_P7_PARENT_ORIGIN, SHOP_P7_SIGNING_KEY
+  // and SHOP_P7_PARENT_PUBLIC_KEY are all valid.
+  p7RewardsBridge: P7RewardsBridgeSettings | null;
   // Redirects standalone Shop admin screens (except `/admin/settings` and
   // `/admin/enroll`) to `bridge.parentOrigin/admin/` when bridge is configured.
   standaloneAdminClosed: boolean;
@@ -200,6 +214,17 @@ function readParentSnapshot(record: Record<string, unknown>, envName: ShopEnvNam
     const parentOrigin = parseOrigin(record.SHOP_P7_PARENT_ORIGIN).origin;
     if (parentOrigin === shopOrigin || (envName === "production" && !parentOrigin.startsWith("https:"))) return null;
     return { parentOrigin, signingKey: decodeKey(key) };
+  } catch {
+    return null;
+  }
+}
+
+function readP7RewardsBridge(record: Record<string, unknown>, envName: ShopEnvName, shopOrigin: string): P7RewardsBridgeSettings | null {
+  const snapshot = readParentSnapshot(record, envName, shopOrigin);
+  const pub = record.SHOP_P7_PARENT_PUBLIC_KEY;
+  if (snapshot === null || typeof pub !== "string" || !BASE64URL_32.test(pub)) return null;
+  try {
+    return { ...snapshot, parentPublicKey: decodeKey(pub) };
   } catch {
     return null;
   }
@@ -276,22 +301,23 @@ export function validateEnv(raw: unknown): ValidatedEnv {
   const zernio = switches.has(MARKETING_POSTS_FLAG) ? readZernio(record, envName as ShopEnvName) : null;
   const marketingPostsEnabled = zernio !== null;
   const rewardsEnabled = switches.has(P7_REWARDS_FLAG);
+  const p7RewardsBridge = rewardsEnabled ? readP7RewardsBridge(record, envName as ShopEnvName, origin) : null;
   const standaloneAdminClosed = switches.has(STANDALONE_ADMIN_CLOSED_FLAG);
   if (envName === "production") {
     if (origin !== SHOP_PRODUCTION_ORIGIN) throw new BindingError("wrong production SHOP_ORIGIN");
     // A misspelled name is read by nothing: its own feature stays closed and the
     // store stays open (owner, 2026-12-28). The hourly turn names it in the log.
-    const known: readonly string[] = [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_ZERNIO_API_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"];
+    const known: readonly string[] = [...REQUIRED_BINDINGS, "ASSETS", ...TELEGRAM_KEYS, ...SNAPSHOT_KEYS, ...P7_REWARDS_KEYS, ...SIGN_IN_KEYS, ...BRIDGE_KEYS, "SHOP_REFUND_DESTINATION_HMAC_KEY", "SHOP_ZERNIO_API_KEY", "SHOP_MCP_OAUTH_IP_LIMIT", "SHOP_MCP_OAUTH_GLOBAL_LIMIT"];
     const unknownSettings = Object.keys(record).filter((name) => !known.includes(name));
     // Only these resources are currently reviewed for production. Provider
     // credentials are separate releases, not env overrides.
     requireMethod(record["SHOP_DB"], "prepare", "SHOP_DB");
     requireMethod(record["SHOP_MEDIA"], "get", "SHOP_MEDIA");
     requireMethod(record["ASSETS"], "fetch", "ASSETS");
-    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, standaloneAdminClosed, unknownSettings };
+    return { env: raw as Env, envName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge: readProductionBridge(record, origin), telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, p7RewardsBridge, standaloneAdminClosed, unknownSettings };
   }
   const bridge = parseBridge(record["PARENT_ADMIN_ORIGIN"], record["PARENT_BRIDGE_PUBLIC_KEY"], origin);
-  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, standaloneAdminClosed, unknownSettings: [] };
+  return { env: raw as Env, envName: envName as ShopEnvName, ...flags, customReferenceTtlSeconds, reviewedCarrierDelivery, bankRates, origin, rpId, bridge, telegram, parentSnapshot, customerSignIn, mcpOwnerOAuth, zernio, marketingPostsEnabled, rewardsEnabled, p7RewardsBridge, standaloneAdminClosed, unknownSettings: [] };
 }
 
 function allowKeys(value: object, allowed: readonly string[], context: string): void {

@@ -231,6 +231,7 @@ ownerRead.post("/finance/owner-work-time",async(c)=>{
 const financeSummaryQuerySchema = z
   .object({
     period: z.enum(["today", "week", "month"]).default("week"),
+    days: z.enum(["7", "30", "90"]).optional(),
     channel: z.enum(["all", "laklak", "china_aggregate", "china_catalog", "custom_agency"]).default("all"),
     currency: z.enum(["TJS", "CNY", "USD"]).default("TJS"),
   })
@@ -241,13 +242,25 @@ ownerRead.get("/finance/shop-summary", async (c) => {
   if (!isOwner(p)) return fail(c, "forbidden");
   const parsed = financeSummaryQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return fail(c, "invalid_request");
-  const { report, from, to, unverifiedProofCount } = await queryVerifiedShopFinanceSummary(
-    c.env.SHOP_DB,
-    p,
-    { ...parsed.data, includeDirectOwnerTime: true },
-  );
+  const days = parsed.data.days ? (Number(parsed.data.days) as 7 | 30 | 90) : undefined;
+  const { report, from, to, unverifiedProofCount, sharedUnallocatedCostMinor, ownerWorkTime } =
+    await queryVerifiedShopFinanceSummary(c.env.SHOP_DB, p, {
+      period: parsed.data.period,
+      ...(days !== undefined ? { days } : {}),
+      channel: parsed.data.channel,
+      currency: parsed.data.currency,
+      includeDirectOwnerTime: true,
+    });
   return c.json(
-    { from, to, unverified_proof_count: unverifiedProofCount, report },
+    {
+      from,
+      to,
+      ...(days !== undefined ? { days } : {}),
+      unverified_proof_count: unverifiedProofCount,
+      shared_unallocated_cost_minor: sharedUnallocatedCostMinor,
+      owner_work_time: ownerWorkTime,
+      report,
+    },
     200,
     { "Cache-Control": "private, no-store" },
   );
@@ -258,10 +271,17 @@ ownerRead.get("/finance/export", async (c) => {
   if (!isOwner(p)) return fail(c, "forbidden");
   const parsed = financeSummaryQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return fail(c, "invalid_request");
+  const days = parsed.data.days ? (Number(parsed.data.days) as 7 | 30 | 90) : undefined;
   const { report, rawRows } = await queryVerifiedShopFinanceSummary(
     c.env.SHOP_DB,
     p,
-    { ...parsed.data, includeDirectOwnerTime: false },
+    {
+      period: parsed.data.period,
+      ...(days !== undefined ? { days } : {}),
+      channel: parsed.data.channel,
+      currency: parsed.data.currency,
+      includeDirectOwnerTime: false,
+    },
   );
   const csv = formatRedactedFinanceCsv(p, report, rawRows);
   if (!csv.ok) return fail(c, csv.outcome);

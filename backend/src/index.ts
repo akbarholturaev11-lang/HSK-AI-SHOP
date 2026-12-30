@@ -24,7 +24,7 @@ import { ownerAnalytics } from "./analytics";
 import { ownerFeedback, runAbandonmentFeedbackTurn } from "./feedback";
 import { ownerRecommendations } from "./recommendations";
 import { ownerReports } from "./reports";
-import { customerRewards, ownerRewards } from "./rewards";
+import { customerRewards, ownerRewards, publicRewards } from "./rewards";
 import { dispatchScheduledMarketingPublications, ownerMarketing } from "./marketing";
 import { mcp } from "./adapters/mcp";
 import { ownerBridge } from "./routes/owner-bridge";
@@ -194,6 +194,7 @@ for (const [group, kind] of Object.entries(GROUP_KIND)) {
   app.use(`/api/v1/${group}/*`, requireKind(kind));
 }
 app.route("/", publicLinks);
+app.route("/api/v1/public/rewards", publicRewards);
 app.route("/api/v1/owner", owner);
 app.route("/api/v1/customer/orders", customerRequests);
 app.route("/api/v1/customer/bot", customerBot);
