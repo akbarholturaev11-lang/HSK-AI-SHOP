@@ -66,11 +66,14 @@ import { loadEvidence } from "../evidence/store";
 import { quarantinedSql } from "../recovery/gates";
 import { fail, isCeremonyResponse, jsonBody, type AppContext, type AppEnv } from "../http";
 import { createReceivingMethod } from "../payments/instructions";
-import { updateFinanceSettings } from "../finance/capacity";
+import { computeAvailableCapacity, updateFinanceSettings } from "../finance/capacity";
 import { BANK_RATES, updateBankRates } from "../pricing/bank-rates";
 import { recordVerifiedFxRate } from "../pricing/quote";
 import { readOverview } from "../overview";
+import { bundleComposition, setBundleComposition } from "../catalog/bundles";
 import { freezeDisputedLot, postStockLot, reviewedStockLotEligible } from "../stock/lots";
+import { computePotentialKits, packPhysicalKits } from "../stock/packing";
+import { suggestReplenishment } from "../stock/replenish";
 
 
 export const owner = new Hono<AppEnv>();
@@ -655,7 +658,6 @@ owner.post("/skus/:skuId/stock-ledger/intake",async(c)=>{
   if(r.outcome==="step_up_required")return fail(c,"forbidden");
   return fail(c,r.outcome);
 });
-
 owner.post("/skus/:skuId/stock-ledger/:lotId/freeze",async(c)=>{
   const p=c.get("principal");if(!isOwner(p))return fail(c,"forbidden");
   const id=z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/).safeParse(c.req.param("skuId"));
@@ -672,6 +674,235 @@ owner.post("/skus/:skuId/stock-ledger/:lotId/freeze",async(c)=>{
   if(r.outcome==="revoked")return fail(c,"unauthorized");
   if(r.outcome==="step_up_required")return fail(c,"forbidden");
   return fail(c,r.outcome);
+});
+
+const skuIdParamSchema = z.string().regex(/^sku_[A-Za-z0-9_-]{22}$/);
+
+const bundleCompositionBodySchema = z.object({
+  expected_revision: z.number().int().min(1),
+  components: z.array(z.object({
+    sku_id: skuIdParamSchema,
+    quantity: z.number().int().min(1).max(1000),
+  }).strict()).min(1).max(20),
+}).strict();
+
+const packKitsBodySchema = z.object({
+  pack_key: z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_.-]+$/),
+  kit_qty: z.number().int().min(1).max(1000),
+  location: z.enum(["dushanbe_warehouse", "china_warehouse"]),
+  occurred_at: z.iso.datetime(),
+  currency: z.enum(["TJS", "CNY", "USD"]).optional(),
+}).strict();
+
+// S06.01c: Kit composition, derived potential assembly (never physical stock),
+// and physical kit packing history for one SKU.
+owner.get("/skus/:skuId/bundle", async (c) => {
+  const sku = skuIdParamSchema.safeParse(c.req.param("skuId"));
+  if (!sku.success) return fail(c, "invalid_request");
+  const row = await c.env.SHOP_DB
+    .prepare("SELECT id, revision, bundle_version FROM skus WHERE id = ?")
+    .bind(sku.data)
+    .first<{ id: string; revision: number; bundle_version: number | null }>();
+  if (!row) return fail(c, "not_found");
+
+  const composition = await bundleComposition(c.env.SHOP_DB, sku.data);
+  const potential = composition === null
+    ? null
+    : await computePotentialKits(
+        c.env.SHOP_DB,
+        {
+          kitSku: sku.data,
+          componentVersion: composition.version,
+          components: composition.components.map((item) => ({ sku: item.skuId, qtyPerKit: item.quantity })),
+        },
+        new Date().toISOString(),
+        "dushanbe_warehouse",
+      );
+  const packed = await c.env.SHOP_DB
+    .prepare(
+      `SELECT id, qty_initial, qty_available, unit_cost_minor, currency, location, intake_at, evidence_ref
+       FROM stock_lots
+       WHERE sku = ? AND ownership_kind = 'shop_owned' AND evidence_ref GLOB 'pack:*'
+       ORDER BY intake_at DESC, id DESC LIMIT 10`,
+    )
+    .bind(sku.data)
+    .all();
+
+  return c.json(
+    {
+      sku_id: row.id,
+      sku_revision: row.revision,
+      composition,
+      potential,
+      pack_history: packed.results,
+    },
+    200,
+    { "Cache-Control": "private, no-store" },
+  );
+});
+
+owner.post("/skus/:skuId/bundle", async (c) => {
+  const p = c.get("principal");
+  if (!isOwner(p)) return fail(c, "forbidden");
+  const sku = skuIdParamSchema.safeParse(c.req.param("skuId"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = bundleCompositionBodySchema.safeParse(await jsonBody(c));
+  if (!sku.success || !key.success || !body.success) return fail(c, "invalid_request");
+
+  const r = await setBundleComposition(c.env.SHOP_DB, p, {
+    key: key.data,
+    bundleSkuId: sku.data,
+    expectedRevision: body.data.expected_revision,
+    components: body.data.components.map((item) => ({ skuId: item.sku_id, quantity: item.quantity })),
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") {
+    return c.json({ revision: r.revision, version: r.version }, 200, { "Cache-Control": "private, no-store" });
+  }
+  if (r.outcome === "conflict") return fail(c, "revision_conflict");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "not_publishable" || r.outcome === "duplicate") return fail(c, "state_conflict");
+  return fail(c, r.outcome);
+});
+
+// S06.01c: Atomic physical packing from authoritative bundle composition.
+owner.post("/skus/:skuId/stock-ledger/pack", async (c) => {
+  const p = c.get("principal");
+  if (!isOwner(p)) return fail(c, "forbidden");
+  const sku = skuIdParamSchema.safeParse(c.req.param("skuId"));
+  const key = operationKeySchema.safeParse(c.req.header(OPERATION_KEY_HEADER));
+  const body = packKitsBodySchema.safeParse(await jsonBody(c));
+  if (!sku.success || !key.success || !body.success) return fail(c, "invalid_request");
+
+  const composition = await bundleComposition(c.env.SHOP_DB, sku.data);
+  if (composition === null) return fail(c, "state_conflict");
+
+  const b = body.data;
+  const r = await packPhysicalKits(c.env.SHOP_DB, p, {
+    key: key.data,
+    packKey: b.pack_key,
+    kitSku: sku.data,
+    componentVersion: composition.version,
+    kitQty: b.kit_qty,
+    location: b.location,
+    components: composition.components.map((item) => ({ sku: item.skuId, qtyPerKit: item.quantity })),
+    occurredAt: b.occurred_at,
+    ...(b.currency !== undefined ? { currency: b.currency } : {}),
+  });
+  if (r.outcome === "applied" || r.outcome === "replayed") {
+    return c.json(
+      {
+        kit_lot_id: r.kitLot.id,
+        kit_qty: r.provenance.kitQty,
+        unit_cost_minor: r.provenance.kitUnitCostMinor,
+        cost_remainder_minor: r.provenance.costRemainderMinor,
+        component_version: r.provenance.componentVersion,
+        evidence_ref: r.provenance.evidenceRef,
+        provenance: r.provenance,
+      },
+      200,
+      { "Cache-Control": "private, no-store" },
+    );
+  }
+  if (r.outcome === "insufficient_component") {
+    return c.json(
+      {
+        error: { code: "state_conflict", message: "insufficient component stock" },
+        missing_sku: r.missingSku,
+        required_qty: r.requiredQty,
+        available_qty: r.availableQty,
+      },
+      409,
+    );
+  }
+  if (r.outcome === "invalid") return fail(c, "invalid_request");
+  if (r.outcome === "blocked" || r.outcome === "conflict") return fail(c, "state_conflict");
+  if (r.outcome === "key_reused") return fail(c, "operation_key_reused");
+  if (r.outcome === "revoked") return fail(c, "unauthorized");
+  if (r.outcome === "step_up_required") return fail(c, "forbidden");
+  return fail(c, r.outcome);
+});
+
+const parseOptionalInt = (raw: string | undefined, min: number, max: number): number | undefined | "invalid" => {
+  if (raw === undefined || raw === "") return undefined;
+  if (!/^\d{1,6}$/.test(raw)) return "invalid";
+  const value = Number.parseInt(raw, 10);
+  return value >= min && value <= max ? value : "invalid";
+};
+
+// S09.05a / S09.05b: Pure advisory replenishment suggestion from verified
+// Shop-owned stock, 30-day verified net movements, and owner capacity.
+// Never triggers automatic buying; principal-owned goods are excluded.
+owner.get("/skus/:skuId/replenishment", async (c) => {
+  const sku = skuIdParamSchema.safeParse(c.req.param("skuId"));
+  if (!sku.success) return fail(c, "invalid_request");
+  const leadDays = parseOptionalInt(c.req.query("lead_days"), 1, 180);
+  const safetyDays = parseOptionalInt(c.req.query("safety_days"), 0, 90);
+  const reviewDays = parseOptionalInt(c.req.query("review_days"), 1, 90);
+  const moqUnits = parseOptionalInt(c.req.query("moq_units"), 1, 10_000);
+  if (leadDays === "invalid" || safetyDays === "invalid" || reviewDays === "invalid" || moqUnits === "invalid") {
+    return fail(c, "invalid_request");
+  }
+
+  const found = await c.env.SHOP_DB.prepare("SELECT 1 AS present FROM skus WHERE id = ?").bind(sku.data).first();
+  if (!found) return fail(c, "not_found");
+
+  const now = new Date();
+  const windowStart = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const [lotAgg, moveAgg, latestCost] = await c.env.SHOP_DB.batch<Record<string, unknown>>([
+    c.env.SHOP_DB.prepare(
+      `SELECT
+         COUNT(*) AS lots,
+         MIN(intake_at) AS earliest_intake_at,
+         COALESCE(SUM(CASE WHEN custody_state = 'sellable' AND title_verified = 1 AND buyout_confirmed = 1 THEN qty_available ELSE 0 END), 0) AS sellable,
+         COALESCE(SUM(CASE WHEN custody_state = 'inbound' THEN qty_initial - qty_consumed ELSE 0 END), 0) AS inbound
+       FROM stock_lots
+       WHERE sku = ? AND ownership_kind = 'shop_owned' AND ${reviewedStockLotEligible("stock_lots.id")}`,
+    ).bind(sku.data),
+    c.env.SHOP_DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN m.kind = 'consume' THEN m.qty WHEN m.kind = 'return_restore' THEN -m.qty ELSE 0 END), 0) AS net_units
+       FROM stock_movements m
+       JOIN stock_lots l ON l.id = m.lot_id AND l.sku = m.sku
+       WHERE m.sku = ? AND l.ownership_kind = 'shop_owned' AND m.occurred_at >= ? AND ${reviewedStockLotEligible("l.id")}`,
+    ).bind(sku.data, windowStart),
+    c.env.SHOP_DB.prepare(
+      `SELECT unit_cost_minor FROM stock_lots
+       WHERE sku = ? AND ownership_kind = 'shop_owned' AND currency = 'TJS' AND ${reviewedStockLotEligible("stock_lots.id")}
+       ORDER BY intake_at DESC, id DESC LIMIT 1`,
+    ).bind(sku.data),
+  ]);
+
+  const lotRow = lotAgg?.results[0] as { lots: number; earliest_intake_at: string | null; sellable: number; inbound: number } | undefined;
+  const moveRow = moveAgg?.results[0] as { net_units: number } | undefined;
+  const costRow = latestCost?.results[0] as { unit_cost_minor: number } | undefined;
+
+  const hasLots = (lotRow?.lots ?? 0) > 0 && typeof lotRow?.earliest_intake_at === "string";
+  const observedDays = hasLots && lotRow?.earliest_intake_at
+    ? Math.min(30, Math.floor((now.getTime() - Date.parse(lotRow.earliest_intake_at)) / 86_400_000))
+    : 0;
+  const inStockDays = observedDays >= 1 ? observedDays : null;
+  const verifiedNetUnits = hasLots ? Math.max(0, Number(moveRow?.net_units ?? 0)) : null;
+
+  const capacity = await computeAvailableCapacity(c.env.SHOP_DB);
+  const suggestion = suggestReplenishment({
+    sku: sku.data,
+    verifiedNetUnits,
+    inStockDays,
+    sellableQty: hasLots ? Number(lotRow?.sellable ?? 0) : null,
+    confirmedInboundQty: hasLots ? Number(lotRow?.inbound ?? 0) : null,
+    ...(leadDays !== undefined ? { leadDays } : {}),
+    ...(safetyDays !== undefined ? { safetyDays } : {}),
+    ...(reviewDays !== undefined ? { reviewDays } : {}),
+    ...(moqUnits !== undefined ? { moqUnits } : {}),
+    ...(typeof costRow?.unit_cost_minor === "number" ? { unitLandedCostMinor: costRow.unit_cost_minor } : {}),
+    ...(capacity.funding_ready ? { availableCapacityMinor: capacity.available_tjs_minor } : {}),
+  });
+
+  return c.json(
+    { sku_id: sku.data, observed_window_days: 30, suggestion },
+    200,
+    { "Cache-Control": "private, no-store" },
+  );
 });
 
 // Step 5.2. SKU media provenance, rights and approved square 1:1 WebP (S06.05a).
