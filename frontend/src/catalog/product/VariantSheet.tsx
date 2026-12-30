@@ -6,6 +6,8 @@ import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { useEffect, useRef } from "react";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { Button, IconButton, QuantityControl } from "../../ui";
+import { SwipePhotoStrip } from "../../ui/SwipePhotoStrip";
+import { productGallery } from "./photos";
 import {
   attributeLabel,
   buildSingleSkuOrderIntent,
@@ -97,7 +99,12 @@ export function VariantSheet({
   const sku = getSelectedSku(product, state);
   const selectedOffer = blocked ? null : sku?.offers.find((o) => o.channel === "china") ??
     getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
-  const primaryMedia = sku?.media[0] ?? null;
+  const gallery = productGallery(product, sku);
+  const other = lang === "ru" ? "Другой вариант" : "Навъи дигар";
+  const photos = gallery.media.map((photo) => ({
+    url: photo.url,
+    alt: (gallery.otherVariant(photo) ? other + ": " : "") + (lang === "ru" ? photo.alt_ru : photo.alt_tj),
+  }));
   const attrOptions = collectAttributeOptions(product.skus);
   const packOptions = collectPackOptions(product.skus);
   const intent = blocked ? null : buildSingleSkuOrderIntent(product, state);
@@ -139,13 +146,9 @@ export function VariantSheet({
         {/* Selected SKU summary bound to exact image and unit price */}
         <div className="shop-variant-summary mt-4 flex items-center gap-4">
           <div className="shop-variant-media size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
-            {primaryMedia ? (
-              <img
-                src={primaryMedia.url}
-                alt={lang === "ru" ? primaryMedia.alt_ru : primaryMedia.alt_tj}
-                data-testid="variant-sheet-image"
-                className="h-full w-full object-cover"
-              />
+            {photos.length ? (
+              <SwipePhotoStrip key={sku?.sku_id ?? "overview"} photos={photos} testId="variant-photo-strip" imageTestId="variant-sheet-image"
+                label={lang === "ru" ? "Фотографии товара" : "Суратҳои мол"} />
             ) : (
               <div className="flex h-full w-full items-center justify-center px-2 text-center text-xs text-ink-secondary">
                 {t.card.noImage}

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import type { PublicCatalogCard, PublicCategory, PublicHomeResponse } from "@hsk-ai-shop/shared";
 import { createHomeClient, getHomeCopy, HomeView, toProductCardItem } from "../src/catalog/home";
-import { resolveOfferStatus } from "../src/ui/ProductCard";
+import { ProductCard, resolveOfferStatus } from "../src/ui/ProductCard";
 
 const CATEGORIES: PublicCategory[] = [
   { slug: "writing", label_tj: "Хат", label_ru: "Письмо", sort_order: 10 },
@@ -228,7 +228,7 @@ describe("6.2 C01.1 Home view and API client", () => {
 
     const client = createHomeClient({ fetch: fakeFetch });
     const res = await client.fetchHome({ category: "writing" });
-    expect(capturedUrl).toBe("/api/v1/catalog/home?category=writing");
+    expect(capturedUrl).toBe("/api/v1/catalog/home?category=writing&view=gallery");
     expect(res.market.currency).toBe("TJS");
 
     const mapped = toProductCardItem(LAKLAK_STALE, "tj", new Set());
@@ -236,4 +236,24 @@ describe("6.2 C01.1 Home view and API client", () => {
     expect(mapped.observedAt).toBe("10:15");
     expect(JSON.stringify(getHomeCopy("tj")) + JSON.stringify(getHomeCopy("ru"))).not.toMatch(/[ўЎʻʼ]/);
   });
+});
+
+
+it("keeps the representative catalog photo and uses the verified same-channel floor only up to its expiry", () => {
+  const hero = { url: "/blue.webp", alt_ru: "Синие карточки", alt_tj: "Кортҳои кабуд" };
+  const item = toProductCardItem({
+    ...CHINA_PREORDER,
+    price_tjs_minor: 600,
+    gallery: [hero, { ...hero, url: "/all.webp" }],
+    lowest_price: { price_tjs_minor: 400, expires_at: "2026-12-19T14:20:00.000Z" },
+  }, "ru", new Set());
+  const expires = Date.parse("2026-12-19T14:20:00.000Z");
+  const render = (now: number) => renderToString(<ProductCard
+    lang="ru" item={item} now={now} authenticated={false} onOpen={() => {}} onToggleFavorite={() => {}} />);
+  const fresh = render(expires - 1);
+  expect(fresh.replace(/<!-- -->/g, "")).toContain("≈ от 4 TJS");
+  expect(fresh).toContain('src="/blue.webp"');
+  expect(fresh).not.toContain('src="/all.webp"'); // no initial fetch of secondary card images
+  expect(fresh.replace(/<!-- -->/g, "")).toContain("1 / 2");
+  expect(render(expires).replace(/<!-- -->/g, "")).toContain("≈ 6 TJS");
 });

@@ -27,6 +27,7 @@ import {
   setQuantity,
   verifiedLaklakUrl,
 } from "../src/catalog/product";
+import { productGallery } from "../src/catalog/product/photos";
 import { photoAtScroll } from "../src/catalog/product/state";
 import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
 
@@ -356,11 +357,11 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(getSelectedOffer({ ...sku, offers: sku.offers.filter((offer) => offer.channel === "china") }, "laklak", true)).toBeNull();
   });
 
-  it("renders C03.2 gallery lightbox bound to selected SKU media and closes cleanly", () => {
+  it("renders the C03.2 product collection from the exact selected image and closes cleanly", () => {
     let state = openGallery(createInitialProductState(SAMPLE_PRODUCT), 1);
     const openHtml = renderProduct(state, "tj", true);
     expect(openHtml).toContain('data-testid="product-gallery-modal"');
-    expect(openHtml.replace(/<!-- -->/g, "")).toContain("2 / 2");
+    expect(openHtml.replace(/<!-- -->/g, "")).toContain("2 / 3");
     expect(openHtml).toContain(MED_BLUE_2);
 
     state = closeGallery(state);
@@ -375,38 +376,60 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     return { strip, photos: strip.match(/<img[^>]*>/g) ?? [], counter };
   }
 
-  it("puts every photo of the selected SKU on the product page itself and follows the one in view", () => {
+  it("opens the full catalog photo set starting with the default SKU, and follows the photo in view", () => {
     const initial = createInitialProductState(SAMPLE_PRODUCT);
     const first = photoStrip(renderProduct(initial, "ru"));
-    expect(first.photos).toHaveLength(2);
+    expect(first.photos).toHaveLength(3);
     expect(first.photos[0]).toContain(MED_BLUE_1);
     expect(first.photos[0]).toContain('data-testid="product-main-image"');
     expect(first.photos[1]).toContain(MED_BLUE_2);
-    expect(first.photos[1]).not.toContain("product-main-image");
-    expect(first.counter).toBe("1 / 2");
-    expect(first.strip).toContain('aria-label="Синий набор 1, 1 / 2"');
+    expect(first.photos[2]).toContain(MED_BLACK_1);
+    expect(first.counter).toBe("1 / 3");
+    expect(first.strip).toContain('aria-label="Синий набор 1, 1 / 3"');
 
     const second = photoStrip(renderProduct({ ...initial, galleryIndex: 1 }, "tj"));
     expect(second.photos[1]).toContain('data-testid="product-main-image"');
-    expect(second.counter).toBe("2 / 2");
-    expect(second.strip).toContain('aria-label="Маҷмӯаи кабуд 2, 2 / 2"');
+    expect(second.counter).toBe("2 / 3");
+    const other = renderProduct({ ...initial, galleryIndex: 2 }, "ru");
+    expect(other).toContain("Другой вариант");
   });
 
-  it("starts another variant at its own first photo and keeps a single photo as it was", () => {
+  it("switches the exact hero in both product and sheet without losing the public collection", () => {
     let state = { ...createInitialProductState(SAMPLE_PRODUCT), galleryIndex: 1 };
     state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сиёҳ");
     state = selectPackQty(state, SAMPLE_PRODUCT, 2);
-    const { photos, counter } = photoStrip(renderProduct(state));
-    expect(photos).toHaveLength(1);
+    const html = renderProduct(openVariantSheet(state), "ru");
+    const { photos, counter } = photoStrip(html);
+    expect(photos).toHaveLength(3);
     expect(photos[0]).toContain(MED_BLACK_1);
-    expect(counter).toBe("1 / 1");
+    expect(counter).toBe("1 / 3");
+    expect(html).toMatch(/<img[^>]*med_3333333333333333333333[^>]*data-testid="variant-sheet-image"/);
+    expect(html.replace(/<!-- -->/g, "").match(/1 \/ 3/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(html).toMatch(/<details data-testid="product-description"[^>]*><summary/);
+    expect(html).not.toMatch(/<details[^>]*\bopen(?:=|>)/);
+  });
+
+  it("deduplicates a common photo without losing the exact selected SKU attribution", () => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black || !blue.media[1]) throw new Error("fixture requires two variants and a common photo");
+    const common = { ...blue.media[1], gallery_id: MED_BLUE_2 };
+    const copy = { ...common, id: "med_dddddddddddddddddddddd", url: "/common-copy.webp" };
+    const skus = [
+      { ...blue, media: [...blue.media.slice(0, 1), common] },
+      { ...black, media: [...black.media, copy] },
+    ];
+    const product = { ...SAMPLE_PRODUCT, skus, default_sku_id: black.sku_id };
+    const chosen = getSelectedSku(product, createInitialProductState(product));
+    const gallery = productGallery(product, chosen);
+    expect(gallery.media.map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
+    expect(gallery.otherVariant(copy)).toBe(false);
   });
 
   it("asks at once only for the photo in view and its neighbours", () => {
     const sku = SAMPLE_PRODUCT.skus[0];
     const photo = sku?.media[0];
     if (!sku || !photo) throw new Error("fixture requires a photo");
-    const media = [1, 2, 3, 4, 5].map((n) => ({ ...photo, id: `med_${String(n).repeat(22)}`, sort_order: n }));
+    const media = [1, 2, 3, 4, 5].map((n) => ({ ...photo, id: `med_${String(n).repeat(22)}`, url: `/photo-${n}.webp`, sort_order: n }));
     const product = { ...SAMPLE_PRODUCT, skus: [{ ...sku, media }] };
     const initial = createInitialProductState(product);
     const loading = (galleryIndex: number) => photoStrip(renderProduct({ ...initial, galleryIndex }, "tj", false, "idle", product))
@@ -438,11 +461,11 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
 
     const result = await client.fetchProduct("hsk-writing-set");
     expect(result.product_id).toBe(PRODUCT_ID);
-    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set");
+    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set?view=gallery");
     expect(capturedOptions?.cache).toBeUndefined();
     const controller = new AbortController();
     expect(await client.fetchProduct("hsk-writing-set", "shop", { fresh: true, signal: controller.signal })).toEqual(result);
-    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set?surface=shop");
+    expect(capturedUrl).toBe("/api/v1/catalog/products/hsk-writing-set?surface=shop&view=gallery");
     expect(capturedOptions).toMatchObject({ method: "GET", cache: "no-store", signal: controller.signal });
 
     const allCopy = JSON.stringify([

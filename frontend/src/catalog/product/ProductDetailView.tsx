@@ -17,6 +17,7 @@ import { useOfferDeadlineClock } from "../../ui/useOfferDeadlineClock";
 import { toProductCardItem } from "../home";
 import { GalleryModal } from "./GalleryModal";
 import { ProductPhotos } from "./ProductPhotos";
+import { productGallery } from "./photos";
 import {
   chosenLabels,
   getSelectedOffer,
@@ -134,6 +135,7 @@ export function ProductDetailView({
   const blocked = variantOfferBlocked(variantVerification);
 
   const sku = getSelectedSku(product, state);
+  const gallery = productGallery(product, sku);
   const offer = blocked ? null : getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
   const localOffer = sku?.offers.find((candidate) => candidate.channel === "laklak") ?? null;
   const { now, update } = useOfferDeadlineClock([laklakObservationWindow(localOffer)?.expiresAt]);
@@ -252,11 +254,13 @@ export function ProductDetailView({
 
       <main className="shop-buyer-frame shop-product-shell mx-auto max-w-[1200px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-12 lg:pt-4">
         <div className="shop-product-layout grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-10 lg:items-start">
-          {/* Gallery bound to exact SKU media */}
+          {/* Exact variant first, then the product’s complete public collection. */}
           <div className="shop-product-gallery mx-auto w-full max-w-[480px] lg:max-w-[560px]">
             <ProductPhotos
+              key={sku?.sku_id ?? "overview"}
               lang={lang}
-              media={sku?.media ?? []}
+              media={gallery.media}
+              otherVariant={gallery.otherVariant}
               index={state.galleryIndex}
               onSelectIndex={onSelectGalleryIndex}
               onOpen={onOpenGallery}
@@ -319,10 +323,13 @@ export function ProductDetailView({
             </button>
 
             {description && (
-              <section className="shop-product-description space-y-1">
-                <h2 className="text-base font-bold">{copy.description}</h2>
-                <p className="whitespace-pre-line break-words text-base leading-relaxed text-ink-secondary">{description}</p>
-              </section>
+              <details data-testid="product-description" className="shop-product-description group rounded-md border border-divider px-3">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-base font-bold [&::-webkit-details-marker]:hidden">
+                  {copy.description}
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 shrink-0 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth={2}><path d="m6 9 6 6 6-6" /></svg>
+                </summary>
+                <p className="whitespace-pre-line break-words pb-3 text-base leading-relaxed text-ink-secondary">{description}</p>
+              </details>
             )}
 
             {/* Desktop inline primary action bar */}
@@ -412,7 +419,8 @@ export function ProductDetailView({
         lang={lang}
         title={title}
         onShare={onShare}
-        media={sku?.media ?? []}
+        media={gallery.media}
+        otherVariant={gallery.otherVariant}
         index={state.galleryIndex}
         onSelectIndex={onSelectGalleryIndex}
         onClose={onCloseGallery}

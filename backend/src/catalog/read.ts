@@ -33,6 +33,7 @@ export interface CatalogMediaRow {
   alt_ru: string;
   webp_width: number;
   webp_height: number;
+  webp_sha256: string;
   sort_order: number;
 }
 
@@ -92,7 +93,7 @@ export async function readCatalog(db: D1Database, pick: CatalogPick): Promise<Ca
              observed_at, expires_at, eta_min_days, eta_max_days, destination_ref
       FROM offers WHERE sku_id IN (${activeSkus})`).bind(...binds),
     db.prepare(`
-      SELECT id, sku_id, alt_tj, alt_ru, webp_width, webp_height, sort_order FROM sku_media
+      SELECT id, sku_id, alt_tj, alt_ru, webp_width, webp_height, webp_sha256, sort_order FROM sku_media
       WHERE sku_id IN (${activeSkus}) AND ${PUBLIC_SKU_MEDIA_PREDICATE}
       ORDER BY sort_order ASC, id ASC`).bind(...binds),
   ]) as [

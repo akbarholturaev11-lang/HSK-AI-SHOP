@@ -3,9 +3,10 @@
 // prominent non-truncated TJS price, product name, truthful offer status,
 // independent favorite heart (never triggers card navigation; requires real
 // ownership), no visible hashtag clutter or duplicate cards.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../locales";
 import { FavoriteHeart } from "./FavoriteHeart";
+import { stepPhotoStrip, SwipePhotoStrip, type StripPhoto } from "./SwipePhotoStrip";
 import { useOfferDeadlineClock } from "./useOfferDeadlineClock";
 
 export type OfferChannel = "laklak" | "china";
@@ -18,6 +19,8 @@ export interface ProductCardItem {
   titleRu: string;
   imageUrl: string | null;
   imageAlt?: string;
+  photos?: readonly StripPhoto[];
+  lowestPrice?: { minor: number; expiresAt: number };
   priceTjsMinor: number | null;
   priceFrom?: boolean;
   offerChannel: OfferChannel;
@@ -120,9 +123,14 @@ export function ProductCard({
   const t = getMessages(lang);
   const title = productTitle(item, lang);
   const status = resolveOfferStatus(item, lang, now);
+  const strip = useRef<HTMLDivElement>(null);
+  const photos = item.photos?.length ? item.photos : item.imageUrl ? [{ url: item.imageUrl, alt: item.imageAlt ?? title }] : [];
+  const lowest = item.lowestPrice && (now ?? Date.now()) < item.lowestPrice.expiresAt ? item.lowestPrice.minor : null;
   const formattedPrice =
     item.priceTjsMinor !== null && status.actionable
-      ? item.priceFrom
+      ? lowest !== null
+        ? `${item.priceFrom ? "≈ " : ""}${lang === "ru" ? "от" : "аз"} ${formatTjs(lowest)}`
+        : item.priceFrom
         ? formatTemplate(t.offer.priceFrom, { price: formatTjs(item.priceTjsMinor) })
         : formatTjs(item.priceTjsMinor)
       : null;
@@ -181,16 +189,12 @@ export function ProductCard({
           e.preventDefault();
           onOpen(item.id);
         }}
+        onKeyDown={photos.length > 1 ? (e) => stepPhotoStrip(e, strip.current) : undefined}
         className="flex w-full flex-col gap-2 rounded-md text-left no-underline active:opacity-90"
       >
         <div className="aspect-square w-full overflow-hidden rounded-md bg-card-surface">
-          {item.imageUrl ? (
-            <img
-              src={item.imageUrl}
-              alt={item.imageAlt ?? title}
-              loading="lazy"
-              className="h-full w-full object-cover"
-            />
+          {photos.length ? (
+            <SwipePhotoStrip key={photos[0]?.url} photos={photos} scrollRef={strip} testId="catalog-photo-strip" />
           ) : (
             <div className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-ink-secondary">
               {t.card.noImage}
@@ -253,7 +257,7 @@ export function ProductGrid({
   onRequireAuth,
 }: ProductGridProps) {
   const unique = deduplicateProducts(items);
-  const { now } = useOfferDeadlineClock(unique.map((item) => item.offerWindow?.expiresAt), inheritedNow);
+  const { now } = useOfferDeadlineClock(unique.flatMap((item) => [item.offerWindow?.expiresAt, item.lowestPrice?.expiresAt]), inheritedNow);
   return (
     <div
       data-testid="product-grid"
