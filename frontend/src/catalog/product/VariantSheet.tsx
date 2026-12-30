@@ -171,9 +171,11 @@ export function VariantSheet({
 
         {/* Attribute selectors (a choice no variant on sale has is disabled) */}
         <div className="shop-variant-controls mt-7 flex flex-col gap-5">
-          {attrOptions.map(({ key, values }) => (
-            <fieldset key={key} className="flex flex-col gap-2">
-              <legend className="text-base font-semibold capitalize text-ink">{attributeName(key, lang)}</legend>
+          {/* Groups, not fieldsets: iPhone Safari counts a fieldset's legend twice, so the sheet
+              opened too high and dropped at the first tap. */}
+          {attrOptions.map(({ key, values }, i) => (
+            <div key={key} role="group" aria-labelledby={`variant-group-${i}`}>
+              <p id={`variant-group-${i}`} className="text-base font-semibold capitalize text-ink">{attributeName(key, lang)}</p>
               <div className="flex flex-wrap gap-2">
                 {values.map((val) => {
                   const selected = state.selectedAttributes[key] === val;
@@ -197,13 +199,13 @@ export function VariantSheet({
                   );
                 })}
               </div>
-            </fieldset>
+            </div>
           ))}
 
           {/* Pack selector */}
           {packOptions.length > 0 && (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="text-base font-semibold text-ink">{copy.packLabel}</legend>
+            <div role="group" aria-labelledby="variant-group-pack">
+              <p id="variant-group-pack" className="text-base font-semibold text-ink">{copy.packLabel}</p>
               <div className="flex flex-wrap gap-2">
                 {packOptions.map((pack) => {
                   const selected = state.selectedPackQty === pack;
@@ -222,7 +224,7 @@ export function VariantSheet({
                   );
                 })}
               </div>
-            </fieldset>
+            </div>
           )}
 
           {/* Quantity stepper (single SKU only) */}

@@ -297,6 +297,10 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(validHtml).toContain(MED_BLACK_1);
     expect(validHtml).toContain('data-testid="product-local-stockout"');
     expect(validHtml).toContain('data-testid="variant-sheet-subtotal"');
+    // Named groups: iPhone Safari gave the sheet a wrong height with a fieldset and its legend.
+    expect(validHtml).toMatch(/role="group" aria-labelledby="variant-group-0"><p id="variant-group-0"/);
+    expect(validHtml).toMatch(/role="group" aria-labelledby="variant-group-pack"><p id="variant-group-pack"/);
+    expect(validHtml).not.toContain("<fieldset");
     expect(validHtml).toContain("156");
     expect(validHtml).not.toContain('id="variant-continue-reason"');
 
