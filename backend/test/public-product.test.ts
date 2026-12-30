@@ -314,3 +314,45 @@ it("S06.01c keeps possible and packed Shop kits separate from marketplace stock 
   expect((await getStockPositionForA024(db, kit)).sellableQty).toBe(2);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM orders").first("n")).toBe(0);
 });
+
+describe("Kantent public publication feed", () => {
+  it("paginates a burst of product publications without omissions", async () => {
+    const ids = await seedProductCatalog();
+    // Catalog status transitions, not offer or title edits, cause events.
+    for (let i = 0; i < 22; i++) {
+      await db.prepare("UPDATE products SET status = 'UNPUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+      await db.prepare("UPDATE products SET status = 'PUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    }
+    const a = await app.request("/api/v1/catalog/publication-feed?after=0", {}, makeEnv());
+    const first = await a.json() as { products: Array<{ seq: number }>; cursor: number; more: boolean };
+    expect(first.products).toHaveLength(20);
+    expect(first.more).toBe(true);
+    const b = await app.request(`/api/v1/catalog/publication-feed?after=${first.cursor}`, {}, makeEnv());
+    const second = await b.json() as { products: Array<{ seq: number }>; cursor: number; more: boolean };
+    expect(second.products).toHaveLength(4);
+    expect(second.more).toBe(false);
+    const all = [...first.products, ...second.products].map(x => x.seq);
+    expect(new Set(all).size).toBe(24);
+    expect(all).toEqual([...all].sort((x, y) => x - y));
+  });
+  it("records each publish transition, excludes private drafts, and resumes without duplicates", async () => {
+    const ids = await seedProductCatalog();
+    const read = async (after: number) => {
+      const res = await app.request(`/api/v1/catalog/publication-feed?after=${after}`, {}, makeEnv());
+      expect(res.status).toBe(200);
+      return await res.json() as { version: number; products: Array<{ seq: number; product_id: string; slug: string }>; cursor: number; more: boolean };
+    };
+    const first = await read(0);
+    expect(first.version).toBe(1);
+    expect(first.products.map(p => p.product_id).sort()).toEqual([ids.productId, ids.similarProductId].sort());
+    expect(first.more).toBe(false);
+    expect((await read(first.cursor)).products).toEqual([]);
+    await db.prepare("UPDATE products SET title_ru = ?, revision = revision + 1 WHERE id = ?").bind("Новое название", ids.productId).run();
+    expect((await read(first.cursor)).products).toEqual([]);
+    await db.prepare("UPDATE products SET status = 'UNPUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    expect((await read(0)).products.some(p => p.product_id === ids.productId)).toBe(false);
+    await db.prepare("UPDATE products SET status = 'PUBLISHED', revision = revision + 1 WHERE id = ?").bind(ids.productId).run();
+    expect((await read(first.cursor)).products.map(p => p.product_id)).toEqual([ids.productId]);
+    expect((await app.request("/api/v1/catalog/publication-feed?after=-1", {}, makeEnv())).status).toBe(400);
+  });
+});
