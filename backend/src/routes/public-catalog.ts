@@ -3,7 +3,13 @@
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
 import { isBotOrPrefetch, productViewVisitorSeed, recordProductView } from "../analytics/product-view";
-import { getPublicProductDetail, listHomeCatalog, publicMediaKey, searchPublicCatalog } from "../catalog/list";
+import {
+  getPublicProductDetail,
+  listHomeCatalog,
+  listPublicComplementaryProducts,
+  publicMediaKey,
+  searchPublicCatalog,
+} from "../catalog/list";
 import { publicChannels, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
 import { publicVideoFile, videoResponse } from "../media/video";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -135,6 +141,21 @@ publicCatalog.get("/products/:slug", async (c) => {
 });
 
 publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+publicCatalog.get("/products/:slug/complementary", async (c) => {
+  const slug = c.req.param("slug");
+  if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
+
+  const surface = catalogSurface(c);
+  if (surface === "invalid") return fail(c, "invalid_request");
+
+  const result = await listPublicComplementaryProducts(c.env.SHOP_DB, slug, {
+    ...catalogOptions(c, surface),
+  });
+  return c.json(result, 200);
+});
+
+publicCatalog.all("/products/:slug/complementary", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
 // Existing guest URL emitted by products, catalog cards and Favorites, and by
 // HSK AI, which shows the photo on its own origin. Another photo has another

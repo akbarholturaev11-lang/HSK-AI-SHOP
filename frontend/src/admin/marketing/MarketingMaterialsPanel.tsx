@@ -1,6 +1,7 @@
 import { PrivateMarketingDrafts } from "./PrivateMarketingDrafts";
 import { PublicationActions } from "./PublicationActions";
 import { SocialChannelManager } from "./SocialChannelManager";
+import { MarketingExperimentsPanel } from "./MarketingExperimentsPanel";
 import { useCallback, useState } from "react";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
 import { AdminBackButton } from "../navigation/BackButton";
@@ -204,6 +205,7 @@ function ShopMarketing({ locale }: { locale: MarketingLocale }) {
           <p className="mt-3 text-sm text-ink-secondary">{UZ.read}</p>
         </section>
         {tab===0&&<PrivateMarketingDrafts/>}
+        <MarketingExperimentsPanel />
       </>
     )}
   </div>;

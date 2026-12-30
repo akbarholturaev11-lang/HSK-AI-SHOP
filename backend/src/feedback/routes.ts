@@ -57,7 +57,29 @@ export const ownerFeedback = new Hono<AppEnv>();
 ownerFeedback.get("/config", async (c) => {
   if (c.get("principal").kind !== "owner") return fail(c, "forbidden");
   const config = await getFeedbackConfig(c.env.SHOP_DB);
-  return c.json({ config }, 200);
+  return c.json({ config }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerFeedback.get("/episodes", async (c) => {
+  if (c.get("principal").kind !== "owner") return fail(c, "forbidden");
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT id, purchase_kind, channel, locale, state, stop_reason,
+            attempts_sent, reply_category, abandoned_at, expires_at
+     FROM abandonment_feedback_episodes
+     ORDER BY created_at DESC, id DESC LIMIT 30`,
+  ).all();
+  return c.json({ episodes: rows.results }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerFeedback.get("/insights", async (c) => {
+  if (c.get("principal").kind !== "owner") return fail(c, "forbidden");
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT id, evidence_kind, topic, summary, sample_size, is_small_sample,
+            contradictory_signals, limitations_note, proposed_action, created_at
+     FROM customer_need_insights
+     ORDER BY created_at DESC, id DESC LIMIT 50`,
+  ).all();
+  return c.json({ insights: rows.results }, 200, { "Cache-Control": "private, no-store" });
 });
 
 ownerFeedback.patch("/config", async (c) => {

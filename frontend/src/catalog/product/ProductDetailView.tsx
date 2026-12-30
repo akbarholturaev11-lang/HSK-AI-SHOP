@@ -8,7 +8,7 @@
 //   (LakLak -> verified external link only; China -> opens C04.1 sheet; NO cart)
 // - Similar recommendations using shared ProductGrid beneath
 import { useState, type MouseEvent } from "react";
-import type { CatalogChannel, PublicProductDetailResponse } from "@hsk-ai-shop/shared";
+import type { CatalogChannel, PublicCatalogCard, PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { formatDushanbeTime } from "../../locales/dushanbe-time";
 import { Button, FilterChip, IconButton, OfflineBanner, ProductGrid } from "../../ui";
@@ -46,6 +46,7 @@ const PRODUCT_COPY = {
     orderFromChina: "Аз Чин фармоиш додан",
     offerUnavailable: "Ҳоло дастрас нест",
     localOutOfStockNotice: "Дар LakLak тамом шудааст. Метавонед аз Чин фармоиш диҳед.",
+    complementaryHeading: "Бо ин мол низ мегиранд",
     similarHeading: "Барои шумо",
     packUnit: "дона",
   },
@@ -64,6 +65,7 @@ const PRODUCT_COPY = {
     orderFromChina: "Заказать из Китая",
     offerUnavailable: "Пока недоступно",
     localOutOfStockNotice: "В LakLak закончилось. Можно заказать из Китая.",
+    complementaryHeading: "С этим товаром берут",
     similarHeading: "Для вас",
     packUnit: "шт.",
   },
@@ -99,6 +101,7 @@ export interface ProductDetailViewProps {
   onCloseGallery: () => void;
   onSelectGalleryIndex: (index: number) => void;
   onOpenSimilarProduct: (productId: string) => void;
+  complementaryItems?: readonly PublicCatalogCard[];
 }
 
 export function ProductDetailView({
@@ -127,6 +130,7 @@ export function ProductDetailView({
   onCloseGallery,
   onSelectGalleryIndex,
   onOpenSimilarProduct,
+  complementaryItems = [],
 }: ProductDetailViewProps) {
   const t = getMessages(lang);
   const copy = PRODUCT_COPY[lang];
@@ -184,7 +188,11 @@ export function ProductDetailView({
     ? [...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join("  ·  ")
     : "—";
 
-  const similarCards = product.similar_items.map((item) => toProductCardItem(item, lang, favoriteIds));
+  const complementaryIds = new Set(complementaryItems.map((item) => item.product_id));
+  const complementaryCards = complementaryItems.map((item) => toProductCardItem(item, lang, favoriteIds));
+  const similarCards = product.similar_items
+    .filter((item) => !complementaryIds.has(item.product_id))
+    .map((item) => toProductCardItem(item, lang, favoriteIds));
 
   const checkLaklakDeadline = (event: MouseEvent<HTMLAnchorElement>) => {
     // Background timers can be delayed. Recheck before any link activation.
@@ -348,6 +356,22 @@ export function ProductDetailView({
             </div>
           </div>
         </div>
+
+        {/* Owner-reviewed complementary recommendations (S12.04b, C03.1 only) */}
+        {complementaryCards.length > 0 && (
+          <section data-testid="product-complementary-section" className="mt-8 flex flex-col gap-3">
+            <h2 className="text-base font-semibold text-ink">{copy.complementaryHeading}</h2>
+            <ProductGrid
+              items={complementaryCards}
+              {...(pendingFavoriteIds ? { pendingFavoriteIds } : {})}
+              lang={lang}
+              authenticated={authenticated}
+              onOpen={onOpenSimilarProduct}
+              onToggleFavorite={onToggleFavorite}
+              onRequireAuth={(id) => onRequireAuth("favorite", id)}
+            />
+          </section>
+        )}
 
         {/* Shared recommendations beneath */}
         {similarCards.length > 0 && (

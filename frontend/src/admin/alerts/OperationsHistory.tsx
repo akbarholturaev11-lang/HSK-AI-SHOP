@@ -1,5 +1,6 @@
 import { BuildOperationsReport } from "./BuildOperationsReport";
 import { AlertDecision } from "./AlertDecision";
+import { OwnerTelegramChannelPanel, RecordQuotaCheckControl } from "./AlertChannelAndQuotaPanel";
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { Lang } from "../access/copy";
@@ -77,6 +78,8 @@ export function OperationsHistory({ lang, navigate, uzbek = false }: { lang: Lan
     <section data-testid="operations-history-panel" aria-busy={state.status === "loading" || undefined} className={`min-w-0 rounded-2xl bg-paper-raised px-4 pb-5 pt-5 ${uzbek ? "mt-4" : "mt-[26px] lg:min-h-[664px]"}`}>
       <h2 className="px-2 text-[19px] font-bold leading-[27px]">{view === "reports" ? t.views[4] : view === "quotas" ? t.views[5] : view==="audit"?"Ўзгаришлар":t.head}</h2>
       {uzbek && view === "reports" && <BuildOperationsReport changed={state.retry}/>}
+      {uzbek && view === "telegram" && <OwnerTelegramChannelPanel />}
+      {uzbek && view === "quotas" && <RecordQuotaCheckControl onRecorded={state.retry} />}
       <div role="region" tabIndex={0} aria-label={view === "reports" ? t.views[4] : view === "quotas" ? t.views[5] : view==="audit"?"Ўзгаришлар":t.head} className="mt-[15px] overflow-x-auto">
         <table className="w-full min-w-[650px] table-fixed text-left">
           <thead><tr>{cols.map((label, i) => <th key={label} scope="col" style={cols.length === 5 ? { width: widths[i] } : undefined} className="h-[42px] bg-card-surface px-2.5 text-[13px] font-semibold first:rounded-l-lg last:rounded-r-lg">{label}</th>)}</tr></thead>

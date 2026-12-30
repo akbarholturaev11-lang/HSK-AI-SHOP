@@ -1,4 +1,5 @@
 import { ReviewedComplementary } from "./ReviewedComplementary";
+import { CustomerInsightsPanel } from "./CustomerInsightsPanel";
 import { useState, type ReactNode } from "react";
 import type { Lang } from "../access/copy";
 import { OwnerReadMessage, useOwnerRead } from "../OwnerReadSections";
@@ -122,6 +123,7 @@ export function DemandOverview({ lang, navigate, uzbek = false, period: fromOwne
         <p className="mt-2 text-sm text-ink-secondary">{UZ.footer}</p>
         <p className="mt-1 text-sm text-ink-secondary">{UZ.search}</p>
       </section>
+      <CustomerInsightsPanel />
     </section>;
   }
   return <section data-testid="demand-overview">

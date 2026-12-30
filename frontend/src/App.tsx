@@ -432,6 +432,27 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const currentProduct = productScope === productReadScope && product?.slug === productSlug ? product : null;
   const variantRead = useVariantRevalidation(route.kind === "product" ? productReadScope : "", currentProduct, productClient);
   const detailProduct = variantRead.product;
+  const [complementaryState, setComplementaryState] = useState<{ slug: string; items: PublicCatalogCard[] }>({ slug: "", items: [] });
+  useEffect(() => {
+    if (route.kind !== "product" || !detailProduct || offline) return;
+    const slug = detailProduct.slug;
+    const controller = new AbortController();
+    void fetch(`/api/v1/catalog/products/${encodeURIComponent(slug)}/complementary`, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { status?: string; items?: PublicCatalogCard[] } | null) => {
+        if (controller.signal.aborted) return;
+        const items = data?.status === "SHOW" && Array.isArray(data.items) ? data.items : [];
+        setComplementaryState({ slug, items });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setComplementaryState({ slug, items: [] });
+      });
+    return () => controller.abort();
+  }, [route.kind, detailProduct, offline]);
+  const complementaryItems = detailProduct && complementaryState.slug === detailProduct.slug ? complementaryState.items : [];
   function changeProductVariant(next: ProductSelectionState) {
     if (!detailProduct || !productSelection ||
         (next.selectedSkuId === productSelection.selectedSkuId && next.selectedPackQty === productSelection.selectedPackQty &&
@@ -1039,6 +1060,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
             lang={lang}
             authenticated={Boolean(favoriteOwner)}
             product={detailProduct}
+            complementaryItems={complementaryItems}
             offline={offline}
             state={productSelection}
             variantVerification={variantRead.status}

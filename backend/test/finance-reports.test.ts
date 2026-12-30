@@ -1,6 +1,10 @@
 // Step 14.2. A06.1 Finance report, optional owner time (deducted once),
 // unavailable metrics when denominator missing, and redacted safe exports tests.
 import { describe, expect, it } from "vitest";
+import { issueCredential } from "../src/auth/credentials";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 import type { Principal } from "../src/auth/policy";
 import {
   buildA061FinanceReport,
@@ -157,5 +161,83 @@ describe("Step 14.2 — A06.1 Finance dashboard, owner time & redacted exports",
     expect("customerPhone" in (exported.rows[0] ?? {})).toBe(false);
     expect("privateDestination" in (exported.rows[0] ?? {})).toBe(false);
     expect(sanitizeSpreadsheetCell("+SUM(A1)")).toBe("'+SUM(A1)");
+  });
+
+  it("exposes owner HTTP routes for D1 A06.1 Shop finance summary and redacted CSV export", async () => {
+    const { mf, db } = await localD1();
+    try {
+      await applyMigrations(db);
+      await seedOperators(db, ["akbarshoh"]);
+      const ownerCred = await issueCredential(db, { kind: "owner", ref: "akbarshoh", ttlSeconds: 3600 });
+      const env = testEnvBindings({ SHOP_DB: db });
+      const nowIso = new Date().toISOString();
+
+      await db
+        .prepare(
+          `INSERT INTO evidence_objects
+             (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, last_operation_key)
+           VALUES ('ev_fin_proof_0000000000001', 'payment_receipt', 'owner', 'akbarshoh', 'image/webp', 120, ?, 'evidence/fin-1.webp', 'op_ev_fin_00000001')`,
+        )
+        .bind("a".repeat(64))
+        .run();
+
+      await db
+        .prepare(
+          `INSERT INTO ledger_entries
+             (id, posting_key, direction, source_kind, source_ref, category, accounting_effect, signed_amount_minor,
+              currency, entry_kind, is_cash_movement, evidence_ref, actor_ref, effective_at, revision, last_operation_key)
+           VALUES
+             ('led_fin_rev_00000000000001', 'pk_fin_rev_0001', 'custom_agency', 'agency_fee', 'ord_1', 'agency_fee_revenue', 'increase', 5000, 'TJS', 'original', 0, 'ev_fin_proof_0000000000001', 'owner:akbarshoh', ?, 1, 'op_fin_rev_000001'),
+             ('led_fin_cost_0000000000001', 'pk_fin_cost_0001', 'custom_agency', 'operating_expense', 'ord_1', 'operating_expense', 'decrease', -1200, 'TJS', 'original', 1, 'ev_fin_proof_0000000000001', 'owner:akbarshoh', ?, 1, 'op_fin_cost_00001'),
+             ('led_fin_cash_0000000000001', 'pk_fin_cash_0001', 'custom_agency', 'bank_receipt', 'ord_1', 'cash', 'increase', 15000, 'TJS', 'original', 1, 'ev_fin_proof_0000000000001', 'owner:akbarshoh', ?, 1, 'op_fin_cash_00001'),
+             ('led_fin_liab_0000000000001', 'pk_fin_liab_0001', 'custom_agency', 'agency_principal', 'ord_1', 'agency_principal_liability', 'increase', 10000, 'TJS', 'original', 0, 'ev_fin_proof_0000000000001', 'owner:akbarshoh', ?, 1, 'op_fin_liab_00001')`,
+        )
+        .bind(nowIso, nowIso, nowIso, nowIso)
+        .run();
+
+      const headers = { Cookie: `${OWNER_COOKIE}=${ownerCred.token}`, Origin: "http://localhost:5173" };
+      const sumRes = await app.request(
+        "/api/v1/owner/finance/shop-summary?period=week&channel=custom_agency&currency=TJS",
+        { headers },
+        env,
+      );
+      expect(sumRes.status, await sumRes.clone().text()).toBe(200);
+      const sumBody = (await sumRes.json()) as {
+        unverified_proof_count: number;
+        report: {
+          factCount: number;
+          partial: boolean;
+          recognizedRevenueMinor: number;
+          recognizedCostMinor: number;
+          netProfitMinor: number;
+          cashBalanceMinor: number;
+          liabilitiesMinor: number;
+        };
+      };
+      expect(sumBody.unverified_proof_count).toBe(0);
+      expect(sumBody.report).toMatchObject({
+        factCount: 4,
+        partial: false,
+        recognizedRevenueMinor: 5000,
+        recognizedCostMinor: 1200,
+        netProfitMinor: 3800,
+        cashBalanceMinor: 15000,
+        liabilitiesMinor: 10000,
+      });
+
+      const csvRes = await app.request(
+        "/api/v1/owner/finance/export?period=week&channel=custom_agency&currency=TJS",
+        { headers },
+        env,
+      );
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.headers.get("content-type")).toContain("text/csv");
+      expect(csvRes.headers.get("content-disposition")).toContain("shop-finance-week-custom_agency.csv");
+      const csvText = await csvRes.text();
+      expect(csvText).toContain("fact_id,direction,label,amount,amount_minor,currency,period,channel,partial");
+      expect(csvText).toContain("led_fin_rev_00000000000001,custom_agency,agency_fee:agency_fee_revenue:original,50.00,5000,TJS,week,custom_agency,false");
+    } finally {
+      await mf.dispose();
+    }
   });
 });
