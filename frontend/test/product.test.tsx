@@ -390,8 +390,10 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     const second = photoStrip(renderProduct({ ...initial, galleryIndex: 1 }, "tj"));
     expect(second.photos[1]).toContain('data-testid="product-main-image"');
     expect(second.counter).toBe("2 / 3");
-    const other = renderProduct({ ...initial, galleryIndex: 2 }, "ru");
-    expect(other).toContain("Другой вариант");
+    // The photos of the other variants carry no label (owner, 2026-12-30).
+    const other = renderProduct(openVariantSheet(openGallery(initial, 2)), "ru");
+    expect(photoStrip(other).counter).toBe("3 / 3");
+    expect(other).not.toMatch(/другой вариант/i);
   });
 
   it("switches the exact hero in both product and sheet without losing the public collection", () => {
@@ -420,9 +422,7 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     ];
     const product = { ...SAMPLE_PRODUCT, skus, default_sku_id: black.sku_id };
     const chosen = getSelectedSku(product, createInitialProductState(product));
-    const gallery = productGallery(product, chosen);
-    expect(gallery.media.map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
-    expect(gallery.otherVariant(copy)).toBe(false);
+    expect(productGallery(product, chosen).map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
   });
 
   it("asks at once only for the photo in view and its neighbours", () => {

@@ -99,12 +99,7 @@ export function VariantSheet({
   const sku = getSelectedSku(product, state);
   const selectedOffer = blocked ? null : sku?.offers.find((o) => o.channel === "china") ??
     getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
-  const gallery = productGallery(product, sku);
-  const other = lang === "ru" ? "Другой вариант" : "Навъи дигар";
-  const photos = gallery.media.map((photo) => ({
-    url: photo.url,
-    alt: (gallery.otherVariant(photo) ? other + ": " : "") + (lang === "ru" ? photo.alt_ru : photo.alt_tj),
-  }));
+  const photos = productGallery(product, sku).map((photo) => ({ url: photo.url, alt: lang === "ru" ? photo.alt_ru : photo.alt_tj }));
   const attrOptions = collectAttributeOptions(product.skus);
   const packOptions = collectPackOptions(product.skus);
   const intent = blocked ? null : buildSingleSkuOrderIntent(product, state);

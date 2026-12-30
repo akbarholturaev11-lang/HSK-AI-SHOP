@@ -135,7 +135,7 @@ export function ProductDetailView({
   const blocked = variantOfferBlocked(variantVerification);
 
   const sku = getSelectedSku(product, state);
-  const gallery = productGallery(product, sku);
+  const photos = productGallery(product, sku);
   const offer = blocked ? null : getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
   const localOffer = sku?.offers.find((candidate) => candidate.channel === "laklak") ?? null;
   const { now, update } = useOfferDeadlineClock([laklakObservationWindow(localOffer)?.expiresAt]);
@@ -259,8 +259,7 @@ export function ProductDetailView({
             <ProductPhotos
               key={sku?.sku_id ?? "overview"}
               lang={lang}
-              media={gallery.media}
-              otherVariant={gallery.otherVariant}
+              media={photos}
               index={state.galleryIndex}
               onSelectIndex={onSelectGalleryIndex}
               onOpen={onOpenGallery}
@@ -419,8 +418,7 @@ export function ProductDetailView({
         lang={lang}
         title={title}
         onShare={onShare}
-        media={gallery.media}
-        otherVariant={gallery.otherVariant}
+        media={photos}
         index={state.galleryIndex}
         onSelectIndex={onSelectGalleryIndex}
         onClose={onCloseGallery}
