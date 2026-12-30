@@ -447,6 +447,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const category = route.kind === "home" ? route.category : null;
   const homeSurface = route.kind === "home" || route.kind === "order";
   const visibleHomeState = homeLoadedKey === (category ?? "") ? homeState : "loading";
+  // Another category on Home: the goods on the screen stay until the new ones come,
+  // so nothing jumps and no photo is thrown away. Categories come with the first goods.
+  const homeListState = visibleHomeState === "loading" && categories.length > 0 ? "refreshing" : visibleHomeState;
   const customerRecommendations = accountPath !== null && [
     "/profile", "/favorites", "/returns", "/payments", "/addresses", "/notifications", "/support",
   ].includes(accountPath);
@@ -479,7 +482,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const favoriteOwner = customerSession.kind === "customer" && customerSession.status === "active" && !offline ? customerSession.ownerKey : null;
   const visibleFavoritesRecommendations = customerRecommendations && accountPath !== "/payments" && accountPath !== "/returns";
   const favorites = useFavoriteActions(favoriteOwner ?? null,
-    route.kind === "home" && visibleHomeState === "ready" ? [...laklakItems, ...recommendations]
+    route.kind === "home" && (homeListState === "ready" || homeListState === "refreshing") ? [...laklakItems, ...recommendations]
       : (route.kind === "search" || route.kind === "hsk") && searchStatus === "ready" && (route.kind === "hsk" || debouncedQuery === searchContext.query.trim()) ? (searchResponse?.items.length ? searchResponse.items : searchResponse?.similar_items ?? [])
       : route.kind === "product" && currentProduct ? [currentProduct, ...currentProduct.similar_items]
       : visibleHomeState === "ready" && ((route.kind === "order" && !orderEntryState.draftOpen && !requestReceipt) || visibleFavoritesRecommendations || route.kind === "orders" || route.kind === "order-record") ? recommendations
@@ -945,10 +948,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           searchQuery={homeSearchDraft}
           categories={categories}
           activeCategory={route.category}
-          laklakState={visibleHomeState}
+          laklakState={homeListState}
           laklakItems={laklakItems}
           hasVerifiedLaklakStock={hasVerifiedLaklakStock}
-          recommendationsState={visibleHomeState}
+          recommendationsState={homeListState}
           recommendations={recommendations}
           favoriteIds={displayedFavoriteIds}
           pendingFavoriteIds={displayedFavoritePending}

@@ -186,11 +186,12 @@ export function HomeView({
 
   // Private inbox badge is shown ONLY when authenticated; guests see no private state.
   const showUnreadDot = authenticated && unreadInboxCount > 0;
-  const localState = laklakState === "ready" && laklakCards.length === 0 ? "empty" : laklakState;
-  const recommendationState = recommendationsState === "ready" && recommendationCards.length === 0
+  const known = (state: BlockState) => state === "ready" || state === "refreshing";
+  const localState = known(laklakState) && laklakCards.length === 0 ? "empty" : laklakState;
+  const recommendationState = known(recommendationsState) && recommendationCards.length === 0
     ? "empty"
     : recommendationsState;
-  const noStockMessage = recommendationState === "ready" && recommendationCards.length > 0
+  const noStockMessage = known(recommendationState) && recommendationCards.length > 0
     ? copy.noVerifiedLocalStock
     : copy.noVerifiedLocalStockAlone;
   const categoryControl = (label: string, slug: string | null) => {
@@ -327,7 +328,7 @@ export function HomeView({
             <h2 className="text-[26px] font-bold leading-tight">{copy.desktopLaklak}</h2>
             <button type="button" className="min-h-11 rounded-sm px-2 text-sm font-semibold text-cinnabar-dark hover:bg-cinnabar-soft" onClick={() => onSearchSubmit?.("")}>{copy.viewAll}</button>
           </div>
-          {laklakState === "ready" && !hasCurrentLocalStock && laklakItems.length > 0 && (
+          {known(laklakState) && !hasCurrentLocalStock && laklakItems.length > 0 && (
             <p data-testid="home-no-verified-local-stock" className="rounded-md bg-card-surface px-3.5 py-2.5 text-xs text-ink-secondary">
               {noStockMessage}
             </p>
