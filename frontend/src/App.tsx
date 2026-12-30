@@ -433,9 +433,10 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
   const variantRead = useVariantRevalidation(route.kind === "product" ? productReadScope : "", currentProduct, productClient);
   const detailProduct = variantRead.product;
   const [complementaryState, setComplementaryState] = useState<{ slug: string; items: PublicCatalogCard[] }>({ slug: "", items: [] });
+  const detailSlug = detailProduct?.slug ?? "";
   useEffect(() => {
-    if (route.kind !== "product" || !detailProduct || offline) return;
-    const slug = detailProduct.slug;
+    if (route.kind !== "product" || !detailSlug || offline) return;
+    const slug = detailSlug;
     const controller = new AbortController();
     void fetch(`/api/v1/catalog/products/${encodeURIComponent(slug)}/complementary`, {
       signal: controller.signal,
@@ -451,7 +452,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
         if (!controller.signal.aborted) setComplementaryState({ slug, items: [] });
       });
     return () => controller.abort();
-  }, [route.kind, detailProduct, offline]);
+  }, [route.kind, detailSlug, offline]);
   const complementaryItems = detailProduct && complementaryState.slug === detailProduct.slug ? complementaryState.items : [];
   function changeProductVariant(next: ProductSelectionState) {
     if (!detailProduct || !productSelection ||

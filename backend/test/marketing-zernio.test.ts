@@ -20,7 +20,7 @@ let mf: Miniflare;
 let db: D1Database;
 let media: R2Bucket;
 
-const T0 = new Date("2026-12-30T08:00:00.000Z");
+let T0 = new Date();
 
 async function makeOwner(): Promise<Principal> {
   const { token } = await issueCredential(db, {
@@ -147,6 +147,7 @@ async function mcpCall(
 }
 
 beforeEach(async () => {
+  T0 = new Date();
   vi.useFakeTimers();
   vi.setSystemTime(T0);
   const stack = await localStack();

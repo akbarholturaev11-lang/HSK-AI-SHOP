@@ -416,6 +416,19 @@ describe("HSK AI Admin Panel <-> HSK AI SHOP full bridge scenario", () => {
 
     const sumRes = await bridgeCall("GET", "/finance/shop-summary?period=week&channel=all&currency=TJS");
     expect(sumRes.status).toBe(200);
+    const workGet = await bridgeCall("GET", "/finance/owner-work-time");
+    expect(workGet.status).toBe(200);
+    const workJson = (await workGet.json()) as { week_monday: string; version: number };
+    const workPost = await bridgeCall(
+      "POST",
+      "/finance/owner-work-time",
+      { week_monday: workJson.week_monday, expected_version: workJson.version, worked_minutes: 120, hourly_value_tjs_minor: 5000 },
+      { "Idempotency-Key": nextKey() },
+    );
+    expect(workPost.status, await workPost.clone().text()).toBe(200);
+    const sumWithTime = await bridgeCall("GET", "/finance/shop-summary?period=week&channel=all&currency=TJS");
+    expect(sumWithTime.status).toBe(200);
+    expect(await sumWithTime.json()).toMatchObject({ report: { ownerTimeCostMinor: 10000 } });
     const csvRes = await bridgeCall("GET", "/finance/export?period=week&channel=all&currency=TJS");
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get("Access-Control-Allow-Origin")).toBe(PARENT);
@@ -428,7 +441,7 @@ describe("HSK AI Admin Panel <-> HSK AI SHOP full bridge scenario", () => {
     expect(funnelRes.status).toBe(200);
     expect(await funnelRes.json()).toMatchObject({ counts: { productViews: 0, boundOrders: 0 } });
 
-    // 5. P7 Reward campaign create + activate with bridge step-up
+    // 5. P7 Reward campaign create + activate with bridge step-up + mint rawCode
     const campRes = await bridgeCall(
       "POST",
       "/rewards/campaigns",
@@ -454,13 +467,30 @@ describe("HSK AI Admin Panel <-> HSK AI SHOP full bridge scenario", () => {
     const campId = ((await campRes.json()) as { campaign: { id: string } }).campaign.id;
 
     const actKey = nextKey();
-    const actBody = { expected_revision: 1, state: "ACTIVE" as const, owner_approval_ref: "bridge-apr-01" };
+    const actBody = { expected_revision: 1, state: "ACTIVE" as const, owner_approval_ref: `panel_passkey:${campId}` };
     const actReceipt = await bridgeStepUpReceipt("rewards.campaign_activate", campId, panelApprovalBody(actKey, actBody));
     const actRes = await bridgeCall("POST", `/rewards/campaigns/${campId}/state`, actBody, {
       "Idempotency-Key": actKey,
       "X-Step-Up-Receipt": actReceipt,
     });
     expect(actRes.status, await actRes.clone().text()).toBe(200);
+    const listCampRes = await bridgeCall("GET", "/rewards/campaigns");
+    expect(listCampRes.status).toBe(200);
+    expect(await listCampRes.json()).toMatchObject({ campaigns: [{ id: campId, granted_count: 0, state: "ACTIVE" }] });
+    const mintRes = await bridgeCall("POST", `/rewards/campaigns/${campId}/unit-codes`, { count: 2 }, { "Idempotency-Key": nextKey() });
+    expect(mintRes.status, await mintRes.clone().text()).toBe(201);
+    const minted = (await mintRes.json()) as { codes: Array<{ id: string; rawCode: string }> };
+    expect(minted.codes).toHaveLength(2);
+    expect(minted.codes[0]?.rawCode).toMatch(/^HSKP-/);
+
+    // 5b. Feedback PATCH + reviewed daily report for yesterday (completed day)
+    const fbRes = await bridgeCall("PATCH", "/feedback/config", { enabled: true }, { "Idempotency-Key": nextKey() });
+    expect(fbRes.status, await fbRes.clone().text()).toBe(200);
+    expect(await fbRes.json()).toMatchObject({ config: { enabled: true } });
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const repRes = await bridgeCall("POST", "/reports/generate-reviewed", { grain: "daily", date: yesterday }, { "Idempotency-Key": nextKey() });
+    expect(repRes.status, await repRes.clone().text()).toBe(200);
+    expect(await repRes.json()).toMatchObject({ report: { period_key: yesterday, sales: { verifiedSalesCount: 0 } } });
 
     // 6. Shop-only agent connection routes stay strictly forbidden over the bridge
     expect((await bridgeCall("GET", "/agent-access/catalog")).status).toBe(403);

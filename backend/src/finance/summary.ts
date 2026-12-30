@@ -1,5 +1,6 @@
 // Step 14.2: D1-backed A06.1 verified Shop finance summary and owner-only
 // redacted CSV export (PLAN S11.04a, S08.04b, S08.04c).
+import { isOwner } from "../auth/owner-guard";
 import type { Principal } from "../auth/policy";
 import { quarantinedSql } from "../recovery/gates";
 import type { FinanceDirection } from "./allocation";
@@ -126,7 +127,7 @@ export async function queryVerifiedShopFinanceSummary(
     options.includeDirectOwnerTime &&
     options.period === "week" &&
     options.currency === "TJS" &&
-    principal.via !== "bridge"
+    isOwner(principal)
   ) {
     const work = await readOwnerWorkTime(db, principal);
     if (work.outcome === "ok" && work.value.worked_minutes !== null && work.value.hourly_value_tjs_minor !== null) {
