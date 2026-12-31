@@ -283,3 +283,106 @@ it("S07.04a preserves historical commission evidence and never prices an unmappe
     (SELECT COUNT(*) FROM payment_instructions) instructions, (SELECT COUNT(*) FROM ledger_entries) shop_entries`).first())
     .toEqual({ orders: 0, instructions: 0, shop_entries: 0 });
 });
+
+it("exposes owner HTTP routes for manual LakLak fact ingestion and commission profiles", async () => {
+  const env = testEnvBindings({ SHOP_DB: db });
+  const headers = (idempotencyKey?: string) => ({
+    Cookie: `${OWNER_COOKIE}=${ownerToken}`,
+    Origin: "http://localhost:5173",
+    "Content-Type": "application/json",
+    ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+  });
+
+  const saleRes = await app.request(
+    "/api/v1/owner/marketplace/laklak/facts",
+    {
+      method: "POST",
+      headers: headers("k_http_ll_sale_0000000001"),
+      body: JSON.stringify({
+        fact_kind: "sale",
+        external_key: "ll-http-order-101",
+        sku: "HSK1-BOOK",
+        qty: 2,
+        gross_amount_minor: 12000,
+        fee_amount_minor: null,
+        event_at: "2026-12-28T09:00:00.000Z",
+        evidence_ref: "stmt-http-01",
+      }),
+    },
+    env,
+  );
+  expect(saleRes.status, await saleRes.clone().text()).toBe(201);
+  const saleBody = (await saleRes.json()) as {
+    duplicate: boolean;
+    shop_checkout_triggered: boolean;
+    external_marketplace_mutated: boolean;
+    fact: { id: string; fee_amount_minor: number | null };
+  };
+  expect(saleBody).toMatchObject({
+    duplicate: false,
+    shop_checkout_triggered: false,
+    external_marketplace_mutated: false,
+    fact: { fee_amount_minor: null },
+  });
+
+  // Duplicate external key returns the first fact once with duplicate: true
+  const dupRes = await app.request(
+    "/api/v1/owner/marketplace/laklak/facts",
+    {
+      method: "POST",
+      headers: headers("k_http_ll_sale_0000000002"),
+      body: JSON.stringify({
+        fact_kind: "sale",
+        external_key: "ll-http-order-101",
+        sku: "HSK1-BOOK",
+        qty: 2,
+        gross_amount_minor: 12000,
+        fee_amount_minor: 900,
+        event_at: "2026-12-28T09:00:00.000Z",
+        evidence_ref: "stmt-http-02",
+      }),
+    },
+    env,
+  );
+  expect(dupRes.status).toBe(200);
+  expect((await dupRes.json()) as { duplicate: boolean; fact: { id: string; fee_amount_minor: number | null } }).toMatchObject({
+    duplicate: true,
+    fact: { id: saleBody.fact.id, fee_amount_minor: null },
+  });
+
+  const listFacts = await app.request(
+    "/api/v1/owner/marketplace/laklak/facts?kind=sale",
+    { headers: headers() },
+    env,
+  );
+  expect(listFacts.status).toBe(200);
+  expect(((await listFacts.json()) as { facts: unknown[] }).facts).toHaveLength(1);
+
+  const profileRes = await app.request(
+    "/api/v1/owner/marketplace/laklak/commission-profiles",
+    {
+      method: "POST",
+      headers: headers("k_http_ll_prof_0000000001"),
+      body: JSON.stringify({
+        profile_code: "LL-2027-ZERO",
+        category_key: "books",
+        rate_bps: 0,
+        basis: "gross_sale",
+        effective_from: "2027-01-01T00:00:00.000Z",
+        evidence_ref: "laklak-seller-promo-2027",
+      }),
+    },
+    env,
+  );
+  expect(profileRes.status, await profileRes.clone().text()).toBe(201);
+
+  const listProfiles = await app.request(
+    "/api/v1/owner/marketplace/laklak/commission-profiles",
+    { headers: headers() },
+    env,
+  );
+  expect(listProfiles.status).toBe(200);
+  expect(((await listProfiles.json()) as { profiles: Array<{ profile_code: string; rate_bps: number }> }).profiles).toMatchObject([
+    { profile_code: "LL-2027-ZERO", rate_bps: 0 },
+  ]);
+});

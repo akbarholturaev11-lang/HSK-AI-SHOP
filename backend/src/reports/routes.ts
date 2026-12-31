@@ -69,6 +69,62 @@ ownerReports.get("/campaign-outcomes/:id", async c => {
   return c.json(result, 200, {"Cache-Control":"private, no-store"});
 });
 
+ownerReports.get("/experiments", async (c) => {
+  if (!isOwner(c.get("principal"))) return fail(c, "forbidden");
+  const rows = await c.env.SHOP_DB.prepare(
+    `SELECT id, experiment_kind, material_id, baseline_revision, variant_revision,
+            hypothesis, baseline_start, baseline_end, variant_start, variant_end,
+            bounded_cost_tjs_minor, outcome_status, limitations_note, next_adjustment,
+            evaluated_at
+     FROM marketing_experiments
+     ORDER BY evaluated_at DESC, id DESC LIMIT 50`,
+  ).all();
+  return c.json({ experiments: rows.results }, 200, { "Cache-Control": "private, no-store" });
+});
+
+ownerReports.get("/telegram-channel", async (c) => {
+  const p = c.get("principal");
+  if (!isOwner(p)) return fail(c, "forbidden");
+  const row = await c.env.SHOP_DB.prepare(
+    `SELECT id, telegram_chat_id, verified, quiet_start_hour_local, quiet_end_hour_local,
+            timezone, active, updated_at
+     FROM owner_alert_channels
+     WHERE owner_ref = ? AND channel = 'telegram'
+     LIMIT 1`,
+  )
+    .bind(p.ref)
+    .first<{
+      id: string;
+      telegram_chat_id: string;
+      verified: number;
+      quiet_start_hour_local: number;
+      quiet_end_hour_local: number;
+      timezone: string;
+      active: number;
+      updated_at: string;
+    }>();
+  if (!row) {
+    return c.json({ channel: null }, 200, { "Cache-Control": "private, no-store" });
+  }
+  const suffix = row.telegram_chat_id.slice(-4);
+  return c.json(
+    {
+      channel: {
+        id: row.id,
+        chat_hint: `***${suffix}`,
+        verified: row.verified === 1,
+        quiet_start_hour_local: row.quiet_start_hour_local,
+        quiet_end_hour_local: row.quiet_end_hour_local,
+        timezone: row.timezone,
+        active: row.active === 1,
+        updated_at: row.updated_at,
+      },
+    },
+    200,
+    { "Cache-Control": "private, no-store" },
+  );
+});
+
 ownerReports.post("/generate", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = ReportGenerateSchema.safeParse(body);

@@ -25,7 +25,7 @@ async function run(c: AppContext, command: CatalogCommandName, named: Record<str
   const r = await runCatalogCommand(c.env.SHOP_DB, c.get("principal"), command, {
     operationKey: c.req.header(OPERATION_KEY_HEADER),
     body: { ...(body as Record<string, unknown>), ...named },
-  }, { media: c.env.SHOP_MEDIA, origin: c.get("config").origin, ...(c.get("config").bankRates ? { freshRates: () => updateBankRates(c.env.SHOP_DB) } : {}) });
+  }, { media: c.env.SHOP_MEDIA, origin: c.get("config").origin, marketingPostsEnabled: c.get("config").marketingPostsEnabled, ...(c.get("config").bankRates ? { freshRates: () => updateBankRates(c.env.SHOP_DB) } : {}) });
   if (r.ok) return c.json(r.body, r.status);
   if (r.blocked !== undefined) return c.json({ blocked: true, evaluation: r.blocked }, 409);
   return fail(c, r.code);

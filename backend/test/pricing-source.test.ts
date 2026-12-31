@@ -9,6 +9,7 @@ import { attachSource, observeSource, sourceHistory } from "../src/catalog/sourc
 import {
   configureSourceMonitoring,
   scheduleDueSourceChecks,
+  scheduleSystemDueSourceChecks,
   selectVerifiedSourceCost,
 } from "../src/pricing/source";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
@@ -435,5 +436,72 @@ describe("step 5.3 — verified non-discounted source costing and 12/24h checks"
     expect(dupRun.scheduled).toHaveLength(0);
     expect(dupRun.deduplicated).toHaveLength(1);
     expect(dupRun.deduplicated[0]?.job_id).toBe(dueRun.scheduled[0]?.job_id);
+  });
+
+  it("auto-schedules overdue monitored source checks in cron turns without a caller credential and stops under automation pause", async () => {
+    const skuId = await seedSku("hsk-cron-monitored");
+    const ev = await seedEvidence("cron-src");
+
+    const src = await attachSource(db, owner, {
+      key: key("cron-src"),
+      skuId,
+      provider: "1688",
+      listingRef: "9900112233",
+      exactVariantRef: "std-1",
+      packQty: 1,
+      attributes: { edition: "v1" },
+      terms: {
+        verifiedUrl: "https://detail.1688.com/offer/9900112233.html",
+        originCountry: "CN",
+        priceMinor: 1200,
+        currency: "CNY",
+        moq: 1,
+        availability: "in_stock",
+        qty: 50,
+      },
+      observation: {
+        evidenceRef: ev,
+        observedAt: NOW,
+        expiresAt: new Date(NOW.getTime() + 48 * 3600_000),
+      },
+      now: NOW,
+    });
+    if (src.outcome !== "applied") throw new Error("attach failed");
+
+    const mon = await configureSourceMonitoring(db, owner, {
+      key: key("cron-mon"),
+      sourceId: src.sourceId,
+      expectedRevision: 1,
+      monitorIntervalHours: 12,
+      now: NOW,
+    });
+    expect(mon.outcome).toBe("applied");
+
+    const at13h = new Date(NOW.getTime() + 13 * 3600_000);
+
+    // Automation pause stops scheduled system source checks with 0 jobs created.
+    await db.prepare("UPDATE shop_pauses SET active = 1, reason = 'test_pause' WHERE id = 'automation'").run();
+    const paused = await scheduleSystemDueSourceChecks(db, at13h);
+    expect(paused.outcome).toBe("paused");
+    expect(paused.scheduled).toHaveLength(0);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE kind = 'catalog.source_check'").first("n")).toBe(0);
+
+    // Once unpaused, cron schedules one catalog.source_check job and deduplicates repeats in the same window.
+    await db.prepare("UPDATE shop_pauses SET active = 0, reason = NULL WHERE id = 'automation'").run();
+    const first = await scheduleSystemDueSourceChecks(db, at13h);
+    expect(first.outcome).toBe("ok");
+    expect(first.scheduled).toHaveLength(1);
+    expect(first.scheduled[0]?.source_id).toBe(src.sourceId);
+
+    const repeatSameHour = await scheduleSystemDueSourceChecks(db, new Date(at13h.getTime() + 10 * 60_000));
+    expect(repeatSameHour.outcome).toBe("ok");
+    expect(repeatSameHour.scheduled).toHaveLength(1);
+    expect(repeatSameHour.scheduled[0]?.job_id).toBe(first.scheduled[0]?.job_id);
+
+    const repeatNextHour = await scheduleSystemDueSourceChecks(db, new Date(at13h.getTime() + 2 * 3600_000));
+    expect(repeatNextHour.outcome).toBe("ok");
+    expect(repeatNextHour.scheduled).toHaveLength(0);
+    expect(repeatNextHour.deduplicated).toHaveLength(1);
+    expect(repeatNextHour.deduplicated[0]?.job_id).toBe(first.scheduled[0]?.job_id);
   });
 });

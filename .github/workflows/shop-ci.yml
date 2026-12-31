@@ -14,7 +14,7 @@ permissions:
 jobs:
   app-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       CI: "true"
       WRANGLER_SEND_METRICS: "false"

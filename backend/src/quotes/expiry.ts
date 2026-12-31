@@ -617,3 +617,54 @@ export async function processExpiredQuote(
     return blockedRenewal();
   }
 }
+
+export interface ProcessDueExpiredQuotesSummary {
+  readonly checked: number;
+  readonly expired: number;
+  readonly renewed: number;
+  readonly held: number;
+}
+
+/**
+ * Scheduled batch turn (Task 9.4): processes due unpaid quote expirations
+ * on open orders using the exact atomic CAS, funds-hold, and auto-renew
+ * guards of `processExpiredQuote`. Bounded to 50 quotes per tick.
+ */
+export async function processDueExpiredQuotes(
+  db: D1Database,
+  now: Date = new Date(),
+  workerId = "cron:quote-expiry",
+): Promise<ProcessDueExpiredQuotesSummary> {
+  const nowIso = now.toISOString();
+  const due = await db
+    .prepare(
+      `SELECT o.id AS order_id, q.id AS quote_id
+       FROM orders o
+       JOIN quote_versions q
+         ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
+       WHERE o.order_status IN ('quote_ready', 'awaiting_payment')
+         AND q.status IN ('issued', 'accepted')
+         AND julianday(q.expires_at) <= julianday(?)
+       ORDER BY q.expires_at ASC, q.id ASC
+       LIMIT 50`,
+    )
+    .bind(nowIso)
+    .all<{ order_id: string; quote_id: string }>();
+
+  let expired = 0;
+  let renewed = 0;
+  let held = 0;
+  for (const row of due.results) {
+    const res = await processExpiredQuote(db, {
+      orderId: row.order_id,
+      quoteId: row.quote_id,
+      workerId,
+      now,
+    });
+    if (!res.ok) continue;
+    if (res.outcome === "expired_awaiting_manual") expired += 1;
+    else if (res.outcome === "renewed") renewed += 1;
+    else if (res.outcome === "held_unresolved_funds") held += 1;
+  }
+  return { checked: due.results.length, expired, renewed, held };
+}

@@ -14,7 +14,9 @@ import {
   type FeedbackSendRequest,
   type FeedbackSender,
 } from "../src/feedback";
-import { applyMigrations, localD1, seedOperators } from "./helpers";
+import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
+import { app } from "../src/index";
+import { OWNER_COOKIE } from "../src/routes/operator-auth";
 
 let mf: Miniflare;
 let db: D1Database;
@@ -382,5 +384,22 @@ describe("16.5 Bounded neutral abandonment feedback episodes (S12.03b, S12.03c)"
       expect(recordedInsight.insight.isSmallSample).toBe(true);
       expect(recordedInsight.insight.autoChangeApplied).toBe(false);
     }
+
+    // HTTP read routes list recorded insights & episodes without leaking raw customer_id
+    const liveOwner = await issueCredential(db, { kind: "owner", ref: "op_owner", ttlSeconds: 3600 });
+    const env = testEnvBindings({ SHOP_DB: db });
+    const headers = { Cookie: `${OWNER_COOKIE}=${liveOwner.token}`, Origin: "http://localhost:5173" };
+
+    const insRes = await app.request("/api/v1/owner/feedback/insights", { headers }, env);
+    expect(insRes.status).toBe(200);
+    expect(((await insRes.json()) as { insights: Array<{ topic: string }> }).insights).toMatchObject([
+      { topic: "delivery_eta_clarity" },
+    ]);
+
+    const epRes = await app.request("/api/v1/owner/feedback/episodes", { headers }, env);
+    expect(epRes.status).toBe(200);
+    const epBody = (await epRes.json()) as { episodes: Array<Record<string, unknown>> };
+    expect(epBody.episodes.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(epBody)).not.toContain("cust_reply_03");
   });
 });

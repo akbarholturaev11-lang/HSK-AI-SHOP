@@ -2,7 +2,14 @@
 // Worldwide public browsing without sign-in or IP blocking (S01.01, S04.01a, S04.01b).
 import { Hono } from "hono";
 import type { PublicSearchSort } from "@hsk-ai-shop/shared";
-import { getPublicProductDetail, listHomeCatalog, publicMediaKey, searchPublicCatalog } from "../catalog/list";
+import { isBotOrPrefetch, productViewVisitorSeed, recordProductView } from "../analytics/product-view";
+import {
+  getPublicProductDetail,
+  listHomeCatalog,
+  listPublicComplementaryProducts,
+  publicMediaKey,
+  searchPublicCatalog,
+} from "../catalog/list";
 import { publicChannels, type LaklakLinkPolicy, type Surface } from "../catalog/offers";
 import { publicVideoFile, videoResponse } from "../media/video";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -135,10 +142,44 @@ publicCatalog.get("/products/:slug", async (c) => {
   });
   if (data === null) return fail(c, "not_found");
 
+  if (surface === "shop" && !isBotOrPrefetch(c.req.raw.headers)) {
+    let ctx: Pick<ExecutionContext, "waitUntil"> | null;
+    try {
+      ctx = c.executionCtx;
+    } catch {
+      ctx = null;
+    }
+    if (ctx !== null) {
+      const seed = productViewVisitorSeed(c.req.raw.headers);
+      ctx.waitUntil(
+        recordProductView(c.env.SHOP_DB, {
+          productId: data.product_id,
+          surface: "web",
+          visitorSeed: seed,
+        }).catch(() => undefined),
+      );
+    }
+  }
+
   return c.json(data, 200);
 });
 
 publicCatalog.all("/products/:slug", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
+
+publicCatalog.get("/products/:slug/complementary", async (c) => {
+  const slug = c.req.param("slug");
+  if (!PRODUCT_SLUG.test(slug)) return fail(c, "invalid_request");
+
+  const surface = catalogSurface(c);
+  if (surface === "invalid") return fail(c, "invalid_request");
+
+  const result = await listPublicComplementaryProducts(c.env.SHOP_DB, slug, {
+    ...catalogOptions(c, surface),
+  });
+  return c.json(result, 200);
+});
+
+publicCatalog.all("/products/:slug/complementary", (c) => fail(c, "method_not_allowed", { Allow: "GET" }));
 
 // Existing guest URL emitted by products, catalog cards and Favorites, and by
 // HSK AI, which shows the photo on its own origin. Another photo has another

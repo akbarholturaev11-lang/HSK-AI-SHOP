@@ -16,6 +16,7 @@ import type {
   PublicSearchSort,
 } from "@hsk-ai-shop/shared";
 import { PUBLIC_SKU_MEDIA_PREDICATE } from "../media";
+import { RELATION_PRIORITY } from "../recommendations/ranking";
 import type { Channel } from "./index";
 import { enabledChannels, projectProduct, projectSku, type LaklakLinkPolicy, type OfferRow, type PublicOffer, type Surface } from "./offers";
 import { readCatalog, type CatalogMediaRow, type CatalogProductRow, type CatalogRows } from "./read";
@@ -566,4 +567,72 @@ export async function getPublicProductDetail(
     ...(defaultSku ? { default_sku_id: defaultSku } : {}),
     similar_items: similarItems,
   };
+}
+
+export interface PublicComplementaryResult {
+  readonly status: "SHOW" | "NO_SHOW";
+  readonly items: PublicCatalogCard[];
+}
+
+// Step 16.6 (S12.04b): Owner-reviewed complementary products for C03.1 product
+// detail only. Never shown in checkout; excludes stale, out-of-stock,
+// unreviewed, unpublished, or disabled-channel offers; reads in at most two
+// flat D1 queries (no per-product loop).
+export async function listPublicComplementaryProducts(
+  db: D1Database,
+  slug: string,
+  options: ProductDetailOptions,
+): Promise<PublicComplementaryResult> {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const surface: Surface = options.surface ?? "shop";
+  const channels = enabledChannels(options.flags, surface);
+  if (channels.size === 0) return { status: "NO_SHOW", items: [] };
+
+  const links = await db
+    .prepare(
+      `SELECT c.complementary_product_id, c.relation_kind
+       FROM complementary_product_links c
+       JOIN currently_reviewed_complementary_links v ON v.id = c.id
+       JOIN products src ON src.id = c.source_product_id
+       WHERE src.slug = ?
+         AND src.status = 'PUBLISHED'
+         AND src.scope = 'educational'
+         AND c.active = 1
+       LIMIT 12`,
+    )
+    .bind(slug)
+    .all<{ complementary_product_id: string; relation_kind: string }>();
+
+  if (links.results.length === 0) return { status: "NO_SHOW", items: [] };
+
+  const rankOf = (kind: string) => {
+    const idx = (RELATION_PRIORITY as readonly string[]).indexOf(kind);
+    return idx === -1 ? RELATION_PRIORITY.length : idx;
+  };
+  const orderedLinks = [...links.results].sort(
+    (a, b) => rankOf(a.relation_kind) - rankOf(b.relation_kind),
+  );
+  const compIds = [...new Set(orderedLinks.map((row) => row.complementary_product_id))];
+  const placeholders = compIds.map(() => "?").join(", ");
+  const catalog = await readCatalog(db, {
+    where: `p.id IN (${placeholders})`,
+    binds: compIds,
+    limit: compIds.length,
+  });
+
+  const byId = new Map(catalog.products.map((prod) => [prod.id, prod]));
+  const items: PublicCatalogCard[] = [];
+  for (const id of compIds) {
+    if (items.length >= 4) break;
+    const prod = byId.get(id);
+    if (prod === undefined) continue;
+    const best = pickBestCandidate(catalog, prod, channels, nowIso, options.laklakLinks);
+    if (best === null || best.offer.action === null || !best.offer.fresh || best.offer.availability === "out_of_stock") {
+      continue;
+    }
+    items.push(toPublicCard(catalog, best));
+  }
+
+  return { status: items.length > 0 ? "SHOW" : "NO_SHOW", items };
 }

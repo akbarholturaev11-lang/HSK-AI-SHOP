@@ -600,4 +600,64 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     ]);
     expect(allCopy).not.toMatch(/[ўЎʻʼ]/);
   });
+
+  it("renders complementary products section in TJ and RU and deduplicates them from similar items", () => {
+    const compCard = {
+      product_id: "prd_comp_00000000000000001",
+      sku_id: "sku_comp_00000000000000001",
+      slug: "hsk1-workbook",
+      title_tj: "Дафтари машқи HSK 1",
+      title_ru: "Рабочая тетрадь HSK 1",
+      categories: ["books"],
+      image_url: null,
+      image_alt_tj: null,
+      image_alt_ru: null,
+      channel: "laklak" as const,
+      sold_by: "laklak" as const,
+      price_tjs_minor: 4500,
+      price_preliminary: false,
+      availability: "in_stock" as const,
+      available_qty: 5,
+      fresh: true,
+      observed_at: "2026-12-18T10:00:00.000Z",
+      stale_after: "2026-12-19T10:00:00.000Z",
+      eta_min_days: null,
+      eta_max_days: null,
+      action: { kind: "link_out" as const, url: "https://laklak.tj/tg/products/50001" },
+    };
+    const productWithDuplicateSimilar = { ...SAMPLE_PRODUCT, similar_items: [compCard] };
+    const state = createInitialProductState(productWithDuplicateSimilar);
+    const tjHtml = renderToString(
+      <ProductDetailView
+        lang="tj"
+        authenticated={false}
+        product={productWithDuplicateSimilar}
+        complementaryItems={[compCard]}
+        state={state}
+        favoriteIds={new Set()}
+        onBack={() => undefined}
+        onShare={() => undefined}
+        onToggleFavorite={() => undefined}
+        onRequireAuth={() => undefined}
+        onSelectChannel={() => undefined}
+        onOpenVariantSheet={() => undefined}
+        onCloseVariantSheet={() => undefined}
+        onSelectAttribute={() => undefined}
+        onSelectPack={() => undefined}
+        onChangeQuantity={() => undefined}
+        onContinueChina={() => undefined}
+        onOpenGallery={() => undefined}
+        onCloseGallery={() => undefined}
+        onSelectGalleryIndex={() => undefined}
+        onOpenSimilarProduct={() => undefined}
+      />,
+    );
+    expect(tjHtml).toContain('data-testid="product-complementary-section"');
+    expect(tjHtml).toContain("Бо ин мол низ мегиранд");
+    expect(tjHtml).toContain("Дафтари машқи HSK 1");
+    expect(tjHtml).not.toContain('data-testid="product-similar-section"');
+
+    const emptyHtml = renderProduct(createInitialProductState(SAMPLE_PRODUCT), "ru");
+    expect(emptyHtml).not.toContain('data-testid="product-complementary-section"');
+  });
 });

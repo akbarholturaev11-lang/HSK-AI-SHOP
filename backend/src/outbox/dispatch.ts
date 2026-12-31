@@ -124,7 +124,7 @@ function randomId(prefix: string): string {
   return prefix + [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function deliveryKey(eventId: number, t: Target): Promise<string> {
+export async function deliveryKey(eventId: number, t: Target): Promise<string> {
   const data = new TextEncoder().encode(`${eventId}|${t.recipient}|${t.channel}`);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return `dlk_${[...hash].slice(0, 20).map((b) => b.toString(16).padStart(2, "0")).join("")}`;

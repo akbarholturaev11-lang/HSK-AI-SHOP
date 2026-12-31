@@ -11,19 +11,21 @@
 //   AND direct agent external writes while preserving resumable drafts.
 // - No live network post can ever fire from tests: live adapters are refused
 //   unless `allowLiveNetwork: true` is explicitly granted by release policy.
+import { ROUTINE_SCOPE } from "@hsk-ai-shop/shared";
 import type { Principal } from "../auth/policy";
 import { hasFreshOfferObservation } from "../catalog/offers";
+import type { ZernioSettings } from "../env";
 import { advertisedTextPrice } from "./advertised-price";
 import { prefixedHexId, randomHex } from "../lib/ids";
 import { createJob } from "../jobs";
 import {
-  RESOLVERS,
+  DEFAULT_BATCH,
+  deliveryKey,
   runDispatch,
   type Channel,
   type Delivery,
   type DispatchSummary,
   type LookupOutcome,
-  type Resolver,
   type Sender,
   type SendOutcome,
 } from "../outbox/dispatch";
@@ -33,6 +35,9 @@ import {
   type MarketingMaterialRow,
   type SocialDestinationRow,
 } from "./materials";
+import { createZernioPublishAdapter } from "./zernio-adapter";
+
+export const MARKETING_PUBLISH_EVENT = "marketing.publish_requested";
 
 export type PublicationState =
   | "QUEUED"
@@ -156,6 +161,8 @@ export interface QueuePublicationInput {
   readonly destinationIds: readonly string[];
   readonly scheduledFor?: string | null;
   readonly operationKey?: string;
+  readonly jobOperationKey?: string;
+  readonly allowRoutineScope?: boolean;
   readonly now?: Date;
 }
 
@@ -212,10 +219,11 @@ function actorRef(principal: Principal): string {
   return `${principal.kind}:${principal.ref}`;
 }
 
-export function canPublishMarketing(principal: Principal): boolean {
+export function canPublishMarketing(principal: Principal, allowRoutineScope = false): boolean {
   if (principal.kind === "owner") return true;
   if (principal.kind === "agent" || principal.kind === "service") {
-    return principal.scopes.includes("marketing.publish") || principal.scopes.includes("owner");
+    if (principal.scopes.includes("marketing.publish") || principal.scopes.includes("owner")) return true;
+    if (allowRoutineScope && principal.kind === "agent" && principal.scopes.includes(ROUTINE_SCOPE)) return true;
   }
   return false;
 }
@@ -309,10 +317,11 @@ export async function revalidatePublicationGate(
   materialId: string,
   destinationId: string,
   now: Date = new Date(),
+  allowRoutineScope = false,
 ): Promise<RevalidationOutcome> {
   const nowIso = now.toISOString();
 
-  if (!canPublishMarketing(principal)) {
+  if (!canPublishMarketing(principal, allowRoutineScope)) {
     return { allowed: false, blockerCode: "scope_denied", activeOfferId: null, adaptedFromOfferId: null };
   }
 
@@ -503,7 +512,8 @@ export async function queueMarketingPublication(
   principal: Principal,
   input: QueuePublicationInput,
 ): Promise<QueuePublicationResult> {
-  if (!canPublishMarketing(principal)) return { outcome: "forbidden" };
+  const allowRoutine = input.allowRoutineScope === true;
+  if (!canPublishMarketing(principal, allowRoutine)) return { outcome: "forbidden" };
 
   const uniqueDestIds = [...new Set(input.destinationIds)];
   if (uniqueDestIds.length === 0 || uniqueDestIds.length > 10) {
@@ -531,7 +541,7 @@ export async function queueMarketingPublication(
     if (!dest) return { outcome: "not_found" };
     destRows.push(dest);
 
-    const gate = await revalidatePublicationGate(db, principal, material.id, dest.id, now);
+    const gate = await revalidatePublicationGate(db, principal, material.id, dest.id, now, allowRoutine);
     gateResults.set(dest.id, gate);
   }
 
@@ -547,10 +557,14 @@ export async function queueMarketingPublication(
   }
 
   const opKey = input.operationKey ?? newOpKey("op_mpub");
-  const jobOpKey = newOpKey("op_mjob");
+  const jobOpKey = input.jobOperationKey ?? newOpKey("op_mjob");
 
   // 1. Create one durable job in existing agent_jobs
   const businessKey = `marketing_publish:${material.id}:v${material.version}:${[...uniqueDestIds].sort().join("-")}`.slice(0, 128);
+  const jobScope =
+    allowRoutine && principal.kind === "agent" && !principal.scopes.includes("marketing.publish")
+      ? ROUTINE_SCOPE
+      : "marketing.publish";
   const jobRes = await createJob(db, principal, {
     key: jobOpKey,
     kind: "marketing_publish",
@@ -558,7 +572,7 @@ export async function queueMarketingPublication(
     targetRef: material.id,
     businessKey,
     runner: "agent",
-    agentScope: "marketing.publish",
+    agentScope: jobScope,
     priority: "marketing",
     now,
   });
@@ -888,11 +902,65 @@ function createGuardedZernioSender(
   };
 }
 
+// Plans ONLY `marketing.publish_requested` outbox events into per-destination
+// deliveries, preserving each publication's `scheduled_for` time and leaving
+// customer Telegram notices and other event families untouched.
+async function planMarketingDeliveries(db: D1Database, now: Date, limit: number): Promise<number> {
+  const nowIso = now.toISOString();
+  const events = await db
+    .prepare(
+      "SELECT id FROM outbox_events WHERE planned_at IS NULL AND event_type = ? ORDER BY id LIMIT ?",
+    )
+    .bind(MARKETING_PUBLISH_EVENT, limit)
+    .all<{ id: number }>();
+
+  let planned = 0;
+  for (const event of events.results) {
+    const pubs = await db
+      .prepare(
+        "SELECT destination_id, channel, scheduled_for FROM marketing_publications WHERE outbox_event_id = ? AND state <> 'CANCELLED' ORDER BY destination_id ASC",
+      )
+      .bind(event.id)
+      .all<{ destination_id: string; channel: Channel; scheduled_for: string | null }>();
+
+    const statements: D1PreparedStatement[] = [];
+    for (const p of pubs.results) {
+      const nextAttemptAt =
+        p.scheduled_for !== null && p.scheduled_for > nowIso ? p.scheduled_for : nowIso;
+      statements.push(
+        db
+          .prepare(
+            "INSERT OR IGNORE INTO dispatch_deliveries (id, event_id, recipient, channel, operation_key, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          )
+          .bind(
+            prefixedHexId("dl", 16),
+            event.id,
+            p.destination_id,
+            p.channel,
+            await deliveryKey(event.id, { recipient: p.destination_id, channel: p.channel }),
+            nextAttemptAt,
+            nowIso,
+            nowIso,
+          ),
+      );
+    }
+    statements.push(
+      db
+        .prepare("UPDATE outbox_events SET planned_at = ? WHERE id = ? AND planned_at IS NULL")
+        .bind(nowIso, event.id),
+    );
+    await db.batch(statements);
+    planned += 1;
+  }
+  return planned;
+}
+
 /**
- * Runs the existing outbox dispatch engine (`runDispatch`) for marketing publications:
- * 1. Reconciles UNKNOWN deliveries via Zernio lookupByOperationKey (never blind resend).
- * 2. Plans new `marketing.publish_requested` outbox events into per-destination deliveries.
- * 3. Revalidates stock, policy, pause, and scope immediately before each destination send.
+ * Runs the existing outbox dispatch engine (`runDispatch`) strictly scoped to
+ * `marketing.publish_requested` events:
+ * 1. Plans only `marketing.publish_requested` outbox events (honoring `scheduled_for`).
+ * 2. Reconciles UNKNOWN marketing deliveries via Zernio lookupByOperationKey (never blind resend).
+ * 3. Revalidates stock, price, policy, pause, and scope immediately before each destination send.
  */
 export async function dispatchMarketingPublications(
   db: D1Database,
@@ -904,33 +972,20 @@ export async function dispatchMarketingPublications(
   }
   const now = opts.now ?? new Date();
   const nowIso = now.toISOString();
+  const batch = opts.batch ?? DEFAULT_BATCH;
   const allowLiveNetwork = opts.allowLiveNetwork === true;
   const sender = createGuardedZernioSender(db, principal, opts.adapter, allowLiveNetwork, now);
 
-  const resolvers: Record<string, Resolver> = {
-    ...RESOLVERS,
-    "marketing.publish_requested": async (event) => {
-      const pubs = await db
-        .prepare(
-          "SELECT destination_id, channel FROM marketing_publications WHERE outbox_event_id = ? AND state <> 'CANCELLED' ORDER BY destination_id ASC",
-        )
-        .bind(event.id)
-        .all<{ destination_id: string; channel: Channel }>();
-      return pubs.results.map((p) => ({
-        recipient: p.destination_id,
-        channel: p.channel,
-      }));
-    },
-  };
+  const planned = await planMarketingDeliveries(db, now, batch);
 
-  const summary = await runDispatch(db, {
+  const runSummary = await runDispatch(db, {
     senders: {
       instagram: sender,
       telegram: sender,
     },
-    resolvers,
+    existingEventTypes: [MARKETING_PUBLISH_EVENT],
     eligible: async (delivery) => {
-      if (delivery.event_type !== "marketing.publish_requested") return true;
+      if (delivery.event_type !== MARKETING_PUBLISH_EVENT) return false;
       const pub = await db
         .prepare("SELECT id, state FROM marketing_publications WHERE material_id = ? AND destination_id = ?")
         .bind(delivery.resource_id, delivery.recipient)
@@ -963,7 +1018,7 @@ export async function dispatchMarketingPublications(
       return true;
     },
     now,
-    ...(opts.batch !== undefined ? { batch: opts.batch } : {}),
+    batch,
     ...(opts.sendTimeoutMs !== undefined ? { sendTimeoutMs: opts.sendTimeoutMs } : {}),
     ...(opts.stuckAfterMs !== undefined ? { stuckAfterMs: opts.stuckAfterMs } : {}),
   });
@@ -974,9 +1029,37 @@ export async function dispatchMarketingPublications(
 
   return {
     outcome: "completed",
-    summary,
+    summary: { ...runSummary, planned },
     publications: rows.results.map(toPublicationView),
   };
+}
+
+const SCHEDULED_MARKETING_PRINCIPAL: Principal = {
+  kind: "service",
+  ref: "shop-scheduled-marketing",
+  credentialId: "system_scheduled_marketing",
+  expiresAt: "2999-12-31T23:59:59.000Z",
+  scopes: ["marketing.publish"],
+};
+
+/**
+ * Scheduled Worker entrypoint (panel plan, task 4.3). Only runs when the owner
+ * enabled `marketing.posts` and configured `SHOP_ZERNIO_API_KEY`.
+ */
+export function dispatchScheduledMarketingPublications(
+  db: D1Database,
+  settings: ZernioSettings,
+  origin: string,
+  opts: { fetch?: typeof fetch; now?: Date; batch?: number } = {},
+): Promise<DispatchMarketingResult> {
+  const now = opts.now ?? new Date();
+  const adapter = createZernioPublishAdapter(settings, origin, opts.fetch, () => now);
+  return dispatchMarketingPublications(db, SCHEDULED_MARKETING_PRINCIPAL, {
+    adapter,
+    allowLiveNetwork: true,
+    now,
+    ...(opts.batch !== undefined ? { batch: opts.batch } : {}),
+  });
 }
 
 export async function listPublicationsForMaterial(

@@ -89,7 +89,7 @@ function browserCustomerDestination(savedPath: string): string {
   const prefix = ru ? "/ru" : "";
   const path = safe === "/ru" ? "/" : safe?.slice(prefix.length);
   const customerPages = new Set(["/", "/order", "/orders", "/orders/catalog/checkout",
-    "/profile", "/favorites", "/addresses", "/payments", "/returns", "/notifications",
+    "/profile", "/favorites", "/addresses", "/payments", "/returns", "/notifications", "/rewards",
     "/settings", "/settings/notifications", "/catalog", "/search", "/support"]);
   if (path && (customerPages.has(path) || /^\/p\/[a-z0-9][a-z0-9-]{1,79}$/.test(path)
     || /^\/orders\/HSK-[A-Z0-9-]{4,48}(?:\/checkout)?$/.test(path)

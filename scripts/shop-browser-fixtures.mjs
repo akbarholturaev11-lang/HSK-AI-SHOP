@@ -1205,6 +1205,7 @@ async function run(browser, size, ru) {
  await verify("C06 provider hold / existing support and unrelated refund remain reachable",async()=>{
   boundQuote={outcome:"normal",version:2,accepted:false,events:[],posts:[]};
   const support=byText("Тамос бо мо","Связаться с нами");
+  const directSupport=get("checkout-more").and(page.getByRole("button",{name:ru?"Связаться с нами":"Тамос бо мо",exact:true}));
   const accept=byText("Ба пардохт","Перейти к оплате");
   const awaiting="Шартҳо ё масир дигар дастрас нестанд. Аз нав санҷед.";
   const held=page.getByText(ru?"Условия или маршрут больше недоступны. Проверьте снова.":awaiting,{exact:true});
@@ -1221,13 +1222,13 @@ async function run(browser, size, ru) {
    assert.equal(await accept.count(),0);
    assert.equal(await get("checkout-quote-costs").count(),0);
    assert.equal(await get("bound-quote-accepted").count(),0);
-   await support.waitFor({timeout:4000});
+   await directSupport.waitFor({timeout:4000});
    boundQuote.outcome="provider-error";
    const unavailable=page.waitForResponse(response=>response.url().endsWith("/agreement")&&response.status()===503);
    await byText("Аз нав санҷидан","Проверить снова").click(); await unavailable; await held.waitFor();
    assert.equal(await get("checkout-quote-costs").count(),0);
    assert.equal(await accept.count(),0);
-   await support.click();
+   await directSupport.click();
    await page.locator('[data-shop-account-board="/support"]').waitFor();
    assert.equal(new URL(page.url()).search,"");
    await byText("Молро чӣ гуна баргардонам?","Как вернуть товар?").click();

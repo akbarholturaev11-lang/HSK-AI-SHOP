@@ -377,6 +377,88 @@ it("S06.01c keeps possible and packed Shop kits separate from marketplace stock 
   expect(await db.prepare("SELECT COUNT(*) AS n FROM orders").first("n")).toBe(0);
 });
 
+it("S12.04b serves only owner-reviewed fresh in-stock complementary products on GET /api/v1/catalog/products/:slug/complementary", async () => {
+  const { productId: mainId } = await seedProductCatalog();
+  const workbook = await createProduct(db, owner, {
+    key: nextKey(),
+    slug: "hsk1-workbook",
+    titleTj: "Дафтари машқи HSK 1",
+    titleRu: "Рабочая тетрадь HSK 1",
+    scope: "educational",
+    categories: ["books"],
+  });
+  if (workbook.outcome !== "applied") throw new Error("seed workbook failed");
+  const wbSku = await resolveSku(db, owner, {
+    key: nextKey(),
+    productId: workbook.productId,
+    attributes: {},
+    packQty: 1,
+  });
+  if (wbSku.outcome !== "created") throw new Error("seed wbSku failed");
+  await publishProduct(db, owner, { key: nextKey(), productId: workbook.productId, expectedRevision: 1 });
+  const wbOffer = await createOffer(db, owner, { key: nextKey(), skuId: wbSku.skuId, channel: "laklak" });
+  if (wbOffer.outcome !== "applied") throw new Error("seed wbOffer failed");
+  const futureExp = new Date(Date.now() + 86_400_000).toISOString();
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      `UPDATE offers
+       SET status = 'PUBLISHED', price_tjs_minor = 4500, availability_state = 'in_stock',
+           available_qty = 4, observed_at = ?, expires_at = ?, destination_ref = ?
+       WHERE id = ?`,
+    )
+    .bind(nowIso, futureExp, "https://laklak.tj/tg/products/50001", wbOffer.offerId)
+    .run();
+
+  const env = { ...makeEnv(), RELEASE_FLAGS: JSON.stringify({ [CATALOG_FLAGS.laklak]: true }) };
+
+  // Unlinked product -> NO_SHOW
+  const emptyRes = await app.request("/api/v1/catalog/products/hsk-writing-set/complementary", {}, env);
+  expect(emptyRes.status).toBe(200);
+  expect(await emptyRes.json()).toEqual({ status: "NO_SHOW", items: [] });
+
+  // Unreviewed link alone -> still NO_SHOW
+  await db
+    .prepare(
+      `INSERT INTO complementary_product_links
+         (id, source_product_id, complementary_product_id, relation_kind, active, created_by, created_at, updated_at, revision, last_operation_key)
+       VALUES ('cpl_comp_test_00000001', ?, ?, 'workbook_pair', 1, 'owner:akbarshoh', ?, ?, 1, 'op_cpl_0000001')`,
+    )
+    .bind(mainId, workbook.productId, nowIso, nowIso)
+    .run();
+  const unreviewedRes = await app.request("/api/v1/catalog/products/hsk-writing-set/complementary", {}, env);
+  expect(await unreviewedRes.json()).toEqual({ status: "NO_SHOW", items: [] });
+
+  // Owner-reviewed with valid supplier_document -> SHOW with fresh public card
+  await db
+    .prepare(
+      `INSERT INTO evidence_objects
+         (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, last_operation_key)
+       VALUES ('ev_comp_doc_00000000000001', 'supplier_document', 'owner', 'akbarshoh', 'application/pdf', 120, ?, 'evidence/comp-1.pdf', 'op_ev_comp_00001')`,
+    )
+    .bind("b".repeat(64))
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO owner_reviewed_complementary_links
+         (id, link_id, link_revision, relation_kind, evidence_ref, reviewed_by)
+       VALUES ('orcl_comp_test_000001', 'cpl_comp_test_00000001', 1, 'workbook_pair', 'ev_comp_doc_00000000000001', 'akbarshoh')`,
+    )
+    .run();
+
+  const showRes = await app.request("/api/v1/catalog/products/hsk-writing-set/complementary", {}, env);
+  expect(showRes.status).toBe(200);
+  const showBody = (await showRes.json()) as { status: string; items: Array<{ product_id: string; slug: string }> };
+  expect(showBody.status).toBe("SHOW");
+  expect(showBody.items).toHaveLength(1);
+  expect(showBody.items[0]).toMatchObject({ product_id: workbook.productId, slug: "hsk1-workbook" });
+
+  // Out-of-stock offer excluded -> NO_SHOW
+  await db.prepare("UPDATE offers SET availability_state = 'out_of_stock', available_qty = 0 WHERE id = ?").bind(wbOffer.offerId).run();
+  const oosRes = await app.request("/api/v1/catalog/products/hsk-writing-set/complementary", {}, env);
+  expect(await oosRes.json()).toEqual({ status: "NO_SHOW", items: [] });
+});
+
 describe("Kantent public publication feed", () => {
   it("paginates a burst of product publications without omissions", async () => {
     const ids = await seedProductCatalog();

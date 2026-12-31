@@ -9,6 +9,7 @@ import { isOwner } from "../auth/owner-guard";
 import { authorize } from "../auth/policy";
 import { fail, type AppEnv } from "../http";
 import { computeAvailableCapacity, getCurrentFinanceSettings } from "../finance/capacity";
+import { formatRedactedFinanceCsv, queryVerifiedShopFinanceSummary } from "../finance/summary";
 import { getLakLakReconciliationSummary } from "../laklak";
 import { CUSTOM_SOURCING_EVENT, prepareCustomSourcing } from "../outbox/custom-sourcing";
 
@@ -225,4 +226,72 @@ ownerRead.post("/finance/owner-work-time",async(c)=>{
   const r=await saveOwnerWorkTime(c.env.SHOP_DB,c.get("principal"),key.data,await c.req.json().catch(()=>null));
   if(r.outcome!=="ok")return fail(c,r.outcome);
   return c.json(r.value,200,{"Cache-Control":"private,no-store"});
+});
+
+const financeSummaryQuerySchema = z
+  .object({
+    period: z.enum(["today", "week", "month"]).default("week"),
+    days: z.enum(["7", "30", "90"]).optional(),
+    channel: z.enum(["all", "laklak", "china_aggregate", "china_catalog", "custom_agency"]).default("all"),
+    currency: z.enum(["TJS", "CNY", "USD"]).default("TJS"),
+  })
+  .strict();
+
+ownerRead.get("/finance/shop-summary", async (c) => {
+  const p = c.get("principal");
+  if (!isOwner(p)) return fail(c, "forbidden");
+  const parsed = financeSummaryQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return fail(c, "invalid_request");
+  const days = parsed.data.days ? (Number(parsed.data.days) as 7 | 30 | 90) : undefined;
+  const { report, from, to, unverifiedProofCount, sharedUnallocatedCostMinor, ownerWorkTime } =
+    await queryVerifiedShopFinanceSummary(c.env.SHOP_DB, p, {
+      period: parsed.data.period,
+      ...(days !== undefined ? { days } : {}),
+      channel: parsed.data.channel,
+      currency: parsed.data.currency,
+      includeDirectOwnerTime: true,
+    });
+  return c.json(
+    {
+      from,
+      to,
+      ...(days !== undefined ? { days } : {}),
+      unverified_proof_count: unverifiedProofCount,
+      shared_unallocated_cost_minor: sharedUnallocatedCostMinor,
+      owner_work_time: ownerWorkTime,
+      report,
+    },
+    200,
+    { "Cache-Control": "private, no-store" },
+  );
+});
+
+ownerRead.get("/finance/export", async (c) => {
+  const p = c.get("principal");
+  if (!isOwner(p)) return fail(c, "forbidden");
+  const parsed = financeSummaryQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return fail(c, "invalid_request");
+  const days = parsed.data.days ? (Number(parsed.data.days) as 7 | 30 | 90) : undefined;
+  const { report, rawRows } = await queryVerifiedShopFinanceSummary(
+    c.env.SHOP_DB,
+    p,
+    {
+      period: parsed.data.period,
+      ...(days !== undefined ? { days } : {}),
+      channel: parsed.data.channel,
+      currency: parsed.data.currency,
+      includeDirectOwnerTime: false,
+    },
+  );
+  const csv = formatRedactedFinanceCsv(p, report, rawRows);
+  if (!csv.ok) return fail(c, csv.outcome);
+  return new Response(csv.csv, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="shop-finance-${parsed.data.period}-${parsed.data.channel}.csv"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
 });

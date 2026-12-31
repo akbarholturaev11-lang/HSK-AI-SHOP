@@ -321,3 +321,45 @@ it("acknowledges and resolves the exact owner alert without changing delivery or
   });
   expect(await db.prepare("SELECT count(*) AS n FROM audit_events WHERE resource_id = ?").bind(alertId).first()).toEqual({ n: 2 });
 });
+
+it("reads owner Telegram alert channel with masked chat_hint and lists saved experiments via HTTP", async () => {
+  await seedOperators(db, ["owner_channel_reader"]);
+  const owner = await issueCredential(db, { kind: "owner", ref: "owner_channel_reader", ttlSeconds: 900 });
+  const env = testEnvBindings({ SHOP_DB: db });
+  const headers = {
+    Cookie: `${OWNER_COOKIE}=${owner.token}`,
+    Origin: "http://localhost:5173",
+    "Content-Type": "application/json",
+  };
+
+  const before = await app.request("/api/v1/owner/reports/telegram-channel", { headers }, env);
+  expect(before.status).toBe(200);
+  expect(await before.json()).toEqual({ channel: null });
+
+  const save = await app.request(
+    "/api/v1/owner/reports/telegram-channel",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ telegramChatId: "1234567890", quietStartHourLocal: 23, quietEndHourLocal: 8 }),
+    },
+    env,
+  );
+  expect(save.status).toBe(200);
+
+  const after = await app.request("/api/v1/owner/reports/telegram-channel", { headers }, env);
+  expect(after.status).toBe(200);
+  const afterBody = (await after.json()) as {
+    channel: { chat_hint: string; quiet_start_hour_local: number; quiet_end_hour_local: number };
+  };
+  expect(afterBody.channel).toMatchObject({
+    chat_hint: "***7890",
+    quiet_start_hour_local: 23,
+    quiet_end_hour_local: 8,
+  });
+  expect(JSON.stringify(afterBody)).not.toContain("1234567890");
+
+  const exps = await app.request("/api/v1/owner/reports/experiments", { headers }, env);
+  expect(exps.status).toBe(200);
+  expect(await exps.json()).toEqual({ experiments: [] });
+});

@@ -1,6 +1,7 @@
 // Step 16.4: Owner HTTP routes for canonical analytics facts, verified demand,
 // isolated learner cohorts, and idempotent period rebuilds.
 import { readFunnelSources } from "./funnel-sources";
+import { VERIFIED_PRODUCT_VIEW_PREFIX } from "./product-view";
 import { Hono } from "hono";
 import { z } from "zod";
 import { fail, type AppEnv } from "../http";
@@ -101,6 +102,7 @@ ownerAnalytics.post("/events", async (c) => {
   const parsed = recordEventSchema.safeParse(raw);
   if (!parsed.success) return fail(c, "invalid_request");
   const d = parsed.data;
+  if (d.dedupe_key.startsWith(VERIFIED_PRODUCT_VIEW_PREFIX)) return fail(c, "invalid_request");
   const res = await recordCanonicalEvent(c.env.SHOP_DB, {
     eventKind: d.event_kind,
     cohortDomain: d.cohort_domain,

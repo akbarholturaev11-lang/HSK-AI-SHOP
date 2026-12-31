@@ -35,7 +35,7 @@ export interface Principal {
   mcpOAuthResource?: string;
 }
 
-export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox" | "support" | "account";
+export type ResourceType = "offer" | "order" | "credential" | "payment" | "refund" | "pause" | "evidence" | "job" | "product" | "sku" | "source" | "media" | "inbox" | "support" | "account" | "marketing";
 
 export interface Resource {
   type: ResourceType;
@@ -118,6 +118,8 @@ export const POLICY = {
       "request_preferences",
       "request_source_url",
       "request_media_refs",
+      "acquisition_link_slug",
+      "acquisition_event_id",
     ],
     write: "create",
     ownership: true,
@@ -231,6 +233,9 @@ export const POLICY = {
   "order.move_shipment": { resource: "order", actors: ["agent"], write: "claim", obligation: true, agentScope: ROUTINE_SCOPE },
   "order.read_work": { resource: "order", actors: ["agent"], write: false, agentScope: ROUTINE_SCOPE },
   "order.prepare_quote": { resource: "order", actors: ["agent"], write: "claim", pauseScope: "automation", agentScope: ROUTINE_SCOPE },
+  // Panel plan 4.3. Routine organic posts to owner-named accounts.
+  "marketing.read_work": { resource: "marketing", actors: ["agent"], write: false, agentScope: ROUTINE_SCOPE },
+  "marketing.queue_post": { resource: "marketing", actors: ["agent"], write: "claim", pauseScope: "automation", agentScope: ROUTINE_SCOPE },
   // The reviewed contract terms a buyer accepts with a price from China.
   "checkout_terms.record": { resource: "order", actors: ["owner"], write: "update", stepUp: true },
   "checkout_terms.end": { resource: "order", actors: ["owner"], write: "update", obligation: true, stepUp: true },

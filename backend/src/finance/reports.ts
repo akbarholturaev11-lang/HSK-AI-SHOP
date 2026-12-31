@@ -2,7 +2,7 @@
 // optional owner time economics (deducted once), denominator-guarded metrics,
 // and owner-only redacted/safe-cell exports (S11.04a, S08.04b, S08.04c).
 import type { Principal } from "../auth/policy";
-import type { FinanceDirection } from "./allocation";
+import type { LedgerDirection } from "./ledger";
 
 export type ReportPeriod = "today" | "week" | "month";
 export type ReportChannelFilter =
@@ -14,7 +14,7 @@ export type ReportChannelFilter =
 
 export interface VerifiedFinanceFact {
   id: string;
-  direction: FinanceDirection;
+  direction: LedgerDirection;
   period: ReportPeriod;
   recognizedRevenueMinor: number;
   /** Null when actual cost is unknown (marks report partial; never replaced with 0). */
@@ -79,7 +79,7 @@ export interface A061FinanceReport {
   };
 }
 
-function matchesChannel(direction: FinanceDirection, filter: ReportChannelFilter): boolean {
+function matchesChannel(direction: LedgerDirection, filter: ReportChannelFilter): boolean {
   if (filter === "all") return true;
   if (filter === "china_aggregate") {
     return direction === "china_catalog" || direction === "custom_agency";
@@ -94,7 +94,7 @@ function contributionPerMatchedHour(input: BuildA061ReportInput, facts: Verified
   if (currency !== "TJS" || !scope || scope.period !== input.period || scope.channel !== input.channel ||
       typeof hours !== "number" || !Number.isFinite(hours) || hours <= 0 || facts.length === 0) return null;
 
-  const accounted = new Map<string, { direction: FinanceDirection; revenue: number; variableCost: number }>();
+  const accounted = new Map<string, { direction: LedgerDirection; revenue: number; variableCost: number }>();
   let contribution = 0;
   for (const { id, direction, recognizedRevenueMinor: revenue, attributableVariableCostMinor: variableCost } of facts) {
     if (!id.trim() || !Number.isSafeInteger(revenue) || typeof variableCost !== "number" || !Number.isSafeInteger(variableCost)) return null;
@@ -222,7 +222,7 @@ export function buildA061FinanceReport(input: BuildA061ReportInput): A061Finance
 
 export interface RawExportRow {
   factId: string;
-  direction: FinanceDirection;
+  direction: LedgerDirection;
   label: string;
   amountMinor: number;
   customerPhone?: string;
@@ -233,7 +233,7 @@ export interface RawExportRow {
 
 export interface RedactedExportRow {
   factId: string;
-  direction: FinanceDirection;
+  direction: LedgerDirection;
   label: string;
   amountMinor: number;
   sensitiveFieldsRedacted: true;

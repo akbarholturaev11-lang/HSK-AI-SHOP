@@ -455,6 +455,7 @@ export const adminSourceSummarySchema = z
     observed_at: z.string().nullable(),
     expires_at: z.string().nullable(),
     usable: z.boolean(),
+    monitor_interval_hours: z.union([z.literal(12), z.literal(24)]).nullable().optional(),
     revision: z.number().int().min(1),
   })
   .strict();

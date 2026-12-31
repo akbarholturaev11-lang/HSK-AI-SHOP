@@ -40,6 +40,8 @@ export const PANEL_APPROVED = [
   "receiving.deactivate_method",
   "refunds.destination_review",
   "marketing.publish",
+  "laklak.commission_profile",
+  "rewards.campaign_activate",
 ] as const;
 export type PanelApproved = (typeof PANEL_APPROVED)[number];
 

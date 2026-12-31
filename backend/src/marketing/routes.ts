@@ -10,6 +10,7 @@ import {
   listSocialDestinations,
   registerSocialDestination,
   updateMarketingMaterial,
+  updateSocialDestination,
 } from "./materials";
 import {
   continuePublicationByOwner,
@@ -25,6 +26,14 @@ const destinationBodySchema = z
     handle: z.string().min(2).max(80),
     external_account_ref: z.string().min(2).max(128),
     transactional_bot_ref: z.string().min(1).max(128).nullable().optional(),
+    enabled: z.boolean().optional(),
+    capability_state: z.enum(["UNVERIFIED", "VERIFIED", "PAUSED", "REVOKED"]).optional(),
+  })
+  .strict();
+
+const destinationStateBodySchema = z
+  .object({
+    expected_revision: z.number().int().min(1),
     enabled: z.boolean().optional(),
     capability_state: z.enum(["UNVERIFIED", "VERIFIED", "PAUSED", "REVOKED"]).optional(),
   })
@@ -96,7 +105,7 @@ ownerMarketing.post("/private-drafts",async(c)=>{
 ownerMarketing.get("/destinations", async (c) => {
   const list = await listSocialDestinations(c.env.SHOP_DB, c.get("principal"));
   if (list === null) return fail(c, "forbidden");
-  return c.json({ destinations: list }, 200);
+  return c.json({ destinations: list, posting_enabled: c.get("config").marketingPostsEnabled }, 200);
 });
 
 ownerMarketing.post("/destinations", async (c) => {
@@ -121,6 +130,33 @@ ownerMarketing.post("/destinations", async (c) => {
   if (res.outcome === "created") return c.json({ destination: res.destination }, 201);
   if (res.outcome === "forbidden") return fail(c, "forbidden");
   if (res.outcome === "duplicate" || res.outcome === "transactional_bot_collision") return fail(c, "state_conflict");
+  return fail(c, "invalid_request");
+});
+
+ownerMarketing.post("/destinations/:id/state", async (c) => {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return fail(c, "invalid_request");
+  }
+  const parsed = destinationStateBodySchema.safeParse(raw);
+  if (!parsed.success) return fail(c, "invalid_request");
+  const d = parsed.data;
+  const id = c.req.param("id");
+  if ((d.enabled === true || d.capability_state === "VERIFIED") && !(await panelApproval(c, "marketing.publish", id, d))) {
+    return fail(c, "step_up_required");
+  }
+  const res = await updateSocialDestination(c.env.SHOP_DB, c.get("principal"), {
+    destinationId: id,
+    expectedRevision: d.expected_revision,
+    ...(d.enabled !== undefined ? { enabled: d.enabled } : {}),
+    ...(d.capability_state !== undefined ? { capabilityState: d.capability_state } : {}),
+  });
+  if (res.outcome === "updated") return c.json({ destination: res.destination }, 200);
+  if (res.outcome === "forbidden") return fail(c, "forbidden");
+  if (res.outcome === "not_found") return fail(c, "not_found");
+  if (res.outcome === "conflict") return fail(c, "revision_conflict");
   return fail(c, "invalid_request");
 });
 

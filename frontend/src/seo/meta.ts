@@ -37,6 +37,7 @@ export const PRIVATE_ROUTES: readonly string[] = [
   "/addresses",
   "/settings",
   "/notifications",
+  "/rewards",
   "/auth",
   "/legal",
 ];

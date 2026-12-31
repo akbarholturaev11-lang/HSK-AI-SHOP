@@ -2,6 +2,7 @@
 // Read-only over existing public catalog projections — zero DB migrations, zero private leaks.
 import { Hono } from "hono";
 import type { PublicCatalogCard } from "@hsk-ai-shop/shared";
+import { isBotOrPrefetch, productViewVisitorSeed, recordProductView } from "../analytics/product-view";
 import { getPublicProductDetail, listHomeCatalog, searchPublicCatalog } from "../catalog/list";
 import { CATALOG_FLAGS, publicChannels, type PublicChannels } from "../catalog/offers";
 import { fail, type AppContext, type AppEnv } from "../http";
@@ -52,7 +53,7 @@ const firstPhotos = (items: readonly PublicCatalogCard[]) => items.slice(0, 4).m
  * catalog gives it to a guest. It is for the buyer's screen only: what search
  * engines are told stays with resolveSeoPage (PLAN S04.05a).
  */
-async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos">> {
+async function readFirstScreen(db: D1Database, channels: PublicChannels, basePath: string): Promise<Pick<FirstScreen, "data" | "photos"> & { productId?: string }> {
   const shelf = { ...channels, surface: "shop", gallery: true } as const;
   const category = /^\/catalog\/([a-z][a-z0-9-]{1,47})$/.exec(basePath)?.[1] ?? null;
   if (basePath === "/" || basePath === "/catalog" || category !== null) {
@@ -69,7 +70,11 @@ async function readFirstScreen(db: D1Database, channels: PublicChannels, basePat
   const preferred = body.skus.find((sku) => sku.sku_id === body.default_sku_id)
     ?? body.skus.find((sku) => sku.primary !== null) ?? body.skus[0];
   const hero = preferred?.media[0] ?? body.skus.find((sku) => sku.media.length > 0)?.media[0];
-  return { data: { url: `/api/v1/catalog/products/${slug}?surface=shop&view=gallery`, body }, photos: [hero?.url ?? null] };
+  return {
+    data: { url: `/api/v1/catalog/products/${slug}?surface=shop&view=gallery`, body },
+    photos: [hero?.url ?? null],
+    productId: body.product_id,
+  };
 }
 
 function buildAlternates(origin: string, basePath: string) {
@@ -474,24 +479,61 @@ const PAGE_POLICY = [
 ].join("; ");
 
 async function handlePublicHtml(c: AppContext, rawPath: string) {
-  const origin = c.get("config").origin;
+  const config = c.get("config");
+  const origin = config.origin;
   const langParam = c.req.query("lang");
   const forcedLang: SeoLang | undefined =
     langParam === "ru" ? "ru" : langParam === "tg" || langParam === "tj" ? "tg" : undefined;
 
   const { basePath } = normalizeBasePath(rawPath);
+  const trimmedBase = basePath.length > 1 ? basePath.replace(/\/+$/, "") : basePath;
+  // Owner rule (2026-12-30): standalone Shop admin screens redirect to the
+  // connected HSK AI Admin Panel once closed, leaving only `/admin/settings`
+  // (agent connections) and `/admin/enroll` (passkey enrollment) in the Shop.
+  if (
+    config.standaloneAdminClosed &&
+    config.bridge !== null &&
+    (trimmedBase === "/admin" || trimmedBase.startsWith("/admin/")) &&
+    trimmedBase !== "/admin/settings" &&
+    trimmedBase !== "/admin/enroll"
+  ) {
+    return c.body(null, 302, {
+      Location: `${config.bridge.parentOrigin}/admin/`,
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+    });
+  }
   // Side by side: the page waits for the slowest one only.
   const [resolved, first, shellHtml] = await Promise.all([
     resolveSeoPage(c.env.SHOP_DB, origin, c.get("config").releaseFlags, rawPath, forcedLang, c.get("config").customerSignIn !== null),
     readFirstScreen(c.env.SHOP_DB, publicChannels(c.get("config")), basePath),
     loadHtmlShell(c, origin),
   ]);
+  const { productId, ...firstScreen } = first;
+  if (resolved.status === 200 && productId !== undefined && !isBotOrPrefetch(c.req.raw.headers)) {
+    let ctx: Pick<ExecutionContext, "waitUntil"> | null;
+    try {
+      ctx = c.executionCtx;
+    } catch {
+      ctx = null;
+    }
+    if (ctx !== null) {
+      const seed = productViewVisitorSeed(c.req.raw.headers);
+      ctx.waitUntil(
+        recordProductView(c.env.SHOP_DB, {
+          productId,
+          surface: "web",
+          visitorSeed: seed,
+        }).catch(() => undefined),
+      );
+    }
+  }
   const verification = readVerificationCodes(c.env);
   const headWithVerify: SeoHeadDescriptor = verification ? { ...resolved.head, verification } : resolved.head;
   const html =
     shellHtml !== null
       ? injectSeoIntoHtml(shellHtml, headWithVerify, resolved.noscriptHtml, {
-          paint: firstPaint(basePath, resolved.status === 200, first.photos), ...first,
+          paint: firstPaint(basePath, resolved.status === 200, firstScreen.photos), ...firstScreen,
         })
       : renderSeoDocument(headWithVerify, resolved.noscriptHtml);
   const headers: Record<string, string> = {

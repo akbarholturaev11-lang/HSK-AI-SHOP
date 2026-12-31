@@ -628,6 +628,7 @@ export interface SourceView {
   expiresAt: string | null;
   materialRevision: number;
   revision: number;
+  monitorIntervalHours: 12 | 24 | null;
   // Verified, active and not yet expired. A stale source is never "current".
   usable: boolean;
 }
@@ -657,6 +658,7 @@ export function sourceView(r: Record<string, unknown>, now: Date): SourceView {
     expiresAt,
     materialRevision: Number(r.material_revision),
     revision: Number(r.revision),
+    monitorIntervalHours: r.monitor_interval_hours === 12 || r.monitor_interval_hours === 24 ? r.monitor_interval_hours : null,
     usable: r.status === "ACTIVE" && r.verification_state === "VERIFIED" && expiresAt !== null && expiresAt > iso(now),
   };
 }
