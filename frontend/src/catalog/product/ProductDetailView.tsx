@@ -298,11 +298,12 @@ export function ProductDetailView({
                     {priceDisplay}
                   </p>
                 ) : blocked && <span aria-hidden="true" className="hidden h-[41px] lg:block" />}
-                {/* The retry stands where the price stood; why it is there is said under the main button. */}
+                {/* The retry stands where the price stood, and the words of a check keep to one line: both are said in full
+                    under the main button. */}
                 {retry && <button type="button" data-testid="product-variant-retry"
                   className="-my-1.5 min-h-11 font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
                   onClick={retry}>{verificationCopy.retry}</button>}
-                <p data-testid="product-availability" className={retry ? "sr-only" : `rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
+                <p data-testid="product-availability" className={retry ? "sr-only" : `rounded-full px-3 py-1 text-[13px] font-semibold ${blocked ? "truncate " : ""}${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
                   {blocked ? <span role="status" data-testid="product-variant-check">{availabilityLabel}</span> : availabilityLabel}
                 </p>
               </div>

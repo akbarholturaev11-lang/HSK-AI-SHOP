@@ -409,6 +409,8 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       // The check's own words hold the price line open before they are shown.
       const words = variantVerificationCopy(lang).checking;
       expect(renderProduct(exact, lang, false, "ready")).toContain(`<span aria-hidden="true" class="invisible text-sm">${words}</span>`);
+      // On a narrow phone the words would take a second line; they stand in full under the button.
+      expect(checking).toMatch(/<p data-testid="product-availability" class="[^"]*\btruncate\b/);
       // A button with its reason stays as wide as the button alone.
       expect(checking).toMatch(/<div class="flex min-w-0 flex-1 flex-col gap-1"><button id="variant-continue"/);
     }
