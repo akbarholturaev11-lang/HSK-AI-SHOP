@@ -63,6 +63,7 @@ export interface VariantSheetProps {
   state: ProductSelectionState;
   variantVerification?: VariantVerification;
   onRetryVariant?: () => void;
+  offline?: boolean;
   onSelectAttribute: (key: string, value: string) => void;
   onSelectPack: (packQty: number) => void;
   onChangeQuantity: (qty: number) => void;
@@ -77,6 +78,7 @@ export function VariantSheet({
   state,
   variantVerification = "idle",
   onRetryVariant,
+  offline = false,
   onSelectAttribute,
   onSelectPack,
   onChangeQuantity,
@@ -96,6 +98,7 @@ export function VariantSheet({
   const verificationCopy = variantVerificationCopy(lang);
   const blocked = variantOfferBlocked(variantVerification);
   const verificationLabel = variantVerification === "failed" ? verificationCopy.failed : verificationCopy.checking;
+  const retry = variantVerification === "failed" ? onRetryVariant : undefined;
 
   const sku = getSelectedSku(product, state);
   const selectedOffer = blocked ? null : sku?.offers.find((o) => o.channel === "china") ??
@@ -158,14 +161,16 @@ export function VariantSheet({
             {/* What is chosen now, in words: a tap may also change the pack or the color. */}
             {state.selectedPackQty !== null &&
               <p aria-live="polite" data-testid="variant-sheet-chosen" className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
-            {/* The price gives way to the check for a moment. The place is as high as the higher of the two, so the sheet stays still. */}
+            {/* The price gives way to the check for a moment, and to the retry when the check fails (its reason stands
+                under the button below). The place is as high as the highest of them, so the sheet stays still. */}
             <div className="mt-1.5 grid min-h-7 items-center *:[grid-area:1/1]">
               <span aria-hidden="true" className="invisible text-sm">{verificationCopy.checking}</span>
-              {blocked ? <p role="status" data-testid="variant-sheet-check" className="text-sm text-ink-secondary">{verificationLabel}</p> :
+              {blocked ? <p role="status" data-testid="variant-sheet-check" className={retry ? "sr-only" : "text-sm text-ink-secondary"}>{verificationLabel}</p> :
                 <p data-testid="variant-sheet-unit-price" className="text-lg font-bold tabular-nums">{unitPriceText}</p>}
+              {retry && <button type="button" data-testid="variant-sheet-retry"
+                className="-my-2 min-h-11 justify-self-start font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
+                onClick={retry}>{verificationCopy.retry}</button>}
             </div>
-            {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
-              className="min-h-11 font-semibold text-cinnabar-dark" onClick={onRetryVariant}>{verificationCopy.retry}</button>}
           </div>
         </div>
 

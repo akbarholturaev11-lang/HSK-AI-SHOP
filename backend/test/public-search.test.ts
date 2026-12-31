@@ -179,6 +179,31 @@ describe("6.3 public C02 search, filters, sort, and verified no-match", () => {
     expect(noMatch.similar_items.length).toBeGreaterThan(0);
   });
 
+  it("opens under China what only China has, until the buyer picks a source", async () => {
+    const ids = await seedSearchCatalog();
+    const flags = { [CATALOG_FLAGS.laklak]: true, [CATALOG_FLAGS.china]: true };
+    const search = (query: string, more: Partial<Parameters<typeof searchPublicCatalog>[1]> = {}) =>
+      searchPublicCatalog(db, { flags, query, now: NOW, ...more });
+
+    // Both shop languages, and part of a word.
+    for (const query of ["карточки", "Кортҳои луғат", "корт"]) {
+      const found = await search(query);
+      expect(found).toMatchObject({ mode: "china", outcome: "results", total_count: 1 });
+      expect(found.items.map((x) => x.product_id)).toEqual([ids.p3]);
+    }
+    // LakLak stays first where it has the goods, and keeps the answer when neither has them.
+    expect(await search("хат")).toMatchObject({ mode: "laklak", outcome: "results" });
+    expect(await search("планшет барои хат")).toMatchObject({ mode: "laklak", outcome: "no_match" });
+    expect(await search("дафтар", { minPriceTjs: 200 })).toMatchObject({ mode: "laklak", outcome: "filter_empty" });
+    // China closed: nothing of it shows.
+    expect(await search("карточки", { flags: { [CATALOG_FLAGS.laklak]: true } })).toMatchObject({ mode: "laklak", outcome: "no_match" });
+
+    // LakLak picked by the buyer: the same goods stand first among the similar ones.
+    const picked = await search("карточки", { mode: "laklak" });
+    expect(picked).toMatchObject({ mode: "laklak", outcome: "no_match", items: [] });
+    expect(picked.similar_items[0]).toMatchObject({ product_id: ids.p3, channel: "china" });
+  });
+
   it("exposes GET /api/v1/catalog/search publicly and validates parameters", async () => {
     const env = makeEnv();
     const ok = await app.fetch(new Request("http://localhost:5173/api/v1/catalog/search?q=hsk&mode=china"), env);

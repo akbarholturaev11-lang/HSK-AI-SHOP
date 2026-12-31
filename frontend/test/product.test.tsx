@@ -385,6 +385,19 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     }
   });
 
+  it("puts the retry of a failed check in the price's own place, so the picker and the page do not move", () => {
+    const exact = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
+    for (const lang of ["tj", "ru"] as const) {
+      const { failed, retry } = variantVerificationCopy(lang), html = renderProduct(exact, lang, false, "failed");
+      // 44 px to press, less the margins: 28 px in the picker and 32 px on the page, as the price takes.
+      expect(html).toMatch(new RegExp(`<button type="button" data-testid="variant-sheet-retry" class="-my-2 min-h-11 [^"]*">${retry}</button></div></div></div>`));
+      expect(html).toMatch(new RegExp(`<button type="button" data-testid="product-variant-retry" class="-my-1.5 min-h-11 [^"]*">${retry}</button><p data-testid="product-availability" class="sr-only">`));
+      // Read aloud in its place, seen under each button that is off.
+      expect(html).toContain(`<p role="status" data-testid="variant-sheet-check" class="sr-only">${failed}</p>`);
+      for (const id of ["variant-continue-reason", "product-cta-disabled-reason"]) expect(html).toContain(`<span id="${id}" class="text-xs text-ink-secondary">${failed}</span>`);
+    }
+  });
+
   it("keeps the place of what a check hides, so the picker and the page do not move", () => {
     const exact = openVariantSheet({ ...createInitialProductState(SAMPLE_PRODUCT), selectedChannel: "china" });
     for (const lang of ["tj", "ru"] as const) {
@@ -396,6 +409,8 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       // The check's own words hold the price line open before they are shown.
       const words = variantVerificationCopy(lang).checking;
       expect(renderProduct(exact, lang, false, "ready")).toContain(`<span aria-hidden="true" class="invisible text-sm">${words}</span>`);
+      // On a narrow phone the words would take a second line; they stand in full under the button.
+      expect(checking).toMatch(/<p data-testid="product-availability" class="[^"]*\btruncate\b/);
       // A button with its reason stays as wide as the button alone.
       expect(checking).toMatch(/<div class="flex min-w-0 flex-1 flex-col gap-1"><button id="variant-continue"/);
     }

@@ -24,7 +24,7 @@ function catalogSurface(c: AppContext): Surface | "invalid" {
   return param === undefined || param === "shop" ? "shop" : param === "parent" ? "parent" : "invalid";
 }
 
-function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true): {
+function catalogOptions(c: AppContext, surface: Surface): {
   surface: Surface;
   flags: Readonly<Record<string, boolean>>;
   laklakLinks?: LaklakLinkPolicy;
@@ -32,7 +32,7 @@ function catalogOptions(c: AppContext, surface: Surface, allowGuestLaklak = true
 } {
   const config = c.get("config");
   const gallery = surface === "shop" && c.req.query("view") === "gallery";
-  return surface === "shop" && allowGuestLaklak
+  return surface === "shop"
     ? { surface, gallery, ...publicChannels(config) }
     : { surface, gallery, flags: config.releaseFlags };
 }
@@ -86,8 +86,8 @@ publicCatalog.get("/search", async (c) => {
   }
 
   const data = await searchPublicCatalog(c.env.SHOP_DB, {
-    ...catalogOptions(c, surface, modeParam !== "china"),
-    mode: modeParam === "china" ? "china" : "laklak",
+    ...catalogOptions(c, surface),
+    ...(modeParam !== undefined ? { mode: modeParam } : {}),
     query: q,
     category: categoryParam && categoryParam !== "" ? categoryParam : null,
     minPriceTjs: minPrice,
