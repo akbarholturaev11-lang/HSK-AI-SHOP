@@ -36,7 +36,8 @@ let n = 0;
 const key = () => `job-test-key-${String(++n).padStart(6, "0")}`;
 
 async function principal(kind: "owner" | "agent" | "service", ref: string, scopes: string[] = []): Promise<Principal> {
-  const { token } = await issueCredential(db, { kind, ref, ttlSeconds: 86400 * 30, scopes, now: new Date("2026-12-01T00:00:00Z") });
+  // Issued today: the database holds a credential against the real clock, not against T0.
+  const { token } = await issueCredential(db, { kind, ref, ttlSeconds: 86400 * 30, scopes });
   const p = await resolveCredential(db, token, T0);
   if (p === null) throw new Error("no principal");
   return p;

@@ -39,13 +39,8 @@ async function makePrincipal(
   ref: string,
   scopes: string[] = [],
 ): Promise<IssuedAgent> {
-  const { token } = await issueCredential(db, {
-    kind,
-    ref,
-    ttlSeconds: 86400 * 30,
-    scopes,
-    now: new Date(T0.getTime() - 60_000),
-  });
+  // Issued today: the database holds a credential against the real clock, not against T0.
+  const { token } = await issueCredential(db, { kind, ref, ttlSeconds: 86400 * 30, scopes });
   const principal = await resolveCredential(db, token, T0);
   if (principal === null) throw new Error("failed to resolve test principal");
   return { principal, token };
