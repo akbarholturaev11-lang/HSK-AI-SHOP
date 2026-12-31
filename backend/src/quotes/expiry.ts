@@ -644,7 +644,7 @@ export async function processDueExpiredQuotes(
          ON q.order_id = o.id AND q.quote_revision = o.active_quote_revision
        WHERE o.order_status IN ('quote_ready', 'awaiting_payment')
          AND q.status IN ('issued', 'accepted')
-         AND q.expires_at <= ?
+         AND julianday(q.expires_at) <= julianday(?)
        ORDER BY q.expires_at ASC, q.id ASC
        LIMIT 50`,
     )

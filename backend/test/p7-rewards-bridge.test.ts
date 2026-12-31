@@ -18,6 +18,7 @@ import {
   setRewardCampaignState,
 } from "../src/rewards";
 import { saveOwnerWorkTime } from "../src/finance/owner-time";
+import { correctLedgerEntry, postLedgerEntry } from "../src/finance/ledger";
 import { OWNER_COOKIE } from "../src/routes/operator-auth";
 import { applyMigrations, localD1, seedOperators, testEnvBindings } from "./helpers";
 
@@ -461,5 +462,56 @@ describe("Task 18.6 (S08.04d) — 30-day Shop Finance Summary with Shared Costs 
       time_cost_tjs_minor: 15000,
       is_cash_expense: false,
     });
+  });
+
+  it("subtracts expense reversals cleanly instead of doubling recognized or shared costs", async () => {
+    const nowIso = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO evidence_objects
+           (id, kind, owner_kind, owner_ref, content_type, byte_size, sha256, object_key, last_operation_key)
+         VALUES ('ev_fin_rev_0000000000001', 'payment_receipt', 'owner', 'akbarshoh', 'image/webp', 120, ?, 'evidence/rev-1.webp', 'op_ev_rev_00000001')`,
+      )
+      .bind("b".repeat(64))
+      .run();
+
+    const posted = await postLedgerEntry(db, owner, {
+      key: nextKey(),
+      direction: "shared_unallocated",
+      sourceKind: "operating_expense",
+      sourceRef: "inv_mistake_1",
+      category: "operating_expense",
+      signedAmountMinor: 4500,
+      currency: "TJS",
+      evidenceRef: "ev_fin_rev_0000000000001",
+      effectiveAt: nowIso,
+    });
+    expect(posted.outcome).toBe("applied");
+    if (posted.outcome !== "applied") return;
+
+    const reversed = await correctLedgerEntry(db, owner, {
+      key: nextKey(),
+      originalEntryId: posted.entryId,
+      kind: "reversal",
+      reason: "Duplicate invoice entry",
+      evidenceRef: "ev_fin_rev_0000000000001",
+      effectiveAt: nowIso,
+    });
+    expect(reversed.outcome).toBe("applied");
+
+    const env = testEnvBindings({ SHOP_DB: db, SHOP_ORIGIN });
+    const res = await app.request(
+      "/api/v1/owner/finance/shop-summary?days=30&channel=all&currency=TJS",
+      { headers: { Cookie: `${OWNER_COOKIE}=${ownerToken}` } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      shared_unallocated_cost_minor: number | null;
+      report: { recognizedCostMinor: number | null; netProfitMinor: number | null };
+    };
+    expect(body.shared_unallocated_cost_minor).toBe(0);
+    expect(body.report.recognizedCostMinor).toBe(0);
+    expect(body.report.netProfitMinor).toBe(0);
   });
 });

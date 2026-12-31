@@ -63,7 +63,7 @@ async function checkCustomerLiveEligibility(
            MAX(CASE WHEN order_status IN ('active', 'completed') OR payment_state = 'verified_paid' THEN 1 ELSE 0 END) AS has_completed,
            MAX(CASE WHEN payment_state IN ('pending_verification', 'partially_paid', 'exception') THEN 1 ELSE 0 END) AS has_pending
          FROM orders
-         WHERE customer_id = ? AND updated_at >= ?`,
+         WHERE customer_id = ? AND julianday(updated_at) >= julianday(?)`,
       )
       .bind(episode.customerId, episode.abandonedAt)
       .first<{ has_completed: number | null; has_pending: number | null }>(),
@@ -157,12 +157,12 @@ export async function runAbandonmentFeedbackTurn(
        JOIN customer_settings cs ON cs.customer_id = o.customer_id AND cs.promotional_notifications_enabled = 1
        WHERE o.order_status = 'expired'
          AND o.payment_state = 'not_started'
-         AND o.updated_at >= ?
+         AND julianday(o.updated_at) >= julianday(?)
          AND NOT EXISTS (
            SELECT 1 FROM abandonment_feedback_episodes e
            WHERE e.abandonment_ref = 'order:' || o.id
          )
-       ORDER BY o.updated_at ASC, o.id ASC
+       ORDER BY julianday(o.updated_at) ASC, o.id ASC
        LIMIT 25`,
     )
     .bind(sinceIso)
@@ -180,7 +180,9 @@ export async function runAbandonmentFeedbackTurn(
       channel: "telegram",
       locale: row.locale === "ru" ? "ru" : "tg",
       feedbackConsent: true,
-      abandonedAt: new Date(row.abandoned_at),
+      abandonedAt: new Date(
+        row.abandoned_at.includes("T") ? row.abandoned_at : `${row.abandoned_at.replace(" ", "T")}Z`,
+      ),
     });
     if (res.outcome === "created") opened += 1;
   }

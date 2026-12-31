@@ -124,6 +124,15 @@ async function readWindowOwnerWorkTime(
   };
 }
 
+function costContributionMinor(
+  row: Pick<LedgerSummaryRow, "entry_kind" | "signed_amount_minor">,
+): number {
+  // Canonical ledger posts original expenses as positive (`+amount`) and
+  // reversals/corrections as signed deltas (`-amount` reduces expense).
+  // Legacy negative `original` expense rows still count as positive cost.
+  return row.entry_kind === "original" ? Math.abs(row.signed_amount_minor) : row.signed_amount_minor;
+}
+
 function toVerifiedFact(row: LedgerSummaryRow, period: ReportPeriod): VerifiedFinanceFact {
   const amt = row.signed_amount_minor;
   const unverified = row.proof_available !== 1;
@@ -142,7 +151,7 @@ function toVerifiedFact(row: LedgerSummaryRow, period: ReportPeriod): VerifiedFi
     direction: row.direction,
     period,
     recognizedRevenueMinor: !unverified && isRevenue ? amt : 0,
-    recognizedCostMinor: unverified ? null : isCost ? Math.abs(amt) : 0,
+    recognizedCostMinor: unverified ? null : isCost ? costContributionMinor(row) : 0,
     cashDeltaMinor: !unverified && row.category === "cash" ? amt : 0,
     liabilityDeltaMinor: !unverified && isLiability ? amt : 0,
     receivableDeltaMinor: !unverified && row.category === "receivable" ? amt : 0,
@@ -201,7 +210,7 @@ export async function queryVerifiedShopFinanceSummary(
       }
     } else {
       if (row.direction === "shared_unallocated" && isCost) {
-        sharedUnallocatedSum += Math.abs(row.signed_amount_minor);
+        sharedUnallocatedSum += costContributionMinor(row);
       }
       rawRows.push({
         factId: row.id,

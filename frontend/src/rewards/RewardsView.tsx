@@ -617,9 +617,9 @@ export function RewardsView({
                     {t.signInBtn}
                   </button>
                 </div>
-              ) : grantsLoading ? (
+              ) : session.kind === "idle" || session.kind === "loading" || grantsLoading ? (
                 <p className="mt-3 text-sm text-ink-secondary">{t.checking}</p>
-              ) : grantsError ? (
+              ) : session.kind === "unavailable" || grantsError ? (
                 <div className="mt-3 space-y-2">
                   <p className="text-sm text-cinnabar-dark">{t.loadError}</p>
                   <button type="button" onClick={() => void loadMyGrants()} className="min-h-10 text-sm font-semibold text-cinnabar-dark">
