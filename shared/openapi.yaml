@@ -61,7 +61,7 @@ paths:
   /api/v1/catalog/search:
     get:
       operationId: searchPublicCatalog
-      summary: Search verified LakLak (default) or China catalog with price/category/availability filters, sort, and verified no-match distinction.
+      summary: Search the verified LakLak or China catalog with price/category/availability filters, sort, and verified no-match distinction.
       security: []
       parameters:
         - name: q
@@ -71,7 +71,8 @@ paths:
         - name: mode
           in: query
           required: false
-          schema: { type: string, enum: [laklak, china], default: laklak }
+          description: The source the buyer picked. Without it LakLak answers, or China when only China has what can be ordered; the answer's mode names the source.
+          schema: { type: string, enum: [laklak, china] }
         - name: category
           in: query
           required: false

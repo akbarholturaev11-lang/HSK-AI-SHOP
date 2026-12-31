@@ -333,6 +333,12 @@ Owner decision 2026-12-29 (supersedes "unpublishes" in the agents row above): an
 
 Owner request 2026-12-30: variant names on the page are short and uniform. A SKU may carry one short name per attribute in Tajik and Russian (`skus.variant_names`, action `sku.edit_names`, `variant_names` in `product_save`); buyers read it in place of the value. By default, reversible: `variant_key` and `variant_attributes` never change, so sources, orders and history keep their references (S06.01e), and the choice of a variant still goes by the exact values (S04.01c); a variant without a short name shows its values; two choices of one product cannot share a name. The owner's panel shows the exact values as before and has no editor for the names.
 
+Owner request 2026-12-30: a buyer reaches every variant on sale from any other. The picker disables only a choice no variant on sale has. When a tapped choice goes with another pack or value, that other choice moves with it: the variant that keeps most of the current choices, then the nearest pack. This narrows "disabled invalid combinations and no silent substitutions" (S04.01c) and does not lift it: the pressed choices, the name of the chosen variant in the sheet, the photo and the price all change in view, and price and stock are checked again before Continue.
+
+Owner request 2026-12-30: photos of other variants carry no "another variant" label on the page, in full screen or in the picker.
+
+Owner request 2026-12-30 (supersedes the closed description of #51): the product page shows the first four lines of the description. A tap on the text or its heading opens the rest and folds it back; a text that fits in four lines has nothing to open.
+
 ### Implementation defaults — task 3.8, 2026-12-18
 
 Decided by default under the owner instruction of 2026-12-18. Each line can be reversed by the owner. Evidence is in PR #2.

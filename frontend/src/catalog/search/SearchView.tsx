@@ -2,7 +2,8 @@
 // - Back arrow navigates to preceding screen (preserving context/scroll).
 // - Inline trailing X inside SearchField clears ONLY query text, hidden when
 //   empty, minimum 44x44 target, stays in search with selected source preserved.
-// - Source modes: LakLak (default) and China (verified preorder catalog).
+// - Source modes: LakLak (default) and China (verified preorder catalog). Until
+//   the buyer picks one, goods that only China has open under China.
 // - Strictly distinguishes error and filter-empty from verified no-match.
 // - Verified no-match CTA prefills query into Order Custom request with similar
 //   goods shown beneath.

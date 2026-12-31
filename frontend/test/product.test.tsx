@@ -27,9 +27,10 @@ import {
   setQuantity,
   verifiedLaklakUrl,
 } from "../src/catalog/product";
-import { productGallery } from "../src/catalog/product/photos";
+import { productGallery, variantPhotos } from "../src/catalog/product/photos";
+import { needsFold } from "../src/catalog/product/ProductDescription";
 import { photoAtScroll } from "../src/catalog/product/state";
-import type { VariantVerification } from "../src/catalog/product/variant-revalidation";
+import { variantVerificationCopy, type VariantVerification } from "../src/catalog/product/variant-revalidation";
 
 const PRODUCT_ID = "prd_1111111111111111111111";
 const SKU_BLUE_1 = "sku_1111111111111111111111";
@@ -262,12 +263,12 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(chinaHtml).toContain(getProductDetailCopy("ru").orderFromChina);
   });
 
-  it("blocks invalid attribute/pack combinations without silent substitution, updates exact SKU image/subtotal, and preserves selection across C04.1 close/reopen", () => {
+  it("blocks a choice no variant has without silent substitution, updates exact SKU image/subtotal, and preserves selection across C04.1 close/reopen", () => {
     let state = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
 
-    // Selecting Сиёҳ while pack_qty is still 1 has no exact SKU -> invalid, Continue disabled
-    expect(isAttributeOptionValid(SAMPLE_PRODUCT.skus, state, "color", "Сиёҳ")).toBe(false);
-    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сиёҳ");
+    // No variant is green -> invalid, Continue disabled
+    expect(isAttributeOptionValid(SAMPLE_PRODUCT.skus, state, "color", "Сабз")).toBe(false);
+    state = selectAttribute(state, SAMPLE_PRODUCT, "color", "Сабз");
     expect(findExactSku(SAMPLE_PRODUCT.skus, state.selectedAttributes, state.selectedPackQty)).toBeNull();
     expect(canContinueChinaOrder(SAMPLE_PRODUCT, state)).toBe(false);
     expect(buildSingleSkuOrderIntent(SAMPLE_PRODUCT, state)).toBeNull();
@@ -278,7 +279,7 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(invalidHtml).toContain(getVariantSheetCopy("tj").invalidVariant);
 
     // Selecting valid pack 2 resolves exact SKU_BLACK_2 (local_stockout -> China)
-    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 1)).toBe(false);
+    expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 3)).toBe(false);
     expect(isPackOptionValid(SAMPLE_PRODUCT.skus, state, 2)).toBe(true);
     state = selectPackQty(state, SAMPLE_PRODUCT, 2);
     state = setQuantity(state, 3);
@@ -296,6 +297,10 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(validHtml).toContain(MED_BLACK_1);
     expect(validHtml).toContain('data-testid="product-local-stockout"');
     expect(validHtml).toContain('data-testid="variant-sheet-subtotal"');
+    // Named groups: iPhone Safari gave the sheet a wrong height with a fieldset and its legend.
+    expect(validHtml).toMatch(/role="group" aria-labelledby="variant-group-0"><p id="variant-group-0"/);
+    expect(validHtml).toMatch(/role="group" aria-labelledby="variant-group-pack"><p id="variant-group-pack"/);
+    expect(validHtml).not.toContain("<fieldset");
     expect(validHtml).toContain("156");
     expect(validHtml).not.toContain('id="variant-continue-reason"');
 
@@ -309,6 +314,58 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       estimatedSubtotalTjsMinor: 15600,
       pricePreliminary: true,
     });
+  });
+
+  // Like the highlighters: single pens in some colors, sets of 6 and 12 in another.
+  const PENS = (() => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black) throw new Error("fixture requires two SKUs");
+    const pen = (n: number, set: string, pack_qty: number, minor: number, named: { tj: string; ru: string }) => ({
+      ...black, sku_id: `sku_${String(n).repeat(22)}`, pack_qty, attributes: { set }, names: { set: named }, primary: "china" as const,
+      offers: black.offers.filter((offer) => offer.channel === "china").map((offer) => ({ ...offer, price_tjs_minor: minor })),
+    });
+    return { ...SAMPLE_PRODUCT, skus: [
+      pen(1, "случайный цвет", 1, 1100, { tj: "ранги тасодуфӣ", ru: "случайный цвет" }), pen(2, "фиолетовый", 1, 1300, { tj: "бунафш", ru: "фиолетовый" }),
+      pen(6, "6 цветов", 6, 1200, { tj: "6 ранг", ru: "6 цветов" }), pen(7, "6 цветов", 12, 2400, { tj: "6 ранг", ru: "6 цветов" }),
+    ] };
+  })();
+
+  it("reaches every variant on sale from any other, and shows every choice that moved with the tap", () => {
+    const start = openVariantSheet(createInitialProductState(PENS));
+    expect(start.selectedPackQty).toBe(1);
+    // Each choice leads somewhere from each variant: nothing on sale is out of reach.
+    for (const from of PENS.skus) {
+      const at = createInitialProductState(PENS, { skuId: from.sku_id });
+      for (const to of PENS.skus) {
+        expect(isAttributeOptionValid(PENS.skus, at, "set", to.attributes.set ?? "")).toBe(true);
+        expect(isPackOptionValid(PENS.skus, at, to.pack_qty)).toBe(true);
+        const there = selectPackQty(selectAttribute(at, PENS, "set", to.attributes.set ?? ""), PENS, to.pack_qty);
+        expect(there.selectedSkuId).toBe(to.sku_id);
+      }
+    }
+    // "6 цветов" comes in packs of 6 and 12: the nearest pack to 1 moves with it.
+    const six = selectAttribute(start, PENS, "set", "6 цветов");
+    expect(six).toMatchObject({ selectedAttributes: { set: "6 цветов" }, selectedPackQty: 6, sheetOpen: true });
+    // A tap keeps the other choice whenever such a variant exists.
+    expect(selectPackQty(six, PENS, 12)).toMatchObject({ selectedAttributes: { set: "6 цветов" }, selectedPackQty: 12 });
+    expect(selectAttribute(start, PENS, "set", "фиолетовый")).toMatchObject({ selectedPackQty: 1 });
+
+    for (const [lang, chosen] of [["ru", "6 цветов · 6 шт."], ["tj", "6 ранг · 6 дона"]] as const) {
+      const html = renderProduct(six, lang, false, "ready", PENS).replace(/<!-- -->/g, "");
+      expect(html).toMatch(new RegExp(`data-testid="variant-sheet-chosen"[^>]*>${chosen}<`));
+      const pressed = [...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
+      expect(pressed).toEqual(chosen.split(" · "));
+      expect(html).toMatch(/data-testid="variant-sheet-unit-price"[^>]*>[^<]*12/);
+    }
+  });
+
+  it("keeps a choice disabled when every variant that has it was taken off sale", () => {
+    const withdrawn = { ...PENS, skus: PENS.skus.map((sku) => sku.pack_qty === 12 || sku.attributes.set === "фиолетовый" ? { ...sku, offers: [], media: [], primary: null } : sku) };
+    const start = createInitialProductState(withdrawn);
+    expect(isPackOptionValid(withdrawn.skus, start, 12)).toBe(false);
+    expect(isAttributeOptionValid(withdrawn.skus, start, "set", "фиолетовый")).toBe(false);
+    expect(isAttributeOptionValid(withdrawn.skus, start, "set", "6 цветов")).toBe(true);
+    expect(selectPackQty(start, withdrawn, 12).selectedSkuId).toBeNull();
   });
 
   it("suppresses both old offer actions and purchase amounts while a selected variant is unverified", () => {
@@ -325,6 +382,37 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
       expect(html).not.toContain('data-testid="product-cta-laklak"');
       expect(html).not.toContain('data-testid="product-cta-china"');
       expect(html.includes('data-testid="variant-sheet-retry"')).toBe(status === "failed");
+    }
+  });
+
+  it("puts the retry of a failed check in the price's own place, so the picker and the page do not move", () => {
+    const exact = openVariantSheet(createInitialProductState(SAMPLE_PRODUCT));
+    for (const lang of ["tj", "ru"] as const) {
+      const { failed, retry } = variantVerificationCopy(lang), html = renderProduct(exact, lang, false, "failed");
+      // 44 px to press, less the margins: 28 px in the picker and 32 px on the page, as the price takes.
+      expect(html).toMatch(new RegExp(`<button type="button" data-testid="variant-sheet-retry" class="-my-2 min-h-11 [^"]*">${retry}</button></div></div></div>`));
+      expect(html).toMatch(new RegExp(`<button type="button" data-testid="product-variant-retry" class="-my-1.5 min-h-11 [^"]*">${retry}</button><p data-testid="product-availability" class="sr-only">`));
+      // Read aloud in its place, seen under each button that is off.
+      expect(html).toContain(`<p role="status" data-testid="variant-sheet-check" class="sr-only">${failed}</p>`);
+      for (const id of ["variant-continue-reason", "product-cta-disabled-reason"]) expect(html).toContain(`<span id="${id}" class="text-xs text-ink-secondary">${failed}</span>`);
+    }
+  });
+
+  it("keeps the place of what a check hides, so the picker and the page do not move", () => {
+    const exact = openVariantSheet({ ...createInitialProductState(SAMPLE_PRODUCT), selectedChannel: "china" });
+    for (const lang of ["tj", "ru"] as const) {
+      const eta = lang === "ru" ? "Из Китая  ·  Примерно 20–30 дней" : "Аз Чин  ·  Тақрибан 20–30 рӯз";
+      const line = (html: string) => new RegExp(`<p class="shop-product-fulfillment([^"]*)">${eta}</p>`).exec(html)?.[1];
+      expect(line(renderProduct(exact, lang, false, "ready"))).not.toContain("invisible");
+      const checking = renderProduct(exact, lang, false, "checking");
+      expect(line(checking)).toContain("invisible");
+      // The check's own words hold the price line open before they are shown.
+      const words = variantVerificationCopy(lang).checking;
+      expect(renderProduct(exact, lang, false, "ready")).toContain(`<span aria-hidden="true" class="invisible text-sm">${words}</span>`);
+      // On a narrow phone the words would take a second line; they stand in full under the button.
+      expect(checking).toMatch(/<p data-testid="product-availability" class="[^"]*\btruncate\b/);
+      // A button with its reason stays as wide as the button alone.
+      expect(checking).toMatch(/<div class="flex min-w-0 flex-1 flex-col gap-1"><button id="variant-continue"/);
     }
   });
 
@@ -390,8 +478,10 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     const second = photoStrip(renderProduct({ ...initial, galleryIndex: 1 }, "tj"));
     expect(second.photos[1]).toContain('data-testid="product-main-image"');
     expect(second.counter).toBe("2 / 3");
-    const other = renderProduct({ ...initial, galleryIndex: 2 }, "ru");
-    expect(other).toContain("Другой вариант");
+    // The photos of the other variants carry no label (owner, 2026-12-30).
+    const other = renderProduct(openVariantSheet(openGallery(initial, 2)), "ru");
+    expect(photoStrip(other).counter).toBe("3 / 3");
+    expect(other).not.toMatch(/другой вариант/i);
   });
 
   it("switches the exact hero in both product and sheet without losing the public collection", () => {
@@ -405,8 +495,18 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     expect(counter).toBe("1 / 3");
     expect(html).toMatch(/<img[^>]*med_3333333333333333333333[^>]*data-testid="variant-sheet-image"/);
     expect(html.replace(/<!-- -->/g, "").match(/1 \/ 3/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(html).toMatch(/<details data-testid="product-description"[^>]*><summary/);
-    expect(html).not.toMatch(/<details[^>]*\bopen(?:=|>)/);
+  });
+
+  it("shows the first lines of the description and folds only a text longer than them", () => {
+    for (const lang of ["tj", "ru"] as const) {
+      const html = renderProduct(createInitialProductState(SAMPLE_PRODUCT), lang);
+      const block = /<section data-testid="product-description".*?<\/section>/.exec(html)?.[0] ?? "";
+      expect(block).toContain(getProductDetailCopy(lang).description);
+      expect(block).toMatch(new RegExp(`<p [^>]*line-clamp-4[^>]*>${lang === "ru" ? SAMPLE_PRODUCT.description_ru : SAMPLE_PRODUCT.description_tj}</p>`));
+      // Nothing to press before the text is known to be longer than what is shown.
+      expect(block).not.toContain("<button");
+    }
+    expect([26, 104, 105, 106, 260].map((height) => needsFold(height, 26))).toEqual([false, false, false, true, true]);
   });
 
   it("deduplicates a common photo without losing the exact selected SKU attribution", () => {
@@ -420,9 +520,33 @@ describe("6.4 C03.1-C04.1 product detail, gallery, variant sheet and single-SKU 
     ];
     const product = { ...SAMPLE_PRODUCT, skus, default_sku_id: black.sku_id };
     const chosen = getSelectedSku(product, createInitialProductState(product));
-    const gallery = productGallery(product, chosen);
-    expect(gallery.media.map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
-    expect(gallery.otherVariant(copy)).toBe(false);
+    expect(productGallery(product, chosen).map((photo) => photo.id)).toEqual([MED_BLACK_1, copy.id, MED_BLUE_1]);
+  });
+
+  it("asks for a photo at one address whatever the variant, so choosing another does not load it again", () => {
+    const [blue, black] = SAMPLE_PRODUCT.skus;
+    if (!blue || !black || !blue.media[0] || !black.media[0]) throw new Error("fixture requires two variants");
+    // The same photo on both variants: one file, stored once for each.
+    const shared = { ...black.media[0], id: "med_eeeeeeeeeeeeeeeeeeeeee", url: "/shared-copy.webp", gallery_id: MED_BLUE_1 };
+    const product = { ...SAMPLE_PRODUCT, skus: [{ ...blue, media: [{ ...blue.media[0], gallery_id: MED_BLUE_1 }] }, { ...black, media: [shared, { ...black.media[0], gallery_id: MED_BLACK_1 }] }] };
+    const addresses = (skuId: string, from: PublicProductDetailResponse = product) => productGallery(from, from.skus.find((sku) => sku.sku_id === skuId) ?? null).map((photo) => photo.url);
+    expect(addresses(SKU_BLACK_2)).toEqual([blue.media[0].url, black.media[0].url]);
+    expect(new Set([...addresses(SKU_BLUE_1), ...addresses(SKU_BLACK_2)]).size).toBe(2);
+    // The variant the page opens on has its photo on the phone already.
+    expect(addresses(SKU_BLUE_1, { ...product, default_sku_id: SKU_BLACK_2 })[0]).toBe("/shared-copy.webp");
+    expect([...variantPhotos(product)]).toEqual([blue.media[0].url]);
+  });
+
+  it("fetches the first photo of every variant ahead once the picker is open", () => {
+    const [sku] = SAMPLE_PRODUCT.skus;
+    const photo = sku?.media[0];
+    if (!sku || !photo) throw new Error("fixture requires a photo");
+    const skus = [1, 2, 3, 4, 5].map((n) => ({ ...sku, sku_id: `sku_${String(n).repeat(22)}`, pack_qty: n, media: [{ ...photo, id: `med_${String(n).repeat(22)}`, url: `/photo-${n}.webp` }] }));
+    const product = { ...SAMPLE_PRODUCT, skus };
+    const page = createInitialProductState(product);
+    const loading = (state: typeof page) => photoStrip(renderProduct(state, "tj", false, "idle", product)).photos.map((img) => /loading="(\w+)"/.exec(img)?.[1]);
+    expect(loading(page)).toEqual(["eager", "eager", "lazy", "lazy", "lazy"]);
+    expect(loading(openVariantSheet(page))).toEqual(["eager", "eager", "eager", "eager", "eager"]);
   });
 
   it("asks at once only for the photo in view and its neighbours", () => {

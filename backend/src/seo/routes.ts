@@ -260,6 +260,7 @@ export async function resolveSeoPage(
     const search = await searchPublicCatalog(db, {
       flags,
       surface: "shop",
+      mode: "laklak",
       query: `HSK ${level}`,
       limit: 24,
     });

@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
 export interface StripPhoto {
   url: string;
@@ -13,22 +13,45 @@ export function stepPhotoStrip(e: KeyboardEvent, strip: HTMLDivElement | null) {
   strip.scrollLeft = (Math.round(strip.scrollLeft / strip.clientWidth) + delta) * strip.clientWidth;
 }
 
+/** Puts a strip on one photo. A browser holds a snapped strip on the photo it
+ * stood on, so after photos changed places snapping is let go for the move. */
+export function showPhoto(strip: HTMLDivElement, index: number) {
+  strip.style.scrollSnapType = "none";
+  strip.scrollLeft = index * strip.clientWidth;
+  strip.style.scrollSnapType = "";
+}
+
 /** Native horizontal paging: vertical swipes still scroll the page. Keep only
- * the hero load eligible for the first drawing; other slides are lazy. */
-export function SwipePhotoStrip({ photos, label, scrollRef, testId, imageTestId }: {
+ * the hero load eligible for the first drawing; other slides are lazy. Another
+ * subject, such as the next variant, starts at its first photo, and the photos
+ * already drawn stay: rebuilt, they would load again. */
+export function SwipePhotoStrip({ photos, subject = "", label, scrollRef, testId, imageTestId, heroLoading = "lazy" }: {
   photos: readonly StripPhoto[];
+  subject?: string;
   label?: string;
   scrollRef?: RefObject<HTMLDivElement | null>;
   testId: string;
   imageTestId?: string;
+  heroLoading?: "lazy" | "eager";
 }) {
   const ownRef = useRef<HTMLDivElement>(null);
-  const [scroll, setScroll] = useState({ index: 0, loadedThrough: 0 });
-  const current = Math.min(scroll.index, photos.length - 1);
+  const strip = scrollRef ?? ownRef;
+  const hero = photos[0]?.url ?? "";
+  const start = `${subject} ${hero}`;
+  const [scroll, setScroll] = useState<{ start: string; index: number; drawn: ReadonlySet<string> }>({ start, index: 0, drawn: new Set([hero]) });
+  const view = scroll.start === start ? scroll : { start, index: 0, drawn: new Set([...scroll.drawn, hero]) };
+  if (view !== scroll) setScroll(view);
+  const placed = useRef(start);
+  useLayoutEffect(() => {
+    if (placed.current === start) return;
+    placed.current = start;
+    if (strip.current) showPhoto(strip.current, 0);
+  }, [start, strip]);
+  const current = Math.min(view.index, photos.length - 1);
   const multiple = photos.length > 1;
   return <div className="relative h-full w-full" data-testid={testId}>
     <div
-      ref={scrollRef ?? ownRef}
+      ref={strip}
       {...(multiple && label ? { tabIndex: 0, role: "region", "aria-label": label } : {})}
       onKeyDown={multiple && label ? (e) => stepPhotoStrip(e, e.currentTarget) : undefined}
       onScroll={multiple ? (e) => {
@@ -36,16 +59,15 @@ export function SwipePhotoStrip({ photos, label, scrollRef, testId, imageTestId 
         if (el.clientWidth <= 0) return;
         const page = Math.max(0, el.scrollLeft / el.clientWidth);
         const next = Math.min(photos.length - 1, Math.round(page));
-        setScroll((previous) => {
-          const loadedThrough = Math.max(previous.loadedThrough, Math.min(photos.length - 1, Math.ceil(page) + (page > 0 ? 1 : 0)));
-          return previous.index === next && previous.loadedThrough === loadedThrough ? previous : { index: next, loadedThrough };
-        });
+        const reached = photos.slice(0, Math.ceil(page) + (page > 0 ? 2 : 1)).map((photo) => photo.url);
+        setScroll((previous) => previous.index === next && reached.every((url) => previous.drawn.has(url)) ? previous
+          : { ...previous, index: next, drawn: new Set([...previous.drawn, ...reached]) });
       } : undefined}
       className="absolute inset-0 flex snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {photos.map((photo, i) => (
         <div key={photo.url} className="h-full w-full shrink-0 snap-start snap-always">
-          {i <= scroll.loadedThrough && <img src={photo.url} alt={photo.alt} loading={i === 0 ? "lazy" : "eager"}
+          {view.drawn.has(photo.url) && <img src={photo.url} alt={photo.alt} loading={i === 0 ? heroLoading : "eager"}
             {...(i === current && imageTestId ? { "data-testid": imageTestId } : {})}
             className="h-full w-full object-cover" />}
         </div>

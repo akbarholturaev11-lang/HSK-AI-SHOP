@@ -9,6 +9,7 @@ import { sendCustomerRequest, type CustomerRequestReceipt } from "../../inquiry/
 import { formatTemplate, formatTjs, getMessages, type Lang } from "../../locales";
 import { Button, OfflineBanner } from "../../ui";
 import { rememberCatalogDraft, type CatalogDraft } from "./catalog-draft";
+import { productGallery } from "./photos";
 import type { ProductRouteAvailability } from "./ProductRouteState";
 
 // The agent finds the seller's page by this address, on whatever host it was sent.
@@ -48,6 +49,8 @@ export function CatalogOrder({ draft, product, loadingState, lang, offline, acco
   const [problem, setProblem] = useState<string | null>(null);
   const sku = product?.product_id === draft?.productId ? product?.skus.find((s) => s.sku_id === draft?.skuId) : undefined;
   const offer = sku?.offers.find((o) => o.channel === "china" && o.action?.kind === "preorder" && o.price_tjs_minor !== null);
+  // The variant's own first photo, at the address the product page has it.
+  const photo = product && sku?.media.length ? productGallery(product, sku)[0] : undefined;
   // A single piece needs no word about its pack.
   const variant = sku ? [...Object.entries(sku.attributes).map(([key, value]) => sku.names?.[key]?.[lang] ?? value), ...(sku.pack_qty > 1 ? [formatTemplate(t.pack, { n: String(sku.pack_qty) })] : [])] : [];
   const loading = draft !== null && loadingState === "loading";
@@ -98,7 +101,7 @@ export function CatalogOrder({ draft, product, loadingState, lang, offline, acco
         {draft && loadingState === "error" && <Button disabled={offline} onClick={onRetry}>{t.retry}</Button>}
       </div> : <>
         <div className="flex items-center gap-4">
-          {sku.media[0] && <img className="size-20 shrink-0 rounded-md bg-card-surface object-cover" width={80} height={80} src={sku.media[0].url} alt={ru ? sku.media[0].alt_ru : sku.media[0].alt_tj} />}
+          {photo && <img className="size-20 shrink-0 rounded-md bg-card-surface object-cover" width={80} height={80} src={photo.url} alt={ru ? photo.alt_ru : photo.alt_tj} />}
           <div className="min-w-0">
             <h2 className="break-words text-base font-semibold">{ru ? product.title_ru : product.title_tj}</h2>
             <p className="mt-1 break-words text-sm text-ink-secondary">{variant.join(" · ")}</p>

@@ -289,6 +289,9 @@ describe("6.3 search control semantics (Clear vs Back, mode switch, error != no-
     expect(capturedUrl).toContain("max_price_tjs=100");
     expect(capturedUrl).toContain("in_stock_only=true");
     expect(capturedUrl).toContain("sort=price_asc");
+    // Until the buyer picks a source, the server is left to choose it.
+    await client.search({ query: "маркер" });
+    expect(new URL(capturedUrl, "https://shop.test").searchParams.has("mode")).toBe(false);
     expect(JSON.stringify(getFilterCopy("tj")) + JSON.stringify(getFilterCopy("ru"))).not.toMatch(/[ўЎʻʼ]/);
   });
 });

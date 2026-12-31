@@ -55,8 +55,9 @@ export function Button({
 
   if (!reasonId) return button;
 
+  // As wide as the button alone would be: it must not shrink when the reason shows.
   return (
-    <div className="inline-flex flex-col gap-1">
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
       {button}
       <span id={reasonId} className="text-xs text-ink-secondary">
         {disabledReason}

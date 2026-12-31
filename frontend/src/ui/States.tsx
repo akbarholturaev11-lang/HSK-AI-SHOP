@@ -125,10 +125,11 @@ export function AsyncBlock({
       data-testid={`block-${blockId}`}
       data-block-state={state}
       aria-busy={state === "loading" || state === "refreshing" || undefined}
-      className="flex flex-col gap-3"
+      className="relative flex flex-col gap-3"
     >
+      {/* Without a title the mark lies over the block: a line of its own would move it. */}
       {(title || state === "refreshing") && (
-        <div className="flex items-center justify-between gap-2">
+        <div className={title ? "flex items-center justify-between gap-2" : "pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center *:rounded-full *:bg-paper-raised *:px-3 *:py-1.5"}>
           {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
           {state === "refreshing" && (
             <span

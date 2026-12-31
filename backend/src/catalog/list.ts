@@ -36,6 +36,7 @@ export interface SearchCatalogOptions {
   surface?: Surface;
   laklakLinks?: LaklakLinkPolicy | undefined;
   gallery?: boolean;
+  /** The source the buyer picked. Without one it is LakLak, or China when only China has what can be ordered. */
   mode?: Channel;
   query?: string;
   category?: string | null;
@@ -327,11 +328,18 @@ export async function searchPublicCatalog(
   db: D1Database,
   options: SearchCatalogOptions,
 ): Promise<PublicSearchResponse> {
+  const catalog = await readCatalog(db, { limit: 200 });
+  const answer = searchSource(catalog, options, options.mode ?? "laklak");
+  if (options.mode !== undefined || answer.items.some((item) => item.action !== null)) return answer;
+  const fromChina = searchSource(catalog, options, "china");
+  return fromChina.items.length > 0 ? fromChina : answer;
+}
+
+function searchSource(catalog: CatalogRows, options: SearchCatalogOptions, mode: Channel): PublicSearchResponse {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const surface: Surface = options.surface ?? "shop";
   const channels = enabledChannels(options.flags, surface);
-  const mode: Channel = options.mode ?? "laklak";
   const query = (options.query ?? "").trim();
   const category = options.category && options.category.trim() !== "" ? options.category.trim() : null;
   const minPriceTjs = options.minPriceTjs ?? null;
@@ -343,10 +351,8 @@ export async function searchPublicCatalog(
   const hasActiveFilters =
     category !== null || minPriceTjs !== null || maxPriceTjs !== null || inStockOnly;
 
-  const catalog = await readCatalog(db, { limit: 200 });
-
   const modeMatches: Array<{ candidate: CandidateCard; score: number }> = [];
-  const fallbackPool: CandidateCard[] = [];
+  const fallbackPool: Array<{ candidate: CandidateCard; score: number }> = [];
 
   for (const product of catalog.products) {
     const modeCandidate = pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, mode, options.gallery);
@@ -359,7 +365,7 @@ export async function searchPublicCatalog(
     // Build a pool of eligible similar items (preferring actionable offers) for verified no-match
     const anyCandidate = modeCandidate ?? pickBestCandidate(catalog, product, channels, nowIso, options.laklakLinks, undefined, options.gallery);
     if (anyCandidate !== null && anyCandidate.offer.action !== null) {
-      fallbackPool.push(anyCandidate);
+      fallbackPool.push({ candidate: anyCandidate, score });
     }
   }
 
@@ -405,7 +411,8 @@ export async function searchPublicCatalog(
 
   const similarItems =
     outcome === "no_match"
-      ? fallbackPool.slice(0, MAX_SIMILAR).map((c) => toPublicCard(catalog, c))
+      // What the words fit comes first: it is on sale, only from the other source.
+      ? fallbackPool.sort((a, b) => b.score - a.score).slice(0, MAX_SIMILAR).map((entry) => toPublicCard(catalog, entry.candidate))
       : [];
 
   return {
