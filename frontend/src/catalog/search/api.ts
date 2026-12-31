@@ -10,7 +10,8 @@ import { ApiError } from "../../admin/access/api";
 
 export interface SearchQueryParams {
   query: string;
-  mode: CatalogChannel;
+  /** The source the buyer picked. Left out, the server answers from LakLak, or from China when only China has it. */
+  mode?: CatalogChannel | undefined;
   category?: string | null;
   minPriceTjs?: number | null;
   maxPriceTjs?: number | null;
@@ -27,7 +28,7 @@ export function createSearchClient(deps: { fetch: typeof fetch }): SearchClient 
     async search(params: SearchQueryParams): Promise<PublicSearchResponse> {
       const qs = new URLSearchParams();
       if (params.query.trim() !== "") qs.set("q", params.query.trim());
-      qs.set("mode", params.mode);
+      if (params.mode) qs.set("mode", params.mode);
       if (params.category) qs.set("category", params.category);
       if (params.minPriceTjs !== undefined && params.minPriceTjs !== null) {
         qs.set("min_price_tjs", String(params.minPriceTjs));

@@ -134,6 +134,7 @@ export function ProductDetailView({
   const copy = PRODUCT_COPY[lang];
   const verificationCopy = variantVerificationCopy(lang);
   const blocked = variantOfferBlocked(variantVerification);
+  const retry = variantVerification === "failed" ? onRetryVariant : undefined;
 
   const sku = getSelectedSku(product, state);
   const photos = productGallery(product, sku);
@@ -297,12 +298,13 @@ export function ProductDetailView({
                     {priceDisplay}
                   </p>
                 ) : blocked && <span aria-hidden="true" className="hidden h-[41px] lg:block" />}
-                <p data-testid="product-availability" className={`rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
+                {/* The retry stands where the price stood; why it is there is said under the main button. */}
+                {retry && <button type="button" data-testid="product-variant-retry"
+                  className="-my-1.5 min-h-11 font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
+                  onClick={retry}>{verificationCopy.retry}</button>}
+                <p data-testid="product-availability" className={retry ? "sr-only" : `rounded-full px-3 py-1 text-[13px] font-semibold ${offer?.fresh && !localUnknown && offer.availability === "in_stock" ? (offer.channel === "laklak" ? "bg-jade-soft text-jade-ink" : "bg-gold-soft text-gold-ink") : "bg-card-surface text-ink-secondary"}`}>
                   {blocked ? <span role="status" data-testid="product-variant-check">{availabilityLabel}</span> : availabilityLabel}
                 </p>
-                {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="product-variant-retry"
-                  className="min-h-11 font-semibold text-cinnabar-dark disabled:opacity-60" disabled={offline}
-                  onClick={onRetryVariant}>{verificationCopy.retry}</button>}
               </div>
               {observedAt && <p className="text-sm text-ink-secondary">
                 {copy.lastChecked} <time data-testid="product-last-observed" dateTime={observedAt}>{formatDushanbeTime(observedAt, lang)}</time>
@@ -401,7 +403,8 @@ export function ProductDetailView({
         product={product}
         state={state}
         variantVerification={variantVerification}
-        {...(onRetryVariant && !offline ? { onRetryVariant } : {})}
+        offline={offline}
+        {...(onRetryVariant ? { onRetryVariant } : {})}
         onSelectAttribute={onSelectAttribute}
         onSelectPack={onSelectPack}
         onChangeQuantity={onChangeQuantity}

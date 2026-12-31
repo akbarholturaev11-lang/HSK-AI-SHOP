@@ -413,6 +413,9 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     mode: "laklak",
     filters: defaultSearchFilters(),
   }));
+  // Until the buyer picks a source, the server does: goods that only China has must not read as "not found".
+  const [searchModePicked, setSearchModePicked] = useState(false);
+  const askedSearchMode = searchModePicked ? searchContext.mode : undefined;
   const [debouncedQuery, setDebouncedQuery] = useState(searchContext.query);
   const [searchStatus, setSearchStatus] = useState<SearchFetchStatus>("idle");
   const [searchResponse, setSearchResponse] = useState<PublicSearchResponse | null>(null);
@@ -692,16 +695,19 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
     // The input renders live while typing; do not request intermediate prefixes.
     if (route.kind === "search" && query !== searchContext.query.trim()) return;
     const params = {
-      query, mode: searchContext.mode, category: searchContext.filters.category,
+      query, mode: askedSearchMode, category: searchContext.filters.category,
       minPriceTjs: searchContext.filters.minPriceTjs, maxPriceTjs: searchContext.filters.maxPriceTjs,
       inStockOnly: searchContext.filters.inStockOnly, sort: searchContext.filters.sort,
     };
     const key = JSON.stringify(params);
     const cached = reads.search.peek(key);
-    if (cached) {
-      setSearchResponse(cached);
+    const apply = (res: PublicSearchResponse) => {
+      setSearchResponse(res);
       setSearchStatus("ready");
-    } else {
+      if (askedSearchMode === undefined) setSearchContext((prev) => prev.mode === res.mode ? prev : { ...prev, mode: res.mode });
+    };
+    if (cached) apply(cached);
+    else {
       setSearchResponse(null);
       setSearchStatus(offline ? "error" : "loading");
     }
@@ -709,16 +715,13 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
       const revalidate = retryKey.current.search;
       retryKey.current.search = false;
       void reads.search.read(key, () => searchClient.search(params), revalidate)
-        .then((res) => {
-          if (!active) return;
-          setSearchResponse(res);
-          setSearchStatus("ready");
-        }).catch(() => { if (active && !cached) setSearchStatus("error"); });
+        .then((res) => { if (active) apply(res); })
+        .catch(() => { if (active && !cached) setSearchStatus("error"); });
     }
     return () => { active = false; };
   }, [
     searchClient, reads, route.kind, route.kind === "hsk" ? route.level : null, debouncedQuery,
-    searchContext.query, searchContext.mode, searchContext.filters, searchReloadTick, offline,
+    searchContext.query, askedSearchMode, searchContext.filters, searchReloadTick, offline,
   ]);
 
   useEffect(() => {
@@ -1000,7 +1003,7 @@ function CustomerStorefront({ initialPath }: { initialPath: string }) {
           onChangeLang={handleChangeLang}
           onQueryChange={(query) => setSearchContext((prev) => ({ ...prev, query }))}
           onClearQuery={() => setSearchContext((prev) => ({ ...prev, query: "" }))}
-          onSwitchMode={(mode) => setSearchContext((prev) => ({ ...prev, mode }))}
+          onSwitchMode={(mode) => { setSearchModePicked(true); setSearchContext((prev) => ({ ...prev, mode })); }}
           onOpenFilterSheet={() => { setEditingFilters(searchContext.filters); setFilterSheetOpen(true); }}
           onCloseFilterSheet={() => setFilterSheetOpen(false)}
           onFiltersChange={setEditingFilters}

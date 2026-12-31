@@ -132,8 +132,8 @@ describe("guest LakLak-only release seam", () => {
       }
       expect((await detail("stale")).skus[0]?.offers).toMatchObject([{ channel: "laklak", ...unverified }]);
 
-      const search = async (query: string) => publicSearchResponseSchema.parse(
-        await (await get(`${api}/search${query}`)).json(),
+      const search = async (query: string, flags = ON) => publicSearchResponseSchema.parse(
+        await (await get(`${api}/search${query}`, flags)).json(),
       );
       const searchItems = (await search("?q=fixture")).items;
       expect(searchItems.filter((item) => item.action !== null).map((item) => item.action))
@@ -144,7 +144,14 @@ describe("guest LakLak-only release seam", () => {
       expect((await search("?q=fixture&surface=parent")).items).toEqual([]);
       const china = await search("?q=fixture&mode=china");
       expect(china.items).toEqual([]);
-      expect(china.similar_items).toEqual([]);
+      expect(china.similar_items.map((item) => item.channel)).not.toContain("china");
+      // With China open, a guest's search finds its goods too, and the learning app still gets none.
+      const openChina = await search("?q=fixture&mode=china", BOTH);
+      expect(openChina).toMatchObject({ mode: "china", outcome: "results", total_count: 4 });
+      for (const item of openChina.items) expect(item).toMatchObject({ channel: "china", price_tjs_minor: 4500, action: { kind: "preorder" } });
+      expect(await search("?q=fixture", BOTH)).toMatchObject({ mode: "laklak", outcome: "results" });
+      expect(await search("?q=stale", BOTH)).toMatchObject({ mode: "china", outcome: "results", total_count: 1 });
+      expect(JSON.stringify(await search("?q=fixture&surface=parent", BOTH))).not.toContain('"china"');
 
       // SSR was already able to serve a published SKU without exposing an
       // offer. Preserve 200 + bootable app markup and keep ambient SEO off.
