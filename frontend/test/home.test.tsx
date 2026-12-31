@@ -194,12 +194,12 @@ describe("6.2 C01.1 Home view and API client", () => {
     expect(html).toContain(getHomeCopy("ru").deliveryNote);
   });
 
-  it.each(["tj", "ru"] as const)("does not point to unavailable recommendations when empty (%s)", (lang) => {
+  it.each(["tj", "ru"] as const)("does not point to unavailable recommendations when empty, and keeps the goods while another category loads (%s)", (lang) => {
     const noop = () => undefined;
-    const render = (recommendations: PublicCatalogCard[]) => renderToString(<HomeView
+    const render = (recommendations: PublicCatalogCard[], state: "ready" | "refreshing" = "ready") => renderToString(<HomeView
       lang={lang} authenticated={false} searchQuery="" categories={CATEGORIES} activeCategory={null}
-      laklakState="ready" laklakItems={[]} hasVerifiedLaklakStock={false}
-      recommendationsState="ready" recommendations={recommendations} favoriteIds={new Set()}
+      laklakState={state} laklakItems={[]} hasVerifiedLaklakStock={false}
+      recommendationsState={state} recommendations={recommendations} favoriteIds={new Set()}
       onChangeLang={noop} onOpenInbox={noop} onRequireAuth={noop} onSearchChange={noop}
       onSelectCategory={noop} onOpenProduct={noop} onToggleFavorite={noop} onRetryLaklak={noop}
       onRetryRecommendations={noop} onSelectTab={noop}
@@ -207,6 +207,12 @@ describe("6.2 C01.1 Home view and API client", () => {
     expect(render([])).toContain(getHomeCopy(lang).noVerifiedLocalStockAlone);
     expect(render([])).not.toContain(getHomeCopy(lang).noVerifiedLocalStock);
     expect(render([CHINA_PREORDER])).toContain(getHomeCopy(lang).noVerifiedLocalStock);
+    // Another category is loading: the goods and the note stay, no waiting picture in their place.
+    const waiting = render([CHINA_PREORDER], "refreshing");
+    expect(waiting).toContain(getHomeCopy(lang).noVerifiedLocalStock);
+    expect(waiting).toContain(`data-testid="product-card-${CHINA_PREORDER.product_id}"`);
+    expect(waiting).toContain('data-testid="block-refreshing-home-recommendations"');
+    expect(waiting).not.toContain('data-testid="product-grid-skeleton"');
   });
 
   it("validates public home payload via createHomeClient without auth headers and maps cards cleanly", async () => {

@@ -1,6 +1,7 @@
 // Step 6.4: C04.1 Variant and quantity bottom sheet (S04.01c, S04.02a).
 // Binds exact SKU image, price, availability, quantity, and estimated subtotal.
-// Disables invalid combinations; preserves selection on close; single SKU only
+// Disables choices no variant on sale has; names the chosen variant; preserves
+// selection on close; single SKU only
 // (no cart / add-to-cart); Continue never places an order or payment.
 import type { PublicProductDetailResponse } from "@hsk-ai-shop/shared";
 import { useEffect, useRef } from "react";
@@ -99,12 +100,7 @@ export function VariantSheet({
   const sku = getSelectedSku(product, state);
   const selectedOffer = blocked ? null : sku?.offers.find((o) => o.channel === "china") ??
     getSelectedOffer(sku, state.selectedChannel, variantVerification === "ready");
-  const gallery = productGallery(product, sku);
-  const other = lang === "ru" ? "Другой вариант" : "Навъи дигар";
-  const photos = gallery.media.map((photo) => ({
-    url: photo.url,
-    alt: (gallery.otherVariant(photo) ? other + ": " : "") + (lang === "ru" ? photo.alt_ru : photo.alt_tj),
-  }));
+  const photos = productGallery(product, sku).map((photo) => ({ url: photo.url, alt: lang === "ru" ? photo.alt_ru : photo.alt_tj }));
   const attrOptions = collectAttributeOptions(product.skus);
   const packOptions = collectPackOptions(product.skus);
   const intent = blocked ? null : buildSingleSkuOrderIntent(product, state);
@@ -131,7 +127,7 @@ export function VariantSheet({
       <div className="flex h-full items-end justify-center lg:items-center" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
         data-testid="variant-sheet"
-        className="shop-desktop-variant relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
+        className="shop-desktop-variant relative flex w-full max-w-[480px] min-h-[min(528px,calc(100dvh-env(safe-area-inset-top)))] max-h-[calc(100dvh-env(safe-area-inset-top))] flex-col overflow-y-auto overscroll-contain rounded-t-[16px] bg-paper-raised px-4 pt-2.5 pb-[calc(0.25rem+env(safe-area-inset-bottom))] text-ink lg:max-h-[90dvh] lg:rounded-[16px]"
       >
         <div aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-divider lg:hidden" />
         <div className="shop-variant-heading mt-2 flex min-h-12 items-center justify-between gap-2">
@@ -147,7 +143,7 @@ export function VariantSheet({
         <div className="shop-variant-summary mt-4 flex items-center gap-4">
           <div className="shop-variant-media size-20 shrink-0 overflow-hidden rounded-md bg-card-surface">
             {photos.length ? (
-              <SwipePhotoStrip key={sku?.sku_id ?? "overview"} photos={photos} testId="variant-photo-strip" imageTestId="variant-sheet-image"
+              <SwipePhotoStrip photos={photos} subject={sku?.sku_id ?? "overview"} testId="variant-photo-strip" imageTestId="variant-sheet-image" heroLoading="eager"
                 label={lang === "ru" ? "Фотографии товара" : "Суратҳои мол"} />
             ) : (
               <div className="flex h-full w-full items-center justify-center px-2 text-center text-xs text-ink-secondary">
@@ -159,20 +155,27 @@ export function VariantSheet({
             <p className="break-words text-base font-semibold">
               {lang === "ru" ? product.title_ru : product.title_tj}
             </p>
-            {!sku && state.selectedSkuId && state.selectedPackQty !== null &&
-              <p className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
-            {blocked ? <p role="status" data-testid="variant-sheet-check" className="mt-1.5 text-sm text-ink-secondary">{verificationLabel}</p> :
-              <p data-testid="variant-sheet-unit-price" className="mt-1.5 text-lg font-bold tabular-nums">{unitPriceText}</p>}
+            {/* What is chosen now, in words: a tap may also change the pack or the color. */}
+            {state.selectedPackQty !== null &&
+              <p aria-live="polite" data-testid="variant-sheet-chosen" className="mt-1 break-words text-sm text-ink-secondary">{[...chosenLabels(product, state, lang), `${state.selectedPackQty} ${copy.packUnit}`].join(" · ")}</p>}
+            {/* The price gives way to the check for a moment. The place is as high as the higher of the two, so the sheet stays still. */}
+            <div className="mt-1.5 grid min-h-7 items-center *:[grid-area:1/1]">
+              <span aria-hidden="true" className="invisible text-sm">{verificationCopy.checking}</span>
+              {blocked ? <p role="status" data-testid="variant-sheet-check" className="text-sm text-ink-secondary">{verificationLabel}</p> :
+                <p data-testid="variant-sheet-unit-price" className="text-lg font-bold tabular-nums">{unitPriceText}</p>}
+            </div>
             {variantVerification === "failed" && onRetryVariant && <button type="button" data-testid="variant-sheet-retry"
               className="min-h-11 font-semibold text-cinnabar-dark" onClick={onRetryVariant}>{verificationCopy.retry}</button>}
           </div>
         </div>
 
-        {/* Attribute selectors (invalid combinations disabled, no silent substitution) */}
+        {/* Attribute selectors (a choice no variant on sale has is disabled) */}
         <div className="shop-variant-controls mt-7 flex flex-col gap-5">
-          {attrOptions.map(({ key, values }) => (
-            <fieldset key={key} className="flex flex-col gap-2">
-              <legend className="text-base font-semibold capitalize text-ink">{attributeName(key, lang)}</legend>
+          {/* Groups, not fieldsets: iPhone Safari counts a fieldset's legend twice, so the sheet
+              opened too high and dropped at the first tap. */}
+          {attrOptions.map(({ key, values }, i) => (
+            <div key={key} role="group" aria-labelledby={`variant-group-${i}`}>
+              <p id={`variant-group-${i}`} className="text-base font-semibold capitalize text-ink">{attributeName(key, lang)}</p>
               <div className="flex flex-wrap gap-2">
                 {values.map((val) => {
                   const selected = state.selectedAttributes[key] === val;
@@ -196,13 +199,13 @@ export function VariantSheet({
                   );
                 })}
               </div>
-            </fieldset>
+            </div>
           ))}
 
           {/* Pack selector */}
           {packOptions.length > 0 && (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="text-base font-semibold text-ink">{copy.packLabel}</legend>
+            <div role="group" aria-labelledby="variant-group-pack">
+              <p id="variant-group-pack" className="text-base font-semibold text-ink">{copy.packLabel}</p>
               <div className="flex flex-wrap gap-2">
                 {packOptions.map((pack) => {
                   const selected = state.selectedPackQty === pack;
@@ -221,7 +224,7 @@ export function VariantSheet({
                   );
                 })}
               </div>
-            </fieldset>
+            </div>
           )}
 
           {/* Quantity stepper (single SKU only) */}
@@ -241,7 +244,8 @@ export function VariantSheet({
             </span>
           </div>
 
-          <div className="mt-4">
+          {/* Room for the reason under the button, so it comes and goes without moving the sheet. */}
+          <div className="mt-4 min-h-17">
             <Button
               id="variant-continue"
               variant="primary"
