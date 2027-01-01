@@ -62,9 +62,9 @@ async function seedEvidence() {
       VALUES (?,?,'owner',?,'application/pdf',40,?,?,?)`).bind(id, kind, owner, "1".repeat(64), `evidence/${id}`, `fixture-${id}`).run();
   }
 }
-async function approveContracts(collect:boolean, carrierDelivery=false) {
-  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until,entrusted_freight_approved,payment_collection_approved)
-    VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',?,?,?,?,?,1,?)`).bind(terms, seller, owner, at(-2), at(100), collect?1:0).run();
+async function approveContracts(collect:boolean, carrierDelivery=false, termsRecorded=false) {
+  if (!termsRecorded) await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,reviewed_by_scholar_and_lawyer,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until,entrusted_freight_approved,payment_collection_approved)
+    VALUES (1,'Isolated fixture seller','Шартҳои санҷишӣ','Условия изолированного теста',1,?,?,?,?,?,1,?)`).bind(terms, seller, owner, at(-2), at(100), collect?1:0).run();
   await db.prepare(`INSERT INTO localities (id, code, name_tj, name_ru, region_type, actor_ref, last_operation_key)
     VALUES (?,'fixture-city','Шаҳр','Город','city',?,'locality-fixture-001')`).bind(locality, owner).run();
   await db.prepare(`INSERT INTO carrier_services (id,provider_code,provider_name,service_mode,status,billing_basis,tariff_rate_minor,tariff_currency,
@@ -111,10 +111,13 @@ async function approveAlternativePickup() {
 }
 
 it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund_during_new_orders_pause","exact_pickup_during_new_orders_pause","exact_carrier_delivery","exact_carrier_delivery_expiry","exact_carrier_delivery_pickup",
-  "panel exact","panel refund","panel exact_carrier_delivery"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixture) => {
+  "panel exact","panel refund","panel exact_carrier_delivery","panel unreviewed exact","panel unreviewed refund"])("binds documented exact quote, terms and warehouse recipient; synthetic payment mode %s", async (fixture) => {
   // "panel": the owner does the same work from the single admin panel.
   const throughPanel = fixture.startsWith("panel ");
-  const fixtureMode = fixture.replace("panel ", "");
+  // "unreviewed": the owner's own decision of 2027-01-01. Nobody reviewed the terms, and
+  // neither the seller nor the bank gave a paper; the record says so, and all the rest is checked as ever.
+  const unreviewed = fixture.includes("unreviewed ");
+  const fixtureMode = fixture.replace("panel ", "").replace("unreviewed ", "");
   const pauseDuringPickup = fixtureMode === "exact_pickup_during_new_orders_pause";
   const carrierDelivery = fixtureMode.startsWith("exact_carrier_delivery");
   const expiryCarrier = fixtureMode === "exact_carrier_delivery_expiry";
@@ -172,7 +175,17 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
   const send = {expected_order_revision:1,expected_draft_revision:1,expected_quote_revision:0,source_review:sourceReview,
     policy_version:1,coverage_id:coverage,coverage_revision:1,carrier_version:1,delivery_locality_id:"loc_dushanbe",locality_link_revision:1};
   expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-missing-owner-policy")).status).toBe(409);
-  await approveContracts(collect,carrierDelivery);
+  if (unreviewed) {
+    if (!panel) throw new Error("fixture panel missing");
+    const body = { expected_version:0,seller_legal_name:"Isolated fixture seller",terms_tj:"Шартҳои санҷишӣ",terms_ru:"Условия изолированного теста",
+      reviewed_by_scholar_and_lawyer:false,terms_evidence_ref:terms,seller_evidence_ref:null,payment_collection_approved:true,entrusted_freight_approved:true,valid_until:at(100) };
+    const recorded = await call("/api/v1/owner/checkout-terms",ownerToken.token,body,"fixture-terms-not-reviewed",true,
+      {"X-Step-Up-Receipt":await panel.receipt("checkout_terms.record","shop-checkout-terms",body)});
+    expect(await recorded.json()).toEqual({version:1});
+    expect(await db.prepare("SELECT reviewed_by_scholar_and_lawyer AS reviewed,seller_evidence_ref,approved_by FROM custom_checkout_policy_versions").first())
+      .toEqual({reviewed:0,seller_evidence_ref:null,approved_by:owner});
+  }
+  await approveContracts(collect,carrierDelivery,unreviewed);
   if (mode==="exact"){
     const routeProof=evidence("reviewedroute");
     await db.prepare(`INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key)
@@ -305,17 +318,20 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
         VALUES (?,?,?,?,'application/pdf',40,?,?,?)`).bind(id,kind,actorKind,actorRef,"8".repeat(64),`evidence/${id}`,`fixture-${id}`).run();
     }
     const updatePath=`/api/v1/owner/receiving-methods/${method.id}/state`;
-    const activate={state:"active",expected_revision:1,policy_version:1,bank_authorization_ref:bankApproval,authorization_valid_until:at(48),
-      checked_exact_bank_and_account:true,approved_for_commercial_receipts:true};
+    const activate={state:"active",expected_revision:1,policy_version:1,bank_authorization_ref:unreviewed?null:bankApproval,authorization_valid_until:at(48),
+      checked_exact_bank_and_account:true,approved_for_commercial_receipts:!unreviewed};
     expect((await call(updatePath,login.token,activate,"fixture-no-bank-approval")).status).toBe(403);
     const native=await proof("receiving.activate_method",method.id,activate);
-    expect((await call(updatePath,login.token,{...activate,bank_authorization_ref:terms},"fixture-wrong-bank-approval",true,native)).status).toBe(403);
+    expect((await call(updatePath,login.token,{...activate,bank_authorization_ref:terms,approved_for_commercial_receipts:true},"fixture-wrong-bank-approval",true,native)).status).toBe(403);
+    // Without the paper nobody can say that the bank allowed it, and with it the owner has to.
+    expect((await call(updatePath,login.token,{...activate,approved_for_commercial_receipts:unreviewed},"fixture-bank-untrue-claim",true,native)).status).toBe(400);
     const activated=await call(updatePath,login.token,activate,"fixture-bank-typed-approval",true,native);
     expect(await activated.json()).toEqual({version:2,revision:2,active:true});
     // The panel shows until when the bank allows it; the Shop's own page keeps its answer.
     const accounts=async(query="")=>(await (await call("/api/v1/owner/receiving-methods"+query,login.token)).json() as {methods:object[]}).methods[0];
-    expect(await accounts("?include=permit")).toMatchObject({active:true,account_or_card:"•••• 3141",permit_until:activate.authorization_valid_until});
+    expect(await accounts("?include=permit")).toMatchObject({active:true,account_or_card:"•••• 3141",permit_until:activate.authorization_valid_until,permit_document:!unreviewed});
     expect(await accounts()).not.toHaveProperty("permit_until");
+    expect(await db.prepare("SELECT bank_authorization_ref FROM receiving_method_approvals").first("bank_authorization_ref")).toBe(activate.bank_authorization_ref);
     expect(await (await call(updatePath,login.token,activate,"fixture-bank-typed-approval",true,native)).json()).toEqual({version:2,revision:2,active:true});
     expect(await (await call(paymentPath,customerToken.token,undefined,undefined,false)).json()).toMatchObject({state:"ready"});
     expect(await (await call(paymentPath,strangerToken.token,{},"fixture-no-foreign-pay",false)).json()).toEqual({state:"unavailable"});

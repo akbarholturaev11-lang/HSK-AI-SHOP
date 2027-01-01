@@ -1,6 +1,7 @@
 // The contract terms of a China order (gate G0-05): only the owner records
-// them, with the reviewers' conclusion and a passkey, and without them no price
-// can be sent.
+// them, with a passkey, and without them no price can be sent. The record says
+// whether a scholar and a lawyer reviewed them, and never claims a review or a
+// document that is not there.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Miniflare } from "miniflare";
 import { applyMigrations, localD1, seedOperators } from "./helpers";
@@ -40,7 +41,8 @@ const live = () => db.prepare(`SELECT ${CHECKOUT_TERMS_LIVE} AS live`).first("li
 it("records the reviewed terms once, with the documents and a passkey for exactly this text", async () => {
   expect([await read(), await live()]).toEqual([null, 0]);
   const body = terms();
-  // Not without the review, a document or the passkey, and not with somebody else's document.
+  // Not without a document or the passkey, and not with somebody else's document.
+  // Terms that nobody reviewed cannot bring a conclusion, and reviewed ones cannot do without it.
   expect(await code(await send(terms({ reviewed_by_scholar_and_lawyer: false }), "checkout-terms-not-reviewed"))).toBe("invalid_request");
   expect(await code(await send(terms({ review_evidence_ref: ev("seller") }), "checkout-terms-one-document"))).toBe("invalid_request");
   expect(await code(await send(terms({ review_evidence_ref: ev("slip") }), "checkout-terms-wrong-kind"))).toBe("invalid_request");
@@ -55,9 +57,35 @@ it("records the reviewed terms once, with the documents and a passkey for exactl
   expect(both.map((r) => r.status)).toContain(200);
   expect(await (await panel.send("POST", path, body, { "Idempotency-Key": "terms-recorded-01", ...receipt })).json()).toEqual({ version: 1 });
   expect(await db.prepare("SELECT count(*) n FROM custom_checkout_policy_versions").first("n")).toBe(1);
-  expect(await read()).toMatchObject({ version: 1, state: "active", seller_legal_name: "Fixture seller", terms_tj: "Шартҳо", payment_collection_approved: true, entrusted_freight_approved: false });
+  expect(await read()).toMatchObject({ version: 1, state: "active", seller_legal_name: "Fixture seller", terms_tj: "Шартҳо", reviewed_by_scholar_and_lawyer: true, seller_document: true, payment_collection_approved: true, entrusted_freight_approved: false });
   expect(await live()).toBe(1);
   expect(await db.prepare("SELECT approved_by, terms_evidence_ref FROM custom_checkout_policy_versions").first()).toEqual({ approved_by: owner, terms_evidence_ref: ev("review-1") });
+});
+
+it("records terms that nobody reviewed as exactly that, and a later review as a new version", async () => {
+  const unsaid = { expected_version: 0, seller_legal_name: "Fixture seller", terms_tj: "Шартҳо", terms_ru: "Условия", terms_evidence_ref: ev("review-1"),
+    payment_collection_approved: true, entrusted_freight_approved: false, valid_until: at(300), reviewed_by_scholar_and_lawyer: false };
+  const own = { ...unsaid, seller_evidence_ref: null };
+  expect(await code(await send({ ...own, reviewed_by_scholar_and_lawyer: true }, "checkout-terms-false-claim"))).toBe("invalid_request");
+  expect(await code(await send(unsaid, "checkout-terms-no-word-on-seller"))).toBe("invalid_request");
+  expect(await code(await send({ ...own, terms_evidence_ref: ev("slip") }, "checkout-terms-own-wrong-kind"))).toBe("invalid_request");
+  expect(await code(await send({ ...own, seller_evidence_ref: ev("agents") }, "checkout-terms-own-foreign-seller"))).toBe("invalid_request");
+  expect(await code(await send(own, "checkout-terms-own-no-passkey", null))).toBe("step_up_required");
+  // A passkey given for reviewed terms does not cover these.
+  expect(await code(await send(own, "checkout-terms-own-other-claim", terms()))).toBe("step_up_required");
+  expect(await live()).toBe(0);
+
+  expect(await code(await send(own, "checkout-terms-own-decision"))).toBe("ok");
+  expect([await read(), await live()]).toMatchObject([{ version: 1, state: "active", reviewed_by_scholar_and_lawyer: false, seller_document: false }, 1]);
+  expect(await db.prepare("SELECT approved_by, reviewed_by_scholar_and_lawyer AS reviewed, terms_evidence_ref, seller_evidence_ref FROM custom_checkout_policy_versions").first())
+    .toEqual({ approved_by: owner, reviewed: 0, terms_evidence_ref: ev("review-1"), seller_evidence_ref: null });
+  // Nobody turns it into a review afterwards, and nobody writes a version without saying which it is.
+  await expect(db.prepare("UPDATE custom_checkout_policy_versions SET reviewed_by_scholar_and_lawyer = 1, revoked_at = ?").bind(at(0)).run()).rejects.toThrow("custom_checkout_policy_immutable");
+  await expect(db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,approved_by,effective_at,valid_until)
+    VALUES (2,'Fixture seller','TJ','RU',?,?,?,?)`).bind(ev("review-2"), owner, at(0), at(9)).run()).rejects.toThrow("NOT NULL");
+
+  expect(await code(await send(terms({ expected_version: 1, review_evidence_ref: ev("review-2") }), "checkout-terms-reviewed-later"))).toBe("ok");
+  expect(await read()).toMatchObject({ version: 2, state: "active", reviewed_by_scholar_and_lawyer: true, seller_document: true });
 });
 
 it("replaces the terms with a new version and ends them, never changes one", async () => {

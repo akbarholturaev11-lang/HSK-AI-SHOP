@@ -24,8 +24,8 @@ export const customCheckoutPolicyEligible = `policy.version = (SELECT max(p.vers
   AND policy.revoked_at IS NULL AND julianday(policy.valid_until) > julianday('now')
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.terms_evidence_ref AND e.kind = 'supplier_document'
     AND e.owner_kind = 'owner' AND e.owner_ref = policy.approved_by AND NOT ${quarantinedSql("evidence", "e.id")})
-  AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.seller_evidence_ref AND e.kind = 'supplier_document'
-    AND e.owner_kind = 'owner' AND e.owner_ref = policy.approved_by AND NOT ${quarantinedSql("evidence", "e.id")})`;
+  AND (policy.seller_evidence_ref IS NULL OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.seller_evidence_ref AND e.kind = 'supplier_document'
+    AND e.owner_kind = 'owner' AND e.owner_ref = policy.approved_by AND NOT ${quarantinedSql("evidence", "e.id")}))`;
 
 // The supplier's page behind a price: the owner's own capture, or the one the
 // agent that prepared this exact review took (panel plan, task 4.1). Either way

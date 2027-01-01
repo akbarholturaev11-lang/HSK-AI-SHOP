@@ -1,8 +1,9 @@
 // The contract terms a buyer accepts with a price from China (PLAN S01.03,
-// S08.03a; gate G0-05). A scholar and a lawyer review them first. Nobody but the
-// owner can say that this happened: the record carries their conclusion as a
-// document and the owner's passkey. Without a live record no price can be sent
-// and no money is taken.
+// S08.03a; gate G0-05). Nobody but the owner can put them to use, with a passkey,
+// and the record says what is true: either a scholar and a lawyer reviewed them,
+// with their conclusion as a document, or nobody did and the owner decided to go
+// on (owner, 2027-01-01), with the document the text rests on. Without a live
+// record no price can be sent and no money is taken.
 //
 // A version never changes. New terms are a new version, and a price that was
 // sent under the old one and not accepted yet has to be sent again.
@@ -23,36 +24,42 @@ const evidenceId = z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/);
 const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
 const text = z.string().trim().min(1).max(10_000);
 
-export const recordTermsBody = z.object({
+const termsFields = {
   expected_version: version,
   seller_legal_name: z.string().trim().min(2).max(160),
   terms_tj: text, terms_ru: text,
-  // The conclusion of the scholar and the lawyer, and the seller's own document.
-  review_evidence_ref: evidenceId, seller_evidence_ref: evidenceId,
+  // The seller's own document; null says that there is none.
+  seller_evidence_ref: evidenceId.nullable(),
   payment_collection_approved: z.boolean(), entrusted_freight_approved: z.boolean(),
   valid_until: z.string().datetime({ offset: false }),
-  reviewed_by_scholar_and_lawyer: z.literal(true),
-}).strict();
+};
+// Only a real conclusion is called one: terms nobody reviewed name their own document instead.
+export const recordTermsBody = z.discriminatedUnion("reviewed_by_scholar_and_lawyer", [
+  z.object({ ...termsFields, reviewed_by_scholar_and_lawyer: z.literal(true), review_evidence_ref: evidenceId }).strict(),
+  z.object({ ...termsFields, reviewed_by_scholar_and_lawyer: z.literal(false), terms_evidence_ref: evidenceId }).strict(),
+]);
 export const endTermsBody = z.object({ expected_version: version.min(1) }).strict();
 
 export interface CheckoutTerms {
   version: number; state: "active" | "expired" | "ended"; seller_legal_name: string; terms_tj: string; terms_ru: string;
-  payment_collection_approved: boolean; entrusted_freight_approved: boolean; effective_at: string; valid_until: string;
+  reviewed_by_scholar_and_lawyer: boolean; seller_document: boolean; payment_collection_approved: boolean; entrusted_freight_approved: boolean; effective_at: string; valid_until: string;
 }
 
-// One row when a price may be sent: the newest version is live and both of its
-// documents are still there.
+// One row when a price may be sent: the newest version is live and the documents
+// it names are still there.
 export const CHECKOUT_TERMS_LIVE = `EXISTS (SELECT 1 FROM ${TABLE} policy WHERE ${customCheckoutPolicyEligible})`;
 
 export async function readCheckoutTerms(db: D1Database, p: Principal): Promise<CheckoutTerms | null> {
   if (!isOwner(p)) return null;
-  const row = await db.prepare(`SELECT t.version, t.seller_legal_name, t.terms_tj, t.terms_ru, t.payment_collection_approved, t.entrusted_freight_approved,
+  type Flag = "reviewed_by_scholar_and_lawyer" | "seller_document" | "payment_collection_approved" | "entrusted_freight_approved";
+  const row = await db.prepare(`SELECT t.version, t.seller_legal_name, t.terms_tj, t.terms_ru, t.reviewed_by_scholar_and_lawyer,
+      t.seller_evidence_ref IS NOT NULL AS seller_document, t.payment_collection_approved, t.entrusted_freight_approved,
       t.effective_at, t.valid_until, t.revoked_at, julianday(t.valid_until) > julianday('now') AS in_time
-    FROM ${TABLE} t ORDER BY t.version DESC LIMIT 1`).first<Omit<CheckoutTerms, "state" | "payment_collection_approved" | "entrusted_freight_approved">
-      & { payment_collection_approved: number; entrusted_freight_approved: number; revoked_at: string | null; in_time: number }>();
+    FROM ${TABLE} t ORDER BY t.version DESC LIMIT 1`).first<Omit<CheckoutTerms, "state" | Flag> & Record<Flag | "in_time", number> & { revoked_at: string | null }>();
   if (row === null) return null;
   const { revoked_at, in_time, ...terms } = row;
-  return { ...terms, payment_collection_approved: row.payment_collection_approved === 1, entrusted_freight_approved: row.entrusted_freight_approved === 1,
+  return { ...terms, reviewed_by_scholar_and_lawyer: row.reviewed_by_scholar_and_lawyer === 1, seller_document: row.seller_document === 1,
+    payment_collection_approved: row.payment_collection_approved === 1, entrusted_freight_approved: row.entrusted_freight_approved === 1,
     state: revoked_at !== null ? "ended" : in_time === 1 ? "active" : "expired" };
 }
 
@@ -79,8 +86,10 @@ export async function recordCheckoutTerms(db: D1Database, p: Principal, key: str
   const v = parsed.data;
   const { done, hash } = await begin(db, p, RECORD_TERMS, key, v);
   if (done) return done;
-  if (Date.parse(v.valid_until) <= Date.now() || v.review_evidence_ref === v.seller_evidence_ref) return { outcome: "invalid_request" };
-  for (const id of [v.review_evidence_ref, v.seller_evidence_ref]) {
+  // What the text rests on: the reviewers' conclusion, or its own document when nobody reviewed it.
+  const basis = v.reviewed_by_scholar_and_lawyer ? v.review_evidence_ref : v.terms_evidence_ref, seller = v.seller_evidence_ref;
+  if (Date.parse(v.valid_until) <= Date.now() || basis === seller) return { outcome: "invalid_request" };
+  for (const id of seller === null ? [basis] : [basis, seller]) {
     const doc = await loadEvidence(db, id);
     if (doc?.kind !== "supplier_document" || doc.owner_kind !== "owner" || doc.owner_ref !== p.ref) return { outcome: "invalid_request" };
   }
@@ -89,18 +98,18 @@ export async function recordCheckoutTerms(db: D1Database, p: Principal, key: str
   const next = v.expected_version + 1, at = new Date().toISOString(), actor = actorLabel(p);
   const own = (n: string) => `EXISTS (SELECT 1 FROM evidence_objects ${n} WHERE ${n}.id = ? AND ${n}.kind = 'supplier_document' AND ${n}.owner_kind = 'owner'
     AND ${n}.owner_ref = ? AND NOT ${quarantinedSql("evidence", `${n}.id`)})`;
-  // The conclusion belongs to one version only, so it also tells whose write won.
+  // That document belongs to one version only, so it also tells whose write won.
   const won = `EXISTS (SELECT 1 FROM ${TABLE} WHERE version = ? AND terms_evidence_ref = ?)`;
   const res = await db.batch([
-    db.prepare(`INSERT INTO ${TABLE} (version, seller_legal_name, terms_tj, terms_ru, terms_evidence_ref, seller_evidence_ref, approved_by,
+    db.prepare(`INSERT INTO ${TABLE} (version, seller_legal_name, terms_tj, terms_ru, reviewed_by_scholar_and_lawyer, terms_evidence_ref, seller_evidence_ref, approved_by,
         entrusted_freight_approved, payment_collection_approved, effective_at, valid_until)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COALESCE(max(version), 0) FROM ${TABLE}) = ? AND ${LIVE_OWNER_SQL}
-          AND ${own("review")} AND ${own("seller")} AND NOT EXISTS (SELECT 1 FROM ${TABLE} WHERE terms_evidence_ref = ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COALESCE(max(version), 0) FROM ${TABLE}) = ? AND ${LIVE_OWNER_SQL}
+          AND ${own("basis")} AND (? IS NULL OR ${own("seller")}) AND NOT EXISTS (SELECT 1 FROM ${TABLE} WHERE terms_evidence_ref = ?)
           AND NOT EXISTS (SELECT 1 FROM operation_journal WHERE operation_key = ?) ON CONFLICT DO NOTHING`)
-      .bind(next, v.seller_legal_name, v.terms_tj, v.terms_ru, v.review_evidence_ref, v.seller_evidence_ref, p.ref, v.entrusted_freight_approved ? 1 : 0,
-        v.payment_collection_approved ? 1 : 0, at, v.valid_until, v.expected_version, p.credentialId, p.ref, v.review_evidence_ref, p.ref,
-        v.seller_evidence_ref, p.ref, v.review_evidence_ref, key),
-    journal(db, { key, actor, action: RECORD_TERMS, hash, from: v.expected_version, to: next, won, params: [next, v.review_evidence_ref] }),
+      .bind(next, v.seller_legal_name, v.terms_tj, v.terms_ru, v.reviewed_by_scholar_and_lawyer ? 1 : 0, basis, seller, p.ref,
+        v.entrusted_freight_approved ? 1 : 0, v.payment_collection_approved ? 1 : 0, at, v.valid_until, v.expected_version, p.credentialId, p.ref,
+        basis, p.ref, seller, seller, p.ref, basis, key),
+    journal(db, { key, actor, action: RECORD_TERMS, hash, from: v.expected_version, to: next, won, params: [next, basis] }),
     audit(db, actor, RECORD_TERMS, next),
   ]);
   if (res[0]?.meta.changes === 1) return { outcome: "saved", version: next };

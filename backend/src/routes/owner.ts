@@ -476,16 +476,17 @@ const receivingDraftSchema = z.object({
 }).strict();
 
 owner.get("/receiving-methods", async (c) => {
-  const { results } = await c.env.SHOP_DB.prepare(`SELECT id, bank_name, CASE WHEN length(account_or_card) > 4 THEN substr(account_or_card, -4) ELSE '' END AS suffix,
-      active, verified, version, revision, (SELECT a.valid_until FROM receiving_method_approvals a WHERE a.receiving_method_id = receiving_methods.id
-        AND a.version = receiving_methods.version) AS permit_until FROM receiving_methods ORDER BY updated_at DESC, id DESC LIMIT 21`).all<{
-      id: string; bank_name: string; suffix: string; active: number; verified: number; version: number; revision: number; permit_until: string | null;
+  const { results } = await c.env.SHOP_DB.prepare(`SELECT m.id, m.bank_name, CASE WHEN length(m.account_or_card) > 4 THEN substr(m.account_or_card, -4) ELSE '' END AS suffix,
+      m.active, m.verified, m.version, m.revision, a.valid_until AS permit_until, a.bank_authorization_ref IS NOT NULL AS permit_document
+    FROM receiving_methods m LEFT JOIN receiving_method_approvals a ON a.receiving_method_id = m.id AND a.version = m.version
+    ORDER BY m.updated_at DESC, m.id DESC LIMIT 21`).all<{
+      id: string; bank_name: string; suffix: string; active: number; verified: number; version: number; revision: number; permit_until: string | null; permit_document: number;
     }>();
   // Asked for by the panel only: the Shop's own page keeps the answer it knows.
   const permit = c.req.query("include") === "permit";
   return c.json({ methods: results.slice(0, 20).map((item) => ({
     id: item.id, bank_name: item.bank_name, account_or_card: `•••• ${item.suffix}`, active: item.active === 1,
-    verified: item.verified === 1, version: item.version, revision: item.revision, ...(permit ? { permit_until: item.permit_until } : {}),
+    verified: item.verified === 1, version: item.version, revision: item.revision, ...(permit ? { permit_until: item.permit_until, permit_document: item.permit_document === 1 } : {}),
   })), more: results.length > 20 }, 200, { "Cache-Control": "private, no-store" });
 });
 
