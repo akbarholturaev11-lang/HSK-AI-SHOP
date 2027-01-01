@@ -16,6 +16,7 @@ import { journalEntry, spendStepUpReceipt } from "../db";
 import { loadEvidence } from "../evidence/store";
 import { quarantinedSql } from "../recovery/gates";
 import { customCheckoutPolicyEligible } from "./checkout-authority";
+import { CHECKOUT_POLICY_RELEASE } from "./checkout-policy-release";
 
 export const RECORD_TERMS = "checkout_terms.record", END_TERMS = "checkout_terms.end";
 export const CHECKOUT_TERMS_TARGET = "shop-checkout-terms";
@@ -86,6 +87,11 @@ export async function recordCheckoutTerms(db: D1Database, p: Principal, key: str
   const v = parsed.data;
   const { done, hash } = await begin(db, p, RECORD_TERMS, key, v);
   if (done) return done;
+  // Temporary release hold: preserve the already-live commerce requirements.
+  // 0105's record format stays intact; do not activate the relaxed policy
+  // until the separate business release is expressly approved.
+  if ((!CHECKOUT_POLICY_RELEASE.unreviewedTerms && !v.reviewed_by_scholar_and_lawyer) ||
+      (!CHECKOUT_POLICY_RELEASE.sellerDocumentOptional && v.seller_evidence_ref === null)) return { outcome: "state_conflict" };
   // What the text rests on: the reviewers' conclusion, or its own document when nobody reviewed it.
   const basis = v.reviewed_by_scholar_and_lawyer ? v.review_evidence_ref : v.terms_evidence_ref, seller = v.seller_evidence_ref;
   if (Date.parse(v.valid_until) <= Date.now() || basis === seller) return { outcome: "invalid_request" };

@@ -181,9 +181,11 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
       reviewed_by_scholar_and_lawyer:false,terms_evidence_ref:terms,seller_evidence_ref:null,payment_collection_approved:true,entrusted_freight_approved:true,valid_until:at(100) };
     const recorded = await call("/api/v1/owner/checkout-terms",ownerToken.token,body,"fixture-terms-not-reviewed",true,
       {"X-Step-Up-Receipt":await panel.receipt("checkout_terms.record","shop-checkout-terms",body)});
-    expect(await recorded.json()).toEqual({version:1});
-    expect(await db.prepare("SELECT reviewed_by_scholar_and_lawyer AS reviewed,seller_evidence_ref,approved_by FROM custom_checkout_policy_versions").first())
-      .toEqual({reviewed:0,seller_evidence_ref:null,approved_by:owner});
+    expect(recorded.status).toBe(409);
+    expect(await db.prepare("SELECT count(*) AS n FROM custom_checkout_policy_versions").first("n")).toBe(0);
+    expect((await call(`${adminPath}/issuance`,ownerToken.token,send,"fixture-held-owner-policy")).status).toBe(409);
+    expect(await db.prepare("SELECT count(*) AS n FROM quote_versions WHERE order_id=?").bind(inquiry.order.id).first("n")).toBe(0);
+    return;
   }
   await approveContracts(collect,carrierDelivery,unreviewed);
   if (mode==="exact"){
@@ -321,6 +323,10 @@ it.each(["unconfigured","partial_excess","exact","refund","refund_parts","refund
     const activate={state:"active",expected_revision:1,policy_version:1,bank_authorization_ref:unreviewed?null:bankApproval,authorization_valid_until:at(48),
       checked_exact_bank_and_account:true,approved_for_commercial_receipts:!unreviewed};
     expect((await call(updatePath,login.token,activate,"fixture-no-bank-approval")).status).toBe(403);
+    const noPaper={...activate,bank_authorization_ref:null,approved_for_commercial_receipts:false};
+    const missingPaperReceipt=await proof("receiving.activate_method",method.id,noPaper);
+    expect((await call(updatePath,login.token,noPaper,"fixture-bank-paper-hold",true,missingPaperReceipt)).status).toBe(409);
+    expect(await db.prepare("SELECT count(*) n FROM receiving_method_approvals").first("n")).toBe(0);
     const native=await proof("receiving.activate_method",method.id,activate);
     expect((await call(updatePath,login.token,{...activate,bank_authorization_ref:terms,approved_for_commercial_receipts:true},"fixture-wrong-bank-approval",true,native)).status).toBe(403);
     // Without the paper nobody can say that the bank allowed it, and with it the owner has to.
