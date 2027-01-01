@@ -93,6 +93,12 @@ describe("step 5.3 — verified non-discounted source costing and 12/24h checks"
     });
     await db.prepare("UPDATE offers SET expires_at='2027-01-01T00:00:00.000Z' WHERE id=?").bind(offer).run();
     expect((await scheduleDueSourceChecks(db, owner, {keyPrefix:key("laklak"),skuId:sku,now:NOW})).laklak_checks).toEqual([]);
+    // Production shape: public product shell but offer intentionally withdrawn.
+    await db.prepare("UPDATE offers SET status='UNPUBLISHED',expires_at='2026-12-17T08:00:00.000Z' WHERE id=?").bind(offer).run();
+    expect((await scheduleDueSourceChecks(db, owner, {keyPrefix:key("held"),skuId:sku,now:NOW})).laklak_checks)
+      .toEqual([{offer_id:offer,sku_id:sku,job_id:null,outcome:"held_for_owner"}]);
+    expect((await scheduleSystemDueSourceChecks(db, NOW)).laklak_checks).toEqual([]);
+    expect(await db.prepare("SELECT status FROM offers WHERE id=?").bind(offer).first()).toEqual({status:"UNPUBLISHED"});
   });
 
   it("uses normal payable CNY 12 (1200) instead of temporary coupon CNY 11 (1100) and keeps material_revision stable on coupon-only changes", async () => {

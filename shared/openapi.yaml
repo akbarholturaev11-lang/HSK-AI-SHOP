@@ -1225,7 +1225,7 @@ paths:
                         offer_id: { type: string }
                         sku_id: { type: string }
                         job_id: { type: [string, "null"] }
-                        outcome: { type: string, enum: [scheduled, deduplicated, requires_routine_scope] }
+                        outcome: { type: string, enum: [scheduled, deduplicated, requires_routine_scope, held_for_owner] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }

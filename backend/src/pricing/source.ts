@@ -374,7 +374,7 @@ export interface ScheduleSourceChecksResult {
   skipped_fresh: string[];
   skipped_covered: string[];
   skipped_unsupported: string[];
-  laklak_checks: { offer_id: string; sku_id: string; job_id: string | null; outcome: "scheduled" | "deduplicated" | "requires_routine_scope" }[];
+  laklak_checks: { offer_id: string; sku_id: string; job_id: string | null; outcome: "scheduled" | "deduplicated" | "requires_routine_scope" | "held_for_owner" }[];
 }
 
 function isFreshVerifiedCostRow(row: SourceCostRow, nowIso: string): boolean {
@@ -552,14 +552,22 @@ export async function scheduleDueSourceChecks(
   // A LakLak retail offer has its own observation and may have no supplier
   // record at all. Never treat a China cost check as confirming this price.
   const retail = await db.prepare(
-    `SELECT o.id, o.sku_id, o.destination_ref, o.revision
+    `SELECT o.id, o.sku_id, o.destination_ref, o.revision, o.status, p.status AS product_status
      FROM offers o JOIN skus s ON s.id=o.sku_id JOIN products p ON p.id=s.product_id
-     WHERE o.channel='laklak' AND o.status='PUBLISHED' AND s.status='ACTIVE' AND p.status='PUBLISHED'
-       AND (o.expires_at IS NULL OR o.expires_at <= ?) ${input.skuId ? "AND o.sku_id=?" : ""}
+     WHERE o.channel='laklak' AND s.status='ACTIVE' AND (
+       (o.status='PUBLISHED' AND p.status='PUBLISHED' AND (o.expires_at IS NULL OR o.expires_at <= ?))
+       ${input.skuId ? "OR o.status='UNPUBLISHED' OR p.status='UNPUBLISHED'" : ""})
+       ${input.skuId ? "AND o.sku_id=?" : ""}
      ORDER BY o.id`).bind(nowIso, ...(input.skuId ? [input.skuId] : [])).all<{
-       id: string; sku_id: string; destination_ref: string | null; revision: number
+       id: string; sku_id: string; destination_ref: string | null; revision: number; status: string; product_status: string
      }>();
   for (const offer of retail.results) {
+    // Explain the real, already-withdrawn SKU on explicit lookup, but do not
+    // draw it into periodic work or let fresh public stock reopen the hold.
+    if (offer.status === "UNPUBLISHED" || offer.product_status === "UNPUBLISHED") {
+      empty.laklak_checks.push({ offer_id: offer.id, sku_id: offer.sku_id, job_id: null, outcome: "held_for_owner" });
+      continue;
+    }
     if (!isDirectLaklakProductUrl(offer.destination_ref)) continue;
     if (principal.kind === "agent" && !principal.scopes.includes("routine.work")) {
       empty.laklak_checks.push({ offer_id: offer.id, sku_id: offer.sku_id, job_id: null, outcome: "requires_routine_scope" });
