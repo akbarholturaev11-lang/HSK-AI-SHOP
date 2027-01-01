@@ -58,11 +58,15 @@ Salam MUST cover eligible sufficiently specified fungible goods, fixed total, de
 - **THEN** no valid Salam is asserted or supplier purchase authorized; actual funds remain reconciled and protected; full capital, definite terms and scholar-reviewed formation are required
 
 ### Requirement: S01.03 Principal and halal eligibility
-Custom MUST use disclosed purchasing agency, principal-owned goods, agreed fee and authorized expense scope; no hidden spread, unauthorized substitution or undisclosed supplier benefit. The owner may use agency terms that no scholar or lawyer has reviewed (owner, 2027-01-01); the record MUST then say that nobody reviewed them and MUST NOT claim a review, a document or a permission that is not there. All channels MUST reject prohibited/doubtful goods, riba, deception and paid-chance rewards pending qualified review.
+Custom MUST use disclosed purchasing agency, principal-owned goods, agreed fee and authorized expense scope; no hidden spread, unauthorized substitution or undisclosed supplier benefit. Agency terms nobody has reviewed MUST be recorded as exactly that. All channels MUST reject prohibited/doubtful goods, riba, deception and paid-chance rewards pending qualified review.
 
 #### Scenario: S01.03 Principal and halal eligibility acceptance
 - **WHEN** An agent proposes an unverified installment option or customer-owned listing
 - **THEN** block affected publication/activation; record evidence for qualified scholar/legal review; no self-certification.
+
+#### Scenario: S01.03 Owner uses agency terms without a review
+- **WHEN** The owner puts agency terms to use that no scholar or lawyer has reviewed (owner, 2027-01-01)
+- **THEN** the record says that nobody reviewed them and claims no review, document or permission that is not there
 
 ### Requirement: S01.04 Delivered price and agency freight
 Catalog goods from China MUST show an approximate price of the goods and follow the Custom rules: exact price, fee as a sum, freight and terms before any payment, no resale margin (owner, 2026-12-29). Salam MUST fix TJS delivered total by supported locality/service before formation, including all mandatory freight to agreed warehouse. Actual freight is seller expense. Custom uses direct customer carrier payment or sufficient verified specifically authorized entrusted funds; no Shop advance.
