@@ -160,6 +160,7 @@ export const CATALOG_COMMANDS = {
   "post.save": { write: true, args: savePostRequestSchema },
   "product.draft": { write: true, args: mcpCatalogDraftArgsSchema.omit({ operation_key: true }).strict() },
   "offer.create": { write: true, args: createOfferRequestSchema },
+  "offer.preview": { write: false, args: z.object({ offer_id: id("ofr") }).strict() },
   "offer.publish": { write: true, args: publishWebsiteOfferRequestSchema.extend({ offer_id: id("ofr") }).strict() },
   "intake.search": { write: false, args: z.object({ q: z.string().max(160).optional() }).strict() },
   "intake.list": { write: false, args: none },
@@ -187,6 +188,7 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   post_save: { command: "post.save", description: "Queue one organic social post for a published Shop product to the accounts the owner named. Price and stock are checked now and again right before posting; out-of-stock or changed-price posts are held automatically. Stays off until social posting is enabled and accounts are named." },
   catalog_create_product_draft: { command: "product.draft", description: "Create a private educational product draft after checking the Shop catalog. Does not verify a supplier, create an offer, or publish. Retry with the identical operation key and arguments." },
   catalog_create_offer: { command: "offer.create", description: "Create a private DRAFT offer for one SKU on one channel. The owner sets the LakLak price and stock." },
+  catalog_preview_offer: { command: "offer.preview", description: "Read what would block this exact China or LakLak offer without changing products, reserving stock, sending notifications or publishing. A LakLak verification job targets this offer id." },
   catalog_publish_offer: { command: "offer.publish", description: "Put a prepared offer on the Shop website. The server checks price, margin, stock, photo and freshness again and refuses with the reasons. Call with dry_run true first." },
   intake_search_products: { command: "intake.search", description: "Find an existing product by name or code for an intake." },
   intake_list: { command: "intake.list", description: "List the 50 latest intakes with what each still misses." },
@@ -197,7 +199,7 @@ export const MCP_CATALOG_TOOLS: Record<string, { command: CatalogCommandName; de
   media_bind: { command: "media.bind", description: "Attach an uploaded photo to a SKU without putting it on the website; product_save does both." },
   source_get: { command: "source.get", description: "Read one supplier source with its link and exact variant, for example the target of a catalog.source_check job." },
   source_observe: { command: "source.observe", description: "Record what the supplier page shows now, with a screenshot as evidence. Give the full terms: a term left out becomes unknown. The variant must match exactly." },
-  source_schedule_checks: { command: "source.schedule_checks", description: "Queue one catalog.source_check job per source whose 12 or 24 hour check is due. Repeating it in the same window adds nothing." },
+  source_schedule_checks: { command: "source.schedule_checks", description: "Queue due 12/24-hour supplier checks and check expired published LakLak listings from offers even without a monitored supplier row. Repeating a check adds no second job." },
   source_cost: { command: "source.cost", description: "Read the lowest verified, still fresh supplier cost for a quantity of one SKU." },
 };
 

@@ -1069,6 +1069,7 @@ owner.post("/sources/schedule-checks", async (c) => {
       skipped_fresh: r.skipped_fresh,
       skipped_covered: r.skipped_covered,
       skipped_unsupported: r.skipped_unsupported,
+      laklak_checks: r.laklak_checks,
     },
     200,
   );

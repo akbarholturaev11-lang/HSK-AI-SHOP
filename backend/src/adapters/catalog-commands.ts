@@ -12,7 +12,7 @@ import {
 import { authorize, type Principal } from "../auth/policy";
 import { createOffer, createProduct, type CatalogDenial } from "../catalog";
 import { getAdminProduct, listAdminProducts } from "../catalog/admin";
-import { createD1PricePolicy, publishWebsiteOffer } from "../catalog/publication";
+import { createD1PricePolicy, loadOfferContext, publishWebsiteOffer } from "../catalog/publication";
 import { observeSource, readSource, type SourceTerms } from "../catalog/sources";
 import { saveProduct } from "../catalog/save-product";
 import { listAgentPosts, saveAgentPost } from "../marketing/agent-post";
@@ -147,6 +147,21 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
     const r = await createOffer(db, p, { key, skuId: d.sku_id, channel: d.channel });
     return r.outcome === "applied" || r.outcome === "replayed" ? ok({ offer_id: r.offerId }, r.outcome === "applied" ? 201 : 200) : denied(r.outcome);
   },
+  "offer.preview": async (db, p, d) => {
+    if (p.kind !== "agent" || !p.scopes.includes("catalog.prepare")) return fail("forbidden");
+    const row = await loadOfferContext(db, d.offer_id);
+    if (!row) return fail("not_found");
+    // Fixed true, not caller-controlled: use exactly the live checks, including
+    // owner hold and today's limit, but never reach the publication journal.
+    const r = await publishWebsiteOffer(db, p, {
+      key: "read-only-offer-preview", offerId: row.offer_id,
+      expectedRevision: row.offer_revision, dryRun: true, pricePolicy: createD1PricePolicy(db),
+    });
+    if (r.outcome === "dry_run") return ok({ evaluation: r.evaluation, revision: row.offer_revision,
+      changed: false, ...(row.offer_channel === "laklak" ? { listing_url: row.offer_destination_ref } : {}) });
+    if (r.outcome === "conflict" || r.outcome === "not_found" || r.outcome === "forbidden" || r.outcome === "unauthorized") return denied(r.outcome);
+    return fail("state_conflict");
+  },
   "offer.publish": async (db, p, d, key) => {
     const r = await publishWebsiteOffer(db, p, {
       key,
@@ -232,7 +247,7 @@ const RUN: { [N in CatalogCommandName]: Run<N> } = {
       ...(d.sku_id === undefined ? {} : { skuId: d.sku_id }),
     });
     if (r.outcome !== "ok") return fail(r.outcome === "revoked" ? "unauthorized" : r.outcome);
-    return ok({ scheduled: r.scheduled, deduplicated: r.deduplicated, skipped_fresh: r.skipped_fresh, skipped_covered: r.skipped_covered, skipped_unsupported: r.skipped_unsupported });
+    return ok({ scheduled: r.scheduled, deduplicated: r.deduplicated, skipped_fresh: r.skipped_fresh, skipped_covered: r.skipped_covered, skipped_unsupported: r.skipped_unsupported, laklak_checks: r.laklak_checks });
   },
   "source.cost": async (db, p, d) => {
     if (!p.scopes.includes("catalog.prepare")) return fail("forbidden");

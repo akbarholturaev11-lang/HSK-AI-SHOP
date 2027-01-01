@@ -1216,6 +1216,16 @@ paths:
                   skipped_fresh: { type: array, items: { type: string } }
                   skipped_covered: { type: array, items: { type: string } }
                   skipped_unsupported: { type: array, items: { type: string } }
+                  laklak_checks:
+                    type: array
+                    items:
+                      type: object
+                      required: [offer_id, sku_id, job_id, outcome]
+                      properties:
+                        offer_id: { type: string }
+                        sku_id: { type: string }
+                        job_id: { type: [string, "null"] }
+                        outcome: { type: string, enum: [scheduled, deduplicated, requires_routine_scope, held_for_owner] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }

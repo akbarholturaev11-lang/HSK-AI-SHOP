@@ -62,30 +62,25 @@ it("records the reviewed terms once, with the documents and a passkey for exactl
   expect(await db.prepare("SELECT approved_by, terms_evidence_ref FROM custom_checkout_policy_versions").first()).toEqual({ approved_by: owner, terms_evidence_ref: ev("review-1") });
 });
 
-it("records terms that nobody reviewed as exactly that, and a later review as a new version", async () => {
-  const unsaid = { expected_version: 0, seller_legal_name: "Fixture seller", terms_tj: "Шартҳо", terms_ru: "Условия", terms_evidence_ref: ev("review-1"),
-    payment_collection_approved: true, entrusted_freight_approved: false, valid_until: at(300), reviewed_by_scholar_and_lawyer: false };
-  const own = { ...unsaid, seller_evidence_ref: null };
-  expect(await code(await send({ ...own, reviewed_by_scholar_and_lawyer: true }, "checkout-terms-false-claim"))).toBe("invalid_request");
-  expect(await code(await send(unsaid, "checkout-terms-no-word-on-seller"))).toBe("invalid_request");
-  expect(await code(await send({ ...own, terms_evidence_ref: ev("slip") }, "checkout-terms-own-wrong-kind"))).toBe("invalid_request");
-  expect(await code(await send({ ...own, seller_evidence_ref: ev("agents") }, "checkout-terms-own-foreign-seller"))).toBe("invalid_request");
-  expect(await code(await send(own, "checkout-terms-own-no-passkey", null))).toBe("step_up_required");
-  // A passkey given for reviewed terms does not cover these.
-  expect(await code(await send(own, "checkout-terms-own-other-claim", terms()))).toBe("step_up_required");
-  expect(await live()).toBe(0);
+it("keeps unreviewed terms and missing seller documents on release hold even with a native approval", async () => {
+  const own = { expected_version:0,seller_legal_name:"Fixture seller",terms_tj:"Шартҳо",terms_ru:"Условия",terms_evidence_ref:ev("review-1"),
+    payment_collection_approved:true,entrusted_freight_approved:false,valid_until:at(300),reviewed_by_scholar_and_lawyer:false,seller_evidence_ref:null };
+  expect(await code(await send(own, "checkout-terms-unreviewed-hold"))).toBe("state_conflict");
+  expect(await code(await send({ ...own, seller_evidence_ref: ev("seller") }, "checkout-terms-unreviewed-with-seller-hold"))).toBe("state_conflict");
+  expect(await code(await send(terms({ seller_evidence_ref: null }), "checkout-terms-missing-seller-hold"))).toBe("state_conflict");
+  expect([await read(),await live()]).toEqual([null,0]);
 
-  expect(await code(await send(own, "checkout-terms-own-decision"))).toBe("ok");
-  expect([await read(), await live()]).toMatchObject([{ version: 1, state: "active", reviewed_by_scholar_and_lawyer: false, seller_document: false }, 1]);
-  expect(await db.prepare("SELECT approved_by, reviewed_by_scholar_and_lawyer AS reviewed, terms_evidence_ref, seller_evidence_ref FROM custom_checkout_policy_versions").first())
-    .toEqual({ approved_by: owner, reviewed: 0, terms_evidence_ref: ev("review-1"), seller_evidence_ref: null });
-  // Nobody turns it into a review afterwards, and nobody writes a version without saying which it is.
+  // A record made under the applied schema cannot authorize funding under the
+  // held policy. Preserve its truth/history, but never treat it as eligible.
+  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,reviewed_by_scholar_and_lawyer,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until)
+    VALUES (1,'Fixture seller','TJ','RU',0,?,NULL,?,?,?)`).bind(ev("review-1"),owner,at(-1),at(300)).run();
+  expect(await read()).toMatchObject({version:1,reviewed_by_scholar_and_lawyer:false,seller_document:false});
+  expect(await live()).toBe(0);
   await expect(db.prepare("UPDATE custom_checkout_policy_versions SET reviewed_by_scholar_and_lawyer = 1, revoked_at = ?").bind(at(0)).run()).rejects.toThrow("custom_checkout_policy_immutable");
   await expect(db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,approved_by,effective_at,valid_until)
-    VALUES (2,'Fixture seller','TJ','RU',?,?,?,?)`).bind(ev("review-2"), owner, at(0), at(9)).run()).rejects.toThrow("NOT NULL");
-
-  expect(await code(await send(terms({ expected_version: 1, review_evidence_ref: ev("review-2") }), "checkout-terms-reviewed-later"))).toBe("ok");
-  expect(await read()).toMatchObject({ version: 2, state: "active", reviewed_by_scholar_and_lawyer: true, seller_document: true });
+    VALUES (2,'Fixture seller','TJ','RU',?,?,?,?)`).bind(ev("review-2"),owner,at(0),at(9)).run()).rejects.toThrow("NOT NULL");
+  expect(await code(await send(terms({expected_version:1,review_evidence_ref:ev("review-2")}),"checkout-terms-reviewed-later"))).toBe("ok");
+  expect(await live()).toBe(1);
 });
 
 it("replaces the terms with a new version and ends them, never changes one", async () => {

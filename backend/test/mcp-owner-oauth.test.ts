@@ -114,7 +114,7 @@ it("binds exact native owner passkey, PKCE and audience; OAuth cannot publish or
  expect(await count("mcp_oauth_refresh_tokens")).toBe(1);
  const tools=await request(endpoint,rpc,bearer(t.access_token));expect(tools.status).toBe(200);
  const names=(await tools.json() as {result:{tools:{name:string}[]}}).result.tools.map(x=>x.name);
- expect(names).toContain("job_list");expect(names).toContain("catalog_create_product_draft");expect(names).not.toContain("catalog_publish_offer");
+ expect(names).toContain("job_list");expect(names).toContain("catalog_create_product_draft");expect(names).not.toContain("catalog_publish_offer");expect(names).toContain("catalog_preview_offer");
  const publish=await request(endpoint,{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"catalog_publish_offer",arguments:{}}},bearer(t.access_token));
  expect(await publish.json()).toMatchObject({result:{isError:true,structuredContent:{error:{code:"forbidden"}}}});
  expect((await request("/api/v1/agent/jobs",undefined,bearer(t.access_token))).status).toBe(401);

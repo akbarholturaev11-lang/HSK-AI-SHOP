@@ -113,7 +113,7 @@ interface OfferJoinRow {
   product_revision: number;
 }
 
-async function loadOfferContext(db: D1Database, offerId: string): Promise<OfferJoinRow | null> {
+export async function loadOfferContext(db: D1Database, offerId: string): Promise<OfferJoinRow | null> {
   if (!OFFER_ID.test(offerId)) return null;
   return db
     .prepare(

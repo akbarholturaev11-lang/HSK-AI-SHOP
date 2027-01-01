@@ -5,6 +5,7 @@ import { CURRENT_LEGAL_DOCS } from "../auth/terms";
 import { recoverableFxGate } from "./checkout-fx-gate";
 import { quarantinedSql, WORKERS_LOCKED_SQL } from "../recovery/gates";
 import { LIVE_OWNER_SQL } from "../auth/owner-guard";
+import { CHECKOUT_POLICY_RELEASE } from "./checkout-policy-release";
 
 export const newShopOrderAllowed = `NOT EXISTS (SELECT 1 FROM shop_pauses WHERE id = 'new_orders' AND active = 1) AND NOT ${WORKERS_LOCKED_SQL}`;
 export const customCheckoutCurrentDocs = [CURRENT_LEGAL_DOCS.termsVersion, CURRENT_LEGAL_DOCS.privacyVersion];
@@ -22,6 +23,9 @@ export const customCheckoutCustomerEligible = `c.status = 'active' AND c.terms_v
 export const customCheckoutPolicyEligible = `policy.version = (SELECT max(p.version) FROM custom_checkout_policy_versions p
   WHERE julianday(p.effective_at) <= julianday('now'))
   AND policy.revoked_at IS NULL AND julianday(policy.valid_until) > julianday('now')
+  -- Preserve the last released eligibility policy while migration 0105 stays applied.
+  AND (${CHECKOUT_POLICY_RELEASE.unreviewedTerms ? "1" : "policy.reviewed_by_scholar_and_lawyer = 1"})
+  AND (${CHECKOUT_POLICY_RELEASE.sellerDocumentOptional ? "1" : "policy.seller_evidence_ref IS NOT NULL"})
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.terms_evidence_ref AND e.kind = 'supplier_document'
     AND e.owner_kind = 'owner' AND e.owner_ref = policy.approved_by AND NOT ${quarantinedSql("evidence", "e.id")})
   AND (policy.seller_evidence_ref IS NULL OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.seller_evidence_ref AND e.kind = 'supplier_document'

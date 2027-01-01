@@ -21,6 +21,7 @@ import type {
   SourcePriceBasis,
   VerifiedSourceCost,
 } from "@hsk-ai-shop/shared";
+import { isDirectLaklakProductUrl } from "../catalog/offers";
 import { payloadHash } from "../auth/operator";
 import { actorLabel, authorize, pauseScopesFor, type Principal } from "../auth/policy";
 import { journalEntry } from "../db";
@@ -373,6 +374,7 @@ export interface ScheduleSourceChecksResult {
   skipped_fresh: string[];
   skipped_covered: string[];
   skipped_unsupported: string[];
+  laklak_checks: { offer_id: string; sku_id: string; job_id: string | null; outcome: "scheduled" | "deduplicated" | "requires_routine_scope" | "held_for_owner" }[];
 }
 
 function isFreshVerifiedCostRow(row: SourceCostRow, nowIso: string): boolean {
@@ -405,6 +407,7 @@ export async function scheduleDueSourceChecks(
     skipped_fresh: [],
     skipped_covered: [],
     skipped_unsupported: [],
+    laklak_checks: [],
   };
 
   const now = input.now ?? new Date();
@@ -546,6 +549,48 @@ export async function scheduleDueSourceChecks(
     }
   }
 
+  // A LakLak retail offer has its own observation and may have no supplier
+  // record at all. Never treat a China cost check as confirming this price.
+  const retail = await db.prepare(
+    `SELECT o.id, o.sku_id, o.destination_ref, o.revision, o.status, p.status AS product_status
+     FROM offers o JOIN skus s ON s.id=o.sku_id JOIN products p ON p.id=s.product_id
+     WHERE o.channel='laklak' AND s.status='ACTIVE' AND (
+       (o.status='PUBLISHED' AND p.status='PUBLISHED' AND (o.expires_at IS NULL OR o.expires_at <= ?))
+       ${input.skuId ? "OR o.status='UNPUBLISHED' OR p.status='UNPUBLISHED'" : ""})
+       ${input.skuId ? "AND o.sku_id=?" : ""}
+     ORDER BY o.id`).bind(nowIso, ...(input.skuId ? [input.skuId] : [])).all<{
+       id: string; sku_id: string; destination_ref: string | null; revision: number; status: string; product_status: string
+     }>();
+  for (const offer of retail.results) {
+    // Explain the real, already-withdrawn SKU on explicit lookup, but do not
+    // draw it into periodic work or let fresh public stock reopen the hold.
+    if (offer.status === "UNPUBLISHED" || offer.product_status === "UNPUBLISHED") {
+      empty.laklak_checks.push({ offer_id: offer.id, sku_id: offer.sku_id, job_id: null, outcome: "held_for_owner" });
+      continue;
+    }
+    if (!isDirectLaklakProductUrl(offer.destination_ref)) continue;
+    if (principal.kind === "agent" && !principal.scopes.includes("routine.work")) {
+      empty.laklak_checks.push({ offer_id: offer.id, sku_id: offer.sku_id, job_id: null, outcome: "requires_routine_scope" });
+      continue;
+    }
+    const created = await createJob(db, principal, {
+      key: `${input.keyPrefix}_lk_${offer.id.slice(4)}`.slice(0, 128),
+      kind: "catalog.laklak_check", targetKind: "offer", targetRef: offer.id,
+      businessKey: `laklakchk:${offer.id}:${offer.revision}`, runner: "agent", agentScope: "routine.work",
+      priority: "price_check", now,
+      ...(input.inheritPriority === undefined ? {} : { inheritPriority: input.inheritPriority }),
+      ...(input.systemNoCredential === true ? { systemNoCredential: true } : {}),
+    });
+    if (created.outcome === "applied" || created.outcome === "replayed" || created.outcome === "duplicate") {
+      const jobId = "job" in created ? created.job.id : created.jobId;
+      if (jobId) empty.laklak_checks.push({ offer_id: offer.id, sku_id: offer.sku_id, job_id: jobId,
+        outcome: created.outcome === "applied" ? "scheduled" : "deduplicated" });
+    } else if (created.outcome === "forbidden" || created.outcome === "paused" || created.outcome === "revoked") {
+      return { outcome: created.outcome, ...empty };
+    } else {
+      return { outcome: "invalid_request", ...empty };
+    }
+  }
   return { outcome: "ok", ...empty };
 }
 
