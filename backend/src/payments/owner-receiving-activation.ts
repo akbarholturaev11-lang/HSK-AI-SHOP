@@ -33,7 +33,7 @@ const output = z.object({ version: revision, revision, active: z.boolean() }).st
 export const eligibleReviewedReceivingMethod = `EXISTS (SELECT 1 FROM receiving_method_approvals approval
   WHERE approval.receiving_method_id = r.id AND approval.version = r.version AND approval.policy_version = policy.version
     AND julianday(approval.valid_until) > julianday('now')
-    -- Preserve pre-0105 bank documentary proof as an eligibility condition.
+    -- A switch that is off asks for the bank paper again.
     AND (${CHECKOUT_POLICY_RELEASE.bankDocumentOptional ? "1" : "approval.bank_authorization_ref IS NOT NULL"})
     AND (approval.bank_authorization_ref IS NULL OR EXISTS (SELECT 1 FROM evidence_objects ev WHERE ev.id = approval.bank_authorization_ref
       AND ev.kind = 'supplier_document' AND ev.owner_kind = 'owner' AND ev.owner_ref = approval.verified_by AND NOT ${quarantinedSql("evidence", "ev.id")})))`;
@@ -68,7 +68,7 @@ export async function changeReviewedReceivingMethod(
     if (!old.result) return { outcome:"state_conflict" } as const;
     return { outcome:"saved", method: output.parse(JSON.parse(old.result)) } as const;
   }
-  // This release does not activate the separate bank-paper exemption.
+  // Only while the bank's paper is asked for (checkout-policy-release.ts).
   if (!CHECKOUT_POLICY_RELEASE.bankDocumentOptional && v.state === "active" && v.bank_authorization_ref === null) return { outcome:"state_conflict" } as const;
   if (method.revision !== v.expected_revision) return { outcome:"revision_conflict" } as const;
   if ((v.state === "active" && method.active === 1) || (v.state === "inactive" && method.active !== 1)) return { outcome:"state_conflict" } as const;

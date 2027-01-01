@@ -23,7 +23,7 @@ export const customCheckoutCustomerEligible = `c.status = 'active' AND c.terms_v
 export const customCheckoutPolicyEligible = `policy.version = (SELECT max(p.version) FROM custom_checkout_policy_versions p
   WHERE julianday(p.effective_at) <= julianday('now'))
   AND policy.revoked_at IS NULL AND julianday(policy.valid_until) > julianday('now')
-  -- Preserve the last released eligibility policy while migration 0105 stays applied.
+  -- A switch that is off asks for the review or the seller document again.
   AND (${CHECKOUT_POLICY_RELEASE.unreviewedTerms ? "1" : "policy.reviewed_by_scholar_and_lawyer = 1"})
   AND (${CHECKOUT_POLICY_RELEASE.sellerDocumentOptional ? "1" : "policy.seller_evidence_ref IS NOT NULL"})
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.id = policy.terms_evidence_ref AND e.kind = 'supplier_document'
