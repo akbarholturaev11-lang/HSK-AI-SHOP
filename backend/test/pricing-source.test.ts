@@ -75,6 +75,26 @@ describe("step 5.3 — verified non-discounted source costing and 12/24h checks"
     await mf?.dispose();
   });
 
+  it("queues one exact expired published LakLak offer with no monitored supplier row; never touches the offer", async () => {
+    const sku = await seedSku("retail-notebooks");
+    const offer = "ofr_LaklakRetailCheck000001";
+    const timestamp = NOW.toISOString();
+    await db.prepare("UPDATE products SET status='PUBLISHED' WHERE id=(SELECT product_id FROM skus WHERE id=?)").bind(sku).run();
+    await db.prepare(`INSERT INTO offers (id,sku_id,channel,status,destination_ref,observed_at,expires_at,created_by,created_at,updated_at,last_operation_key)
+      VALUES (?,?,'laklak','PUBLISHED','https://laklak.tj/ru/products/78901',?,?, 'owner:fixture',?,?,'fixture')`)
+      .bind(offer,sku,"2026-12-14T08:00:00.000Z","2026-12-17T08:00:00.000Z",timestamp,timestamp).run();
+    const first = await scheduleDueSourceChecks(db, owner, { keyPrefix: key("laklak"), skuId: sku, now: NOW });
+    expect(first).toMatchObject({ outcome: "ok", scheduled: [], laklak_checks: [{ outcome: "scheduled", sku_id: sku, offer_id: offer }] });
+    const second = await scheduleSystemDueSourceChecks(db, NOW);
+    expect(second.laklak_checks).toEqual([{ ...first.laklak_checks[0], outcome: "deduplicated" }]);
+    expect(await db.prepare("SELECT status,revision FROM offers WHERE id=?").bind(offer).first()).toEqual({status:"PUBLISHED",revision:1});
+    expect(await db.prepare("SELECT kind,target_ref,agent_scope FROM agent_jobs WHERE id=?").bind(first.laklak_checks[0]?.job_id).first()).toEqual({
+      kind:"catalog.laklak_check", target_ref:offer, agent_scope:"routine.work",
+    });
+    await db.prepare("UPDATE offers SET expires_at='2027-01-01T00:00:00.000Z' WHERE id=?").bind(offer).run();
+    expect((await scheduleDueSourceChecks(db, owner, {keyPrefix:key("laklak"),skuId:sku,now:NOW})).laklak_checks).toEqual([]);
+  });
+
   it("uses normal payable CNY 12 (1200) instead of temporary coupon CNY 11 (1100) and keeps material_revision stable on coupon-only changes", async () => {
     const skuId = await seedSku();
     const ev1 = await seedEvidence("costing01");

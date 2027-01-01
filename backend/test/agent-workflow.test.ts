@@ -163,6 +163,10 @@ describe("agent work on a catalog job over MCP", () => {
     draft = (await ok<{ draft: IntakeDraft }>("beta", "intake_resume", { operation_key: key(), job_id: draft.job_id, expected_revision: draft.revision, ...facts })).draft;
     expect(draft).toMatchObject({ state: "SUCCEEDED", sku_id: expect.any(String), offer_id: expect.any(String), source_id: expect.any(String) });
     await ok("beta", "media_bind", { operation_key: key(), sku_id: draft.sku_id, evidence_id: first });
+    const snapshot = () => db.prepare("SELECT status,revision,last_operation_key FROM offers WHERE id=?").bind(draft.offer_id).first();
+    const before = await snapshot();
+    expect(await ok("beta", "catalog_preview_offer", { offer_id: draft.offer_id })).toMatchObject({ changed: false, evaluation: { eligible: false, channel: "china" } });
+    expect(await snapshot()).toEqual(before);
     const publish = await tool("beta", "catalog_publish_offer", { operation_key: key(), offer_id: draft.offer_id, expected_revision: 1 });
     expect(publish.isError).toBe(true);
     expect(publish.structuredContent).toMatchObject({ error: { code: "state_conflict" }, blocked: true, evaluation: expect.any(Object) });

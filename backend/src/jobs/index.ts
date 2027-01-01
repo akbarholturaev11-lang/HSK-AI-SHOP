@@ -476,8 +476,8 @@ export async function claimJob(db: D1Database, principal: Principal, input: Clai
     if (principal.mcpOAuth) {
       // It ends with a new screenshot and not every remote host can take one, so
       // the screenshot comes first and the job is then claimed by its id.
-      sql += input.jobId === undefined ? " AND kind <> 'catalog.source_check'"
-        : " AND (kind <> 'catalog.source_check' OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.owner_kind = 'agent' AND e.owner_ref = ? AND e.created_at > agent_jobs.created_at))";
+      sql += input.jobId === undefined ? " AND kind NOT IN ('catalog.source_check', 'catalog.laklak_check')"
+        : " AND (kind NOT IN ('catalog.source_check', 'catalog.laklak_check') OR EXISTS (SELECT 1 FROM evidence_objects e WHERE e.owner_kind = 'agent' AND e.owner_ref = ? AND e.created_at > agent_jobs.created_at))";
       if (input.jobId !== undefined) params.push(principal.ref);
     }
     if (tried.length > 0) {
@@ -850,6 +850,12 @@ export async function completeJob(
   const start = await holderStart(db, principal, input, "job.complete", { result_ref: input.resultRef ?? null, policy });
   if ("done" in start) return start.done;
   const { row } = start;
+  if (row.kind === "catalog.laklak_check") {
+    // Finishing the queue item must never stand in for a fresh observation.
+    const observation = await db.prepare("SELECT id FROM offers WHERE id=? AND channel='laklak' AND observed_at>=? AND observed_at<=? AND expires_at>?")
+      .bind(row.target_ref, row.created_at, iso(start.now), iso(start.now)).first();
+    if (!observation || input.resultRef !== row.target_ref) return deny("invalid_state", row.id);
+  }
   if ((input.resultRef !== undefined && !RESULT_REF.test(input.resultRef)) || !validPolicy(policy)) {
     return deny("invalid_request", row.id);
   }
