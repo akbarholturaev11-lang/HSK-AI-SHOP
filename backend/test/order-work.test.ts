@@ -63,8 +63,8 @@ const save = (operation_key: string, change: object = {}, token = agent) => tool
 // The reviewed contract terms (checkout-terms.test.ts records them for real).
 const recordTerms = async () => {
   for (const id of ["terms", "seller"]) await proof(id, "supplier_document", "owner", owner);
-  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until)
-    VALUES (1,'Fixture seller','Шартҳо','Условия',?,?,?,?,?)`).bind(ev("terms"), ev("seller"), owner, at(-2), at(100)).run();
+  await db.prepare(`INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,reviewed_by_scholar_and_lawyer,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until)
+    VALUES (1,'Fixture seller','Шартҳо','Условия',1,?,?,?,?,?)`).bind(ev("terms"), ev("seller"), owner, at(-2), at(100)).run();
 };
 
 it("asks for no price before the contract terms are recorded", async () => {

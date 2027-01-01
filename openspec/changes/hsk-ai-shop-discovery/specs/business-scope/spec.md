@@ -58,7 +58,7 @@ Salam MUST cover eligible sufficiently specified fungible goods, fixed total, de
 - **THEN** no valid Salam is asserted or supplier purchase authorized; actual funds remain reconciled and protected; full capital, definite terms and scholar-reviewed formation are required
 
 ### Requirement: S01.03 Principal and halal eligibility
-Custom MUST use disclosed purchasing agency, principal-owned goods, agreed fee and authorized expense scope; no hidden spread, unauthorized substitution or undisclosed supplier benefit. All channels MUST reject prohibited/doubtful goods, riba, deception and paid-chance rewards pending qualified review.
+Custom MUST use disclosed purchasing agency, principal-owned goods, agreed fee and authorized expense scope; no hidden spread, unauthorized substitution or undisclosed supplier benefit. The owner may use agency terms that no scholar or lawyer has reviewed (owner, 2027-01-01); the record MUST then say that nobody reviewed them and MUST NOT claim a review, a document or a permission that is not there. All channels MUST reject prohibited/doubtful goods, riba, deception and paid-chance rewards pending qualified review.
 
 #### Scenario: S01.03 Principal and halal eligibility acceptance
 - **WHEN** An agent proposes an unverified installment option or customer-owned listing

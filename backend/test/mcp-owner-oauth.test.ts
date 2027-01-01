@@ -551,7 +551,7 @@ it("lets a remote agent prepare an order from China, and only with the right tha
  for(const [id,letter] of [["terms","t"],["seller","s"]] as const)
   await db.prepare("INSERT INTO evidence_objects (id,kind,owner_kind,owner_ref,content_type,byte_size,sha256,object_key,last_operation_key) VALUES (?,'supplier_document','owner',?,'image/png',40,?,?,?)")
    .bind("ev_"+letter.repeat(22),o.ref,"2".repeat(64),"evidence/oauth-"+id,"oauth-fixture-"+id).run();
- await db.prepare("INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until) VALUES (1,'Fixture seller','TJ','RU',?,?,?,?,'2099-01-01T00:00:00.000Z')")
+ await db.prepare("INSERT INTO custom_checkout_policy_versions (version,seller_legal_name,terms_tj,terms_ru,reviewed_by_scholar_and_lawyer,terms_evidence_ref,seller_evidence_ref,approved_by,effective_at,valid_until) VALUES (1,'Fixture seller','TJ','RU',1,?,?,?,?,'2099-01-01T00:00:00.000Z')")
   .bind("ev_"+"t".repeat(22),"ev_"+"s".repeat(22),o.ref,at).run();
  expect((await callTool(t.access_token,"order_list",{})).structuredContent).toMatchObject({orders:[{order_ref:ref,todo:"quote"}]});
 

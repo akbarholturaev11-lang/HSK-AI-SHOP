@@ -15,10 +15,13 @@ import type { ReceivingMethodRow } from "./instructions";
 const activate = "receiving.activate_method";
 const deactivate = "receiving.deactivate_method";
 const revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER - 1);
-const bodySchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("active"), expected_revision: revision, policy_version: revision,
-    bank_authorization_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/), authorization_valid_until: z.string().datetime(),
-    checked_exact_bank_and_account: z.literal(true), approved_for_commercial_receipts: z.literal(true) }).strict(),
+const opening = { state: z.literal("active"), expected_revision: revision, policy_version: revision,
+  authorization_valid_until: z.string().datetime(), checked_exact_bank_and_account: z.literal(true) };
+// The owner may open an account without a paper from the bank (owner, 2027-01-01).
+// Then the record holds none, and nobody says that the bank allowed it.
+const bodySchema = z.union([
+  z.object({ ...opening, bank_authorization_ref: z.string().regex(/^ev_[A-Za-z0-9_-]{22}$/), approved_for_commercial_receipts: z.literal(true) }).strict(),
+  z.object({ ...opening, bank_authorization_ref: z.null(), approved_for_commercial_receipts: z.literal(false) }).strict(),
   z.object({ state: z.literal("inactive"), expected_revision: revision }).strict(),
 ]);
 const output = z.object({ version: revision, revision, active: z.boolean() }).strict();
@@ -27,10 +30,10 @@ const output = z.object({ version: revision, revision, active: z.boolean() }).st
 // enough for the protected new checkout. Historical instruction reading and
 // bank reconciliation retain their original snapshots and do not use this gate.
 export const eligibleReviewedReceivingMethod = `EXISTS (SELECT 1 FROM receiving_method_approvals approval
-  JOIN evidence_objects ev ON ev.id = approval.bank_authorization_ref AND ev.kind = 'supplier_document'
-    AND ev.owner_kind = 'owner' AND ev.owner_ref = approval.verified_by AND NOT ${quarantinedSql("evidence", "ev.id")}
   WHERE approval.receiving_method_id = r.id AND approval.version = r.version AND approval.policy_version = policy.version
-    AND julianday(approval.valid_until) > julianday('now'))`;
+    AND julianday(approval.valid_until) > julianday('now')
+    AND (approval.bank_authorization_ref IS NULL OR EXISTS (SELECT 1 FROM evidence_objects ev WHERE ev.id = approval.bank_authorization_ref
+      AND ev.kind = 'supplier_document' AND ev.owner_kind = 'owner' AND ev.owner_ref = approval.verified_by AND NOT ${quarantinedSql("evidence", "ev.id")})))`;
 
 export async function readReceivingPolicy(db: D1Database) {
   return db.prepare(`SELECT policy.version, policy.seller_legal_name, policy.valid_until FROM custom_checkout_policy_versions policy
@@ -65,12 +68,12 @@ export async function changeReviewedReceivingMethod(
   if (method.revision !== v.expected_revision) return { outcome:"revision_conflict" } as const;
   if ((v.state === "active" && method.active === 1) || (v.state === "inactive" && method.active !== 1)) return { outcome:"state_conflict" } as const;
   if (v.state === "active") {
-    const evidence = await loadEvidence(db, v.bank_authorization_ref);
+    const evidence = v.bank_authorization_ref === null ? null : await loadEvidence(db, v.bank_authorization_ref);
     const policy = await readReceivingPolicy(db);
     const expiry = Date.parse(v.authorization_valid_until);
     // Only the already approved seller is supported by this manual lane. A
     // verified PSP collecting for third parties needs its own agreed contract.
-    if (!evidence || evidence.kind !== "supplier_document" || evidence.owner_kind !== "owner" || evidence.owner_ref !== p.ref ||
+    if ((v.bank_authorization_ref !== null && (evidence?.kind !== "supplier_document" || evidence.owner_kind !== "owner" || evidence.owner_ref !== p.ref)) ||
         !policy || policy.version !== v.policy_version || method.recipient_name.trim() !== policy.seller_legal_name.trim() ||
         !Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.parse(policy.valid_until)) return { outcome:"state_conflict" } as const;
   }
@@ -84,11 +87,11 @@ export async function changeReviewedReceivingMethod(
   const written = await runUpdate(db, {
     table:"receiving_methods",id, expectedRevision: v.expected_revision, credentialId:p.credentialId,
     operation:{ key,actor:actorLabel(p),action,payloadHash:hash }, resourceType:"payment", result:saved,
-    ...(v.state === "active" && receipt ? { stepUpReceiptId:receipt,
+    ...(v.state === "active" && receipt ? { stepUpReceiptId:receipt, ...(v.bank_authorization_ref === null ? {} : {
       requireExisting:[{table:"evidence_objects",where:[{column:"id",op:"=",value:v.bank_authorization_ref},{column:"owner_kind",op:"=",value:"owner"},
         {column:"owner_ref",op:"=",value:p.ref},{column:"kind",op:"=",value:"supplier_document"}]}],
       requireAbsent:[{table:"recovery_quarantine",where:[{column:"ref_type",op:"=",value:"evidence"},
-        {column:"ref_id",op:"=",value:v.bank_authorization_ref},{column:"state",op:"=",value:"OPEN"}]}],
+        {column:"ref_id",op:"=",value:v.bank_authorization_ref},{column:"state",op:"=",value:"OPEN"}]}] }),
     } : {}),
     set:{ active, verified:versionFields.verified, version:next, actor_ref:p.ref, updated_at:updated },
     conditions:[{column:"active",op:"=",value:method.active},{column:"version",op:"=",value:method.version}],

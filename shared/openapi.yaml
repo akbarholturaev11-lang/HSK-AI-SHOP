@@ -2420,19 +2420,23 @@ paths:
           description: Owner authority required
   /api/v1/owner/checkout-terms:
     get:
-      summary: Read the newest contract terms of a China order and whether they count now
+      summary: Read the newest contract terms of a China order, whether they count now and whether they were reviewed
       responses:
         "200": {description: The terms with their state, or null when none were recorded.}
         "403": {description: Owner authority required.}
     post:
-      summary: Record the next version of the reviewed terms with the reviewers' conclusion; opens no payment by itself.
+      summary: Record the next version of the terms and whether a scholar and a lawyer reviewed them; opens no payment by itself.
+      description: >-
+        With `reviewed_by_scholar_and_lawyer` true, `review_evidence_ref` is their conclusion. With false,
+        `terms_evidence_ref` is the document the text rests on and the record says that nobody reviewed it.
+        `seller_evidence_ref` is null when the seller has given no document.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - {name: X-Step-Up-Receipt, in: header, required: true, schema: {type: string}}
       responses:
         "200": {description: The version that counts from now on.}
         "403": {description: Owner authority and a passkey for exactly this text required.}
-        "409": {description: "Another version was recorded meanwhile, or the conclusion belongs to an earlier one."}
+        "409": {description: "Another version was recorded meanwhile, or the document belongs to an earlier one."}
   /api/v1/owner/checkout-terms/end:
     post:
       summary: End the terms that count now; no price can be sent until new ones are recorded.

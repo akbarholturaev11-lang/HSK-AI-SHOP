@@ -60,7 +60,7 @@ Each product that goes live is listed under Хабарлар with its price and 
 - The agent reads the request, its photos and the link. The buyer's name, phone, address, account and payment proof never reach it, and a phone number or account name written into the request is hidden.
 - It cannot send a price, confirm money, buy or refund.
 - If you are not sure that a purchase went through, press «Харид ўтгани аниқ эмас»: buying again stays closed until you say which it was. Until the goods are bought the buyer can still cancel and be paid back.
-- No price can be sent, and none is asked of an agent, before you have recorded the reviewed contract terms: panel, Созламалар, «Хитой буюртмаси шартлари» (`openspec/changes/hsk-ai-shop-discovery/open-decisions-register.md`, "Launch").
+- No price can be sent, and none is asked of an agent, before you have recorded the contract terms: panel, Созламалар, «Хитой буюртмаси шартлари» (`openspec/changes/hsk-ai-shop-discovery/open-decisions-register.md`, "Launch").
 
 ## Disconnect
 

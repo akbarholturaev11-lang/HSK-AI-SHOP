@@ -186,7 +186,7 @@ ownerCommerce.get("/custom-commerce/purchases", async (c) => {
   return c.json({ items: rows.results }, 200);
 });
 
-// Panel plan 3.4. The reviewed terms, and an end to them.
+// Panel plan 3.4. The contract terms, reviewed or not, and an end to them.
 ownerCommerce.get("/checkout-terms", async (c) =>
   c.json({ terms: await readCheckoutTerms(c.env.SHOP_DB, c.get("principal")) }, 200, { "Cache-Control": "private, no-store" }));
 for (const [path, act] of [["/checkout-terms", recordCheckoutTerms], ["/checkout-terms/end", endCheckoutTerms]] as const) {
