@@ -87,9 +87,7 @@ export async function recordCheckoutTerms(db: D1Database, p: Principal, key: str
   const v = parsed.data;
   const { done, hash } = await begin(db, p, RECORD_TERMS, key, v);
   if (done) return done;
-  // Temporary release hold: preserve the already-live commerce requirements.
-  // 0105's record format stays intact; do not activate the relaxed policy
-  // until the separate business release is expressly approved.
+  // What the release switches still ask for (all three are open since 2027-01-01).
   if ((!CHECKOUT_POLICY_RELEASE.unreviewedTerms && !v.reviewed_by_scholar_and_lawyer) ||
       (!CHECKOUT_POLICY_RELEASE.sellerDocumentOptional && v.seller_evidence_ref === null)) return { outcome: "state_conflict" };
   // What the text rests on: the reviewers' conclusion, or its own document when nobody reviewed it.
